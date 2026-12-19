@@ -102,8 +102,9 @@ async def test_a_window_spent_by_the_credential_lookup_reads_nothing(monkeypatch
     stats: dict[str, float] = {}
     with cve.read_deadline(time.monotonic() + 0.05):
         answer, how = await cve.cves_bulk(None, "reader", ["CVE-2026-0001"], stats=stats)  # type: ignore[arg-type]
-    assert answer == {} and how == cve.LOOKUP_FAILED and not calls
-    assert stats["bulk_timeouts"] == 1
+    # #6221: OpenCTI was never asked: the deadline is counted, never an OpenCTI timeout.
+    assert answer == {} and how == cve.LOOKUP_NOT_READ and not calls
+    assert stats["bulk_not_read_deadline"] == 1 and "bulk_timeouts" not in stats
 
 
 def _index(n: int) -> PrimaryAssetIndex:

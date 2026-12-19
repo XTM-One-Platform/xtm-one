@@ -44,6 +44,8 @@ LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"
 LOOKUP_FAILED = "OpenCTI did not answer"
+#: #6221: a bulk read that never reached OpenCTI because its read deadline had passed: not an OpenCTI timeout.
+LOOKUP_NOT_READ = "not read, the pass deadline passed"
 
 #: #4293: the ``time.monotonic()`` value the OpenCTI and OpenCRQ reads of a bulk pass must end by;
 #: ``None`` outside one (a read then gets its whole :data:`LOOKUP_TIMEOUT_SECONDS`).
@@ -211,6 +213,16 @@ BULK_CONCURRENCY = 4
 BULK_MAX_RELATIONS = 5000
 #: #5972: the per CVE re-reads a full relations page takes at once, so only the CVEs it may have cut are left out.
 BULK_PAGE_FULL_CONCURRENCY = 8
+#: #6221: past a full first page, the ``has`` relations of a bulk round trip are read on by cursor, this many a page,
+#: up to :data:`BULK_PAGED_RELATIONS_MAX` in all (Windows CVEs carry one Software per build: 200 to 3800 relations).
+BULK_PAGE_RELATIONS = 5000
+BULK_PAGED_RELATIONS_MAX = 50000
+#: #6221: how long an answered CVE (its software and scores) serves every later bulk read of this process.
+CVE_CACHE_SECONDS = 300.0
+#: #6221: the most CVEs that cache holds; the oldest leave first.
+CVE_CACHE_MAX = 20000
+#: #6221: per (reader, CVE): ``(time.monotonic(), software names, score nodes)`` of an answered bulk read.
+_cve_cache: dict[tuple[str, str], tuple[float, list[str], list[dict[str, Any]]]] = {}
 
 _OCTI_VULNS_BULK = """
 query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
@@ -221,8 +233,9 @@ query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
 """
 
 _OCTI_CVE_SOFTWARE_BY_CVE = """
-query CtemGateCveSoftwareByCve($to: [String], $first: Int) {
-  stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first) {
+query CtemGateCveSoftwareByCve($to: [String], $first: Int, $after: ID) {
+  stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
     edges { node { from { ... on Software { name cpe } } to { ... on Vulnerability { name } } } }
   }
 }
@@ -322,6 +335,11 @@ async def read_cves_bulk(
         return None
     relations = _relations(data)
     answer: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = dict(out)
+    if len(relations) >= first:
+        # #6221: a full first page is read on by its cursor instead of falling back to one read per CVE.
+        paged = await _page_on(client, base_url, headers, variables, data, relations)
+        if paged is not None:
+            relations, first = paged, len(paged) + 1
     if len(relations) < first:
         for rel in relations:
             name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
@@ -351,6 +369,44 @@ async def read_cves_bulk(
     return answer
 
 
+async def _page_on(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    variables: dict[str, Any],
+    data: Any,
+    relations: list[dict[str, Any]],
+) -> list[dict[str, Any]] | None:
+    """#6221: every ``has`` relation of a full first page's CVEs, read on by cursor; ``None`` when it cannot be.
+
+    Pages of :data:`BULK_PAGE_RELATIONS` follow the first while OpenCTI says more remain, up to
+    :data:`BULK_PAGED_RELATIONS_MAX` relations in all. ``None`` (no cursor, a page that failed, or more
+    relations than that) leaves the round trip to the per CVE re-reads of #5972, as before.
+    """
+    from app.integrations.providers.opencti._common import _graphql
+
+    info = ((data or {}).get("stixCoreRelationships") or {}).get("pageInfo") or {}
+    found = list(relations)
+    pages = 0
+    while info.get("hasNextPage"):
+        after = info.get("endCursor")
+        if not after or len(found) >= BULK_PAGED_RELATIONS_MAX:
+            return None
+        page_vars = {**variables, "first": BULK_PAGE_RELATIONS, "after": after}
+        page, err = await _graphql(client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, page_vars)
+        if err:
+            logger.info("CTEM scope gate: OpenCTI CVE bulk software page unavailable: %s", err)
+            return None
+        found += _relations(page)
+        pages += 1
+        info = ((page or {}).get("stixCoreRelationships") or {}).get("pageInfo") or {}
+    if not pages and not info:
+        # An answer without page information (an older OpenCTI): nothing says the page was complete.
+        return None
+    logger.info("CTEM scope gate: OpenCTI CVE bulk software paged: %d relations in %d pages", len(found), pages + 1)
+    return found
+
+
 def _add_software(names: list[str], relations: list[dict[str, Any]]) -> None:
     """#5972: the Software names of *relations* added to *names*, each once (in place)."""
     for value in software_names(relations):
@@ -374,6 +430,11 @@ async def cves_bulk(
     ``bulk_cves_answered``, ``bulk_credentials`` (seconds of the credential lookup) and ``bulk_timeouts``.
     #5972: and ``bulk_software_page_full``, the CVEs answered with their scores but no software (``None``),
     which a full relations page left to their rows' own read: OpenCTI answered, nothing failed.
+
+    #6221: a CVE *reader* read within :data:`CVE_CACHE_SECONDS` is answered from the process cache
+    (``bulk_cves_cached``), so one OpenCTI read serves every signal of that CVE across sessions and passes.
+    A read the deadline stopped before it reached OpenCTI answers :data:`LOOKUP_NOT_READ` and counts
+    ``bulk_not_read_deadline``, never ``bulk_timeouts`` (which counts OpenCTI not answering in time).
     """
     stats = {} if stats is None else stats
 
@@ -382,10 +443,17 @@ async def cves_bulk(
 
     if reader is None or not cves:
         return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ
+    out: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = _cached_cves(str(reader), cves)
+    if out:
+        _add("bulk_cves_cached", len(out))
+        cves = [c for c in cves if str(c).strip().upper() not in out]
+        if not cves:
+            return out, LOOKUP_READ
     timeout = read_timeout()
     if timeout is None:
         logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
-        return {}, LOOKUP_FAILED
+        _add("bulk_not_read_deadline", 1)
+        return out, (LOOKUP_READ if out else LOOKUP_NOT_READ)
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -402,19 +470,21 @@ async def cves_bulk(
     timeout = read_timeout()
     if timeout is None:
         # #4409 fifth reopen: the credential lookup itself can spend the window; nothing is left to read.
+        # #6221: OpenCTI was never asked: counted apart from a timeout.
         logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
-        _add("bulk_timeouts", 1)
-        return {}, LOOKUP_FAILED
+        _add("bulk_not_read_deadline", 1)
+        return out, (LOOKUP_READ if out else LOOKUP_NOT_READ)
     base_url, headers = cred
     probe = attach_probe(headers, base_url)
     slots = asyncio.Semaphore(BULK_CONCURRENCY)
-    out: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = {}
+    cached = len(out)
 
     async def one(client: httpx.AsyncClient, chunk: list[str]) -> None:
         async with slots:
             found = await read_cves_bulk(client, base_url, probe, chunk)
         if found is not None:
             out.update(found)
+            _keep_cves(str(reader), found)
             _add("bulk_round_trips_answered", 1)
             cut = sum(1 for software, _nodes in found.values() if software is None)
             if cut:
@@ -430,8 +500,36 @@ async def cves_bulk(
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup timed out after %.1fs", timeout)
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
-    _add("bulk_cves_answered", len(out))
+    _add("bulk_cves_answered", len(out) - cached)
     return out, (LOOKUP_READ if out else LOOKUP_FAILED)
+
+
+def _cached_cves(reader: str, cves: list[str]) -> dict[str, tuple[list[str] | None, list[dict[str, Any]]]]:
+    """#6221: the CVEs of *cves* *reader* read within :data:`CVE_CACHE_SECONDS`, from the process cache."""
+    now = time.monotonic()
+    found: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = {}
+    for cve in cves:
+        name = str(cve).strip().upper()
+        hit = _cve_cache.get((reader, name))
+        if hit is None:
+            continue
+        if now - hit[0] >= CVE_CACHE_SECONDS:
+            _cve_cache.pop((reader, name), None)
+            continue
+        found[name] = (list(hit[1]), list(hit[2]))
+    return found
+
+
+def _keep_cves(reader: str, found: dict[str, tuple[list[str] | None, list[dict[str, Any]]]]) -> None:
+    """#6221: keep the CVEs of an answered bulk round trip for *reader*; a CVE whose software was cut is not kept."""
+    now = time.monotonic()
+    for name, (software, nodes) in found.items():
+        if software is None:
+            continue
+        _cve_cache.pop((reader, name), None)
+        _cve_cache[(reader, name)] = (now, list(software), list(nodes))
+    while len(_cve_cache) > CVE_CACHE_MAX:
+        del _cve_cache[next(iter(_cve_cache))]
 
 
 #: #4524: the OpenCTI reads :func:`reads_with_access` keeps in flight at once, on one client.
