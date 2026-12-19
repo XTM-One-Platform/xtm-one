@@ -635,11 +635,6 @@ class PresenceKeeper:
         age = self._clock() - self._beat
         return age, max(self._lag, age - BEAT_EVERY_SECONDS)
 
-    def loop_lag(self) -> float:
-        """How late the loop is now: its last measured lag, or the age of its heartbeat when it has not run since."""
-        with self._lock:
-            return self._lag_now()[1]
-
     def due(self) -> list[tuple[str, str]]:
         """The ``(key, text)`` pairs to renew now: none when the loop is wedged, none for a silent publisher."""
         with self._lock:
