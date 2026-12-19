@@ -142,9 +142,12 @@ def test_an_unknown_inject_id_is_never_read_as_covered() -> None:
 
 def test_a_recent_collector_run_is_said() -> None:
     recent = _coverage(datetime.now(UTC) - timedelta(minutes=10))
-    assert "The collector itself is not in error" in healthcheck.healthcheck_line(_COLLECTOR, recent)
+    # #6280: never "not in error" next to the ERROR row; the collector runs and the expectations are unanswered.
+    line = healthcheck.healthcheck_line(_COLLECTOR, recent)
+    assert "The collector runs; the error comes from expectations no collector answers." in line
+    assert "not in error" not in line
     stale = _coverage(datetime.now(UTC) - timedelta(days=2))
-    assert "not in error" not in healthcheck.healthcheck_line(_COLLECTOR, stale)
+    assert "The collector runs" not in healthcheck.healthcheck_line(_COLLECTOR, stale)
 
 
 def test_another_failing_check_keeps_every_option_led() -> None:
