@@ -111,30 +111,6 @@ def test_the_analyst_mapping_is_part_of_the_relevance_record() -> None:
         loop.relevance_record({"score": 70, "bar": 50, "mapped_cves": [{"cve": ADVISORY, "basis": "x"}]})
 
 
-def test_the_fix_an_advisory_names_is_folded_into_a_patch_case() -> None:
-    case = _case()
-    case.fixed_versions = {}
-    case.fixed_version = None
-    db, added = _db()
-    mappings = loop.cve_mappings([{**MAPPING, "product": "acme-lib", "fixed_version": "26.15.1"}])
-    assert mappings[0]["product"] == "acme-lib" and mappings[0]["fixed_version"] == "26.15.1"
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is True
-    assert case.fixed_versions == {"acme-lib": "26.15.1"} and case.fixed_version == "26.15.1"
-    assert added[0].kind == "note" and "26.15.1" in added[0].to_value
-    # The same fix again changes nothing; an upgrade case is never touched here.
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is False
-    upgrade = _case()
-    upgrade.remediation_kind = "upgrade"
-    assert loop.record_mapped_fixes(db, upgrade, mappings, actor="agent-1", now=NOW) is False
-    assert len(added) == 1
-
-
-def test_a_fix_needs_both_its_product_and_its_version() -> None:
-    with pytest.raises(rules.CaseRuleError, match="go together"):
-        loop.cve_mappings([{**MAPPING, "fixed_version": "26.15.1"}])
-    assert "product" not in loop.cve_mappings([MAPPING])[0]
-
-
 # --- The read --------------------------------------------------------------------------
 
 

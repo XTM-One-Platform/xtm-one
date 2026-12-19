@@ -7785,57 +7785,17 @@ def cve_mappings(value: Any, field: str = "cves") -> list[dict[str, str]]:
         source = entry.get("source")
         if source is not None and not isinstance(source, str):
             raise rules.CaseRuleError(f"{field} {cve.strip().upper()} source must be a string")
-        mapping = {
-            "cve": cve.strip().upper(),
-            "basis": " ".join(basis.split())[:_MAPPING_BASIS_MAX],
-            "source": " ".join((source or "").split())[:_MAPPING_SOURCE_MAX],
-        }
-        # #6263 point 6: the fix the advisory names (product and fixed version), learned after opening.
-        product, fixed = entry.get("product"), entry.get("fixed_version")
-        if fixed is not None or product is not None:
-            if not (isinstance(product, str) and product.strip() and isinstance(fixed, str) and fixed.strip()):
-                raise rules.CaseRuleError(f"{field} {mapping['cve']}: product and fixed_version go together")
-            mapping["product"] = " ".join(product.split())[:200]
-            mapping["fixed_version"] = fixed.strip()[:_MAPPING_SOURCE_MAX]
-        out.append(mapping)
+        out.append(
+            {
+                "cve": cve.strip().upper(),
+                "basis": " ".join(basis.split())[:_MAPPING_BASIS_MAX],
+                "source": " ".join((source or "").split())[:_MAPPING_SOURCE_MAX],
+            }
+        )
     first: dict[str, dict[str, str]] = {}
     for mapping in out:
         first.setdefault(mapping["cve"], mapping)
     return list(first.values())
-
-
-def record_mapped_fixes(
-    db: AsyncSession, case: Any, mappings: list[dict[str, str]], *, actor: str | None, now: datetime
-) -> bool:
-    """Fold the fixes a patch *case*'s advisory mappings name into its ``fixed_versions`` (#6263, point 6).
-
-    So the inventory read of the Affected assets card runs once the loop learned the fix after opening.
-    Merged per product and release line (:func:`merged_product_fixes`, never lowered), one ``note``
-    event with the before and after map; ``False`` when nothing changed or the case is not a patch case.
-    """
-    if getattr(case, "remediation_kind", None) != "patch":
-        return False
-    offered = {m["product"]: m["fixed_version"] for m in mappings if m.get("product") and m.get("fixed_version")}
-    if not offered:
-        return False
-    held = dict(case.fixed_versions or {})
-    fixes = merged_product_fixes(held, offered)
-    if fixes == held or len(fixes) > MAX_FIXED_PLATFORMS:
-        return False
-    case.fixed_versions = fixes
-    case.fixed_version = (case.fixed_version or next(iter(fixes.values()))) if shares_one_fix(fixes) else None
-    db.add(
-        _event(
-            case.id,
-            actor or rules.SYSTEM_ACTOR,
-            "note",
-            now,
-            from_value=json.dumps(held, sort_keys=True)[:COLUMN_MAX],
-            to_value=json.dumps(fixes, sort_keys=True)[:COLUMN_MAX],
-            reason="fixed version of the case's advisory, learned after opening (#6263)",
-        )
-    )
-    return True
 
 
 def mapped_cves(evidence: str | None) -> list[str]:
