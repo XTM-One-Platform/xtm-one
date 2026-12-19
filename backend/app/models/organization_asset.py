@@ -119,6 +119,14 @@ class OrganizationAssetSoftware(Base):
             "asset_id", "vendor_key", "product_key", "version", name="uq_organization_asset_software_entry"
         ),
         Index("ix_organization_asset_software_org_product", "organization_id", "product_key", "version"),
+        # #6247: the primary asset index reads an organization's installed software by asset, from the
+        # index alone (migration s6247paidx01).
+        Index(
+            "ix_organization_asset_software_org_asset",
+            "organization_id",
+            "asset_id",
+            postgresql_include=["product_key", "product", "version"],
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

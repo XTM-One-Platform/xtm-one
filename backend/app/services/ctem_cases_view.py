@@ -172,6 +172,9 @@ class ViewerView:
     unserved_age_seconds: int | None = None
     #: The record of this viewer's failing background builds (#5984): ``{failures, cause, since}``.
     rebuild_failing: dict[str, Any] | None = None
+    #: #6247: why this view's build could not read the primary asset index (its rows then name no primary
+    #: asset the inventory reaches), else None. The next build reads it again.
+    primary_assets_unread: str | None = None
 
     def sees(self, member_id: str) -> bool:
         return member_id in self.issues or member_id in self.unavailable or member_id in self.signals
@@ -219,6 +222,8 @@ class ViewerView:
         if self.rebuild_failing:
             out["reason"] = "rebuild_failing"
             out["rebuild_failing"] = dict(self.rebuild_failing)
+        if self.primary_assets_unread:
+            out["primary_assets_unread"] = self.primary_assets_unread
         return out
 
     def to_json(self) -> str:
@@ -236,6 +241,7 @@ class ViewerView:
                 "openaev": self.openaev,
                 "judged": sorted(self.judged) if self.judged is not None else None,
                 "built_at": self.built_at.isoformat() if self.built_at else None,
+                "primary_assets_unread": self.primary_assets_unread,
             }
         )
 
@@ -260,6 +266,7 @@ class ViewerView:
             openaev=bool(data.get("openaev", False)),
             judged=set(judged) if isinstance(judged, list) else None,
             built_at=datetime.fromisoformat(built) if isinstance(built, str) and built else None,
+            primary_assets_unread=str(data["primary_assets_unread"]) if data.get("primary_assets_unread") else None,
         )
 
 
