@@ -128,3 +128,46 @@ async def test_the_worker_stop_terminates_the_live_child() -> None:
         await task
     assert child.terminated is True
     assert child.killed is False
+
+
+@pytest.mark.asyncio
+async def test_the_child_loads_and_keeps_the_per_process_state_the_worker_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #6285: the spawned child reads the stored security options, the vault providers connected in
+    Settings and the model catalog before its loops start, and keeps them current with the refresh loop."""
+    from app.llm import model_catalog
+    from app.services import security_options
+    from app.services.vault import store
+
+    calls: list[str] = []
+    loop_started = asyncio.Event()
+
+    async def options() -> bool:
+        calls.append("security_options")
+        return True
+
+    async def vault() -> bool:
+        calls.append("vault_providers")
+        raise RuntimeError("database down")
+
+    async def catalog() -> None:
+        calls.append("model_catalog")
+
+    async def refresh_loop(interval: float = 0.0) -> None:
+        loop_started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(security_options, "refresh_security_options_cache", options)
+    monkeypatch.setattr(security_options, "run_security_options_refresh_loop", refresh_loop)
+    monkeypatch.setattr(store, "refresh_vault_providers", vault)
+    monkeypatch.setattr(model_catalog, "refresh_model_catalog", catalog)
+
+    refresher = await bp._prime_process_state()
+    await asyncio.wait_for(loop_started.wait(), timeout=1)
+    # A failed read (the vault here) never stops the others nor the refresh loop.
+    assert calls == ["security_options", "vault_providers", "model_catalog"]
+    assert not refresher.done()
+    refresher.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await refresher

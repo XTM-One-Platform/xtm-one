@@ -219,12 +219,44 @@ async def _child() -> None:
             loop.add_signal_handler(sig, stop.set)
     if not await wait_for_schema_head(stop=stop):
         return
+    refresher = await _prime_process_state()
     freeze_startup_heap()
     work = asyncio.create_task(run_worker_loops(), name="background-work")
     stopper = asyncio.create_task(stop.wait(), name="background-work-stop")
     await asyncio.wait({work, stopper}, return_when=asyncio.FIRST_COMPLETED)
     stopper.cancel()
+    refresher.cancel()
     if not work.done():
         work.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await work
+    with contextlib.suppress(asyncio.CancelledError):
+        await refresher
+
+
+async def _prime_process_state() -> asyncio.Task[None]:
+    """Load the per-process state the worker's startup loads, and keep it current.
+
+    A spawned interpreter starts from the environment and the defaults only: the security options stored in
+    Settings (trusted CA certificates included), the vault providers connected in the UI (a ``vault://`` secret
+    an integration pass reveals) and the model catalog are read here as ``worker.startup`` reads them, then
+    :func:`run_security_options_refresh_loop` keeps them in step with the database like in every web and worker
+    process. A failed read leaves the environment and the defaults in force until the next refresh.
+    """
+    from app.llm.model_catalog import refresh_model_catalog
+    from app.services.security_options import refresh_security_options_cache, run_security_options_refresh_loop
+    from app.services.vault.store import refresh_vault_providers
+
+    try:
+        await refresh_security_options_cache()
+    except Exception:
+        logger.exception("Could not read the security options in the background-work process; the next refresh retries")
+    try:
+        await refresh_vault_providers()
+    except Exception:
+        logger.exception("Could not read the vault providers in the background-work process; the next refresh retries")
+    try:
+        await refresh_model_catalog()
+    except Exception:
+        logger.exception("Could not read the model catalog in the background-work process; the next refresh retries")
+    return asyncio.create_task(run_security_options_refresh_loop(), name="background-work-security-options")
