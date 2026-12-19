@@ -847,6 +847,45 @@ PROVIDER_CATALOG = {
             "notes": "This integration queries Claude as an external model the agent can prompt and evaluate - it is independent of the platform's own LLM provider configuration. Web search is billed by Anthropic per search in addition to token usage.",
         },
     },
+    # --- Model API account: the Anthropic organization's usage and cost, read only ---
+    "anthropic_admin": {
+        "name": "Anthropic Admin",
+        "description": (
+            "Read the Anthropic organization's Claude usage and cost: daily cost in USD by model, "
+            "workspace or product (Claude API, Claude Code, claude.ai), Messages API token usage "
+            "and Claude Code usage per user. Read only."
+        ),
+        "logo": "/logos/anthropic.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "Anthropic Admin API Key Setup",
+            "url": "https://console.anthropic.com/settings/admin-keys",
+            "steps": [
+                "Sign in to the Claude Console as an organization admin.",
+                "Open Settings > Admin keys and create an Admin API key (it starts with 'sk-ant-admin').",
+                "Paste the Admin API key in the field below.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Usage and Cost API",
+                    "description": "Read the organization's daily cost and its Messages API and Claude Code usage",
+                },
+                {
+                    "scope": "Usage and Cost Analytics API (beta)",
+                    "description": "Read the cost by product, model, actor or workspace",
+                },
+            ],
+            "notes": (
+                "An Admin API key reads the whole organization: keep the integration company-managed. "
+                "The Admin API reports usage cost only: the seat fees of Claude for Enterprise and "
+                "Team plans are not exposed and stay on the invoice."
+            ),
+        },
+    },
     "openai": {
         "name": "OpenAI",
         "description": "Query OpenAI GPT models directly as a tool - prompt, compare model versions, evaluate responses (LLM-as-a-judge), and run web-grounded queries for brand monitoring and LLM evaluation",
