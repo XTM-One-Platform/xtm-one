@@ -98,10 +98,29 @@ own non-terminal items (`user_id`) that are:
 1. flagged `needs_human` (blocked on the person's decision), whoever owns them; or
 2. owned by no agent, `open` and past their `due_at`.
 
-A scheduled item is never counted. The answer is `{count, oldest}`, *oldest*
-the item waiting longest (`id`, `title`, `reason` = its `blocked_reason`,
-`since` = its last activity): the notice reads "waiting for you since <date>:
-<reason>" and opens that item.
+A scheduled item is never counted. The answer is `{count, items, oldest}`
+(#6243):
+
+- `count`: every item waiting, exact (the notice never hides one).
+- `items`: the three items waiting longest that the caller can open, each
+  `{id, label, owner_name, since}`. `label` is the structured ask's question,
+  else the title, passed through `work_item_plain_label.plain_label`: every
+  UUID, hex id or SHA, dotted gate key, correlation key and snake_case field
+  removed, one line, at most 140 characters, `null` when nothing readable is
+  left. `owner_name` is the owner agent's name, `since` its last activity.
+- `oldest`: the item waiting longest (`id`, `title`, `reason` = its
+  `blocked_reason`, `since`), kept for API callers only.
+
+The notice is built from that data, never from what an agent wrote: the
+count as its title, then one line per row (label truncated with an ellipsis,
+then "owner · age"), so its height is bounded (title plus three lines)
+whatever the content and whether 3 or 1,000 items wait. The frontend runs the same guard again
+(`lib/waiting-label.ts`) and shows "Untitled work item" for a row with no
+readable label. Each row opens its item, where the ask and its options are
+answered; Review opens Tasks > Work Items on the "Waiting for me" view, All
+scope, which lists every item counted. `blocked_reason` is written by agents
+for agents and is never shown on the home page: the words a person reads are
+the ask's question and the item's title.
 
 The moment an item starts waiting for a person, the work item service raises
 the platform event `work_item.needs_human` after the commit of
