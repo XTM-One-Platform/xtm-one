@@ -1337,12 +1337,16 @@ def invalidate_matcher_cache(organization_id: uuid.UUID | str | None = None) -> 
     if organization_id is None:
         _matcher_cache.clear()
         _matcher_inflight.clear()
+        _product_keys_cache.clear()
+        _product_keys_inflight.clear()
         return
     org = str(organization_id)
     for key in [k for k in _matcher_cache if k[0] == org]:
         _matcher_cache.pop(key, None)
     for key in [k for k in _matcher_inflight if k[0] == org]:
         _matcher_inflight.pop(key, None)
+    _product_keys_cache.pop(org, None)
+    _product_keys_inflight.pop(org, None)
 
 
 def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
@@ -1358,6 +1362,62 @@ def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
     from sqlalchemy import event
 
     event.listen(sync_session, "after_commit", lambda _s: invalidate_matcher_cache(organization_id), once=True)
+
+
+#: organization -> (read at, its distinct stored product keys) (#6248).
+_product_keys_cache: dict[str, tuple[float, tuple[str, ...]]] = {}
+_product_keys_inflight: dict[str, asyncio.Future[tuple[str, ...]]] = {}
+
+
+async def stored_product_keys(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
+    """The distinct ``product_key`` values of the installations of *organization_id*, sorted (#6248).
+
+    ``SELECT DISTINCT product_key`` over every installation of the estate timed out on the
+    ctem.one primary, read again by the cases list, the CVE matcher and every recheck pass for the
+    same answer. Kept :data:`MATCHER_CACHE_TTL_SECONDS` per organization, dropped with the
+    matcher answers by :func:`invalidate_matcher_cache` (every writer of the installations calls
+    it), and concurrent callers share one read in flight. A failed read is never cached and fails
+    every waiter (never an empty answer).
+    """
+    org = str(organization_id)
+    hit = _product_keys_cache.get(org)
+    if hit is not None and time.monotonic() - hit[0] <= MATCHER_CACHE_TTL_SECONDS:
+        return hit[1]
+    pending = _product_keys_inflight.get(org)
+    if pending is not None:
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            if not pending.cancelled():
+                raise
+            return await stored_product_keys(db, organization_id)
+    epoch = _matcher_epoch
+    future: asyncio.Future[tuple[str, ...]] = asyncio.get_running_loop().create_future()
+    _product_keys_inflight[org] = future
+    try:
+        soft = OrganizationAssetSoftware
+        rows = (
+            (await db.execute(select(soft.product_key).where(soft.organization_id == organization_id).distinct()))
+            .scalars()
+            .all()
+        )
+        answer = tuple(sorted({str(k) for k in rows if k is not None}))
+    except asyncio.CancelledError:
+        future.cancel()
+        raise
+    except BaseException as exc:
+        future.set_exception(exc)
+        future.exception()  # retrieved: a failure nobody waited on is not logged as lost
+        raise
+    finally:
+        if _product_keys_inflight.get(org) is future:
+            _product_keys_inflight.pop(org, None)
+    future.set_result(answer)
+    if epoch == _matcher_epoch:
+        while len(_product_keys_cache) >= _MATCHER_CACHE_MAX:
+            _product_keys_cache.pop(min(_product_keys_cache, key=lambda k: _product_keys_cache[k][0]))
+        _product_keys_cache[org] = (time.monotonic(), answer)
+    return answer
 
 
 def _matcher_copy(answer: list[dict[str, Any]]) -> list[dict[str, Any]]:
