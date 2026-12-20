@@ -2248,20 +2248,53 @@ async def load_index(
             scope.append(
                 soft.product_key == any_(bindparam("product_keys", wanted, type_=ARRAY(soft.product_key.type)))
             )
-        installed = (
-            await db.execute(
-                select(soft.asset_id, soft.product_key, soft.product, soft.version)
-                .where(*scope)
-                .distinct()
-                .limit(MAX_SOFTWARE_ROWS + 1)
-            )
-        ).all()
+        installed = await _installed_rows(db, organization_id, asset_ids, scope[2:])
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
         await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
         _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
+
+
+#: #6303: the assets one installed software statement reads at most. On ctem.one one statement over
+#: about 2,470 assets (a ``SELECT DISTINCT`` sorting every installed row) ran past the statement
+#: timeout; a batch is an index-only range scan of ``ix_organization_asset_software_org_asset``.
+SOFTWARE_ASSET_BATCH = 250
+
+
+async def _installed_rows(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID], extra: list[Any]
+) -> list[Any]:
+    """#6303: ``(asset_id, product_key, product, version)`` of *asset_ids*, read by batches of
+    :data:`SOFTWARE_ASSET_BATCH` assets, at most :data:`MAX_SOFTWARE_ROWS` + 1 rows in all.
+
+    No ``DISTINCT``: the rows differ only by vendor and :func:`_add_installed` folds them, so each
+    batch streams from the covering index instead of sorting the fleet's installed rows first. A
+    statement that fails raises: the caller says the index is unread, never a partial reach.
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware
+
+    soft = OrganizationAssetSoftware
+    out: list[Any] = []
+    for start in range(0, len(asset_ids), SOFTWARE_ASSET_BATCH):
+        left = MAX_SOFTWARE_ROWS + 1 - len(out)
+        if left <= 0:
+            break
+        batch = asset_ids[start : start + SOFTWARE_ASSET_BATCH]
+        rows = (
+            await db.execute(
+                select(soft.asset_id, soft.product_key, soft.product, soft.version)
+                .where(
+                    soft.organization_id == organization_id,
+                    soft.asset_id == any_(_ids_param("asset_ids", batch)),
+                    *extra,
+                )
+                .limit(left)
+            )
+        ).all()
+        out.extend(rows)
+    return out
 
 
 def _ids_param(name: str, ids: Iterable[uuid.UUID]) -> Any:

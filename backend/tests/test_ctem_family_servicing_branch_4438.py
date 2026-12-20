@@ -90,7 +90,8 @@ def test_two_servicing_branches_of_one_release_are_one_signal_with_both_versions
     second = listeners._opencti_signal(_row(), _delivery(CU_2022, 2))
     assert first is not None and second is not None
     assert first["dedupe_key"] == second["dedupe_key"]
-    assert first["dedupe_key"].endswith("|microsoft sql server 2022")
+    # #6301: keyed on the CVE alone; the family is in the evidence.
+    assert first["dedupe_key"] == f"new_vulnerability:opencti:{CVE}"
     assert first["evidence"]["software"] == ["microsoft sql server 2022"]
     merged = signals.merge_evidence(signals.merge_evidence({}, first["evidence"]), second["evidence"])
     assert merged[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 2

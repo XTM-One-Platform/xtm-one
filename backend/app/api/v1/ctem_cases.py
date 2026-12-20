@@ -1672,7 +1672,9 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             issues = [dict(i) for i in issues]
             if case_versions.attribute_assets(issues, await case_versions.running_asset_names(db, case)):
                 rendered["issues"] = issues
-        running = await case_versions.for_case(db, case)
+        # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
+        # its own session), never a second read of the same inventory on this request's connection.
+        running = await version_match.shared_for_case(case)
         # The asset count agrees with the running versions this read serves (#2225).
         version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
         # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
@@ -1708,7 +1710,15 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # #5772: the members still affected, so a header can say "N members, 0 affected".
             affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
+        # #6307: one row per asset (inventory version, live state per source) and the signals per source, read
+        # with a fixed number of statements whatever the case holds; the page's single table and short provenance.
+        from app.services import ctem_case_asset_table
+
+        table = await ctem_case_asset_table.read(
+            db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
+        )
         return {
+            **table,
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
             "crypto": crypto,
             "assets": assets,

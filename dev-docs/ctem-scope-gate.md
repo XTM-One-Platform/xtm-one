@@ -250,7 +250,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    (`read`, `no reader`, `no OpenCTI access`, `OpenCTI did not answer`;
    since #2542 never `null`: `not needed` when the evidence resolved the
    subject, `not applicable` when the signal names no CVE, `not read` when
-   needed but not taken by that pass). The case recompute, which holds signal row
+   needed but not taken by that pass). A relationship signal (`stix_type`
+   `relationship:*`) whose evidence names its own software (`software`,
+   `products`, `cpe`) never takes this read (#6301): a `has` relationship
+   speaks for the product it starts from alone, so it is decided on that
+   product (un-inventoried: unresolved, no case member) and `cve_lookup` is
+   `not applicable`; the CVE's other software is other relationships' work.
+   The case recompute, which holds signal row
    locks (#1953), decides without this read; the bulk re-decide passes
    (`evaluate_open`, `recheck_parked`, `recheck_held`, `triage`) take it up
    front with `prepare_cve_reads`, before any row is written, and decide with

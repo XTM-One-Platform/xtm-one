@@ -88,10 +88,11 @@ def test_the_signal_of_a_has_relationship_carries_its_source_as_software() -> No
     row, fields = listeners.match("opencti", "create", _has("nginx 1.27.1"))
     assert row.trigger_path == "new_vulnerability"
     assert fields["ref"] == "vulnerability--1"
-    # #3188: keyed on (vulnerability, family) even with no CVE id, the version kept in the versions evidence.
+    # #3188: keyed on the vulnerability even with no CVE id (#6301: no family in the key), the version kept in
+    # the versions evidence.
     assert fields["evidence"]["software"] == ["nginx"]
     assert fields["evidence"][signals.SOFTWARE_VERSIONS_EVIDENCE] == ["nginx 1.27.1"]
-    assert fields["dedupe_key"].endswith("vulnerability--1|nginx")
+    assert fields["dedupe_key"].endswith(":vulnerability--1")
 
 
 # --- PIR score thresholds (part 3) -------------------------------------------------

@@ -14,6 +14,7 @@ folded control cases on the current read.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -32,7 +33,10 @@ IDS = {f"mac-{n}.corp": f"{n:040x}" for n in range(8)}
 
 
 @pytest.fixture(autouse=True)
-def _no_cache() -> None:
+def _no_cache() -> Iterator[None]:
+    source._CACHE.clear()
+    source._PENDING.clear()
+    yield
     source._CACHE.clear()
     source._PENDING.clear()
 

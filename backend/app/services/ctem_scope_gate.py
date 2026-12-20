@@ -497,6 +497,32 @@ def matched_cve_ids(facts: SignalFacts) -> list[str]:
     return signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
 
 
+def relationship_software(facts: SignalFacts) -> list[str]:
+    """#6301: the software an OpenCTI relationship signal starts from, as its evidence names it (pure).
+
+    A ``relationship:has`` delivery says one product has the CVE; its evidence names that product
+    (``software``, and the CPEs). Empty for any other signal, and for a placeholder Software (#4514),
+    which names no product.
+    """
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    if not str(evidence.get("stix_type") or "").strip().lower().startswith("relationship:"):
+        return []
+    named = _evidence_list(evidence, *SOFTWARE_EVIDENCE_KEYS)
+    return [s for s in dict.fromkeys(named) if not is_placeholder_software(s)]
+
+
+def cve_software_cves(facts: SignalFacts) -> list[str]:
+    """#6301: the CVEs whose OpenCTI software the gate reads for *facts* (#2171), none when it needs none (pure).
+
+    A relationship signal naming its own software is decided on that software alone: the rest of the
+    CVE's software is another product's relationship, so reading it would prove the CVE on any product
+    of the inventory (a vendor's hardware SKU decided in scope through Windows).
+    """
+    if relationship_software(facts):
+        return []
+    return matched_cve_ids(facts)
+
+
 #: #4125: the dependency scopes of a package the product does not ship (Dependabot ``development``).
 DEV_DEPENDENCY_SCOPES: frozenset[str] = frozenset({"development", "dev", "test"})
 #: #4125: a source's severity word on the scope scale (GitHub advisories write ``moderate``).
@@ -1274,8 +1300,10 @@ def resolve(
         software.insert(0, facts.subject_ref)
     if facts.subject_kind == "threat":
         software += threat_software(facts.evidence)
-    # #2171: the software OpenCTI says has the CVEs the signal names.
-    software += [s for s in facts.cve_software if str(s or "").strip()]
+    # #2171: the software OpenCTI says has the CVEs the signal names; #6301: never for a relationship
+    # naming its own software, which is decided on that software alone.
+    if not relationship_software(facts):
+        software += [s for s in facts.cve_software if str(s or "").strip()]
     # #2523: the software OpenCTI says the threat targets or uses.
     software += [s for s in facts.threat_software if str(s or "").strip()]
     # #4514: a placeholder reference (``n/a n/a (n/a)``) names no product: never matched to the inventory.
@@ -2035,7 +2063,10 @@ def decide(
     coverage = is_coverage_path(facts)
     # #4815: a coverage gap's cited CVEs are context: never matched, scored or read as KEV.
     matched_cves = [] if coverage else _cve_ids(facts)
-    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(matched_cves), resolved=resolution.resolved)
+    # #6301: a relationship naming its own software takes no CVE software read: not applicable, settled.
+    cve_lookup = lookup_value(
+        facts.cve_lookup, applicable=bool(matched_cves) and bool(cve_software_cves(facts)), resolved=resolution.resolved
+    )
     threat_lookup = lookup_value(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )

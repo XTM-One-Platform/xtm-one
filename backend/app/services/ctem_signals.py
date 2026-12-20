@@ -596,6 +596,13 @@ REPLAY_EVIDENCE = "xtm_replay"
 SOFTWARE_VERSIONS_EVIDENCE = "software_versions"
 SOFTWARE_VERSIONS_TOTAL_EVIDENCE = "software_versions_total"
 SOFTWARE_VERSIONS_KEPT = 50
+#: #6301: the products (``software``) that delivered a relationship signal's CVE, merged across sightings (one
+#: signal per CVE), ``software_total`` counting all. The scope gate decides a relationship signal on this list
+#: alone (#6309), so the bound is a row-size guard far above any advisory (127 families on the motivating CVE),
+#: never a working cap: a product past it would be left out of scope.
+SOFTWARE_PRODUCTS_EVIDENCE = "software"
+SOFTWARE_PRODUCTS_TOTAL_EVIDENCE = "software_total"
+SOFTWARE_PRODUCTS_KEPT = 2000
 
 
 def _pir_score(entry: Any) -> float:
@@ -652,6 +659,40 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
     beyond = max(0, incoming_total - len(incoming_kept))
     merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
     merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added) + beyond
+
+
+def _is_relationship(evidence: dict[str, Any]) -> bool:
+    return str(evidence.get("stix_type") or "").startswith("relationship:")
+
+
+def _merge_products(before: dict[str, Any], incoming: dict[str, Any], merged: dict[str, Any]) -> None:
+    """#6301: the products of both sightings of a relationship signal into *merged*, capped, with their total.
+
+    One signal per CVE: every product that delivered it stays in ``software`` (stored first, distinct), so
+    the scope gate decides on all of them, never on the latest one alone. The total counts the distinct
+    products the kept list saw plus every product past the cap a sighting brought (a floor, as the versions).
+    """
+
+    def _names(evidence: dict[str, Any]) -> list[str]:
+        values = evidence.get(SOFTWARE_PRODUCTS_EVIDENCE)
+        return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
+
+    stored_kept = _names(before)
+    if not stored_kept and not _names(incoming):
+        return
+    # Distinct regardless of case: a release named as its own family keeps OpenCTI's spelling.
+    seen = {v.lower() for v in stored_kept}
+    kept = list(stored_kept)
+    added: list[str] = []
+    for value in _names(incoming):
+        if value.lower() not in seen:
+            seen.add(value.lower())
+            kept.append(value)
+            added.append(value)
+    stored_total = before.get(SOFTWARE_PRODUCTS_TOTAL_EVIDENCE)
+    stored_total = stored_total if isinstance(stored_total, int) and not isinstance(stored_total, bool) else 0
+    merged[SOFTWARE_PRODUCTS_EVIDENCE] = kept[:SOFTWARE_PRODUCTS_KEPT]
+    merged[SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
 
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
@@ -713,6 +754,9 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged.pop(SOURCES_EVIDENCE, None)
     if SOFTWARE_VERSIONS_EVIDENCE in before or SOFTWARE_VERSIONS_EVIDENCE in incoming:
         _merge_versions(before, incoming, merged)
+    if _is_relationship(incoming):
+        # #6301: other signals keep the latest sighting's ``software`` (latest wins).
+        _merge_products(before, incoming, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -859,14 +903,16 @@ async def record_signal(
             if found is not None:
                 break
             continue
-        changed = gate_fields_changed(stored[0], clean.evidence)
+        merged = merge_evidence(stored[0], clean.evidence)
+        # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
+        changed = gate_fields_changed(stored[0], merged)
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={
                 "last_seen_at": func.greatest(row.last_seen_at, insert.excluded.last_seen_at),
                 "observed_at": insert.excluded.observed_at,
                 "seen_count": row.seen_count + 1,
-                "evidence": merge_evidence(stored[0], clean.evidence),
+                "evidence": merged,
                 "subject_label": func.coalesce(insert.excluded.subject_label, row.subject_label),
                 "updated_at": insert.excluded.updated_at,
             },

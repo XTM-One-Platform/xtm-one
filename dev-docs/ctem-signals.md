@@ -812,6 +812,30 @@ data), and every source key that saw the signal is kept in `xtm_sources`
 under each of them. The result stays under 8,000 characters (the lowest PIR
 scores dropped first).
 
+One signal per CVE for software `has` relationships (#6301). An OpenCTI
+`Software has Vulnerability` relationship from a real Software is keyed on the
+CVE alone (`<path>:opencti:<CVE>`, the vulnerability's STIX id when no CVE id
+is delivered), whatever the product: a vendor listing one Software per
+hardware SKU no longer makes one signal per SKU. The product family stays in
+the evidence only (`software`, the source name in `software_versions`). For an
+evidence whose `stix_type` starts with `relationship:`, `merge_evidence` merges
+the `software` list with the stored one (distinct, stored first,
+`software_total` counting every product), never replaces it. The scope gate
+decides a relationship signal on this list alone (#6309), so every product is
+kept: `SOFTWARE_PRODUCTS_KEPT` = 2000 is a row-size guard far above any
+advisory, not a working cap; any other signal keeps the latest sighting's `software`.
+The gate-change test (`gate_fields_changed`) reads the merged evidence, so a
+sighting that adds a product decides the signal again and a known product
+does not. The signal inbox (#4888) folds every `has` delivery of one CVE before
+the gate: the folded payload (`_xtm_folded_versions`) carries the first
+`SOFTWARE_VERSIONS_KEPT` versions and, apart from them, the distinct product
+families of every folded delivery (`products`, bounded by
+`SOFTWARE_PRODUCTS_KEPT`), so a product folded past the versions kept still
+reaches `software`. Each folded delivery brings its own product
+(`software_fold` returns it with the key and the version), also when its
+Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` keep their key; a
+repair pass that merges them is a later slice of #6301.
+
 ## 4. Three ways in
 
 1. **Listeners** (`services/ctem_signal_listeners.py`): `LISTENERS` is the
@@ -870,9 +894,9 @@ The Signals page reads one page at a time; it never downloads every signal.
   JSON keys are read on the page's ids only, never on the rows an OFFSET
   skips. The loop trace reads the whole record by id.
 - **A CVE's world and inside signals (#4439).** One CVE gives a `world`
-  signal (the vulnerability object) and one `inside` signal per product
-  family it relates to; both carry the CVE id as subject. The list shows a
-  Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
+  signal (the vulnerability object) and one `inside` signal naming every
+  product family it relates to (one per family before #6301); both carry
+  the CVE id as subject. The list shows a Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
   cell names the product of an inside row (`CVE-X · dcs for windows`). The
   type label follows the lens (`signal_path_label`, `PATH_LENS_LABELS`):
   `new_vulnerability` seen through the world lens reads "New vulnerability
