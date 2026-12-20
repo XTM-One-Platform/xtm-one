@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "Recalcular trazas a 0 $",
   "Reprice $0 traces?": "¿Recalcular trazas a 0 $?",
   "Reprice": "Recalcular",
+  "Repricing started": "Recálculo iniciado",
   "Nothing to reprice": "Nada que recalcular",
   "{percent}% full": "{percent} % ocupado",
   "{summary}: click for details": "{summary}: haz clic para ver el detalle",
@@ -25144,5 +25145,6 @@
   "Open the finding page": "Abrir la página del hallazgo",
   "Finding on this device": "Hallazgo en este dispositivo",
   "Open the device page": "Abrir la página del dispositivo",
-  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo."
+  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo.",
+  "Repricing traces": "Recalculando las trazas"
 }
