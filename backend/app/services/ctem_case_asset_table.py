@@ -716,6 +716,9 @@ async def read(
         validations=getattr(case, "validations", None),
         accepted_assets=accepted,
         all_accepted=state == "accepted_risk",
+        # #6338 S3: the clock the silent-device rule reads; without it a device no source read for weeks
+        # was never said silent on a live read.
+        now=datetime.now(UTC),
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}

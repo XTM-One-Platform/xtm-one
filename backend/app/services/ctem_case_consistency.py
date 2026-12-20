@@ -48,6 +48,8 @@ _DONE = frozenset({"fixed", "not_affected", "accepted"})
 DEFAULT_LIMIT = 500
 #: The case ids named per contradiction in a report.
 EXAMPLES = 5
+#: The remediation kinds of the cases a report reads: the vulnerability cases (a manual CVE case included).
+CASE_KINDS = ("patch", "upgrade", "manual")
 
 
 def _open(sources: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -194,7 +196,7 @@ async def report(
     from app.models.ctem_case import CtemCase
     from app.services import ctem_case_asset_table as table
 
-    query = select(CtemCase).where(CtemCase.demo.is_(False), CtemCase.remediation_kind.in_(("patch", "upgrade")))
+    query = select(CtemCase).where(CtemCase.demo.is_(False), CtemCase.remediation_kind.in_(CASE_KINDS))
     if organization_id is not None:
         query = query.where(CtemCase.organization_id == organization_id)
     wanted = [c for c in case_ids if c]
