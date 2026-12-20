@@ -1519,6 +1519,7 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                             "navigate",
                             "screenshot",
                             "click",
+                            "hover",
                             "type",
                             "get_content",
                             "list_tabs",
@@ -1540,8 +1541,8 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                     "frame": {
                         "type": "string",
                         "description": (
-                            "click, type, get_content: CSS selector of the iframe to act in "
-                            "(e.g. a portal blade). Omit it for the top document; a click or "
+                            "click, hover, type, get_content: CSS selector of the iframe to act in. "
+                            "Omit it for the top document; a click or "
                             "type it misses then searches the same-origin iframes."
                         ),
                     },

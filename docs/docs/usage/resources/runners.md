@@ -444,6 +444,20 @@ break the connection; if the connection to a browser you started drops anyway,
 the next command reconnects to the same tab. When the browser cannot be reached because an administrator policy
 turns its remote debugging off (`RemoteDebuggingAllowed`), the error says so.
 
+`hover` moves the pointer over an element (a CSS selector, searched in the
+same-origin iframes as `click` does), so menus and tooltips that open on hover
+open.
+
+Each browser action has its own time limit on the runner, well inside the
+platform's wait: 30 seconds (60 for a navigation, 90 for typing, the given
+timeout for `evaluate`). An action that outruns it, a page that stops
+answering or a promise that never settles, fails with "session reset after
+stuck command": the runner dismisses a dialog the page opened, stops the
+script running in it, and when the tab still does not answer it drops the
+connection (the browser the runner launched opens again on the next command,
+signed in as before). The next command, a screenshot or the tab list, answers
+at once instead of waiting behind the stuck one.
+
 Typing into a page field brings the driven tab to the front and focuses the
 field first, then reads it back: when the field still holds nothing (it could
 not take the focus), the action fails and names the field, never the text.
