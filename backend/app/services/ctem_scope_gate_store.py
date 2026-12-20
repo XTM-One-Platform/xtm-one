@@ -1274,6 +1274,27 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
 #: #4409 second reopen: how many resolves :func:`_resolve_task` keeps (oldest dropped first).
 RESOLVE_MEMO_SIZE = 1024
 _RESOLVE_MEMO: OrderedDict[tuple[int, int, str], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
+#: #6299: seconds a (profile, link index) generation keeps its resolves after its last use. The drain builds both
+#: again every few minutes (:func:`prepare_shared_reads`); an entry holds its profile and index strongly, so with a
+#: count bound alone every generation of the last 1,024 resolves stayed alive (on ctem.one the worker grew from
+#: 1.9 to 6.1 GB in about 3 hours, one step per rebuild, and was OOMKilled). Two cache windows cover a pass that
+#: started on the previous generation; an older one is dropped whole, its profile and index with it.
+RESOLVE_GENERATION_SECONDS = 2 * READ_CACHE_SECONDS
+#: #6299: (id(profile), id(index)) -> when a resolve last used that generation (monotonic).
+_RESOLVE_GENERATIONS: dict[tuple[int, int], float] = {}
+
+
+def _note_resolve_generation(generation: tuple[int, int]) -> None:
+    """#6299: stamp *generation* as used now and drop the resolves of every generation unused for too long."""
+    now = time.monotonic()
+    _RESOLVE_GENERATIONS[generation] = now
+    stale = {g for g, used in _RESOLVE_GENERATIONS.items() if now - used >= RESOLVE_GENERATION_SECONDS}
+    if not stale:
+        return
+    for g in stale:
+        del _RESOLVE_GENERATIONS[g]
+    for key in [key for key in _RESOLVE_MEMO if (key[0], key[1]) in stale]:
+        del _RESOLVE_MEMO[key]
 
 
 def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> asyncio.Future[gate.Resolution]:
@@ -1290,6 +1311,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     if profile is None:
         return asyncio.ensure_future(run_in_cpu_lane(run))
     key = (id(profile), id(primary_assets), repr(facts))
+    _note_resolve_generation((key[0], key[1]))
     loop = asyncio.get_running_loop()
     held = _RESOLVE_MEMO.get(key)
     if held is not None and held[0] is profile and held[1] is primary_assets:
