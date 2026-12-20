@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 #: The most rows the table answers; the rest are counted in ``more``.
 MAX_ROWS = 500
+#: The most rows an agent's case read carries (``get_ctem_case``), under its answer budget; the rest in ``more``.
+AGENT_ROWS = 50
 #: A GUID, or a long hex machine id: an identifier, never a host name a person reads (#5614).
 RAW_ID = re.compile(r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$", re.I)
 #: The severities of a finding, highest first.
@@ -319,3 +321,71 @@ async def read(
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}
+
+
+async def affected_for_case(
+    db: AsyncSession, case: Any, rendered: Mapping[str, Any], *, also: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """The case's affected assets as the case page reads them (#6307), the input of :func:`read`.
+
+    The case page and the agents' case read build it here, so both tables fold the same inventory
+    read. *also* (the page's issue-named asset rows) are enriched in the same lookups as the affected
+    rows, never in a second pass.
+    """
+    from app.services import ctem_case_assets as case_assets
+    from app.services import ctem_case_versions as case_versions
+
+    # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
+    # The hosts a validation ran on, with their provenance, after the issues' own (#2395).
+    affected = case_assets.with_attached(
+        await case_versions.assets_for_case(db, case, rendered.get("issues") or []),
+        case_assets.attached_assets(getattr(case, "validations", None)),
+    )
+    rows = [*(also or []), *(affected.get("assets") or [])]
+    # The module ids of each attached host, rows stored before #2448 included: asset_id is the inventory id.
+    await case_assets.enrich_source_ids(db, rows)
+    # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
+    await case_assets.resolve_named_rows(
+        db,
+        getattr(case, "organization_id", None),
+        rows,
+        # #5987: a control member resolves by the source device id it carries, never an ambiguous name.
+        device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
+    )
+    # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
+    case_assets.mark_inventory_rows(affected.get("assets"))
+    if getattr(case, "remediation_kind", None) == "patch":
+        # #4331: a member no affected product runs on is set apart, out of the exposed count;
+        # a row with no product reading says when each source last saw the asset.
+        # #6264: a member whose own signal reports the product running is never set apart.
+        await case_versions.set_apart_with_signals(db, case, affected)
+        await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
+        # #5772: the members still affected, so a header can say "N members, 0 affected".
+        affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
+    return affected
+
+
+def for_agents(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """*answer* (:func:`read`) with at most :data:`AGENT_ROWS` rows, the rest counted in ``more`` (pure)."""
+    table = dict(answer.get("asset_table") or {})
+    rows = list(table.get("rows") or [])
+    if len(rows) > AGENT_ROWS:
+        table["rows"] = rows[:AGENT_ROWS]
+        table["more"] = max(0, int(table.get("total") or len(rows)) - AGENT_ROWS)
+    return {"asset_table": table, "provenance": answer.get("provenance")}
+
+
+async def agent_read(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> dict[str, Any]:
+    """``{asset_table, provenance}`` of *case* for the agents' case read (#6307), the page's own fold.
+
+    A read that fails answers ``asset_table`` null with ``asset_table_unread`` true, never an empty
+    table read as "no asset"; the rest of the case read still answers.
+    """
+    try:
+        async with db.begin_nested():
+            affected = await affected_for_case(db, case, rendered)
+        answer = await read(db, case, affected, sources_unread=rendered.get("details_unavailable") or ())
+    except Exception:  # the case read answers what it holds and says what it could not read
+        logger.warning("CTEM case asset table unread for case %s", getattr(case, "id", None), exc_info=True)
+        return {"asset_table": None, "provenance": None, "asset_table_unread": True}
+    return for_agents(answer)

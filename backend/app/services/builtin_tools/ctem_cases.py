@@ -1099,7 +1099,8 @@ async def case_read_extra(
     The case tools' read and the ``ctem`` group's enriched read (``ctem_read.build_case_read``)
     both call it, so a field added here reaches every agent whatever group serves the tool:
     the running versions, what a proposal may claim from them (#1472), the catch-up place of a
-    case not asked yet (#2345) and the open decisions the case waits on (#2782).
+    case not asked yet (#2345), the open decisions the case waits on (#2782) and the case page's
+    per-asset table with its provenance (#6307).
     """
     from app.services import ctem_case_routing as routing
     from app.services import ctem_case_versions as case_versions
@@ -1162,6 +1163,11 @@ async def case_read_extra(
     follow_up = await _ticket_follow_up(db, case)
     if follow_up is not None:
         extra["ticket_follow_up"] = follow_up
+    from app.services import ctem_case_asset_table
+
+    # #6307: one row per asset with the live state per source, and the signals per source, folded as
+    # the case page folds them; ``issues`` and ``assets`` stay served (additive) for the existing readers.
+    extra.update(await ctem_case_asset_table.agent_read(db, case, rendered))
     return extra
 
 
