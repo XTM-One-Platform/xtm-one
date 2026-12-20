@@ -1153,6 +1153,10 @@ async def _run_outbound(
         # #4645: what the run did with its findings, the record the destination health and admin view read.
         distribution.observe(stats, time.monotonic() - started)
         result["distribution"] = distribution.distribution_block(stats, previous.get("distribution"), datetime.now(UTC))
+        if stats.error and stats.error_kind == "connection":
+            # #6357: a dropped connection passes by itself: the run is tried again within the hour (#2629) and
+            # resumes at the page it stopped on, instead of waiting for the next scheduled run.
+            result["transient"] = True
         if stats.supported and not stats.error and stats.in_scope == 0:
             # #5136: a run that found nothing says why (the layer, then what each filter removed).
             from app.services.organization import profile as org_context

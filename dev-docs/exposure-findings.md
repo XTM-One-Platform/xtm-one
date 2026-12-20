@@ -225,7 +225,11 @@ with its asset upserted by its identity only (`sourceAssetId`, name,
 `categoryId` and `subcategoryId`, which `upsertPushedAssets` requires, and the
 identity `properties`; #5082), as OpenCRQ evidence
 (`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
-200, run as the sync's owner (its OpenCRQ token writes). Selection: open findings on a stable asset key with a
+200, run as the sync's owner (its OpenCRQ token writes). A transport failure
+(no response, an incomplete chunked read, a gateway 502/503/504) is tried again
+in the run after 2, 10 and 30 seconds; one that stays stops the run at its page,
+which becomes the resume cursor, counts what OpenCRQ took as pushed and nothing
+as rejected (`error_kind` `connection`), and the sync retries within the hour. Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
 otherwise (never `secret`), plus `finding_providers` (the Sources of the
 Enable dialog, #5007; lower-case provider keys, none = every source),
