@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -26,9 +27,20 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_loop as loop
+from app.services import ctem_control_source_members as source
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _no_source_read() -> Iterator[None]:
+    """No Defender read carried in from another test: a kept answer would retitle the case from it (#6308 ejection)."""
+    source._CACHE.clear()
+    source._PENDING.clear()
+    yield
+    source._CACHE.clear()
+    source._PENDING.clear()
 
 
 def _case(keys: list[str], **kw: Any) -> Any:
