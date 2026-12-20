@@ -27,7 +27,10 @@ it.
    the process does.
 2. **A slow collection freezes what it walked.** A collection that took
    ``GC_FREEZE_AFTER_SECONDS`` of CPU or more has just shown that what it kept
-   is alive and costly to walk again: it is frozen on the spot. The next
+   is alive and costly to walk again: it is frozen on the spot. A process
+   with no interval thaw (the SAQ worker) freezes after a full collection
+   only (#6299): a young one leaves the objects of the work in flight
+   unwalked, and frozen they outlive it until memory pressure. The next
    collections walk what was allocated since, so a pause is bounded by that
    threshold plus what the process allocates between two full collections,
    whatever the heap holds.
@@ -91,6 +94,8 @@ _CGROUP_MEMORY = (
     ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.stat", "anon"),
     ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.stat", "total_rss"),
 )
+#: #6299: the generation a full collection reports to ``gc.callbacks``.
+FULL_GENERATION = 2
 #: cgroup v1 writes "no limit" as a page-rounded 2^63: anything past this is none.
 _NO_LIMIT = 1 << 60
 
@@ -260,6 +265,11 @@ class GcPolicy:
             return
         started, self._started = self._started, None
         if started is None or self._thawing:
+            return
+        if not self.thaw_interval and info.get("generation", FULL_GENERATION) < FULL_GENERATION:
+            # #6299: without an interval thaw (the worker) only a full collection freezes: it just walked the whole
+            # unfrozen heap, so what it leaves is alive. A young one froze the pass in flight with it, which died
+            # frozen; on ctem.one the first memory thaw found 3,052,698 such objects after 74 freezes.
             return
         seconds = self._cpu_clock() - started
         if seconds < self.freeze_after:
