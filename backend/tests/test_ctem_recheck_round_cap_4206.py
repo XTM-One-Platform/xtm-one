@@ -159,7 +159,9 @@ async def test_the_held_recheck_says_truncated_too(monkeypatch: pytest.MonkeyPat
     async def prefetch(*_: Any, **__: Any) -> None:
         return None
 
-    async def recheck(_db: Any, *, organization_id: Any, since: Any, batch: int, prefetched: bool) -> dict[str, int]:
+    async def recheck(
+        _db: Any, *, organization_id: Any, since: Any, batch: int, prefetched: bool, open_budget: Any = None
+    ) -> dict[str, int]:
         decided = min(batch, left["n"])
         left["n"] -= decided
         return {"case": decided} if decided else {}
