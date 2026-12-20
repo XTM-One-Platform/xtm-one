@@ -368,6 +368,9 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
                 from app.services.ctem_signals import default_dedupe_key
 
                 dedupe = default_dedupe_key(row.trigger_path, "opencti", subject, "", "")
+                # #6301: the placeholder and the real products of one CVE share this key, so the inbox may
+                # fold real deliveries into a placeholder one: their versions and products are kept.
+                _fold_versions(evidence, payload)
                 pirs = _pir_matches(data, payload)
                 if pirs:
                     evidence["pir"] = pirs
@@ -375,8 +378,11 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         elif source:
             evidence["software"] = [source]
             # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
-            # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
-            # the versions merged into its evidence and counted, never one signal per relationship.
+            # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): the versions are merged into the
+            # signal's evidence and counted, never one signal per relationship.
+            # #6301: a vendor listing one Software per hardware SKU made one signal per (CVE, family), 127 for
+            # one CVE: the signal is keyed on the CVE alone, every other product is a sighting whose family
+            # merge_evidence adds to the ``software`` list the scope gate decides on.
             from app.services.ctem_primary_assets import software_family
             from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
 
@@ -388,7 +394,7 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
                 evidence["software"] = [family]
                 evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
             if family and subject:
-                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", subject, "", "")
                 # #4888: the versions of the deliveries the signal inbox folded into this one.
                 _fold_versions(evidence, payload)
                 pirs = _pir_matches(data, payload)
@@ -511,13 +517,32 @@ def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None
     if kept:
         evidence[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
         evidence[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(len(own) + total, len(evidence[SOFTWARE_VERSIONS_EVIDENCE]))
+        _fold_products(evidence, kept)
+
+
+def _fold_products(evidence: dict[str, Any], versions: list[str]) -> None:
+    """#6301: the product family of every folded version added to the ``software`` list of *evidence*.
+
+    The inbox folds every ``has`` delivery of one CVE (one signal per CVE), so the folded deliveries may
+    name other products: each family joins the list the scope gate decides on, distinct, own first.
+    """
+    from app.services.ctem_primary_assets import software_family
+    from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT
+
+    products = [v for v in evidence.get("software") or [] if isinstance(v, str) and v]
+    for value in versions:
+        family = software_family(value) or value.strip().lower()
+        if family and family not in products:
+            products.append(family[:200])
+    if products:
+        evidence["software"] = products[:SOFTWARE_PRODUCTS_KEPT]
 
 
 def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str] | None:
     """#4888: the signal key and the own version of an OpenCTI software ``has`` delivery; ``None`` for any other.
 
-    The key is the dedupe key :func:`_opencti_signal` records the delivery under (``CVE|family``, the
-    CVE alone for a placeholder Software, #4514), so the signal inbox folds every delivery of one
+    The key is the dedupe key :func:`_opencti_signal` records the delivery under (the CVE alone since
+    #6301, whatever the product; ``CVE|family`` before), so the signal inbox folds every delivery of one
     signal before the scope gate instead of recording each. The version is ``""`` when the delivery
     names none (a placeholder Software, a family named without a version). Pure: no inventory is
     read, so a delivery is never dropped because the product is not installed today.
