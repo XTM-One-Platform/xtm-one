@@ -99,6 +99,31 @@ describe("CaseAssetsCard (#6307)", () => {
     expect(screen.getByTestId("ctem-case-asset-table-unread").textContent).toMatch(/OpenAEV could not be read/);
   });
 
+  it("keeps a row with three sources on one chip: the worst state, +2, every source in its name", () => {
+    const three = row("fw-paris-edge-01", "fixed", {
+      sources: [
+        { provider: "opencti", state: "fixed", last_seen: null, finding_id: null },
+        { provider: "openaev", state: "unread", last_seen: null, finding_id: null },
+        { provider: "microsoft_defender_tvm", state: "open", last_seen: "2026-12-19T10:00:00Z", finding_id: null },
+      ],
+    });
+    draw({ ...CASE_4BAB, rows: [three], total: 1, affected_count: 1 });
+    const chips = screen.getAllByTestId("ctem-case-asset-source-state");
+    expect(chips).toHaveLength(1);
+    expect(chips[0].getAttribute("data-state")).toBe("open");
+    expect(chips[0].getAttribute("data-source")).toBe("microsoft_defender_tvm");
+    expect(chips[0].textContent).toMatch(/\+2/);
+    expect(chips[0].getAttribute("aria-label")).toMatch(/OpenCTI/);
+    expect(chips[0].getAttribute("aria-label")).toMatch(/OpenAEV could not be read/);
+  });
+
+  it("filters by the state at any source", () => {
+    draw(CASE_4BAB);
+    // The filter pill beside the sortable column header of the same name.
+    expect(screen.getAllByRole("button", { name: /State at source/ }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole("button", { name: /^Source/ }).length).toBeGreaterThanOrEqual(1);
+  });
+
   it("reads a row's worst state across its sources", () => {
     const mixed = row("x", "fixed", {
       sources: [

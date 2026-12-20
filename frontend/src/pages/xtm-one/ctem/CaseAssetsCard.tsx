@@ -13,7 +13,7 @@
 import { Icon } from "@filigran/design-system";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { InfoTip } from "@/components/ui/info-tip";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
@@ -43,37 +43,56 @@ const VERSION_STATUS_LABEL = {
   below_fixed: "Below fix",
   fixed: "Fixed or later",
   not_comparable: "Not comparable",
-  not_read: "Not read",
+  not_read: "Not read (source state)",
 } as const satisfies Record<NonNullable<CtemCaseAssetRow["version_status"]>, string>;
 
 function assetHref(row: CtemCaseAssetRow): string | undefined {
   return row.in_inventory && row.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(row.asset_id)}` : undefined;
 }
 
-/** One source's state on one asset: the source's mark, its state word, the last time it saw the asset in the tooltip. */
-function SourceStateChip({ source }: { source: CtemCaseAssetSource }) {
+/**
+ * A row's state at its sources on one line (UX r1 B1 on #6315): one chip with the worst state and the mark of the first
+ * source in that state, "+N" for the other sources, and every source's state and last sighting in the tooltip.
+ */
+function SourceStatesChip({ row }: { row: CtemCaseAssetRow }) {
   const { t_i18n, intl } = useFormatter();
   const tabIndex = useTriggerTabIndex();
-  const name = signalProviderName(source.provider, t_i18n);
-  const state = t_i18n(SOURCE_STATE_LABEL[source.state]);
-  const tip =
-    source.state === "unread"
-      ? t_i18n("{source} could not be read: its state on this asset is unknown", { source: name })
-      : source.last_seen
-        ? t_i18n("{source}: {state}, last seen {date}", { source: name, state, date: intl.formatDate(source.last_seen, { dateStyle: "medium" }) })
-        : t_i18n("{source}: {state}", { source: name, state });
+  const worst = rowState(row);
+  if (worst === null) return null;
+  const lead = [...row.sources].sort((a, b) => SOURCE_STATE_RANK[a.state] - SOURCE_STATE_RANK[b.state])[0];
+  const others = row.sources.length - 1;
+  const line = (source: CtemCaseAssetSource) => {
+    const name = signalProviderName(source.provider, t_i18n);
+    const state = t_i18n(SOURCE_STATE_LABEL[source.state]);
+    if (source.state === "unread") return t_i18n("{source} could not be read: its state on this asset is unknown", { source: name });
+    return source.last_seen
+      ? t_i18n("{source}: {state}, last seen {date}", { source: name, state, date: intl.formatDate(source.last_seen, { dateStyle: "medium" }) })
+      : t_i18n("{source}: {state}", { source: name, state });
+  };
+  const lines = row.sources.map(line);
   return (
-    <Tip content={tip}>
+    <Tip
+      content={
+        <span className="flex flex-col gap-0.5">
+          {lines.map((text, i) => (
+            <span key={row.sources[i].provider}>{text}</span>
+          ))}
+        </span>
+      }
+    >
       <span
         tabIndex={tabIndex}
-        className={`inline-flex shrink-0 ${TIP_WRAP_FOCUS_RING}`}
+        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${TIP_WRAP_FOCUS_RING}`}
         data-testid="ctem-case-asset-source-state"
-        data-source={source.provider}
-        data-state={source.state}
+        data-source={lead.provider}
+        data-state={worst}
+        data-sources={row.sources.length}
+        aria-label={lines.join("; ")}
       >
-        <ToneBadge tone={SOURCE_STATE_TONE[source.state]} icon={<SourceLogo source={source.provider} />} aria-label={t_i18n("{source}: {state}", { source: name, state })}>
-          {state}
+        <ToneBadge tone={SOURCE_STATE_TONE[worst]} icon={<SourceLogo source={lead.provider} />}>
+          {t_i18n(SOURCE_STATE_LABEL[worst])}
         </ToneBadge>
+        {others > 0 && <span className="content-compact text-default-secondary">{t_i18n("+{count}", { count: others })}</span>}
       </span>
     </Tip>
   );
@@ -96,7 +115,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     );
   const rows = shownAssetRows(table, showNotAffected);
   const notAffectedListed = table.rows.filter((r) => !r.affected).length;
-  const sourceNames = (r: CtemCaseAssetRow) => r.sources.map((s) => `${signalProviderName(s.provider, t_i18n)}: ${t_i18n(SOURCE_STATE_LABEL[s.state])}`).join("; ");
+  const sourceNames = (r: CtemCaseAssetRow): string => r.sources.map((s) => `${signalProviderName(s.provider, t_i18n)}: ${t_i18n(SOURCE_STATE_LABEL[s.state])}`).join("; ");
   const providerList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
 
   const columns: DataTableColumn<CtemCaseAssetRow>[] = [
@@ -104,8 +123,9 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       key: "name",
       header: "Asset",
       fill: true,
-      className: "@4xl:min-w-[9.5rem]",
-      headerClassName: "@4xl:min-w-[9.5rem]",
+      // A floor at every width, so a host name of about 14 characters reads whole at 1080 too (UX r1 B2 on #6315).
+      className: "min-w-[9.5rem]",
+      headerClassName: "min-w-[9.5rem]",
       cell: (r) =>
         r.restricted ? (
           <span className="flex min-w-0 items-center gap-1.5" data-testid="ctem-case-asset-restricted">
@@ -149,13 +169,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     {
       key: "sources",
       header: "State at source",
-      cell: (r) => (
-        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {r.sources.map((s) => (
-            <SourceStateChip key={s.provider} source={s} />
-          ))}
-        </span>
-      ),
+      cell: (r) => <SourceStatesChip row={r} />,
       sortValue: (r) => {
         const state = rowState(r);
         return state === null ? 9 : SOURCE_STATE_RANK[state];
@@ -213,11 +227,43 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     },
   ];
 
+  // Typed filters, as on the Running versions table beside it (UX r1 B4 on #6315): the state at any source, the source,
+  // and the version status when a row carries one.
+  const providers = [...new Set(table.rows.flatMap((r) => r.sources.map((s) => s.provider)))];
+  const filters: DataTableFilter<CtemCaseAssetRow>[] = [
+    {
+      key: "state",
+      label: "State at source",
+      values: (r) => r.sources.map((s) => s.state),
+      // Ordinal: Open, then Not read, then Fixed, the order the column sorts.
+      ordered: true,
+      options: (Object.keys(SOURCE_STATE_RANK) as CtemCaseAssetSourceState[])
+        .sort((a, b) => SOURCE_STATE_RANK[a] - SOURCE_STATE_RANK[b])
+        .map((s) => ({ value: s, label: t_i18n(SOURCE_STATE_LABEL[s]) })),
+    },
+    {
+      key: "source",
+      label: "Source",
+      values: (r) => r.sources.map((s) => s.provider),
+      options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
+    },
+    ...(table.rows.some((r) => r.version_status)
+      ? [
+          {
+            key: "status",
+            label: "Status",
+            values: (r: CtemCaseAssetRow) => [r.version_status],
+            options: (Object.keys(VERSION_STATUS_LABEL) as (keyof typeof VERSION_STATUS_LABEL)[]).map((s) => ({ value: s, label: t_i18n(VERSION_STATUS_LABEL[s]) })),
+          } satisfies DataTableFilter<CtemCaseAssetRow>,
+        ]
+      : []),
+  ];
+
   return (
     <Card data-testid="ctem-case-asset-table" className="flex flex-col">
       <CardHeader>
         <CardTitle>
-          <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Assets")}</CaseCardTitleText>
+          <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Assets (case asset table)")}</CaseCardTitleText>
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
@@ -241,7 +287,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
           framed={false}
           rows={rows}
           columns={columns}
-          noFilters="the state at source sorts open first and the search finds an asset: no other narrowing"
+          filters={filters}
           rowKey={(r) => r.key}
           rowHref={assetHref}
           searchFields={(r) => [r.name, ...r.running_versions]}
@@ -256,11 +302,11 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
               <span className="flex items-center gap-3">
                 {notAffectedListed > 0 && (
                   <label className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                    <span>{t_i18n("Show assets not affected")}</span>
+                    <span>{t_i18n("Show assets not affected (case asset table)")}</span>
                     <Switch
                       checked={showNotAffected}
                       onCheckedChange={setShowNotAffected}
-                      aria-label={t_i18n("Show assets not affected")}
+                      aria-label={t_i18n("Show assets not affected (case asset table)")}
                       data-testid="ctem-case-asset-table-show-not-affected"
                     />
                   </label>

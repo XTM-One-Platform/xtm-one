@@ -10,7 +10,7 @@ import type { CtemCaseAssetRow, CtemCaseAssetSourceState, CtemCaseAssetTable } f
 export const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   fixed: "Fixed (finding)",
-  unread: "Not read",
+  unread: "Not read (source state)",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
 
 /** Open first, then a source that could not be read, then Fixed. */
