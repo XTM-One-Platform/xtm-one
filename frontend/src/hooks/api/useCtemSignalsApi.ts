@@ -84,6 +84,10 @@ interface CtemSignalCaseProgress {
   resolution_kind: string | null;
   /** When the case first entered each stage it went through, by stage key. */
   reached: Partial<Record<"prioritize" | "validate" | "decide" | "mobilize" | "retest" | "close", string | null>>;
+  /** #6305: when this signal was attached to the case (its earliest `signal` event), null when unknown. */
+  joined_at?: string | null;
+  /** #6305: when the case itself was opened. */
+  case_opened_at?: string | null;
 }
 
 /** One signal as the API answers it (`to_dict` in backend/app/services/ctem_signals.py). */

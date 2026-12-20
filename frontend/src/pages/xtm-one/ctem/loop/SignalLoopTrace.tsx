@@ -783,8 +783,9 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
             className={cn(
               "relative flex min-w-0 items-start gap-2 rounded-sm px-2 py-1.5",
               here && "layer-1 bg-elevation-hover",
-              (stage.status === "not_reached" || stage.status === "skipped") && "text-default-secondary",
+              (stage.status === "not_reached" || stage.status === "skipped" || stage.beforeJoin) && "text-default-secondary",
             )}
+            data-before-join={stage.beforeJoin ? "true" : undefined}
           >
             <span className="relative flex h-4 w-4 shrink-0 items-center justify-center pt-0.5">
               <StageGlyph status={stage.status} />
@@ -797,6 +798,9 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
               <span className="block content-caption text-default-secondary">
                 {t_i18n(STATUS_LABEL[stage.status])}
                 {stage.at ? ` · ${formatShortDateTimeIntl(intl, stage.at)}` : ""}
+                {/* #6305: a stage the case reached before this signal joined it is the case's, never the signal's. */}
+                {stage.beforeJoin ? ` · ${t_i18n("Case step, before this signal")}` : ""}
+                {stage.caseOpenedAt ? ` · ${t_i18n("Case opened {date}", { date: formatShortDateTimeIntl(intl, stage.caseOpenedAt) })}` : ""}
                 {/* The stage where the loop stopped names why (#851 UX round 2 B4); a gate says it in its own lines below. */}
                 {/* #4447: the close stage of a signal's case names how the case was closed, a stop included. */}
                 {closeLine && stage.key === "close" && stage.status !== "not_reached" ? ` · ${t_i18n(closeLine)}` : ""}
