@@ -4909,6 +4909,7 @@
   "Reprice $0 traces": "Reprice $0 traces",
   "Reprice $0 traces?": "Reprice $0 traces?",
   "Reprice": "Reprice",
+  "Repricing started": "Repricing started",
   "Nothing to reprice": "Nothing to reprice",
   "{percent}% full": "{percent}% full",
   "{summary}: click for details": "{summary}: click for details",
@@ -25144,5 +25145,6 @@
   "Open the finding page": "Open the finding page",
   "Finding on this device": "Finding on this device",
   "Open the device page": "Open the device page",
-  "No source reports a finding on this device.": "No source reports a finding on this device."
+  "No source reports a finding on this device.": "No source reports a finding on this device.",
+  "Repricing traces": "Repricing traces"
 }

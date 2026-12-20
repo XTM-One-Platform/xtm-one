@@ -36,6 +36,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
@@ -55,6 +56,9 @@ from app.services.tracing.cost_calculator import (
 logger = logging.getLogger(__name__)
 
 _BATCH_SIZE = 500
+
+#: Awaited after each batch with the running totals (committed batches only on a real run).
+BatchCallback = Callable[["RepriceNullCostsResult"], Awaitable[None]]
 
 # Days rebuilt INLINE, newest first, before the request returns: the bound
 # the refresh always had. An older affected day keeps its stale rollup,
@@ -212,6 +216,7 @@ async def _reprice_traces(
     enforce_effective_from: bool,
     dry_run: bool,
     window: _RollupWindow,
+    on_batch: BatchCallback | None = None,
 ) -> None:
     last_id: uuid.UUID | None = None
     while True:
@@ -269,6 +274,8 @@ async def _reprice_traces(
             await _mark_stale_rollups(db, batch.affected_dates, window)
             await db.commit()
         result.absorb(batch)
+        if on_batch is not None:
+            await on_batch(result)
 
 
 async def _reprice_spans(
@@ -279,6 +286,7 @@ async def _reprice_spans(
     model: str | None,
     enforce_effective_from: bool,
     dry_run: bool,
+    on_batch: BatchCallback | None = None,
 ) -> None:
     last_id: uuid.UUID | None = None
     while True:
@@ -339,6 +347,8 @@ async def _reprice_spans(
             # backlog is never one unbounded transaction.
             await db.commit()
         result.absorb(batch)
+        if on_batch is not None:
+            await on_batch(result)
 
 
 async def _mark_stale_rollups(db: AsyncSession, dates: set[date], window: _RollupWindow) -> None:
@@ -411,6 +421,7 @@ async def reprice_null_costs(
     model: str | None = None,
     enforce_effective_from: bool = False,
     dry_run: bool = False,
+    on_batch: BatchCallback | None = None,
 ) -> RepriceNullCostsResult:
     """Fill in costs for traces/spans whose ``total_cost`` is NULL.
 
@@ -419,7 +430,8 @@ async def reprice_null_costs(
 
     Every batch commits on its own, so a failure part-way through leaves the
     earlier batches applied and raises :class:`RepriceInterruptedError`, which
-    counts them.
+    counts them. *on_batch*, when given, is awaited after each batch with the
+    running totals (the background job's progress, #6346).
     """
     result = RepriceNullCostsResult()
     memo = _PriceMemo(db)
@@ -434,9 +446,16 @@ async def reprice_null_costs(
             enforce_effective_from=enforce_effective_from,
             dry_run=dry_run,
             window=window,
+            on_batch=on_batch,
         )
         await _reprice_spans(
-            db, memo, result, model=model, enforce_effective_from=enforce_effective_from, dry_run=dry_run
+            db,
+            memo,
+            result,
+            model=model,
+            enforce_effective_from=enforce_effective_from,
+            dry_run=dry_run,
+            on_batch=on_batch,
         )
         if dry_run:
             # Keyset pagination on `total_cost IS NULL` assumes updated rows leave

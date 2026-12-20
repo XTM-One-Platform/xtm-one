@@ -13,7 +13,7 @@ import socket
 import uuid
 from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlparse, urlsplit
 
 import httpx
@@ -5323,6 +5323,13 @@ class ModelPricingRepriceResponse(BaseModel):
     spans_skipped_effective_from: int
     days_reaggregated: int
     message: str
+    # A real run starts a background job (#6346): its first status; GET /model-pricing/reprice follows it.
+    job: dict[str, Any] | None = None
+
+
+class ModelPricingRepriceJobResponse(BaseModel):
+    # The last reprice job's status (state running | done | failed, counts, error), None when none ran.
+    job: dict[str, Any] | None = None
 
 
 class ModelPricingUnpricedModelListResponse(BaseModel):
@@ -5916,40 +5923,6 @@ async def list_models_without_pricing(
     return ModelPricingUnpricedModelListResponse(items=items, total=len(items))
 
 
-async def _audit_interrupted_reprice(
-    *, user: User, request: Request, traces: int, spans: int, model: str | None
-) -> None:
-    """Audit what a failed reprice's committed batches applied.
-
-    On a session of its own: the request's is still in the failed transaction,
-    and rolling it back first would expire the admin this entry is written for.
-    Best effort - the error answer does not depend on it.
-    """
-    from app.core.database import async_session
-
-    try:
-        async with async_session() as audit_db:
-            await log_audit(
-                audit_db,
-                user=user,
-                action="configure",
-                entity_type="observability",
-                entity_name="Model Pricing",
-                summary=(
-                    f"Repricing of NULL-cost traces failed after {traces} traces, "
-                    f"{spans} spans were repriced" + (f", model={model}" if model else "")
-                ),
-                request=request,
-            )
-            await audit_db.commit()
-    except Exception as exc:
-        logger.error(
-            "Could not audit the partly applied trace repricing: %s",
-            format_exception_message(exc),
-            exc_info=True,
-        )
-
-
 @router.post("/model-pricing/reprice", response_model=ModelPricingRepriceResponse)
 async def reprice_null_cost_traces(
     body: ModelPricingRepriceRequest,
@@ -5964,60 +5937,55 @@ async def reprice_null_cost_traces(
     filled in (existing costs are never rewritten), and the pricing table
     carries no dated tariff history, so a tariff change since the trace ran
     can yield a different figure than the one then in force.
-    """
-    from app.services.tracing.repricing import RepriceInterruptedError, reprice_null_costs
 
+    A dry run counts in the request. A real run starts a background job
+    (#6346: a backlog of thousands of traces outlived the request limit) and
+    answers at once with its first status (``status: running``); the job
+    audits what it applied when it ends, and ``GET /model-pricing/reprice``
+    reads its progress and its end. 409 while a job runs.
+    """
+    from app.services.tracing import reprice_jobs
+    from app.services.tracing.repricing import reprice_null_costs
+
+    del request
     model = _normalize_model_pricing_text(body.model)
 
+    if not body.dry_run:
+        try:
+            job = await reprice_jobs.start(user, model=model, enforce_effective_from=body.enforce_effective_from)
+        except reprice_jobs.RepriceBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        return ModelPricingRepriceResponse(
+            status="running",
+            dry_run=False,
+            traces_updated=0,
+            spans_updated=0,
+            traces_skipped_no_price=0,
+            traces_skipped_no_usage=0,
+            traces_skipped_effective_from=0,
+            spans_skipped_no_price=0,
+            spans_skipped_no_usage=0,
+            spans_skipped_effective_from=0,
+            days_reaggregated=0,
+            message="Reprice started in the background.",
+            job=job,
+        )
+
+    # A dry run writes nothing: it counts in the request and rolls back.
     try:
         result = await reprice_null_costs(
             db,
             model=model,
             enforce_effective_from=body.enforce_effective_from,
-            dry_run=body.dry_run,
+            dry_run=True,
         )
     except Exception as exc:
-        logger.error("Trace repricing failed: %s", format_exception_message(exc), exc_info=True)
-        applied = exc.result if isinstance(exc, RepriceInterruptedError) else None
-        if applied is not None and (applied.traces_updated or applied.spans_updated):
-            # Batches commit one by one: the ones before the failure stay applied.
-            await _audit_interrupted_reprice(
-                user=user,
-                request=request,
-                traces=applied.traces_updated,
-                spans=applied.spans_updated,
-                model=model,
-            )
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    f"Repricing stopped after {applied.traces_updated} trace(s) and "
-                    f"{applied.spans_updated} span(s) were repriced; run it again to "
-                    "reprice the rest. See server logs."
-                ),
-            ) from exc
-        raise HTTPException(status_code=500, detail="Failed to reprice traces; see server logs.") from exc
+        logger.error("Trace repricing preview failed: %s", format_exception_message(exc), exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to count the traces to reprice; see server logs.") from exc
 
-    if not body.dry_run:
-        await log_audit(
-            db,
-            user=user,
-            action="configure",
-            entity_type="observability",
-            entity_name="Model Pricing",
-            summary=(
-                f"Repriced NULL-cost traces ({result.traces_updated} traces, "
-                f"{result.spans_updated} spans" + (f", model={model}" if model else "") + ")"
-            ),
-            request=request,
-        )
-        # Commit before answering: the get_db teardown only commits after the response is sent.
-        await db.commit()
-
-    verb = "would be repriced" if body.dry_run else "repriced"
     return ModelPricingRepriceResponse(
         status="ok",
-        dry_run=body.dry_run,
+        dry_run=True,
         traces_updated=result.traces_updated,
         spans_updated=result.spans_updated,
         traces_skipped_no_price=result.traces_skipped_no_price,
@@ -6028,10 +5996,21 @@ async def reprice_null_cost_traces(
         spans_skipped_effective_from=result.spans_skipped_effective_from,
         days_reaggregated=result.days_reaggregated,
         message=(
-            f"{result.traces_updated} trace(s) and {result.spans_updated} span(s) {verb}; "
+            f"{result.traces_updated} trace(s) and {result.spans_updated} span(s) would be repriced; "
             f"{result.traces_skipped_no_price} trace(s) still have no matching price."
         ),
     )
+
+
+@router.get("/model-pricing/reprice", response_model=ModelPricingRepriceJobResponse)
+async def get_reprice_job(
+    user: User = Depends(require_admin),
+) -> ModelPricingRepriceJobResponse:
+    """The last reprice job's status (#6346): running with its counts so far, done or failed."""
+    from app.services.tracing import reprice_jobs
+
+    del user
+    return ModelPricingRepriceJobResponse(job=await reprice_jobs.read_status())
 
 
 @router.get("/observability", response_model=ObservabilityConfigResponse)

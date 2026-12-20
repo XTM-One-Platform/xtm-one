@@ -5661,6 +5661,27 @@ export interface ModelPricingRepriceResult {
   spans_skipped_effective_from: number;
   days_reaggregated: number;
   message: string;
+  /** A real run starts a background job: its first status (#6346). */
+  job?: ModelPricingRepriceJob | null;
+}
+
+/** The last reprice job, read from GET /settings/model-pricing/reprice (#6346). */
+export interface ModelPricingRepriceJob {
+  id: string;
+  state: "running" | "done" | "failed";
+  model: string | null;
+  enforce_effective_from: boolean;
+  started_by: string | null;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+  counts: {
+    traces_updated: number;
+    spans_updated: number;
+    traces_skipped_no_price: number;
+    days_reaggregated: number;
+  };
+  error: string | null;
 }
 
 export interface ModelPricingRow {
