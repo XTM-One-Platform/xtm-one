@@ -233,22 +233,27 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
   // and the version status when a row carries one.
   const providers = [...new Set(table.rows.flatMap((r) => r.sources.map((s) => s.provider)))];
   const filters: DataTableFilter<CtemCaseAssetRow>[] = [
-    {
-      key: "state",
-      label: "State at source",
-      values: (r) => r.sources.map((s) => s.state),
-      // Ordinal: Open, then Not read, then Fixed, the order the column sorts.
-      ordered: true,
-      options: (Object.keys(SOURCE_STATE_RANK) as CtemCaseAssetSourceState[])
-        .sort((a, b) => SOURCE_STATE_RANK[a] - SOURCE_STATE_RANK[b])
-        .map((s) => ({ value: s, label: t_i18n(SOURCE_STATE_LABEL[s]) })),
-    },
-    {
-      key: "source",
-      label: "Source",
-      values: (r) => r.sources.map((s) => s.provider),
-      options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
-    },
+    // No pill for a dimension no row carries: a case read before any source state has neither (lab seed, UX r2 self-check).
+    ...(providers.length > 0
+      ? [
+          {
+            key: "state",
+            label: "State at source",
+            values: (r: CtemCaseAssetRow) => r.sources.map((s) => s.state),
+            // Ordinal: Open, then Not read, then Fixed, the order the column sorts.
+            ordered: true,
+            options: (Object.keys(SOURCE_STATE_RANK) as CtemCaseAssetSourceState[])
+              .sort((a, b) => SOURCE_STATE_RANK[a] - SOURCE_STATE_RANK[b])
+              .map((s) => ({ value: s, label: t_i18n(SOURCE_STATE_LABEL[s]) })),
+          } satisfies DataTableFilter<CtemCaseAssetRow>,
+          {
+            key: "source",
+            label: "Source",
+            values: (r: CtemCaseAssetRow) => r.sources.map((s) => s.provider),
+            options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
+          } satisfies DataTableFilter<CtemCaseAssetRow>,
+        ]
+      : []),
     ...(table.rows.some((r) => r.version_status)
       ? [
           {
