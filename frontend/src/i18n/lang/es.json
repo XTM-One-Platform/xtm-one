@@ -24963,7 +24963,7 @@
   "No source read an open finding in 30 days": "Ninguna fuente leyó un hallazgo abierto en 30 días",
   "CTEM source signals not resolved": "Señales de un origen CTEM no resueltas",
   "Unresolved signals": "Señales no resueltas",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Abra CTEM > Señales, filtre por este origen y lea por qué las señales no se resuelven: una sincronización de activos que no incorpora los activos del origen, o un origen que los nombra con un id que el inventario no conoce.",
+  "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.": "Abra CTEM > Señales, filtre por este origen y lea las señales que nombran un activo: el origen nombra sus activos con un identificador que el inventario no conoce, o la sincronización de activos que los incorpora no se ha ejecutado.",
   "Finding not found": "Hallazgo no encontrado",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Este hallazgo ya no existe: su fuente ya no lo informa, o nunca se leyó aquí.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Una fuente citó estos hosts en su evidencia, pero ningún registro de inventario los respalda: son puntos ciegos hasta que una fuente de inventario los reporte.",
