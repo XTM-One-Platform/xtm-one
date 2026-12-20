@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6306) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -41,6 +41,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_aikido_bare_name_repair import run_upgrade_repair as aikido_bare_name
+    from app.services.ctem_case_device_id_repair import run_upgrade_repair as case_device_id
     from app.services.ctem_case_gate_route_repair import run_upgrade_repair as case_gate_route
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import (
@@ -111,6 +112,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-mapped-cve-repair", mapped_cve),
         # #6302: the patch cases the unaffected-close pass resolved while a member is exposed, reopened.
         ("ctem-unaffected-close-repair", unaffected_close),
+        # #6306: device directory ids off the stored "not in inventory" hosts; cases closed over an open question noted.
+        ("ctem-case-device-id-repair", case_device_id),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
         # #6008: the open threat cases opened on a reach with no verified version close as not relevant.
