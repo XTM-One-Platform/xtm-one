@@ -83,6 +83,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
   matches the row another source holds (Intune); a row matched that way is
   never listed as a host not in the inventory. IPs are never an identity key.
+- Device identifiers (#6306): an evidence value equal to an inventory row's
+  `device_id` (the Entra device id Intune and Defender share) or `serial` names
+  that row, as the inventory matcher answers (#5614). A device-scoped finding
+  (`event` in `DEVICE_SCOPED_EVENTS`: Defender's `defender_device_vulnerability`,
+  whose `assets` are one device's name, machine id and identity keys) that
+  matched an inventory asset records no `unmatched_assets`: its other
+  identifiers are that device's. An opaque identifier (a UUID, a 32 or 40 hex
+  digit machine id, `is_opaque_identifier`) is never recorded as a host, and a
+  stored decision's list is read without one, so older cases need no backfill.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or

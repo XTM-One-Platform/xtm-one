@@ -43,6 +43,7 @@ from app.services.ctem_primary_assets import (
     contains_word,
     is_family_word,
     is_generic_word,
+    is_opaque_identifier,
     is_placeholder_software,
     is_url_like,
     link_basis,
@@ -1252,6 +1253,10 @@ def resolve(
     narrow = narrow or bool(bare_matched)
     # #3509: a machine matched on its MAC or external reference is in the inventory, whatever its name.
     out.unmatched_assets = [] if identified else _unmatched_evidence_assets(profile, facts, primary_assets)
+    # #6306: a device-scoped finding names ONE device by its several identifiers (name, machine id, directory
+    # id): once one of them matched an inventory asset, the others are that asset's, never other hosts.
+    if out.unmatched_assets and out.assets and _device_scoped(facts):
+        out.unmatched_assets = []
     if bare_matched:
         out.unmatched_assets = [a for a in out.unmatched_assets if stable_key(a) not in bare_matched]
     if narrow:
@@ -1377,6 +1382,8 @@ def _build_profile_keys(assets: list[AssetEntry]) -> ProfileKeys:
             by_product.setdefault(product, []).append(position)
         known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
         known |= {stable_key(ip) for ip in asset.ip}
+        # #6306: the device id and serial the inventory matcher answers exactly (#5614) name the asset too.
+        known |= inventory_device_keys(asset)
     return ProfileKeys(
         names=tuple(names),
         identity=tuple(identity),
@@ -1434,6 +1441,26 @@ def profile_assets_capped(profile: OrganizationProfile) -> bool:
 def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
     """#5383: the keys an asset is named by (its name, external id and hostname), as the profile index folds them."""
     return frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
+
+
+#: #6306: the evidence events whose ``assets`` are the identifiers of one device (Defender's device
+#: vulnerability: ``device_name``, ``device_id`` and its identity keys, ``ctem_code_findings``).
+DEVICE_SCOPED_EVENTS: frozenset[str] = frozenset({"defender_device_vulnerability"})
+
+
+def _device_scoped(facts: SignalFacts) -> bool:
+    """#6306: whether the signal's evidence assets are the identifiers of one device (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return str(evidence.get("event") or "") in DEVICE_SCOPED_EVENTS
+
+
+def inventory_device_keys(asset: AssetEntry) -> frozenset[str]:
+    """#6306: the device keys an inventory asset is known by (its directory device id and serial), folded.
+
+    The inventory matcher answers both exactly (#5614): an evidence value equal to one names that asset,
+    so it is never an evidence host the inventory lacks.
+    """
+    return frozenset({stable_key(asset.device_id), stable_key(asset.serial)} - {""})
 
 
 def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> list[str]:
@@ -1496,6 +1523,7 @@ def _unmatched_evidence_assets(
     for asset in facts.evidence_inventory or ():
         known |= inventory_asset_names(asset)
         known |= {stable_key(ip) for ip in asset.ip}
+        known |= inventory_device_keys(asset)
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1510,7 +1538,9 @@ def _unmatched_evidence_assets(
     out: dict[str, str] = {}
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
-        if key and key not in known and key not in reacher_keys:
+        # #6306: an opaque device id (a UUID, a 32 or 40 hex digit machine id) the inventory does not hold is
+        # an identifier of a device, never a host: it is not listed as one.
+        if key and key not in known and key not in reacher_keys and not is_opaque_identifier(value):
             out.setdefault(key, value)
     return list(out.values())
 

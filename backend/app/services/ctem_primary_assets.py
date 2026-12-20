@@ -120,16 +120,32 @@ def decision_assets(decision: Any) -> list[str]:
     )
 
 
+#: #6306: an opaque device identifier (a UUID, braces allowed, or a 32 or 40 hex digit machine id): it names a
+#: device to the source that sent it, never a host a reader can recognise.
+_OPAQUE_ID = re.compile(
+    r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?|[0-9a-f]{32}|[0-9a-f]{40}", re.IGNORECASE
+)
+
+
+def is_opaque_identifier(value: object) -> bool:
+    """#6306: whether *value* is an opaque device identifier (a UUID, a 32 or 40 hex digit id), never a host name."""
+    return bool(_OPAQUE_ID.fullmatch(str(value or "").strip()))
+
+
 def decision_unmatched_assets(decision: Any) -> list[str]:
     """The hosts a gate decision's evidence named that the inventory lacks, each once, in order (#2890).
 
     Read from ``reconcile.unmatched_assets``, apart from :func:`decision_assets`: they are never
     counted as matched assets, only listed on the case as named in evidence, not in inventory.
+    #6306: an opaque identifier (a device's directory id an older decision recorded) is never a host:
+    left out at each view build, so the stored decisions need no backfill.
     """
     reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
     raw = reconcile.get("unmatched_assets") if isinstance(reconcile, dict) else None
     names = raw if isinstance(raw, list) else []
-    return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
+    return list(
+        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not is_opaque_identifier(n))
+    )
 
 
 def decision_unmatched_assets_more(decision: Any) -> int:
