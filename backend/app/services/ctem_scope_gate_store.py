@@ -1157,7 +1157,8 @@ async def _with_cve_software(
     """
     from app.services import ctem_cve_software
 
-    cves = gate.matched_cve_ids(facts)
+    # #6301: a relationship naming its own software is decided on it alone, never on the CVE's other software.
+    cves = gate.cve_software_cves(facts)
     if not cves:
         return facts
     if not remote:
@@ -2178,7 +2179,7 @@ def _reads_answered(
     """
     fallback = _session_hit(db, ("fallback_reader",))
     reader = scenario_reader(row, fallback)
-    cves = gate.matched_cve_ids(facts)
+    cves = gate.cve_software_cves(facts)
     if cves:
         hit = _session_hit(db, ("cve_software", reader, tuple(cves)))
         if hit is not None:
@@ -2381,7 +2382,7 @@ async def _prefetch_cves_bulk(
             if not isinstance(facts, gate.SignalFacts):
                 continue
             reader = scenario_reader(row, fallback)
-            cves = gate.matched_cve_ids(facts)
+            cves = gate.cve_software_cves(facts)
             if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
                 keys.append(("cve_software", reader, tuple(cves)))
             profile = (profiles or {}).get(row.organization_id)
