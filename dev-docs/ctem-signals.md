@@ -819,9 +819,11 @@ is delivered), whatever the product: a vendor listing one Software per
 hardware SKU no longer makes one signal per SKU. The product family stays in
 the evidence only (`software`, the source name in `software_versions`). For an
 evidence whose `stix_type` starts with `relationship:`, `merge_evidence` merges
-the `software` list with the stored one (distinct, stored first, the first
-`SOFTWARE_PRODUCTS_KEPT` = 50 kept, `software_total` counting every product),
-never replaces it; any other signal keeps the latest sighting's `software`.
+the `software` list with the stored one (distinct, stored first,
+`software_total` counting every product), never replaces it. The scope gate
+decides a relationship signal on this list alone (#6309), so every product is
+kept: `SOFTWARE_PRODUCTS_KEPT` = 2000 is a row-size guard far above any
+advisory, not a working cap; any other signal keeps the latest sighting's `software`.
 The gate-change test (`gate_fields_changed`) reads the merged evidence, so a
 sighting that adds a product decides the signal again and a known product
 does not. Signals recorded before under `<CVE>|<family>` keep their key; a

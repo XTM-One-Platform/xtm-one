@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
 
@@ -85,13 +87,25 @@ def test_the_same_product_twice_counts_once() -> None:
     assert merged[signals.SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] == 1
 
 
-def test_the_products_are_capped_past_fifty_and_the_total_counts_all() -> None:
+def test_every_product_of_a_large_advisory_stays_in_the_gate_evidence() -> None:
+    # The gate decides a relationship signal on ``software`` alone: 127 SKUs (the motivating CVE) and a
+    # large vendor advisory are all kept, none dropped past 50.
     stored: dict[str, Any] = {}
-    for n in range(60):
+    for n in range(300):
         stored = signals.merge_evidence(stored, _recorded(n)["evidence"])
-    assert len(stored["software"]) == signals.SOFTWARE_PRODUCTS_KEPT == 50
-    assert stored["software"][0] == _sku(0)
-    assert stored[signals.SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] == 60
+    assert stored["software"] == [_sku(n) for n in range(300)]
+    assert stored[signals.SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] == 300
+
+
+def test_the_row_size_guard_keeps_the_first_products_and_the_total_counts_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(signals, "SOFTWARE_PRODUCTS_KEPT", 5)
+    stored: dict[str, Any] = {}
+    for n in range(8):
+        stored = signals.merge_evidence(stored, _recorded(n)["evidence"])
+    assert stored["software"] == [_sku(n) for n in range(5)]
+    assert stored[signals.SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] == 8
 
 
 def test_a_new_product_is_a_gate_change_a_known_one_is_not() -> None:

@@ -597,10 +597,12 @@ SOFTWARE_VERSIONS_EVIDENCE = "software_versions"
 SOFTWARE_VERSIONS_TOTAL_EVIDENCE = "software_versions_total"
 SOFTWARE_VERSIONS_KEPT = 50
 #: #6301: the products (``software``) that delivered a relationship signal's CVE, merged across sightings (one
-#: signal per CVE): the first :data:`SOFTWARE_PRODUCTS_KEPT` kept, ``software_total`` counting all.
+#: signal per CVE), ``software_total`` counting all. The scope gate decides a relationship signal on this list
+#: alone (#6309), so the bound is a row-size guard far above any advisory (127 families on the motivating CVE),
+#: never a working cap: a product past it would be left out of scope.
 SOFTWARE_PRODUCTS_EVIDENCE = "software"
 SOFTWARE_PRODUCTS_TOTAL_EVIDENCE = "software_total"
-SOFTWARE_PRODUCTS_KEPT = 50
+SOFTWARE_PRODUCTS_KEPT = 2000
 
 
 def _pir_score(entry: Any) -> float:
