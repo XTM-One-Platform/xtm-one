@@ -122,7 +122,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
       <button
         type="button"
         onClick={() => onOpen(row)}
-        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="inline-flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus @4xl:flex-nowrap"
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead?.provider}
@@ -158,6 +158,20 @@ function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
 function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const { t_i18n, intl } = useFormatter();
+  // An accepted-risk case does not close: it reopens when the acceptance ends (#6338, point 6).
+  if (table.closing?.accepted) {
+    const until = table.closing.accepted_until;
+    const text = until
+      ? t_i18n("The risk is accepted until {date}: the case reopens then, unless the devices are fixed.", {
+          date: intl.formatDate(`${until}T00:00:00Z`, { dateStyle: "medium", timeZone: "UTC" }),
+        })
+      : t_i18n("The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.");
+    return (
+      <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable="false" data-accepted="true">
+        <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      </div>
+    );
+  }
   const c = closingCounts(table);
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
@@ -258,7 +272,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       // Each version names its product (#6338), as the server writes it.
       cell: (r) => {
         const text = r.running_versions.join(", ");
-        return text ? <TruncatedText text={text} className="max-w-[12rem] @4xl:max-w-none" /> : null;
+        // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353).
+        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-none" /> : null;
       },
       sortValue: (r) => r.running_versions.join(", "),
       csv: (r) => r.running_versions.join("; "),

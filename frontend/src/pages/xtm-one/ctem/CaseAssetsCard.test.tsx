@@ -243,6 +243,26 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/the case closes at its next check/);
   });
 
+  it("says an accepted-risk case reopens when the acceptance ends, never that it closes", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 2, fixed: 0, not_affected: 0 };
+    draw(
+      table([row("dexpc", "accepted"), row("lap-01", "accepted")], {
+        closing: { counts, closable: false, accepted: true, accepted_until: "2027-03-31" },
+      }),
+    );
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing.getAttribute("data-closable")).toBe("false");
+    expect(closing.textContent).toMatch(/The risk is accepted until Mar 31, 2027: the case reopens then, unless the devices are fixed\./);
+    expect(closing.textContent).not.toMatch(/closes at its next check/);
+    expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
+  });
+
+  it("says an accepted-risk case with no end date reopens when the acceptance ends", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 1, fixed: 0, not_affected: 0 };
+    draw(table([row("dexpc", "accepted")], { closing: { counts, closable: false, accepted: true, accepted_until: null } }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/the case reopens when the acceptance ends/);
+  });
+
   it("pages 200 assets ten at a time", () => {
     const rows = Array.from({ length: 200 }, (_, i) => row(`host-${String(i).padStart(3, "0")}`, i % 2 ? "exposed" : "fix_unknown"));
     draw(table(rows));
@@ -284,5 +304,17 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     draw(table([row("a", "exposed"), row("b", "fix_unknown")]));
     expect(screen.getAllByRole("button", { name: /^State/ }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: /^Source/ }).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("draws a two-product row and a 'No data' row with its reason side by side (UX r1 B1 on #6353)", () => {
+    draw(
+      table([
+        row("edge-01", "exposed", { running_versions: ["Microsoft Edge 131.0.2903.70", "Google Chrome 131.0.6778.86"] }),
+        row("ghost-01", "no_data", { in_inventory: false, asset_id: null, running_versions: [], state_at: null }),
+      ]),
+    );
+    expect(screen.getAllByText("Microsoft Edge 131.0.2903.70, Google Chrome 131.0.6778.86").length).toBeGreaterThan(0);
+    const noData = screen.getAllByTestId("ctem-case-asset-state").find((b) => b.getAttribute("data-state") === "no_data")!;
+    expect(within(noData).getByText("Not in inventory (no data reason)")).toBeTruthy();
   });
 });

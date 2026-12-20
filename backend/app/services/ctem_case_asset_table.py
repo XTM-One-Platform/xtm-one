@@ -112,6 +112,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "other_products": [],
         "validated": None,
         "accepted": False,
+        # #6338: a device the case's signals do not name, joined from the inventory below the fix.
+        "joined": False,
         "reading_at": None,
         "state": None,
         "state_reason": None,
@@ -341,12 +343,39 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
     return "no_data", "no source reports this product on the device", None
 
 
-def closing(rows: Iterable[Mapping[str, Any]], *, ids_only: int = 0, fix_label: str | None = None) -> dict[str, Any]:
+def closing(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    ids_only: int = 0,
+    fix_label: str | None = None,
+    case_state: str | None = None,
+    accepted_until: Any = None,
+) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
     ``closable`` is false when no path closes it: a device whose fix is not known, or a device no
-    source reads, keeps it open until a person decides; ``decision`` names that decision.
+    source reads, keeps it open until a person decides; ``decision`` names that decision. A case whose
+    risk a person accepted (*case_state* ``accepted_risk``) does not close at its next check: the sentence
+    says until when the acceptance holds and that the case reopens then (``accepted`` true).
     """
+    rows = list(rows)
+    if case_state == "accepted_risk":
+        until = str(accepted_until or "")[:10] or None
+        counts = {s: sum(1 for r in rows if r["state"] == s) for s in STATES}
+        text = (
+            f"The risk is accepted until {until}: the case reopens then, unless the devices are fixed."
+            if until
+            else "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed."
+        )
+        return {
+            "counts": counts,
+            "closable": False,
+            "text": text,
+            "blockers": [],
+            "decision": None,
+            "accepted": True,
+            "accepted_until": until,
+        }
     counts = {s: 0 for s in STATES}
     below = by_source = 0
     for row in rows:
@@ -382,7 +411,15 @@ def closing(rows: Iterable[Mapping[str, Any]], *, ids_only: int = 0, fix_label: 
         decision = "set the fixed version of the product, or accept the risk on those devices"
     elif no_data:
         decision = "read those devices (inventory sync or a retest), or set them apart"
-    return {"counts": counts, "closable": closable, "text": text, "blockers": blockers, "decision": decision}
+    return {
+        "counts": counts,
+        "closable": closable,
+        "text": text,
+        "blockers": blockers,
+        "decision": decision,
+        "accepted": False,
+        "accepted_until": None,
+    }
 
 
 def case_products(case: Any) -> list[tuple[str, str | None]]:
@@ -401,8 +438,51 @@ def case_products(case: Any) -> list[tuple[str, str | None]]:
     return out
 
 
-def _validated_by_asset(validations: Any, products: list[str], fix: str | None) -> dict[str, dict[str, Any]]:
-    """Per asset name key, the newest conclusive reading of the case product a validation recorded (pure)."""
+def product_fix_keys(products: Iterable[tuple[str, str | None]]) -> dict[str, str]:
+    """Folded product name to its fix, for every name a reading of that product is written under (pure, #6338).
+
+    A map product is written under its own name, its plain name (``Microsoft Edge (Chromium-based)`` is
+    ``Microsoft Edge``) and, when it is the product another one follows the builds of
+    (``ctem_case_versions.FOLLOWS_BUILDS_OF``: Edge WebView2 Runtime on Edge), under the follower's names
+    too, as ``_patch_assets`` names each running version with ``read_group``.
+    """
+    from app.services.ctem_case_versions import _SAME_PRODUCT_QUALIFIER, FOLLOWS_BUILDS_OF
+
+    out: dict[str, str] = {}
+    for product, fix in products:
+        if not fix or not str(product or "").strip():
+            continue
+        base = _SAME_PRODUCT_QUALIFIER.sub("", str(product)).strip() or str(product)
+        names = [str(product), base]
+        follower = FOLLOWS_BUILDS_OF.get(_key(base))
+        if follower is not None:
+            names += [follower[0], *follower[1]]
+        for name in names:
+            out.setdefault(_key(name.replace("_", " ")), fix)
+    return out
+
+
+def fix_of_reading(reading: Any, fix_keys: Mapping[str, str]) -> str | None:
+    """The fix of the product a reading names (``Microsoft Edge WebView2 Runtime 149.0``), else ``None`` (pure).
+
+    The longest product name the reading starts with wins, so ``Windows 11 23H2`` never takes the fix of
+    ``Windows 11``.
+    """
+    text = _key(str(reading or "").replace("_", " "))
+    best = ""
+    for name in fix_keys:
+        if (text == name or text.startswith(name + " ")) and len(name) > len(best):
+            best = name
+    return fix_keys[best] if best else None
+
+
+def _validated_by_asset(
+    validations: Any, products: list[str], fix: str | None, fix_keys: Mapping[str, str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Per asset name key, the newest conclusive reading of the case product a validation recorded (pure).
+
+    #6338: on a case of several products the reading is compared with the fix of the product it names.
+    """
     from app.services import ctem_version_match as matching
 
     out: dict[str, dict[str, Any]] = {}
@@ -413,7 +493,9 @@ def _validated_by_asset(validations: Any, products: list[str], fix: str | None) 
         product = read.get("product") or ""
         if product and products and not is_case_product({"software": product, "software_product": product}, products):
             continue
-        cmp = _compare(read["version"], fix) if fix else None
+        own = fix_of_reading(product, fix_keys) if fix_keys and product else None
+        target = own or fix
+        cmp = _compare(read["version"], target) if target else None
         status = None if cmp is None else ("below_fixed" if cmp < 0 else "fixed")
         out[name] = {**read, "status": status}
     return out
@@ -430,6 +512,7 @@ def fold(
     validations: Any = None,
     accepted_assets: Iterable[str] = (),
     all_accepted: bool = False,
+    accepted_until: Any = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """The case's assets, one row each (pure).
@@ -448,12 +531,18 @@ def fold(
     """
     product_fixes = list(products)
     product_names = [p for p, _ in product_fixes]
-    fix = case_fixed_version or next((f for _, f in product_fixes if f), None)
+    # #6338: a case of several products with their own fixes (a multi-product advisory) resolves each row's
+    # fix from the product its running version names, never the first product's fix on every row.
+    fix_keys = product_fix_keys(product_fixes)
+    per_product = len(set(fix_keys.values())) > 1
+    fix = None if per_product else case_fixed_version or next((f for _, f in product_fixes if f), None)
     accepted = {_key(a) for a in accepted_assets if _key(a)}
     rows: dict[str, dict[str, Any]] = {}
     by_name: dict[str, str] = {}
     ids_only: dict[str, set[str]] = {}
     aliases: dict[str, list[str]] = {}
+    # The rows the inventory read a version of; any other row's version comes from a source's finding.
+    inventory_read: set[str] = set()
 
     def _index(key: str, names: Iterable[Any]) -> None:
         for name in names:
@@ -473,6 +562,8 @@ def fold(
         row = rows.setdefault(key, _new_row(name, asset_id))
         row["in_inventory"] = bool(asset.get("in_inventory", asset_id is not None))
         label = product_names[0] if len(product_names) == 1 else None
+        if asset.get("versions"):
+            inventory_read.add(key)
         for version in asset.get("versions") or []:
             # #6338: a running version always names its product (a patch case's already do).
             shown = f"{label} {version}" if label and _is_version(version) else str(version)
@@ -490,6 +581,9 @@ def fold(
             row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:
             row["last_seen"] = (asset["asset_seen"][0] or {}).get("seen_at")
+        if asset.get("joined_from") == "inventory":
+            # #6338: a device the case's signals do not name, joined because the inventory runs it below the fix.
+            row["joined"] = True
         _merge_score(
             row,
             severity=None,
@@ -518,9 +612,30 @@ def fold(
             _index(key, [name])
         _with_source(rows[key], finding, product_names)
 
-    validated = _validated_by_asset(validations, product_names, fix)
+    validated = _validated_by_asset(validations, product_names, fix, fix_keys if per_product else None)
     for key, row in rows.items():
-        row["fixed_version"] = row["fixed_version"] or fix or None
+        if per_product:
+            # The fix of the product the row runs; none when no map product matches it (fix unknown).
+            own = next((f for f in (fix_of_reading(v, fix_keys) for v in row["running_versions"]) if f), None)
+            row["fixed_version"] = own or None
+        else:
+            row["fixed_version"] = row["fixed_version"] or fix or None
+        if (
+            key not in inventory_read
+            and row["version_status"] in {"not_read", "not_comparable"}
+            and row["fixed_version"]
+        ):
+            # #6338: a member the inventory holds no reading of, but whose source names the version it runs
+            # (an open finding's installed version), is compared with that product's fix.
+            # On a case of several products, only a reading of the product that fix belongs to is compared.
+            read = [
+                v.rsplit(" ", 1)[-1]
+                for v in row["running_versions"]
+                if not per_product or fix_of_reading(v, fix_keys) == row["fixed_version"]
+            ]
+            cmps = [c for c in (_compare(v, row["fixed_version"]) for v in read if _is_version(v)) if c is not None]
+            if cmps:
+                row["version_status"] = "below_fixed" if min(cmps) < 0 else "fixed"
         row["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
@@ -568,6 +683,7 @@ def fold(
     fix_label = None
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
+    joined = sum(1 for r in ordered if r.get("joined"))
     return {
         "rows": ordered[:MAX_ROWS],
         "total": len(ordered),
@@ -583,7 +699,17 @@ def fold(
         # #6307: the page never shows a closed case over an open finding without saying so; #6302 owns the rule.
         "state_conflict": bool(case_state in _CLOSED_STATES and open_at_source > 0),
         "state_counts": {s: sum(1 for r in ordered if r["state"] == s) for s in STATES},
-        "closing": closing(ordered, ids_only=ids_count, fix_label=fix_label),
+        "closing": closing(
+            ordered,
+            ids_only=ids_count,
+            fix_label=fix_label,
+            case_state=case_state,
+            accepted_until=accepted_until,
+        ),
+        # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
+        # the fix: the table counts them, the case's running versions (its members) do not.
+        "joined_count": joined,
+        "member_count": len(ordered) - joined,
     }
 
 
@@ -716,6 +842,7 @@ async def read(
         validations=getattr(case, "validations", None),
         accepted_assets=accepted,
         all_accepted=state == "accepted_risk",
+        accepted_until=_stamp(getattr(case, "accepted_until", None)),
         # #6338 S3: the clock the silent-device rule reads; without it a device no source read for weeks
         # was never said silent on a live read.
         now=datetime.now(UTC),

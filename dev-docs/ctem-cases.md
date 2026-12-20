@@ -1775,6 +1775,22 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   state is fixed, not affected or accepted is never counted affected, a retest
   newer than an open source included; the live read gives the silent-device
   rule its clock.
+- Per-product fix (#6338 S5): a case whose map products carry different fixes
+  (a multi-product advisory: Edge and Chrome) resolves each row's
+  `fixed_version` from the product its running version names
+  (`product_fix_keys`, `fix_of_reading`: the plain name of a qualified
+  advisory product and the names of a product that follows its builds, such as
+  Edge WebView2 Runtime, included; longest name wins), and a conclusive retest
+  is compared with the fix of the product it read; a row whose product carries
+  no fix is `fix_unknown`, never compared with another product's fix. A member
+  the inventory holds no reading of, but whose source names the version it runs
+  (an open finding's `installed_version`), is compared with that fix. A case in
+  `accepted_risk` gets a `closing` with `accepted` true and `accepted_until`:
+  the sentence says until when the acceptance holds and that the case reopens
+  then, never "closes at its next check". The table counts `joined_count` (rows
+  `joined` from the inventory below the fix, `joined_from` inventory) apart from
+  `member_count` (the devices the case's signals name, the scope its running
+  versions count).
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,

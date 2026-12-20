@@ -25132,6 +25132,8 @@
   "{count, plural, one {# device has no known fix} other {# devices have no known fix}}": "{count, plural, one {# appareil n’a aucun correctif connu} other {# appareils n’ont aucun correctif connu}}",
   "{count, plural, one {# device has no data} other {# devices have no data}}": "{count, plural, one {# appareil n’a aucune donnée} other {# appareils n’ont aucune donnée}}",
   "Every device is fixed, not affected or accepted: the case closes at its next check.": "Chaque appareil est corrigé, non concerné ou accepté : le cas se ferme à sa prochaine vérification.",
+  "The risk is accepted until {date}: the case reopens then, unless the devices are fixed.": "Le risque est accepté jusqu’au {date} : le cas se rouvre alors, sauf si les appareils sont corrigés.",
+  "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.": "Le risque est accepté : le cas se rouvre à la fin de l’acceptation, sauf si les appareils sont corrigés.",
   "Closes when {conditions}.": "Se ferme quand {conditions}.",
   "{closes} Also: {blockers}.": "{closes} En outre : {blockers}.",
   "No device is left to fix, but {blockers}: a person decides.": "Plus aucun appareil à corriger, mais {blockers} : une personne décide.",
