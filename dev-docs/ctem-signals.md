@@ -120,6 +120,17 @@ nothing).
 A caller may name another lens than the default (a `has` relationship is the
 inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
 
+An OpenCTI `has` signal keeps the inside lens only when its software resolves to
+something of the organization (#6334): a vulnerability feed imports Software has
+Vulnerability edges for the whole market, so the gate store sets the lens after
+each decision (`ctem_has_lens_repair.settled_lens`): `subject_unresolved` is
+`world` (never a second lens beside the CVE's world signal), any other reason is
+`inside`. The upgrade repair `ctem-has-lens-repair` settles the rows decided
+before it once. The Platform Health check `xtm_one.ctem_source_unresolved`
+counts only the signals whose subject names an asset, host, address, repository
+or device id (an `asset` or `code` subject, or an evidence naming assets or an
+unresolved source id); a CVE or threat naming none is never counted.
+
 OpenCTI `has` relationship and sighting of a vulnerability (#2524): the signal
 is named by the target's value (the OpenCTI extension's `target_value`, a CVE
 id), else by the CVE id the event message names, and by the target's STIX id

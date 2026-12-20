@@ -24963,7 +24963,7 @@
   "No source read an open finding in 30 days": "Aucune source n’a lu de constat ouvert en 30 jours",
   "CTEM source signals not resolved": "Signaux d’une source CTEM non résolus",
   "Unresolved signals": "Signaux non résolus",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez pourquoi les signaux ne sont pas résolus : une synchronisation d’actifs qui n’importe pas les actifs de la source, ou une source qui les nomme par un identifiant que l’inventaire ne connaît pas.",
+  "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.": "Ouvrez CTEM > Signaux, filtrez sur cette source et lisez les signaux qui nomment un actif : la source nomme ses actifs par un identifiant que l’inventaire ne connaît pas, ou la synchronisation d’actifs qui les importe ne s’est pas exécutée.",
   "Finding not found": "Constat introuvable",
   "This finding is gone: its source no longer reports it, or it was never read here.": "Ce constat n’existe plus : sa source ne le remonte plus, ou il n’a jamais été lu ici.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "Une source a cité ces hôtes dans ses preuves, mais aucun enregistrement d'inventaire ne les couvre : ce sont des angles morts tant qu'aucune source d'inventaire ne les remonte.",

@@ -235,7 +235,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.assignment_dispatch_lag": "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.",
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
   "xtm_one.ctem_source_unresolved":
-    "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
+    "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.",
   "xtm_one.default_model": "Choose a default model in Settings > Platform.",
   "xtm_one.dependency_unreachable": "Check that the dependency is up and reachable from the backend and the worker.",
   "xtm_one.distribution_destination": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
