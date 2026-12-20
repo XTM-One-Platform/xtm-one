@@ -135,6 +135,9 @@ class _Db:
     async def get(self, _model, _id):
         return self.owner
 
+    async def commit(self) -> None:
+        return None  # #6358: the inventory checkpoint before the signal side
+
 
 @pytest.fixture
 def stubs(monkeypatch):

@@ -154,6 +154,13 @@ class Fleet(VisibilityColumns, Base):
     #: members' runs of the last rolling hour. Over it, new runs are held in the
     #: queue (never failed) and the owner is told once an hour. NULL = none.
     run_budget: Mapped[dict[str, int] | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    #: The department the HOME members serve (#6349): their usage with no
+    #: acting person counts for it in LLM analytics unless the agent names its
+    #: own ``Agent.cost_department_id`` (``services/tracing/attribution.py``).
+    #: NULL = the owner's department, as before.
+    cost_department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, default=None
+    )
     #: Member defaults (dev-docs/ctem-fleets.md section 10.3): what a connected
     #: row inherits while its own field is NULL. Read through
     #: ``app.services.fleets.effective_member_settings``, never raw.
