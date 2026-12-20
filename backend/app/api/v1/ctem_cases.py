@@ -1708,7 +1708,15 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # #5772: the members still affected, so a header can say "N members, 0 affected".
             affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
+        # #6307: one row per asset (inventory version, live state per source) and the signals per source, read
+        # with a fixed number of statements whatever the case holds; the page's single table and short provenance.
+        from app.services import ctem_case_asset_table
+
+        table = await ctem_case_asset_table.read(
+            db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
+        )
         return {
+            **table,
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
             "crypto": crypto,
             "assets": assets,

@@ -1547,7 +1547,11 @@ batch order, so the issue cap keeps the same relations. The list read logs its p
 phases of one page, #4152), so a slow `/ctem-cases` names its phase in the logs. The primary asset index of a view
 build (`_primary_asset_reach`) is read in a database session of its own while the products
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
-second one. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
+second one. The scoped view of one case (`read_case_view`) takes the same shared index
+(`_case_primary_asset_reach`, #6303), never a read of every link on the request; the index reads
+the installed software of its assets by batches of `SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
+index that could not be read is an error log and `primary_assets_unread` on the case answer, as on
+the list. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
 cancelled with the index when the product read fails. So is the inventory's identifier index
 the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
@@ -1696,6 +1700,28 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   viewer.
 - Assets and primary assets (from #11543 when present; otherwise "Link assets
   in Settings > Organization").
+- One row per asset (#6307, backend slice A): `GET /ctem-cases/{id}` also
+  answers `asset_table` and `provenance`, built by
+  `services/ctem_case_asset_table.py` from the affected assets the inventory
+  read already built (`ctem_case_versions.assets_for_case`) and the findings
+  whose signal joined the case, so the page draws one table instead of Issues,
+  Findings, Affected assets and Named in evidence. A row is an asset (its
+  inventory id, else its name or alias): `running_versions`, `fixed_version`,
+  `version_status`, `sources` (one entry per provider, `open` when any of its
+  findings on the asset is open, else `fixed`, with `last_seen` and
+  `finding_id`), `last_seen`, `severity`, `cvss`, `epss`, `kev`, `affected`
+  and `apart_reason` (an open finding at a source keeps the asset affected,
+  whatever the inventory read). A host known only by a raw device id is never
+  a row: `ids_only` counts it per provider. `sources_unread` names the
+  products the read could not reach and `findings_unread` says the findings
+  store did not answer: nothing is dropped silently. `state_conflict` is true
+  when a resolved case still has a source reporting an open finding (the close
+  rule and its repair pass belong to #6302; this flag only shows it).
+  `provenance` counts the case's signals per source, largest first
+  (`{by_source: [{provider, count}], total}`). The read runs a fixed number of
+  statements whatever the case holds: the signals (1), their findings (1 per
+  500 keys) and the asset names (1, none without a linked finding); never one
+  per signal or asset.
 - History: vertical event list with actor (person Avatar, or the system or
   agent icon of 7.0), time
   (relative with the locale date in its tooltip), reason, evidence link.
