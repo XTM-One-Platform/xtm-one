@@ -1909,6 +1909,18 @@ async def update_agent(
             )
         agent.hide_activity_from_non_admins = body.hide_activity_from_non_admins
 
+    # The department its unattended usage counts for (#6349): an administrator's
+    # choice, since it moves spend between departments in LLM analytics.
+    if "cost_department_id" in body.model_fields_set:
+        if not user.is_admin:
+            raise HTTPException(status_code=403, detail="Only admins can set an agent's cost department")
+        from app.services.departments import resolve_cost_department
+
+        try:
+            agent.cost_department_id = await resolve_cost_department(db, body.cost_department_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"cost_department_id: {exc}") from None
+
     # The MCP servers the public widget may call: checked against the
     # agent's servers as saved; a server the agent no longer uses leaves the
     # list with it.
@@ -4504,6 +4516,7 @@ def _to_response(
         enabled=a.enabled,
         is_company_managed=a.is_company_managed,
         hide_activity_from_non_admins=bool(getattr(a, "hide_activity_from_non_admins", False)),
+        cost_department_id=str(a.cost_department_id) if getattr(a, "cost_department_id", None) else None,
         customer_notes=getattr(a, "customer_notes", None),
         customer_fields=list(getattr(a, "customer_fields", None) or []) or None,
         is_public_catalog=a.is_public_catalog,

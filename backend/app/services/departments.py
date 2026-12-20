@@ -274,6 +274,32 @@ async def department_preview(db: AsyncSession, *, users_per_department: int = 20
     }
 
 
+#: The values that clear an agent's or a fleet's cost department.
+CLEAR_COST_DEPARTMENT = frozenset({"", "none", "clear", "null"})
+
+
+async def resolve_cost_department(db: AsyncSession, ref: object) -> uuid.UUID | None:
+    """The department *ref* names for an agent's or a fleet's cost (#6349): an id or an exact name (any case).
+
+    ``None``, ``""``, ``none``, ``clear`` or ``null`` clear it (``None``); a
+    reference no department carries raises ``ValueError`` with the names known.
+    """
+    text = "" if ref is None else str(ref).strip()
+    if text.lower() in CLEAR_COST_DEPARTMENT:
+        return None
+    rows = (await db.execute(select(Department.id, Department.name))).all()
+    parsed = _uuid_or_none(text)
+    if parsed is not None:
+        if any(row.id == parsed for row in rows):
+            return parsed
+    else:
+        matches: list[uuid.UUID] = [row.id for row in rows if row.name.casefold() == text.casefold()]
+        if len(matches) == 1:
+            return matches[0]
+    known = ", ".join(sorted(row.name for row in rows)) or "none yet (Settings > Departments)"
+    raise ValueError(f"no department matches {text!r} (departments: {known})")
+
+
 def department_label(department_id: uuid.UUID | str | None, names: dict[uuid.UUID, str]) -> str:
     """How a department key reads in a result; an id no longer known reads as a deleted department."""
     if department_id in (None, UNASSIGNED_KEY):

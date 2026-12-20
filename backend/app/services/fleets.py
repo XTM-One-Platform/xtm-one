@@ -287,6 +287,8 @@ BUILTIN_FLEET_WRITABLE_FIELDS: frozenset[str] = frozenset(
         "health_check",
         "health_enrolled",
         "hide_activity_from_non_admins",
+        # The department the members' unattended usage counts for (#6349): the deployment's, never seeded.
+        "cost_department_id",
     }
 )
 
