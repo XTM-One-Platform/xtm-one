@@ -122,7 +122,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
       <button
         type="button"
         onClick={() => onOpen(row)}
-        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="inline-flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus @4xl:flex-nowrap"
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead?.provider}
@@ -272,7 +272,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       // Each version names its product (#6338), as the server writes it.
       cell: (r) => {
         const text = r.running_versions.join(", ");
-        return text ? <TruncatedText text={text} className="max-w-[12rem] @4xl:max-w-none" /> : null;
+        // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353).
+        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-none" /> : null;
       },
       sortValue: (r) => r.running_versions.join(", "),
       csv: (r) => r.running_versions.join("; "),

@@ -305,4 +305,16 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getAllByRole("button", { name: /^State/ }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: /^Source/ }).length).toBeGreaterThanOrEqual(1);
   });
+
+  it("draws a two-product row and a 'No data' row with its reason side by side (UX r1 B1 on #6353)", () => {
+    draw(
+      table([
+        row("edge-01", "exposed", { running_versions: ["Microsoft Edge 131.0.2903.70", "Google Chrome 131.0.6778.86"] }),
+        row("ghost-01", "no_data", { in_inventory: false, asset_id: null, running_versions: [], state_at: null }),
+      ]),
+    );
+    expect(screen.getAllByText("Microsoft Edge 131.0.2903.70, Google Chrome 131.0.6778.86").length).toBeGreaterThan(0);
+    const noData = screen.getAllByTestId("ctem-case-asset-state").find((b) => b.getAttribute("data-state") === "no_data")!;
+    expect(within(noData).getByText("Not in inventory (no data reason)")).toBeTruthy();
+  });
 });
