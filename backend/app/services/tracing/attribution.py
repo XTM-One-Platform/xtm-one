@@ -31,10 +31,22 @@ and otherwise nobody, for a reason (:data:`RESIDUAL_ATTRIBUTIONS`):
 person), ``anonymous_web`` (a conversation with no person behind it),
 ``system`` (nothing to attribute: the platform's own calls).
 
-The department is the attributed person's when the trace is written
-(``services/departments.py``), stored with it so a later move does not rewrite
-history, and only once a department exists: until then it is left unresolved
-for the backfill to resolve from the first mapping.
+The department is resolved when the trace is written, stored with it so a
+later move does not rewrite history, and only once a department exists: until
+then it is left unresolved for the backfill to resolve from the first mapping.
+It is the attributed person's (``services/departments.py``), except for usage
+with no acting person behind it (#6349), which counts for the department the
+agent SERVES:
+
+* such usage is a trace of an unattended assignment run (no person triggered
+  it, it is not a per-person fan-out, and it acts as its owner), a trace
+  attributed to its agent's owner (a webhook, a channel bot), or the child of
+  a trace placed that way;
+* its department is the agent's ``cost_department_id`` (the run's agent for a
+  run), else its home fleet's, else - as before - the owner's.
+
+``department_basis`` records the rule (:data:`DEPARTMENT_BASES`), so a read
+can say which one placed each row.
 
 :func:`stamp_traces` is shared by the trace sink (one trace) and the backfill
 (a batch), so the two can never disagree.
@@ -52,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.chat import Conversation
+from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.llm_trace import LLMTrace
 from app.services.departments import DepartmentMap, load_department_map, resolve_user_departments
 
@@ -67,6 +80,19 @@ RESIDUAL_NOTES: dict[str, str] = {
 
 #: How far up a chain of parent traces a person is looked for.
 _PARENT_DEPTH = 4
+
+#: Which rule placed a trace's department (``llm_traces.department_basis``).
+BASIS_PERSON = "person"
+BASIS_AGENT = "agent_department"
+BASIS_FLEET = "fleet_department"
+BASIS_OWNER = "owner"
+DEPARTMENT_BASES: tuple[str, ...] = (BASIS_PERSON, BASIS_AGENT, BASIS_FLEET, BASIS_OWNER)
+DEPARTMENT_BASIS_NOTES: dict[str, str] = {
+    BASIS_PERSON: "the department of the person who used it",
+    BASIS_AGENT: "no person acted: the cost department of the agent that ran it",
+    BASIS_FLEET: "no person acted: the cost department of the agent's home fleet",
+    BASIS_OWNER: "no person acted and no cost department is set: the agent owner's department",
+}
 
 
 @dataclass(frozen=True)
@@ -88,6 +114,8 @@ class TraceStamp:
     department_resolved: bool
     department_id: uuid.UUID | None
     agent_name_snapshot: str | None
+    #: Which rule placed the department (:data:`DEPARTMENT_BASES`); None when nothing was resolved.
+    department_basis: str | None = None
 
 
 def _ids(values: Iterable[uuid.UUID | None]) -> list[uuid.UUID]:
@@ -202,8 +230,7 @@ async def stamp_traces(
         return {}
     mapping = mapping or await load_department_map(db)
     people = await _people(db, refs, depth=_PARENT_DEPTH)
-    persons = _ids(person for person, _attribution in people.values())
-    departments = await resolve_user_departments(db, persons, mapping) if mapping.configured else {}
+    departments = await place_departments(db, refs, people, mapping)
     agent_ids = _ids(r.agent_id for r in refs.values())
     names: dict[uuid.UUID, str] = {}
     if agent_ids:
@@ -216,8 +243,153 @@ async def stamp_traces(
             attributed_user_id=people[key][0],
             attribution=people[key][1],
             department_resolved=mapping.configured,
-            department_id=departments.get(people[key][0]) if people[key][0] is not None else None,
+            department_id=departments[key][0],
             agent_name_snapshot=names.get(r.agent_id) if r.agent_id is not None else None,
+            department_basis=departments[key][1],
         )
         for key, r in refs.items()
     }
+
+
+async def place_departments(
+    db: AsyncSession,
+    refs: Mapping[Hashable, TraceRefs],
+    people: Mapping[Hashable, tuple[uuid.UUID | None, str]],
+    mapping: DepartmentMap,
+) -> dict[Hashable, tuple[uuid.UUID | None, str | None]]:
+    """``key -> (department, basis)`` of every trace of *refs*, whose person and attribution are *people*.
+
+    Shared by a new stamp and the backfill's re-resolution of a stamped trace,
+    so both place a department by the same rule. ``(None, None)`` until a
+    department exists, and for usage attributed to nobody.
+    """
+    if not mapping.configured:
+        return dict.fromkeys(refs, (None, None))
+    persons = _ids(person for person, _attribution in people.values())
+    departments = await resolve_user_departments(db, persons, mapping)
+    placed = await served_departments(db, refs, people)
+    answer: dict[Hashable, tuple[uuid.UUID | None, str | None]] = {}
+    for key in refs:
+        person = people[key][0]
+        department_id, basis = placed.get(key, (None, BASIS_PERSON))
+        if basis in (BASIS_PERSON, BASIS_OWNER):
+            department_id = departments.get(person) if person is not None else None
+        answer[key] = (department_id, basis if person is not None or basis in (BASIS_AGENT, BASIS_FLEET) else None)
+    return answer
+
+
+async def served_departments(
+    db: AsyncSession,
+    refs: Mapping[Hashable, TraceRefs],
+    people: Mapping[Hashable, tuple[uuid.UUID | None, str]],
+    *,
+    depth: int = _PARENT_DEPTH,
+) -> dict[Hashable, tuple[uuid.UUID | None, str]]:
+    """``key -> (department, basis)`` of the traces of *refs* with no acting person behind them.
+
+    A trace absent from the answer counts for its person's department
+    (:data:`BASIS_PERSON`). A trace present with :data:`BASIS_OWNER` and no
+    department counts for its owner's: the caller resolves it.
+
+    No acting person: an UNATTENDED run (no person triggered it and it acts as
+    the owner of its assignment or agent - a per-person fan-out or a run-as
+    identity acts for that person), a trace attributed to its agent's owner,
+    or the child of such a trace (a sub-agent, a consult, a flow step: it
+    inherits its parent's department while it counts for the same person). The
+    parent is resolved from what it names, not from its stored stamp, so a
+    re-attribution reads the same whatever order it walks the traces in.
+    """
+    runs: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, bool]] = {}
+    run_ids = _ids(r.assignment_run_id for r in refs.values())
+    if run_ids:
+        rows = await db.execute(
+            select(
+                AssignmentRun.id,
+                AssignmentRun.agent_id,
+                AssignmentRun.user_id,
+                AssignmentRun.triggered_by_user_id,
+                Assignment.user_id.label("assignment_owner"),
+                Agent.user_id.label("agent_owner"),
+            )
+            .outerjoin(Assignment, Assignment.id == AssignmentRun.assignment_id)
+            .outerjoin(Agent, Agent.id == AssignmentRun.agent_id)
+            .where(AssignmentRun.id.in_(run_ids))
+        )
+        for row in rows.all():
+            owners = {row.assignment_owner, row.agent_owner} - {None}
+            acting = row.user_id or row.assignment_owner or row.agent_owner
+            unattended = row.triggered_by_user_id is None and (acting is None or acting in owners)
+            runs[row.id] = (row.agent_id, acting, unattended)
+
+    parents: dict[uuid.UUID, tuple[uuid.UUID | None, tuple[uuid.UUID | None, str]]] = {}
+    parent_ids = _ids(r.parent_trace_id for r in refs.values() if r.assignment_run_id not in runs)
+    if parent_ids and depth > 0:
+        rows = (
+            await db.execute(
+                select(
+                    LLMTrace.id,
+                    LLMTrace.user_id,
+                    LLMTrace.agent_id,
+                    LLMTrace.assignment_run_id,
+                    LLMTrace.parent_trace_id,
+                    LLMTrace.conversation_id,
+                    LLMTrace.attributed_user_id,
+                    LLMTrace.attribution,
+                ).where(LLMTrace.id.in_(parent_ids), LLMTrace.attribution.is_not(None))
+            )
+        ).all()
+        parent_refs = {
+            row.id: TraceRefs(row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id)
+            for row in rows
+        }
+        parent_people = {row.id: (row.attributed_user_id, row.attribution) for row in rows}
+        resolved = await served_departments(db, parent_refs, parent_people, depth=depth - 1)
+        parents = {parent_id: (parent_people[parent_id][0], placed) for parent_id, placed in resolved.items()}
+
+    serving: dict[Hashable, uuid.UUID] = {}
+    placed: dict[Hashable, tuple[uuid.UUID | None, str]] = {}
+    for key, r in refs.items():
+        person, attribution = people[key]
+        run = runs.get(r.assignment_run_id) if r.assignment_run_id is not None else None
+        if run is not None:
+            agent_id, acting, unattended = run
+            if unattended and (person is None or person == acting):
+                serving[key] = agent_id
+            continue
+        parent = parents.get(r.parent_trace_id) if r.parent_trace_id is not None else None
+        if parent is not None and parent[0] == person:
+            placed[key] = parent[1]
+        elif attribution == "agent_owner" and r.agent_id is not None:
+            serving[key] = r.agent_id
+    if not serving:
+        return placed
+
+    agent_ids = _ids(serving.values())
+    own = {
+        row.id: row.cost_department_id
+        for row in (
+            await db.execute(select(Agent.id, Agent.cost_department_id).where(Agent.id.in_(agent_ids)))
+        ).all()
+    }
+    fleets = {
+        row.agent_id: row.cost_department_id
+        for row in (
+            await db.execute(
+                select(FleetMember.agent_id, Fleet.cost_department_id)
+                .join(Fleet, Fleet.id == FleetMember.fleet_id)
+                .where(
+                    FleetMember.agent_id.in_(agent_ids),
+                    FleetMember.role == FLEET_ROLE_MEMBER,
+                    Fleet.cost_department_id.is_not(None),
+                )
+            )
+        ).all()
+    }
+    for key, agent_id in serving.items():
+        if own.get(agent_id) is not None:
+            placed[key] = (own[agent_id], BASIS_AGENT)
+        elif fleets.get(agent_id) is not None:
+            placed[key] = (fleets[agent_id], BASIS_FLEET)
+        else:
+            placed[key] = (None, BASIS_OWNER)
+    return placed

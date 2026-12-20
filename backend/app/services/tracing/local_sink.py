@@ -380,6 +380,7 @@ class LocalPGSink:
             attribution=stamp.attribution if stamp else None,
             department_id=stamp.department_id if stamp else None,
             department_resolved_at=stamped_at if stamp and stamp.department_resolved else None,
+            department_basis=stamp.department_basis if stamp else None,
             agent_name_snapshot=_strip_null_bytes(stamp.agent_name_snapshot) if stamp else None,
             cached_input_tokens=_cached_input_tokens(trace.usage_details),
             created_at=datetime.now(UTC),
