@@ -126,52 +126,69 @@ def _clean_name(value: str) -> tuple[str, str | None]:
     return name, None
 
 
+async def get_drive_item(
+    ctx: MicrosoftContext, client: AutoRefreshClient, item_base: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """What Graph holds of the driveItem at *item_base*, or the error that refused the read."""
+    resp, err = await ctx.request(
+        client, "get", item_base, _PROVIDER, "read the drive item", params={"$select": _ITEM_SELECT}
+    )
+    if err or resp is None:
+        return None, err or "Error: Microsoft Graph returned nothing for the drive item."
+    return resp.json() or {}, None
+
+
+async def locate_drive_item(
+    ctx: MicrosoftContext, client: AutoRefreshClient, url: str, item_path: str, site_id: str
+) -> tuple[_Item | None, str | None]:
+    """The drive item a tool names by ``url`` or by ``item_path`` (with ``site_id`` for a library).
+
+    Shared by the drive upkeep and the workbook tools, so both address a file the same way.
+    """
+    link = (url or "").strip()
+    path = (item_path or "").strip().strip("/")
+    if bool(link) == bool(path):
+        return None, (
+            "Error: give the file by url (its SharePoint / OneDrive link) or by "
+            "item_path (with site_id for a SharePoint library), not both."
+        )
+    if link:
+        if not link.lower().startswith("https://"):
+            return None, "Error: provide the full https:// SharePoint/OneDrive URL of the file."
+        target, err = await _resolve_drive_url(ctx, client, link)
+        if target is None:
+            return None, err or "Error: could not resolve that URL to a drive item."
+        located = target.item_base
+    else:
+        site = (site_id or "").strip()
+        if site:
+            drive, _by_address, err = await _site_drive_base(ctx, client, site)
+            if err or drive is None:
+                return None, err
+        else:
+            drive = f"{_BASE_URL}/me/drive"
+        located = f"{drive}/root:/{_encode_drive_path(path)}"
+    meta, err = await get_drive_item(ctx, client, located)
+    if err or meta is None:
+        return None, err
+    drive_id = (meta.get("parentReference") or {}).get("driveId")
+    item_id = meta.get("id")
+    if not drive_id or not item_id:
+        return None, "Error: Microsoft Graph did not say which drive holds that item."
+    drive_base = f"{_BASE_URL}/drives/{drive_id}"
+    return _Item(drive_base, f"{drive_base}/items/{item_id}", meta), None
+
+
 def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register the drive upkeep tools on *executor* and return their definitions."""
 
     async def _get_item(client: AutoRefreshClient, item_base: str) -> tuple[dict[str, Any] | None, str | None]:
-        resp, err = await ctx.request(
-            client, "get", item_base, _PROVIDER, "read the drive item", params={"$select": _ITEM_SELECT}
-        )
-        if err or resp is None:
-            return None, err or "Error: Microsoft Graph returned nothing for the drive item."
-        return resp.json() or {}, None
+        return await get_drive_item(ctx, client, item_base)
 
     async def _locate(
         client: AutoRefreshClient, url: str, item_path: str, site_id: str
     ) -> tuple[_Item | None, str | None]:
-        link = (url or "").strip()
-        path = (item_path or "").strip().strip("/")
-        if bool(link) == bool(path):
-            return None, (
-                "Error: give the file by url (its SharePoint / OneDrive link) or by "
-                "item_path (with site_id for a SharePoint library), not both."
-            )
-        if link:
-            if not link.lower().startswith("https://"):
-                return None, "Error: provide the full https:// SharePoint/OneDrive URL of the file."
-            target, err = await _resolve_drive_url(ctx, client, link)
-            if target is None:
-                return None, err or "Error: could not resolve that URL to a drive item."
-            located = target.item_base
-        else:
-            site = (site_id or "").strip()
-            if site:
-                drive, _by_address, err = await _site_drive_base(ctx, client, site)
-                if err or drive is None:
-                    return None, err
-            else:
-                drive = f"{_BASE_URL}/me/drive"
-            located = f"{drive}/root:/{_encode_drive_path(path)}"
-        meta, err = await _get_item(client, located)
-        if err or meta is None:
-            return None, err
-        drive_id = (meta.get("parentReference") or {}).get("driveId")
-        item_id = meta.get("id")
-        if not drive_id or not item_id:
-            return None, "Error: Microsoft Graph did not say which drive holds that item."
-        drive_base = f"{_BASE_URL}/drives/{drive_id}"
-        return _Item(drive_base, f"{drive_base}/items/{item_id}", meta), None
+        return await locate_drive_item(ctx, client, url, item_path, site_id)
 
     async def _child(
         client: AutoRefreshClient, drive_base: str, folder_id: str, name: str

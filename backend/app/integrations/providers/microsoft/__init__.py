@@ -25,6 +25,8 @@ SharePoint and To Do for the signed-in user. Split by domain (mirrors the
                        Teams file sends.
 * ``drive_ops``      - drive file upkeep: rename, move, delete (recycle bin),
                        export to PDF.
+* ``workbook``       - Excel workbooks edited in place (Graph workbook API):
+                       sheets, ranges, tables, while the file is open in Excel.
 * ``sharepoint``     - sites and their files.
 * ``tasks``          - Microsoft To Do.
 * ``teams_channels`` - teams, channels, channel messages and members.
@@ -59,6 +61,7 @@ from . import (
     teams_chats,
     teams_members,
     transcripts,
+    workbook,
 )
 from ._chat_file_markers import wrap_chat_send_file_markers
 from ._common import _BASE_URL, GRAPH_API, MicrosoftContext
@@ -86,6 +89,7 @@ _DOMAINS = (
     calendar,
     files,
     drive_ops,
+    workbook,
     sharepoint,
     tasks,
     teams_channels,
