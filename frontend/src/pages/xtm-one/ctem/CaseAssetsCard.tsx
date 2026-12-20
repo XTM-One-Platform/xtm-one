@@ -170,6 +170,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       csv: (r) => r.last_seen ?? "",
       firstSort: "desc",
       hideable: true,
+      // At 1080 the card is under 56rem: Last seen and Severity step aside (back from Columns) so the table never scrolls sideways.
+      hideBelow: "4xl",
     },
     {
       key: "severity",
@@ -178,6 +180,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       sortValue: (r) => r.severity ?? "",
       csv: (r) => r.severity ?? "",
       hideable: true,
+      hideBelow: "4xl",
     },
     {
       key: "cvss",
