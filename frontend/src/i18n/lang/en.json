@@ -24963,7 +24963,7 @@
   "No source read an open finding in 30 days": "No source read an open finding in 30 days",
   "CTEM source signals not resolved": "CTEM source signals not resolved",
   "Unresolved signals": "Unresolved signals",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.",
+  "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.": "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.",
   "Finding not found": "Finding not found",
   "This finding is gone: its source no longer reports it, or it was never read here.": "This finding is gone: its source no longer reports it, or it was never read here.",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.",
