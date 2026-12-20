@@ -1341,12 +1341,14 @@ notion:get_notion_page
 notion:get_notion_page_properties
 notion:get_notion_page_property
 notion:get_notion_user
+notion:get_notion_view
 notion:list_notion_block_children
 notion:list_notion_children
 notion:list_notion_comments
 notion:list_notion_databases
 notion:list_notion_templates
 notion:list_notion_users
+notion:list_notion_views
 notion:query_notion_database
 notion:search_notion
 odoo:count_odoo_records

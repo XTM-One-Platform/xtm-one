@@ -10,8 +10,8 @@ import app.integrations.providers.notion as notion
 from app.services.integration_tools import _SafeIntegrationExecutor
 
 # Every tool the package must expose (a guard against accidental removal during
-# future refactors). 28 total: the original surface + the gap-closers
-# (restore_notion_page, get_notion_me) + the file uploader.
+# future refactors): the original surface + the gap-closers
+# (restore_notion_page, get_notion_me) + the file tools + the view tools.
 _REQUIRED_TOOLS = {
     "search_notion",
     "list_notion_children",
@@ -29,6 +29,11 @@ _REQUIRED_TOOLS = {
     "list_notion_templates",
     "create_notion_database",
     "update_notion_database",
+    "list_notion_views",
+    "get_notion_view",
+    "create_notion_view",
+    "update_notion_view",
+    "delete_notion_view",
     "get_notion_block",
     "list_notion_block_children",
     "append_notion_blocks",
@@ -54,7 +59,7 @@ def test_notion_package_builds_full_surface_without_duplicates():
     defs, _ = _build()
     names = [d.name for d in defs]
     assert len(names) == len(set(names)), "duplicate tool names detected"
-    assert len(names) == 29
+    assert len(names) == 34
 
 
 def test_notion_required_tools_present():
@@ -80,7 +85,7 @@ def test_notion_build_tools_degrades_without_raising_on_empty_token():
     # Notion does not gate tools on the token (calls would 401 at runtime);
     # building must still not raise and must keep the full surface.
     defs = notion.build_tools("", executor)
-    assert len(defs) == 29
+    assert len(defs) == 34
 
 
 def test_notion_package_reexports_consumer_surface():
