@@ -234,21 +234,55 @@ async def test_enforce_effective_from_skips_older_traces(monkeypatch):
     assert newer.total_cost == Decimal("0.006")
 
 
+def _group(model, *, count, has_usage=True, day=None, provider=None):
+    """One row of the dry run's grouped count: model, the provider keys (type, text), usage, day, count."""
+    keys = ("string", provider, None, None, None, None) if provider else (None,) * 6
+    return (model, *keys, has_usage, day or date(2025, 11, 1), count)
+
+
 @pytest.mark.asyncio
 async def test_dry_run_counts_without_writing(monkeypatch):
     _patch_prices(monkeypatch, _HAIKU_PRICE)
     stats_calls = _patch_stats(monkeypatch)
 
-    trace = _trace()
-    db = _FakeSession([[trace], [], []])
+    db = _FakeSession([[_group("claude-haiku-4-5-20251001", count=1)], []])
 
     result = await repricing.reprice_null_costs(db, dry_run=True)
 
     assert result.traces_updated == 1
-    assert trace.total_cost is None
     assert db.committed == 0
     assert db.rolled_back == 1
     assert not stats_calls
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_counts_a_backlog_in_one_grouped_read_per_table(monkeypatch):
+    """#6346: the preview of thousands of rows outlived the request limit when it walked them in batches.
+
+    It reads one grouped count per table, judges each group once, and lands every row in the counter
+    the real run would use.
+    """
+    _patch_prices(monkeypatch, _HAIKU_PRICE)
+    _patch_stats(monkeypatch)
+    traces = [
+        _group("claude-haiku-4-5-20251001", count=3517, provider="anthropic"),
+        _group("claude-haiku-4-5-20251001", count=40, day=date(2025, 9, 1)),
+        _group("claude-haiku-4-5-20251001", count=7, has_usage=False),
+    ]
+    spans = [_group("claude-haiku-4-5-20251001", count=9000), _group(None, count=2)]
+    db = _FakeSession([traces, spans])
+
+    result = await repricing.reprice_null_costs(db, dry_run=True, enforce_effective_from=True)
+
+    assert (result.traces_updated, result.traces_skipped_effective_from, result.traces_skipped_no_usage) == (
+        3517,
+        40,
+        7,
+    )
+    assert (result.spans_updated, result.spans_skipped_no_price) == (9000, 2)
+    assert len(db.statements) == 2
+    assert all("GROUP BY" in sql and "LIMIT" not in sql for sql in db.statements)
+    assert db.committed == 0
 
 
 @pytest.mark.asyncio
@@ -762,7 +796,7 @@ async def test_the_route_answers_409_while_a_job_runs(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_dry_run_counts_in_the_request_and_writes_nothing(monkeypatch):
     _patch_prices(monkeypatch, _HAIKU_PRICE)
-    db = _FakeSession([[_trace(started_at=datetime.now(UTC) - timedelta(days=2))], [], []])
+    db = _FakeSession([[_group("claude-haiku-4-5-20251001", count=1)], []])
 
     response = await _call_reprice_route(db, dry_run=True)
 

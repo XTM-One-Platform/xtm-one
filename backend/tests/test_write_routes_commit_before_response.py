@@ -221,6 +221,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by _PriceMemo\(\) in app\.services\.tracing\.repricing\.reprice_null_costs": (
         "a memo of model prices: it only reads"
     ),
+    r"session captured by _PriceMemo\(\) in app\.services\.tracing\.repricing\._count_null_costs": (
+        "a memo of model prices: it only reads (the dry run's grouped count, which ends in a rollback)"
+    ),
     r"session captured by DeepInvestigationOrchestrator\(\) in "
     r"app\.services\.deep_investigation_chat\.run_deep_investigation_chat": (
         "the investigation run (continuation route): commit_each_step commits "
