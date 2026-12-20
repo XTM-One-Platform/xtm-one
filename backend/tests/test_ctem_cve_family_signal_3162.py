@@ -2,7 +2,8 @@
 
 """#3162: one OpenCTI CVE related to N software versions is one signal, scoped and small.
 
-- the listener keys a software ``has`` relationship on (CVE, product family), its versions merged;
+- the listener keys a software ``has`` relationship on the CVE alone (#6301; (CVE, product family) before),
+  its versions and product families merged;
 - a hop says on what it verified the version (``exact``, ``range``, ``below_fix``...);
 - a decision record keeps ten related signal ids and twenty hops, with their totals.
 """
@@ -90,7 +91,7 @@ def test_a_delivery_without_the_cve_id_keys_on_the_vulnerability() -> None:
         assert fields is not None
         assert fields["evidence"]["software"] == ["google chrome"]
         assert f"internal-{n}" not in fields["dedupe_key"]
-        assert "vulnerability--0001|google chrome" in fields["dedupe_key"]
+        assert fields["dedupe_key"] == "new_vulnerability:opencti:vulnerability--0001"
         keys.add(fields["dedupe_key"])
     assert len(keys) == 1
 
@@ -125,18 +126,22 @@ def test_a_release_number_stays_in_the_family() -> None:
         assert fields is not None
         assert fields["evidence"]["software"] == [name]
         keys.add(fields["dedupe_key"])
-    assert len(keys) == 2
+    # #6301: two releases are two products of one signal, never two signals.
+    assert len(keys) == 1
     assert pa.version_basis("Microsoft SharePoint Server 2019", {"16.0.10337"}, "microsoft sharepoint server 2019") == (
         "release_named"
     )
 
 
-def test_another_product_family_is_another_signal() -> None:
+def test_another_product_family_is_a_sighting_of_the_same_signal() -> None:
+    # #6301: one signal per CVE; the other product joins its ``software`` evidence.
     chrome = listeners._opencti_signal(_row(), _relationship("4.0.249.14", 1))
     edge = _relationship("4.0.249.14", 2)
     edge["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = "microsoft edge 120.0"
     other = listeners._opencti_signal(_row(), edge)
-    assert chrome and other and chrome["dedupe_key"] != other["dedupe_key"]
+    assert chrome and other and chrome["dedupe_key"] == other["dedupe_key"]
+    merged = signals.merge_evidence(signals.merge_evidence({}, chrome["evidence"]), other["evidence"])
+    assert merged["software"] == ["google chrome", "microsoft edge"]
 
 
 def test_the_same_version_twice_counts_once() -> None:

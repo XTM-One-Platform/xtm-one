@@ -110,11 +110,13 @@ def _delivery(software: str, n: int) -> dict[str, Any]:
     }
 
 
-def test_one_patch_tuesday_cve_gives_one_inside_signal_per_windows_product() -> None:
+def test_one_patch_tuesday_cve_gives_one_inside_signal_with_every_windows_product() -> None:
     recorded = [listeners._opencti_signal(_row(), _delivery(name, n)) for n, name in enumerate(PATCH_TUESDAY)]
     assert all(r is not None for r in recorded)
-    keys = sorted({r["dedupe_key"].rpartition("|")[2] for r in recorded if r})
-    assert keys == ["windows 10", "windows 11", "windows server 2016", "windows server 2019"]
+    # #6301: one signal per CVE; each release family is a product of its evidence.
+    assert {r["dedupe_key"] for r in recorded if r} == {f"new_vulnerability:opencti:{CVE}"}
+    families = sorted({f.lower() for r in recorded if r for f in r["evidence"]["software"]})
+    assert families == ["windows 10", "windows 11", "windows server 2016", "windows server 2019"]
     by_key: dict[str, dict[str, Any]] = {}
     for r in recorded:
         assert r is not None

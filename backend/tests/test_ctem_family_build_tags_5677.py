@@ -91,7 +91,7 @@ def test_two_builds_of_one_cve_give_one_signal_with_both_versions() -> None:
     recorded = [listeners._opencti_signal(_row(), _delivery(name, n)) for n, name in enumerate(builds)]
     assert all(r is not None for r in recorded)
     keys = {r["dedupe_key"] for r in recorded if r}
-    assert keys == {f"new_vulnerability:opencti:{CVE}|ggml llama.cpp"}
+    assert keys == {f"new_vulnerability:opencti:{CVE}"}
     merged: dict[str, Any] = {}
     for r in recorded:
         assert r is not None
