@@ -1855,15 +1855,48 @@ async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool
     """
     if getattr(case, "remediation_kind", None) != "upgrade" or _dependency_signal(signal):
         return False
-    assets = signal_member_assets(signal)
-    if not assets:
+    if not signal_member_assets(signal):
         return False
     from app.services.ctem_case_versions import running_asset_names
 
-    running = {_fold(n) for n in await running_asset_names(db, case)}
-    if not running:
+    return runs_none_of(signal, await running_asset_names(db, case))
+
+
+def reached_assets(signal: Any) -> list[str]:
+    """Every folded asset a chain hop of *signal*'s decision reached, proven or not (#6328, pure).
+
+    A one-word ``name`` match (``cc`` inside ``siemens desigo_cc 10.0``) is among them: it is how a
+    member joined an upgrade case before #6329, and what the boot repair reads to move it out.
+    """
+    decision = getattr(signal, "decision", None)
+    if not isinstance(decision, dict):
+        return []
+    raw_reconcile, raw_scope = decision.get("reconcile"), decision.get("scope")
+    reconcile: dict[str, Any] = raw_reconcile if isinstance(raw_reconcile, dict) else {}
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    reached, sources = reconcile.get("primary_assets"), scope.get("sources")
+    hops: list[Any] = list(reached) if isinstance(reached, list) else []
+    for entry in sources if isinstance(sources, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
+            hops += entry["chain"]
+    names = [hop.get("asset") for hop in hops if isinstance(hop, dict) and isinstance(hop.get("asset"), str)]
+    return list(dict.fromkeys(_fold(n) for n in names if _fold(n)))
+
+
+def runs_none_of(signal: Any, running: Any, *, reached: bool = False) -> bool:
+    """Whether none of *signal*'s assets is among *running*, the assets running an upgrade case's product (#6328, pure).
+
+    The assets are :func:`signal_member_assets`; with *reached*, a signal that has none is read by its
+    :func:`reached_assets` (the boot repair of the members joined before #6329). False on doubt: a
+    dependency signal, a signal that names no asset, or no running asset read.
+    """
+    if _dependency_signal(signal):
         return False
-    return not any(a in running for a in assets)
+    assets = signal_member_assets(signal) or (reached_assets(signal) if reached else [])
+    folded = {_fold(n) for n in running or ()} - {""}
+    if not assets or not folded:
+        return False
+    return not any(a in folded for a in assets)
 
 
 def _dependency_signal(signal: Any) -> bool:

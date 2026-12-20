@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301, #6306) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301, #6306, #6328) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -69,6 +69,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_signal_source_repair import run_upgrade_repair as signal_source
     from app.services.ctem_threat_reach_backfill import run_upgrade_repair as threat_reach_backfill
     from app.services.ctem_unaffected_close_repair import run_upgrade_repair as unaffected_close
+    from app.services.ctem_upgrade_member_repair import run_upgrade_repair as upgrade_member
     from app.services.inventory.opencrq_detail_repair import run_upgrade_repair as opencrq_detail
     from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
@@ -79,6 +80,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-has-cve-key-repair", has_cve_key),
         # #6301: one case issue per CVE x asset: the duplicate members and their join history rows folded.
         ("ctem-case-issue-fold", case_issue_fold),
+        # #6328: the upgrade-case members whose asset does not run the product, moved out and decided again.
+        ("ctem-upgrade-member-repair", upgrade_member),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
         ("ctem-past-due-repair", past_due),
