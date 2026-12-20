@@ -80,9 +80,11 @@ async def _read(monkeypatch: pytest.MonkeyPatch, n: int) -> _RecordingSession:
 
 
 async def test_the_statement_count_does_not_follow_the_number_of_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #6303: only the installed software read is batched, one statement per SOFTWARE_ASSET_BATCH assets.
     small = await _read(monkeypatch, 3)
     large = await _read(monkeypatch, 2500)
-    assert len(small.statements) == len(large.statements)
+    batches = -(-2500 // pa.SOFTWARE_ASSET_BATCH)
+    assert len(large.statements) == len(small.statements) + batches - 1
 
 
 async def test_no_statement_carries_one_parameter_per_asset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,8 +95,8 @@ async def test_no_statement_carries_one_parameter_per_asset(monkeypatch: pytest.
             assert id_column not in sql, f"an expanding IN list binds one parameter per id: {id_column}"
     software = [sql for sql, _ in session.statements if "organization_asset_software" in sql]
     assert software and all("= ANY (" in sql for sql in software)
-    asset_ids = next(p["asset_ids"] for sql, p in session.statements if "organization_asset_software" in sql)
-    assert len(asset_ids) == 2500, "the ids travel as one array"
+    asset_ids = [a for sql, p in session.statements if "organization_asset_software" in sql for a in p["asset_ids"]]
+    assert len(asset_ids) == 2500, "the ids travel as arrays, one per batch (#6303)"
 
 
 def test_the_installed_software_read_has_a_covering_index() -> None:

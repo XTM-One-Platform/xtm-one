@@ -1547,7 +1547,11 @@ batch order, so the issue cap keeps the same relations. The list read logs its p
 phases of one page, #4152), so a slow `/ctem-cases` names its phase in the logs. The primary asset index of a view
 build (`_primary_asset_reach`) is read in a database session of its own while the products
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
-second one. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
+second one. The scoped view of one case (`read_case_view`) takes the same shared index
+(`_case_primary_asset_reach`, #6303), never a read of every link on the request; the index reads
+the installed software of its assets by batches of `SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
+index that could not be read is an error log and `primary_assets_unread` on the case answer, as on
+the list. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
 cancelled with the index when the product read fails. So is the inventory's identifier index
 the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
