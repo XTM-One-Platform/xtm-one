@@ -118,11 +118,18 @@ class _Db:
         return _Result()
 
 
-async def test_the_every_asset_read_keeps_the_newest_reading_in_sql_and_is_bounded() -> None:
+async def test_the_every_asset_read_keeps_the_newest_reading_in_sql_and_is_bounded(monkeypatch: Any) -> None:
     import uuid
 
     from sqlalchemy.dialects.postgresql.base import PGDialect
 
+    from app.services.inventory import software_store
+
+    async def _stored(_db: Any, _org: Any) -> tuple[str, ...]:
+        return ("chrome",)
+
+    # #6303: the read binds the organization's stored keys, read once per cache window.
+    monkeypatch.setattr(software_store, "stored_product_keys", _stored)
     db = _Db()
     rows = await versions._read_asset_rows(db, uuid.uuid4(), ("chrome",), None)  # type: ignore[arg-type]
     assert rows == []

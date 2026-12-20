@@ -39,7 +39,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, func, not_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
@@ -537,17 +537,53 @@ def renamed_package_rows(soft: Any) -> tuple[ColumnElement[bool], ...]:
     return (not_(or_(*stale)),) if stale else ()
 
 
+def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...]:
+    """The stored product keys :func:`product_filter`'s patterns select for *keys* (pure, #6303).
+
+    The same rule as the SQL patterns: an exact key, or the label's key behind a word
+    (``% key``), before one (``key %``) or between two (``% key %``).
+    """
+    if not keys:
+        return ()
+    label = keys[0]
+    exact = set(keys)
+    tail, head, middle = " " + label, label + " ", " " + label + " "
+    return tuple(
+        k for k in dict.fromkeys(stored) if k and (k in exact or k.endswith(tail) or k.startswith(head) or middle in k)
+    )
+
+
+async def stored_keys_of(db: AsyncSession, organization_id: uuid.UUID, keys: tuple[str, ...]) -> tuple[str, ...]:
+    """The organization's stored product keys *keys* stand for (#6303), for :func:`product_filter`.
+
+    The distinct stored keys come from :func:`software_store.stored_product_keys` (one read per
+    organization and cache window, shared by concurrent callers, dropped by every writer of the
+    installations, #6248), so a case read binds exact keys and never scans the organization's
+    software with an unanchored ``LIKE``. A failed read raises: the caller's inventory handling
+    says the inventory was not read, never an empty answer.
+    """
+    from app.services.inventory import software_store
+
+    return covered_keys(await software_store.stored_product_keys(db, organization_id), keys)
+
+
 def _like_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def product_filter(column: Any, keys: tuple[str, ...]) -> ColumnElement[bool]:
+def product_filter(column: Any, keys: tuple[str, ...], stored: tuple[str, ...] | None = None) -> ColumnElement[bool]:
     """The product rows a case's *keys* stand for: an exact key, or the label behind a publisher.
 
     Bound patterns beside the key list, so the read stays bounded; :func:`matches_case`
     then keeps only the rows whose prefix is a publisher (#1736) and whose trailing words are
     qualifiers (``mozilla thunderbird (x64 fr)``, ``oracle virtualbox 7.2.6``, #2748).
+
+    #6303: with *stored* (:func:`stored_keys_of`, the organization's stored keys the patterns
+    cover), an exact ``IN`` the ``(organization_id, product_key, version)`` index serves, never
+    the unanchored ``LIKE`` that scans every software row of the organization.
     """
+    if stored is not None:
+        return column.in_(stored) if stored else false()
     label = _like_escape(keys[0])
     return or_(
         column.in_(keys),
@@ -3208,6 +3244,9 @@ async def _read_asset_rows(
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
     named = [asset.name_key.in_([n[:300] for n in names])] if names is not None else []
+    stored = await stored_keys_of(db, organization_id, keys)
+    if not stored:
+        return []
     columns = (
         asset.name_key.label("name_key"),
         asset.name.label("display"),
@@ -3226,7 +3265,7 @@ async def _read_asset_rows(
         soft.organization_id == organization_id,
         asset.organization_id == organization_id,
         *named,
-        product_filter(soft.product_key, keys),
+        product_filter(soft.product_key, keys, stored),
         *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
@@ -3293,20 +3332,25 @@ async def _read_running_names(
 ) -> list[tuple[str, str, str]]:
     """(asset name, vendor, product) of every asset with a software row of *keys* (one read, #2047)."""
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
+    stored = await stored_keys_of(db, organization_id, keys)
+    if not stored:
+        return []
     result = await db.execute(
         select(asset.name, soft.vendor, soft.product)
         .join(asset, asset.id == soft.asset_id)
         .where(
             soft.organization_id == organization_id,
             asset.organization_id == organization_id,
-            product_filter(soft.product_key, keys),
+            product_filter(soft.product_key, keys, stored),
         )
         .distinct()
     )
     return [(str(n or ""), str(v or ""), str(p or "")) for n, v, p in result.all()]
 
 
-def _platforms_query(organization_id: uuid.UUID, keys: tuple[str, ...]) -> Select[Any]:
+def _platforms_query(
+    organization_id: uuid.UUID, keys: tuple[str, ...], stored: tuple[str, ...] | None = None
+) -> Select[Any]:
     """The platform (``os_family``) of every asset running one of *keys* (#1572).
 
     A join on the software rows, never a list of asset ids: the bind parameters
@@ -3321,7 +3365,7 @@ def _platforms_query(organization_id: uuid.UUID, keys: tuple[str, ...]) -> Selec
         .where(
             asset.organization_id == organization_id,
             soft.organization_id == organization_id,
-            product_filter(soft.product_key, keys),
+            product_filter(soft.product_key, keys, stored),
         )
         .distinct()
     )
@@ -3331,7 +3375,10 @@ async def _read_platforms(db: AsyncSession, organization_id: uuid.UUID, keys: tu
     """The platform (``os_family``) of each asset running the case's product, one read (#1572)."""
     if not keys:
         return {}
-    result = await db.execute(_platforms_query(organization_id, keys))
+    stored = await stored_keys_of(db, organization_id, keys)
+    if not stored:
+        return {}
+    result = await db.execute(_platforms_query(organization_id, keys, stored))
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
@@ -3374,9 +3421,12 @@ async def _read_rows(
     and only of its own *ecosystems* (:func:`ecosystem_rows`, #3891).
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
+    stored = await stored_keys_of(db, organization_id, keys)
+    if not stored:
+        return [], {}, {}
     where = (
         soft.organization_id == organization_id,
-        product_filter(soft.product_key, keys),
+        product_filter(soft.product_key, keys, stored),
         *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),

@@ -168,6 +168,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
         "request's, and a write route reaching it writes nothing there"
     ),
+    r"depth limit at stored_keys_of in app\.services\.ctem_case_versions\._read_(asset_rows|platforms|rows)"
+    r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
+        "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
+        "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"

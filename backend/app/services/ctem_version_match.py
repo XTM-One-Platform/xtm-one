@@ -28,6 +28,7 @@ the reason.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 import uuid
@@ -525,6 +526,24 @@ def _read_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[Map
 
     task.add_done_callback(done)
     return task
+
+
+async def shared_for_case(case: Any) -> dict[str, Any] | None:
+    """``ctem_case_versions.for_case`` of *case* for the case read, shared with the list reads (#6303).
+
+    The answer kept per case version (``updated_at``) for :data:`READ_MEMO_SECONDS` serves it at once;
+    else the one read in flight for that version on this worker is joined, or started in a session of
+    its own (:func:`_read_later`, at most :data:`READ_CONCURRENCY` at once), so concurrent opens of a
+    case and the list never read the same inventory twice nor hold the request's connection through it.
+    The case read waits for the answer (it serves the versions); a failed read raises, as ``for_case``
+    did on the request session, and is never kept. The caller gets a copy it may change.
+    """
+    snapshot = _case_snapshot(case)
+    key = _memo_key(snapshot)
+    hit, answer = _held(key, time.monotonic())
+    if not hit:
+        answer = await asyncio.shield(_read_later(key, snapshot))
+    return copy.deepcopy(dict(answer)) if answer is not None else None
 
 
 async def reconcile_rows_unverified(

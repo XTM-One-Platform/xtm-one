@@ -1672,7 +1672,9 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             issues = [dict(i) for i in issues]
             if case_versions.attribute_assets(issues, await case_versions.running_asset_names(db, case)):
                 rendered["issues"] = issues
-        running = await case_versions.for_case(db, case)
+        # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
+        # its own session), never a second read of the same inventory on this request's connection.
+        running = await version_match.shared_for_case(case)
         # The asset count agrees with the running versions this read serves (#2225).
         version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
         # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
