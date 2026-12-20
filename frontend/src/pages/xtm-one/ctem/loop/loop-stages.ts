@@ -95,7 +95,7 @@ function epoch(iso: string | null | undefined): number | null {
 /**
  * The stages of a `case_opened` signal placed by its case's progress (#4447). A signal that joined
  * a case already open (#6305) reads "Joined the case" at its own join time, the case's opening beside
- * it, and every later stage the case reached before the join is marked `beforeJoin`: its date is the
+ * it, and every later stage the case finished before the join is marked `beforeJoin`: its date is the
  * case's, never the signal's. Without a join time the signal's decision (then its first sighting)
  * bounds it, so no stage earlier than the signal is ever drawn as the signal's own.
  */
@@ -127,7 +127,8 @@ function caseLoop(
       return { key: stage.key, label: "Joined the case", status, at: joinedAt, caseOpenedAt: progress.case_opened_at ?? null };
     }
     const reachedAt = epoch(time);
-    const beforeJoin = index > 3 && join !== null && reachedAt !== null && reachedAt < join;
+    // #6317 UX round 1 B1: only a stage the case finished before the join is the case's step; the stage it waits at now stays the signal's.
+    const beforeJoin = index > 3 && status === "passed" && join !== null && reachedAt !== null && reachedAt < join;
     return beforeJoin ? { key: stage.key, label: stage.label, status, at: time, beforeJoin } : { key: stage.key, label: stage.label, status, at: time };
   });
 }

@@ -153,14 +153,30 @@ describe("signalLoop of a signal that joined an older case", () => {
     },
   });
 
-  it("marks every stage the case reached before the join as the case's, never the signal's", () => {
+  it("marks every stage the case finished before the join as the case's, never the signal's", () => {
     const stages = signalLoop(joined);
     const byKey = Object.fromEntries(stages.map((s) => [s.key, s]));
-    for (const key of ["prioritize", "validate", "decide", "mobilize"]) expect(byKey[key].beforeJoin).toBe(true);
+    for (const key of ["prioritize", "validate", "decide"]) expect(byKey[key].beforeJoin).toBe(true);
     expect(byKey.prioritize.at).toBe("2026-12-14T09:00:00Z");
     const join = Date.parse("2026-12-20T07:32:00Z");
-    const ownEarlier = stages.slice(4).filter((s) => !s.beforeJoin && s.at !== null && Date.parse(s.at) < join);
+    const ownEarlier = stages.slice(4).filter((s) => s.status === "passed" && !s.beforeJoin && s.at !== null && Date.parse(s.at) < join);
     expect(ownEarlier).toEqual([]);
+  });
+
+  // #6317 UX round 1 B1: the case still waits at its current stage after the join, so that row stays the signal's.
+  it("the current stage reached before the join has no beforeJoin", () => {
+    const mobilize = signalLoop(joined).find((s) => s.key === "mobilize");
+    expect(mobilize).toMatchObject({ status: "current", at: "2026-12-16T09:00:00Z" });
+    expect(mobilize?.beforeJoin).toBeUndefined();
+  });
+
+  it("a stopped stage reached before the join has no beforeJoin", () => {
+    const close = signalLoop({
+      ...joined,
+      case_progress: { ...joined.case_progress!, stage: "close", status: "stopped", case_state: "accepted_risk", resolution_kind: "accepted_risk", reached: { ...joined.case_progress!.reached, close: "2026-12-18T09:00:00Z" } },
+    }).find((s) => s.key === "close");
+    expect(close?.status).toBe("stopped");
+    expect(close?.beforeJoin).toBeUndefined();
   });
 
   it("reads Joined the case at its own join time, the case's opening beside it", () => {
