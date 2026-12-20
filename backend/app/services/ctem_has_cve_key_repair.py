@@ -121,7 +121,9 @@ async def repair_has_cve_keys(
     while True:
         query = select(CtemSignal).where(*scope)
         if after is not None:
-            bound = tuple_(literal(after[0], CtemSignal.recorded_by.type), literal(after[1], CtemSignal.dedupe_key.type))
+            bound = tuple_(
+                literal(after[0], CtemSignal.recorded_by.type), literal(after[1], CtemSignal.dedupe_key.type)
+            )
             query = query.where(tuple_(CtemSignal.recorded_by, CtemSignal.dedupe_key) > bound)
         rows = list(
             (await db.execute(query.order_by(CtemSignal.recorded_by, CtemSignal.dedupe_key).limit(page))).scalars()
