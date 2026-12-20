@@ -154,7 +154,7 @@ def test_an_alias_of_a_matched_asset_is_never_listed_not_in_inventory() -> None:
 async def test_fold_issues_reads_the_inventory_once_and_folds_every_member(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[set[str]] = []
 
-    async def fake(_db: Any, _org: Any, names: Any) -> dict[str, tuple[str, str]]:
+    async def fake(_db: Any, _org: Any, names: Any, **_kw: Any) -> dict[str, tuple[str, str]]:
         calls.append(set(names))
         return {FQDN: (HOST, RECORD), RECORD: (HOST, RECORD)}
 
@@ -167,7 +167,7 @@ async def test_fold_issues_reads_the_inventory_once_and_folds_every_member(monke
 
 @pytest.mark.asyncio
 async def test_an_unreadable_inventory_folds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake(_db: Any, _org: Any, _names: Any) -> dict[str, tuple[str, str]]:
+    async def fake(_db: Any, _org: Any, _names: Any, **_kw: Any) -> dict[str, tuple[str, str]]:
         return {}
 
     monkeypatch.setattr(case_assets, "inventory_names", fake)

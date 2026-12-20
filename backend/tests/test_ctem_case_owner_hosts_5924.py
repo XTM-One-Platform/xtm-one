@@ -135,7 +135,9 @@ async def test_the_case_asset_count_counts_one_laptop_on_two_unreconciled_assets
     issue = SimpleNamespace(assets=("laptop-01", "laptop-01.corp.example"), assets_not_in_inventory=())
     issues: dict[str, Any] = {"s-1": issue}
     monkeypatch.setattr(
-        case_assets, "fold_issue", lambda i, r: SimpleNamespace(assets=tuple(case_assets.fold_names(i.assets, r)[0]))
+        case_assets,
+        "fold_issue",
+        lambda i, r, *_a: SimpleNamespace(assets=tuple(case_assets.fold_names(i.assets, r)[0])),
     )
     assert await case_assets.fold_issues(cast("Any", Session()), uuid.uuid4(), issues) == 1
     assert issues["s-1"].assets == ("laptop-01",)

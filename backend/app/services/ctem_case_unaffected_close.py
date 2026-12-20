@@ -24,7 +24,8 @@ way its page reads it and decides, rules only:
   as exposure, unchanged.
 
 A case is resolved ``not_relevant`` only when every open member is a signal and
-every member is ``not_affected`` or ``stale``. Its members close with one evidence
+every member is ``not_affected`` or ``stale``, and no open evidence request asks about
+a host no member is (#6306: the pass never closes such a request unweighed). Its members close with one evidence
 line each (asset, verdict, source, last seen, days, signal id), its open decisions
 and timers are cancelled as a platform action with that evidence (never answered
 in a person's name), and ``ctem_case.resolved`` is raised. A gate that waits for a
@@ -47,7 +48,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,24 @@ def member_verdict(
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
     read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
     return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
+
+
+def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[str]:
+    """The hosts an open evidence request of the case asks about that no member verdict weighed (#6306, pure).
+
+    *events* are the case's ``evidence_request`` events. A case whose decision waits on a fact about such a
+    host is never resolved on its members alone: the pass keeps it open and names the host.
+    """
+    from app.services.ctem_case_assets import asset_key, decision_hosts
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    events = list(events)
+    pending = {" ".join(w.lower().split()) for w in open_evidence_requests(events)}
+    if not pending:
+        return []
+    still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
+    weighed = {asset_key(v.name) for v in verdicts}
+    return [h for h in decision_hosts(still_open) if asset_key(h) not in weighed]
 
 
 def settles(verdicts: list[Verdict]) -> bool:
@@ -433,6 +452,19 @@ async def _settle_case(
     stale_days = await _stale_days(db, case.organization_id, cache)
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
     if not settles(verdicts):
+        return False
+    # #6306: an open evidence request about a host outside the members keeps the case open.
+    asked = (
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if hosts := unweighed_hosts(sorted(asked, key=lambda e: _aware(e.at) or now), verdicts):
+        logger.info("CTEM case %s stays open: an evidence request about %s is unanswered", case.id, ", ".join(hosts))
         return False
     if await retire._preconditions_owed(db, case.id):
         return False
