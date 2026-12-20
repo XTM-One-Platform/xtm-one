@@ -1771,7 +1771,26 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `open_at_source` counts the rows a source still reports open (accepted rows
   apart), and `with_head_counts` makes it the head's `open_at_source_count` on
   every case, open or resolved, on the page and in `get_ctem_case`; the member
-  issues' own count stays served as `open_at_source_issue_count`.
+  issues' own count stays served as `open_at_source_issue_count`. A row whose
+  state is fixed, not affected or accepted is never counted affected, a retest
+  newer than an open source included; the live read gives the silent-device
+  rule its clock.
+- Consistency report (#6338): `ctem_case_consistency` checks each folded table
+  against its own inputs, independently of the rule that built it: per row
+  `unknown_state`, `no_reason`, `exposed_without_input`,
+  `closed_over_open_source` (a fixed or not-affected row over a source open
+  after the reading it rests on), `counted_affected_when_not`,
+  `not_read_beside_version`, `fix_not_a_version`; per case
+  `open_count_mismatch`, `state_counts_mismatch`,
+  `closing_says_fixed_over_open` and `resolved_over_open` (a resolved case a
+  source still reports open). `GET /ctem/cases/consistency` (administrators,
+  read only, `limit` up to 2000 newest vulnerability cases) answers the counts
+  per contradiction, the resolved-over-open breakdown by `resolution_kind` and
+  up to 5 case ids each; a case whose read fails is counted `cases_unread`.
+  Run it before and after a deploy. The end-to-end scenarios of
+  `test_ctem_case_consistency_e2e_6338_postgres.py` drive the real paths
+  (asset records, `exposure_findings.record` open, fixed and reopened, signals,
+  retests, accepted copies) and assert the report finds nothing on them.
 - History: vertical event list with actor (person Avatar, or the system or
   agent icon of 7.0), time
   (relative with the locale date in its tooltip), reason, evidence link.
