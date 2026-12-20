@@ -348,44 +348,60 @@ def signal_key(provider: str, integration_id: str, event_key: str, payload: Any)
     return key if len(key) <= OBJECT_KEY_MAX else None
 
 
-def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], int]:
-    """#4888: the versions a folded row brings and how many deliveries they stand for: its own, then its folded."""
-    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
+def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], list[str], int]:
+    """#4888: the versions a folded row brings, their product families (#6301) and how many deliveries
+    they stand for: its own, then its folded."""
+    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY, folded_product
 
     found = _software_fold(row[1], row[3], row[4])
     versions = [found[1]] if found and found[1] else []
+    products = [p for p in (folded_product(v) for v in versions) if p]
     total = len(versions)
     carried = row[4].get(FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
     if isinstance(carried, Mapping):
         versions.extend(v for v in carried.get("versions") or [] if isinstance(v, str) and v)
+        products.extend(p for p in carried.get("products") or [] if isinstance(p, str) and p)
         more = carried.get("total")
         total += more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
-    return versions, total
+    return versions, products, total
 
 
 def with_folded(payload: Any, folded: list[tuple[Any, ...]]) -> dict[str, Any]:
-    """#4888: *payload* carrying the versions of the *folded* rows (bounded, counted). Pure."""
+    """#4888: *payload* carrying the versions of the *folded* rows (bounded, counted). Pure.
+
+    #6301: the distinct product families of every folded row are carried too (``products``, bounded by
+    :data:`~app.services.ctem_signals.SOFTWARE_PRODUCTS_KEPT`, not by the versions kept), so a product
+    folded past the first :data:`~app.services.ctem_signals.SOFTWARE_VERSIONS_KEPT` versions still
+    reaches the ``software`` list the scope gate decides a relationship signal on.
+    """
     from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
-    from app.services.ctem_signals import SOFTWARE_VERSIONS_KEPT
+    from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT, SOFTWARE_VERSIONS_KEPT
 
     merged = dict(payload) if isinstance(payload, Mapping) else {}
     carried = merged.get(FOLDED_VERSIONS_KEY)
     versions: list[str] = []
+    products: list[str] = []
     total = 0
     if isinstance(carried, Mapping):
         versions = [v for v in carried.get("versions") or [] if isinstance(v, str) and v]
+        products = [p for p in carried.get("products") or [] if isinstance(p, str) and p]
         more = carried.get("total")
         total = more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
     for row in folded:
-        brought, count = _folded_of(row)
+        brought, families, count = _folded_of(row)
         total += count
         for value in brought:
             if len(versions) >= SOFTWARE_VERSIONS_KEPT:
                 break
             if value not in versions:
                 versions.append(value[:200])
-    if versions or total:
-        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "total": total}
+        for family in families:
+            if len(products) >= SOFTWARE_PRODUCTS_KEPT:
+                break
+            if family not in products:
+                products.append(family[:200])
+    if versions or products or total:
+        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "products": products, "total": total}
     return merged
 
 

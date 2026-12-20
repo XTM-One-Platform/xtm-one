@@ -487,8 +487,16 @@ def _relationship_fields(
 
 
 #: #4888: the payload key under which the signal inbox writes what it folded into a software ``has`` delivery:
-#: ``{"versions": [...], "total": N}``, the versions of the folded deliveries (the first ones) and how many.
+#: ``{"versions": [...], "products": [...], "total": N}``, the versions of the folded deliveries (the first
+#: ones), the distinct product families of every folded delivery (#6301) and how many deliveries.
 FOLDED_VERSIONS_KEY = "_xtm_folded_versions"
+
+
+def folded_product(version: str) -> str:
+    """#6301: the product family a folded software version names (the lower-cased value when no family)."""
+    from app.services.ctem_primary_assets import software_family
+
+    return (software_family(version) or version.strip().lower())[:200]
 
 
 def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None:
@@ -517,21 +525,23 @@ def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None
     if kept:
         evidence[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
         evidence[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(len(own) + total, len(evidence[SOFTWARE_VERSIONS_EVIDENCE]))
-        _fold_products(evidence, kept)
+    carried = [p for p in folded.get("products") or [] if isinstance(p, str) and p]
+    _fold_products(evidence, [*carried, *(folded_product(v) for v in kept)])
 
 
-def _fold_products(evidence: dict[str, Any], versions: list[str]) -> None:
-    """#6301: the product family of every folded version added to the ``software`` list of *evidence*.
+def _fold_products(evidence: dict[str, Any], families: list[str]) -> None:
+    """#6301: the product family of every folded delivery added to the ``software`` list of *evidence*.
 
     The inbox folds every ``has`` delivery of one CVE (one signal per CVE), so the folded deliveries may
-    name other products: each family joins the list the scope gate decides on, distinct, own first.
+    name other products: each family joins the list the scope gate decides on, distinct, own first. The
+    inbox carries the families themselves (``products`` of :data:`FOLDED_VERSIONS_KEY`), so a product
+    folded past the versions kept is never lost; the families of the kept versions are added for a
+    payload folded before ``products`` existed.
     """
-    from app.services.ctem_primary_assets import software_family
     from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT
 
     products = [v for v in evidence.get("software") or [] if isinstance(v, str) and v]
-    for value in versions:
-        family = software_family(value) or value.strip().lower()
+    for family in families:
         if family and family not in products:
             products.append(family[:200])
     if products:

@@ -826,7 +826,12 @@ kept: `SOFTWARE_PRODUCTS_KEPT` = 2000 is a row-size guard far above any
 advisory, not a working cap; any other signal keeps the latest sighting's `software`.
 The gate-change test (`gate_fields_changed`) reads the merged evidence, so a
 sighting that adds a product decides the signal again and a known product
-does not. Signals recorded before under `<CVE>|<family>` keep their key; a
+does not. The signal inbox (#4888) folds every `has` delivery of one CVE before
+the gate: the folded payload (`_xtm_folded_versions`) carries the first
+`SOFTWARE_VERSIONS_KEPT` versions and, apart from them, the distinct product
+families of every folded delivery (`products`, bounded by
+`SOFTWARE_PRODUCTS_KEPT`), so a product folded past the versions kept still
+reaches `software`. Signals recorded before under `<CVE>|<family>` keep their key; a
 repair pass that merges them is a later slice of #6301.
 
 ## 4. Three ways in

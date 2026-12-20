@@ -95,6 +95,31 @@ def test_two_families_of_one_cve_fold_into_one_signal_naming_both() -> None:
     assert evidence[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 20
 
 
+def test_every_folded_product_reaches_the_gate_past_the_versions_kept() -> None:
+    # #6301: 120 one-version SKUs then a few Edge builds fold into one signal; the versions stop at
+    # SOFTWARE_VERSIONS_KEPT but every family reaches ``software``, the list the scope gate decides on.
+    batch = [_row(n, _has(n, f"acme router rx{n:03d} 1.0")) for n in range(120)]
+    batch += [_row(1000 + n, _has(1000 + n, f"microsoft edge {n}.0")) for n in range(3)]
+    kept, folded = inbox.fold_signals(batch)
+    assert len(kept) == 1 and len(folded) == 122
+    evidence = _record_fields(kept[0][4])["evidence"]
+    assert len(evidence[signals.SOFTWARE_VERSIONS_EVIDENCE]) == signals.SOFTWARE_VERSIONS_KEPT
+    assert evidence[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 123
+    families = {listeners.folded_product(f"acme router rx{n:03d} 1.0") for n in range(120)}
+    families.add(listeners.folded_product("microsoft edge 0.0"))
+    assert set(evidence["software"]) == families
+    assert len(evidence["software"]) == 121
+
+
+def test_folded_products_survive_a_second_fold() -> None:
+    # #6301: a row already carrying folded products (an earlier drain) keeps them when folded again.
+    first = inbox.with_folded(_has(1, "google chrome 1.0"), [_row(2, _has(2, "microsoft edge 1.0"))])
+    again = inbox.with_folded(_has(3, "mozilla firefox 1.0"), [_row(1, first)])
+    products = again[listeners.FOLDED_VERSIONS_KEY]["products"]
+    assert listeners.folded_product("microsoft edge 1.0") in products
+    assert listeners.folded_product("google chrome 1.0") in products
+
+
 def test_a_placeholder_software_keeps_one_signal_per_cve() -> None:
     batch = [_row(n, _has(n, "n/a n/a (n/a)")) for n in range(5)]
     batch += [_row(10 + n, _has(10 + n, "n/a n/a (n/a)", cve="CVE-2026-488802")) for n in range(5)]
