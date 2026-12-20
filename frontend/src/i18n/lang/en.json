@@ -25132,6 +25132,8 @@
   "{count, plural, one {# device has no known fix} other {# devices have no known fix}}": "{count, plural, one {# device has no known fix} other {# devices have no known fix}}",
   "{count, plural, one {# device has no data} other {# devices have no data}}": "{count, plural, one {# device has no data} other {# devices have no data}}",
   "Every device is fixed, not affected or accepted: the case closes at its next check.": "Every device is fixed, not affected or accepted: the case closes at its next check.",
+  "The risk is accepted until {date}: the case reopens then, unless the devices are fixed.": "The risk is accepted until {date}: the case reopens then, unless the devices are fixed.",
+  "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.": "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.",
   "Closes when {conditions}.": "Closes when {conditions}.",
   "{closes} Also: {blockers}.": "{closes} Also: {blockers}.",
   "No device is left to fix, but {blockers}: a person decides.": "No device is left to fix, but {blockers}: a person decides.",

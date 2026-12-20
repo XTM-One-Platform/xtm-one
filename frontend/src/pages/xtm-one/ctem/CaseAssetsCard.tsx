@@ -158,6 +158,20 @@ function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
 function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const { t_i18n, intl } = useFormatter();
+  // An accepted-risk case does not close: it reopens when the acceptance ends (#6338, point 6).
+  if (table.closing?.accepted) {
+    const until = table.closing.accepted_until;
+    const text = until
+      ? t_i18n("The risk is accepted until {date}: the case reopens then, unless the devices are fixed.", {
+          date: intl.formatDate(`${until}T00:00:00Z`, { dateStyle: "medium", timeZone: "UTC" }),
+        })
+      : t_i18n("The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.");
+    return (
+      <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable="false" data-accepted="true">
+        <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      </div>
+    );
+  }
   const c = closingCounts(table);
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;

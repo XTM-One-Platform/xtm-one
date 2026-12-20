@@ -810,6 +810,10 @@ interface CtemCaseAssetValidated {
 interface CtemCaseAssetClosing {
   counts: Record<CtemCaseAssetRowState, number>;
   closable: boolean;
+  /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
+  accepted?: boolean;
+  /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
+  accepted_until?: string | null;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */

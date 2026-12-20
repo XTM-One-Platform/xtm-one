@@ -243,6 +243,26 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/the case closes at its next check/);
   });
 
+  it("says an accepted-risk case reopens when the acceptance ends, never that it closes", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 2, fixed: 0, not_affected: 0 };
+    draw(
+      table([row("dexpc", "accepted"), row("lap-01", "accepted")], {
+        closing: { counts, closable: false, accepted: true, accepted_until: "2027-03-31" },
+      }),
+    );
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing.getAttribute("data-closable")).toBe("false");
+    expect(closing.textContent).toMatch(/The risk is accepted until Mar 31, 2027: the case reopens then, unless the devices are fixed\./);
+    expect(closing.textContent).not.toMatch(/closes at its next check/);
+    expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
+  });
+
+  it("says an accepted-risk case with no end date reopens when the acceptance ends", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 1, fixed: 0, not_affected: 0 };
+    draw(table([row("dexpc", "accepted")], { closing: { counts, closable: false, accepted: true, accepted_until: null } }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/the case reopens when the acceptance ends/);
+  });
+
   it("pages 200 assets ten at a time", () => {
     const rows = Array.from({ length: 200 }, (_, i) => row(`host-${String(i).padStart(3, "0")}`, i % 2 ? "exposed" : "fix_unknown"));
     draw(table(rows));
