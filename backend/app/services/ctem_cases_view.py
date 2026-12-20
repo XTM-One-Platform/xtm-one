@@ -2942,6 +2942,9 @@ def hydrate(
         # What the agent read for that verdict, the Exposure tile's panel (#5355).
         "exposure_read": exposure_read_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
+        # #6303: why the inventory's primary asset links could not be read for this view (None: read), so
+        # the case page says its primary assets are unknown instead of showing none.
+        "primary_assets_unread": view.primary_assets_unread,
     }
 
 

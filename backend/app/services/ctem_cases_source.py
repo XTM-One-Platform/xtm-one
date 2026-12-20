@@ -2491,8 +2491,12 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     view.openaev = await _reads_openaev(db, user_id)
     closed, opened = [*out.closed, *out.looked_up], list(out.issues)
     # #2563: the same primary assets as the list row the viewer's view gives this case.
-    reached = await _reach_primary_assets(db, None, [*closed, *opened])
+    # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
+    # request; an index that could not be read is named on the view, so the case page says so.
+    reach = asyncio.create_task(_case_primary_asset_reach(db))
+    reached = await _reach_primary_assets(db, None, [*closed, *opened], reach=reach)
     closed, opened = reached[: len(closed)], reached[len(closed) :]
+    view.primary_assets_unread = _reach_unread(reach)
     for issue in closed:
         view.issues[issue.member_id] = issue
     for issue in opened:
@@ -2659,14 +2663,30 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
     return index, {pa.primary_asset_key(j.name): j.name for j in profile.primary_assets}
 
 
+async def _case_primary_asset_reach(db: AsyncSession) -> tuple[Any, dict[str, str]]:
+    """#6303: the primary organization's index for one case read, from :func:`_primary_asset_reach_apart`
+    (memo, one shared read per organization). An organization that cannot be read answers an unread index."""
+    from app.services import ctem_primary_assets as pa
+    from app.services.organizations import get_primary
+
+    try:
+        primary = await get_primary(db)
+    except Exception as exc:  # the case read never fails on the inventory links, it says it could not read them
+        return _unread_reach(exc), {}
+    if primary is None:
+        return pa.PrimaryAssetIndex(), {}
+    return await _primary_asset_reach_apart(primary.id)
+
+
 def _unread_reach(exc: BaseException) -> Any:
     """#6247: the index an unreadable read answers: it reaches nothing, is never held (so the next view
-    build or the keep-warm turn reads it again) and names why, so the case list says its primary assets
-    are unread instead of showing none. A warning, never the info line nobody read on ctem.one."""
+    build or the keep-warm turn reads it again) and names why, so the case list and the case page say
+    their primary assets are unread instead of showing none. #6303: an error, never a warning the read
+    carries on past."""
     from app.services import ctem_primary_assets as pa
 
     reason = format_exception_message(exc)
-    logger.warning("CTEM cases: primary asset links unread: %s", reason)
+    logger.error("CTEM cases: primary asset links unread: %s", reason)
     return pa.PrimaryAssetIndex(unread=reason or type(exc).__name__)
 
 
