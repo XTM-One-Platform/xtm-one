@@ -21496,6 +21496,7 @@
   "{count, plural, one {# high} other {# high}}": "{count, plural, other {高 #}}",
   "{count, plural, one {# very high} other {# very high}}": "{count, plural, other {非常に高い #}}",
   "Unmatched": "未照合",
+  "Waiting for a case": "ケース待ち",
   "Parked": "保留",
   "Not in your inventory": "インベントリにありません",
   "OpenAEV note ({type}): context, not a weakness": "OpenAEV のメモ ({type}): 背景情報であり、弱点ではありません",
