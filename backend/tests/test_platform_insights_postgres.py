@@ -59,6 +59,25 @@ DECKS = [("alice", 80), ("alice", 50), ("bob", 30), ("carol", 5), ("alice", 2)]
 #: The two recorded builds, by days ago of their first boot.
 BUILDS = (("1.0.0", "aaaaaaa1", 60), ("1.1.0", "bbbbbbb2", 20))
 
+
+@pytest.fixture
+def own_object_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The object-count figures under a Redis key of this test alone, with no background refresh.
+
+    The figures live under one Redis key the whole install shares, and the integration
+    workers share one Redis: another worker's test refreshing them from its own scratch
+    database, or a refresh a cold read scheduled, would rewrite them (counts and as-of)
+    between this test's refresh and its overview read.
+    """
+    from app.services.platform_insights import object_counts
+
+    own = uuid.uuid4().hex
+    monkeypatch.setattr(object_counts, "_CACHE_KEY", f"{object_counts._CACHE_KEY}:{own}")
+    monkeypatch.setattr(object_counts, "_LEASE_KEY", f"{object_counts._LEASE_KEY}:{own}")
+    monkeypatch.setattr(object_counts, "_local", None)
+    monkeypatch.setattr(object_counts, "refresh_soon", lambda: None)
+
+
 #: Every table but the knowledge-base embeddings, which nothing here reads and
 #: whose half-precision index needs a newer pgvector than some local servers have.
 _TABLES = [table for table in Base.metadata.sorted_tables if table.name != "embeddings"]
@@ -391,6 +410,7 @@ async def test_bucket_release_counts_what_predates_the_history_apart():
         assert any("starts before it" in caveat for caveat in cost["caveats"])
 
 
+@pytest.mark.usefixtures("own_object_counts")
 async def test_objects_are_counted_per_week_and_filtered_by_group():
     async with _platform() as (_sessions, people, _groups):
         weekly = await _call(people["admin"], "query_platform_objects", object_types=["presentation"], bucket="week")
@@ -425,6 +445,7 @@ async def test_objects_are_counted_per_week_and_filtered_by_group():
         assert overview["groups"] == 2
 
 
+@pytest.mark.usefixtures("own_object_counts")
 async def test_fleets_are_objects_counted_listed_and_bucketed():
     """``fleet`` is a type of the union: counted, listed with its archived
     state, bucketed per month, scoped to the caller's own outside the
@@ -471,6 +492,7 @@ async def test_fleets_are_objects_counted_listed_and_bucketed():
         assert overview["objects_by_type"]["fleet"] == 2
 
 
+@pytest.mark.usefixtures("own_object_counts")
 async def test_the_overview_counts_objects_from_the_cache_with_no_union_over_every_table() -> None:
     """#6248: the platform object-count union over every table timed out on a large primary.
 
