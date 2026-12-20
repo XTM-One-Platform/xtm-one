@@ -1095,8 +1095,76 @@ def patch_products(case: Any) -> list[tuple[str, str | list[str]]]:
     return [(label, fixed)] if label and fixed else []
 
 
+#: #6325: the products that ship on another product's build numbers, by the folded name of that product.
+#: The Edge WebView2 Runtime follows Microsoft Edge's builds, so it is read against Edge's fix. Read only
+#: on a case whose own label or signals name the follower (:func:`patch_read_plan`).
+FOLLOWS_BUILDS_OF: dict[str, tuple[str, frozenset[str]]] = {
+    "microsoft edge": (
+        "Microsoft Edge WebView2 Runtime",
+        frozenset(
+            {"microsoft edge webview2 runtime", "edge webview2 runtime", "microsoft edge webview2", "webview2 runtime"}
+        ),
+    ),
+}
+#: #6325: the qualifier an advisory writes after a product name that is the same product (``Microsoft Edge (Chromium-based)``).
+_SAME_PRODUCT_QUALIFIER = re.compile(r"\s*\(chromium-based\)\s*$", re.IGNORECASE)
+
+
+def _follower_key(name: str | None) -> str:
+    return _key(str(name or "").replace("_", " "))
+
+
+def read_group(label: str) -> str:
+    """The product a read *label* reports under: a follower's canonical name for any of its spellings (pure, #6325)."""
+    folded = _follower_key(label)
+    for canonical, aliases in FOLLOWS_BUILDS_OF.values():
+        if folded in aliases:
+            return canonical
+    return label
+
+
+def patch_read_plan(
+    products: Iterable[tuple[str, str | list[str]]], named: Iterable[str | None] = ()
+) -> list[tuple[str, str | list[str]]]:
+    """The ``(label, fix)`` reads of a patch case: each map product, then what follows its builds (pure, #6325).
+
+    An advisory name with a same-product qualifier (``Microsoft Edge (Chromium-based)``) is read under
+    its plain name too, which is what an inventory stores. A product that follows another one's
+    builds (:data:`FOLLOWS_BUILDS_OF`) is read against that product's fix when the case's own label or
+    signals (*named*) name it: under the name they write and under its canonical name. One read per
+    label, first fix kept.
+    """
+    plan: list[tuple[str, str | list[str]]] = []
+    seen: set[str] = set()
+    named_list = [str(n) for n in named if str(n or "").strip()]
+
+    def add(label: str, fixed: str | list[str]) -> None:
+        if label.strip() and _key(label) not in seen:
+            seen.add(_key(label))
+            plan.append((label, fixed))
+
+    for product, fixed in products:
+        add(product, fixed)
+        base = _SAME_PRODUCT_QUALIFIER.sub("", product).strip()
+        if base and base != product:
+            add(base, fixed)
+        follower = FOLLOWS_BUILDS_OF.get(_key(base or product))
+        if follower is None:
+            continue
+        canonical, aliases = follower
+        written = [n for n in named_list if _follower_key(n) in aliases]
+        if written:
+            add(canonical, fixed)
+            for name in written:
+                add(name, fixed)
+    return plan
+
+
 def merge_product_answers(
-    answers: Iterable[tuple[str, str | list[str], Mapping[str, Any] | None]], *, with_devices: bool = False
+    answers: Iterable[tuple[str, str | list[str], Mapping[str, Any] | None]],
+    *,
+    with_devices: bool = False,
+    member_ids: frozenset[str] | None = None,
 ) -> dict[str, Any] | None:
     """One running-versions answer over the products of a patch case (pure, #3885).
 
@@ -1106,23 +1174,34 @@ def merge_product_answers(
     totals add up to ``asset_count`` as :func:`running_versions` counts them. ``None`` when
     no product could be read; an inventory that answers with no asset running any of them is
     ``{"devices": {}}`` with *with_devices*, else ``None``.
+
+    *member_ids* (#6325, the inventory ids of the case's own assets, the answers read on them
+    alone): a member no product is read on counts as not comparable (``assets_product_not_read``),
+    never dropped, and the assets outside the case that run a product are ``same_product_elsewhere``.
     """
     collected = list(answers)
     read = False
     fixes: dict[str, str | list[str]] = {}
     devices: dict[str, dict[str, Any]] = {}
     rows: list[dict[str, Any]] = []
+    elsewhere: set[str] = set()
     for product, fixed, read_one in collected:
         if read_one is None:
             continue
         read = True
+        outside = read_one.get("devices_elsewhere") or (read_one.get("same_product_elsewhere") or {}).get("asset_ids")
+        elsewhere.update(str(a) for a in outside or ())
+        shown = read_group(product)
         for asset, device in (read_one.get("devices") or {}).items():
-            fixes[product] = fixed
+            fixes[shown] = fixed
             entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": [], "also_reported": []})
-            entry["versions"] += [f"{product} {v}" for v in device.get("versions") or ()]
+            # #6325: one product read under two spellings (a follower) lists its version once.
+            entry["versions"] = list(
+                dict.fromkeys([*entry["versions"], *(f"{shown} {v}" for v in device.get("versions") or ())])
+            )
             # #4415: the versions one reading lists beside the one that decided, named per product.
             entry["also_reported"] = _bounded_also_reported(
-                [*entry["also_reported"], *(f"{product} {v}" for v in device.get("also_reported") or ())]
+                [*entry["also_reported"], *(f"{shown} {v}" for v in device.get("also_reported") or ())]
             )
             entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
             status = device.get("status")
@@ -1130,13 +1209,24 @@ def merge_product_answers(
                 entry["status"] = status
         # A product fixed per release line (#3954): each row already names the fix of its own line.
         rows += [
-            {**row, "product": product, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
+            {**row, "product": shown, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
             for row in read_one.get("versions") or ()
+            if not any(
+                r["product"] == shown
+                and r.get("version") == row.get("version")
+                and r.get("asset_ids") == row.get("asset_ids")
+                for r in rows
+            )
         ]
     if not read:
         return None
-    if not devices:
+    unread = sorted(set(member_ids or ()) - set(devices))
+    elsewhere -= set(devices) | set(member_ids or ())
+    if not devices and not unread:
         return {"devices": {}} if with_devices else None
+    if not fixes:
+        # #6325: no product read on any member: the answer still names the fixes the members are held to.
+        fixes = {read_group(p): f for p, f, read_one in collected if read_one is not None}
     rows.sort(key=lambda r: (-int(r.get("asset_count") or 0), _key(r["product"]), str(r.get("version") or "")))
     statuses = [d["status"] for d in devices.values()]
     lined = any(isinstance(v, list) for v in fixes.values())
@@ -1151,7 +1241,7 @@ def merge_product_answers(
         "versions": rows[:MAX_VERSIONS],
         "more_versions": max(0, len(rows) - MAX_VERSIONS),
         "version_count": len({(r["product"], r.get("version")) for r in rows}),
-        "asset_count": len(devices),
+        "asset_count": len(devices) + len(unread),
         "assets_multi_version": sum(1 for d in devices.values() if len(d["versions"]) > 1),
         "version_row_asset_sum": sum(int(r.get("asset_count") or 0) for r in rows),
         "version_rows_note": VERSION_ROWS_NOTE,
@@ -1160,10 +1250,24 @@ def merge_product_answers(
         "platform_unverified": False,
         "assets_below_fixed": statuses.count("below_fixed"),
         "assets_on_fixed": statuses.count("fixed"),
-        "assets_not_comparable": sum(1 for s in statuses if s not in ("below_fixed", "fixed")),
+        "assets_not_comparable": sum(1 for s in statuses if s not in ("below_fixed", "fixed")) + len(unread),
         "assets_fix_not_known_for_platform": 0,
         **also_reported_map(devices),
     }
+    if member_ids is not None:
+        answer["inventory_scope"] = "case"
+    if unread:
+        # #6325: doubt stays exposure: a member whose product is not read is counted, never dropped.
+        answer["assets_product_not_read"] = {"asset_count": len(unread), "asset_ids": unread[:MAX_ROW_ASSET_IDS]}
+    if elsewhere:
+        ordered_elsewhere = sorted(elsewhere)
+        answer["same_product_elsewhere"] = {
+            "asset_count": len(ordered_elsewhere),
+            "asset_ids": ordered_elsewhere[:MAX_ROW_ASSET_IDS],
+        }
+        if with_devices:
+            # Uncapped, for the history only (#3940): never served, like ``devices``.
+            answer["devices_elsewhere"] = ordered_elsewhere
     if lined:
         # #3954: the fixes of each product fixed on several release lines, lowest line first.
         answer["fixed_lines"] = {p: list(v) for p, v in ordered if isinstance(v, list)}
@@ -1175,32 +1279,74 @@ def merge_product_answers(
     return answer
 
 
+async def patch_case_members(db: AsyncSession, case: Any) -> tuple[list[str], list[str], frozenset[str] | None]:
+    """``(names, products, member ids)`` of a patch *case*: what its own signals name (#6325).
+
+    *names* are the asset names the case page reads (:func:`ctem_case_owner.case_signal_asset_names`),
+    *products* the products the signals report (``ctem_case_loop.signal_products``), *member ids* the
+    inventory ids of those names: the assets the running versions count. ``None`` ids when the signals
+    name no asset or cannot be read: the read then keeps the product-wide view.
+    """
+    case_id, organization_id = getattr(case, "id", None), getattr(case, "organization_id", None)
+    if case_id is None or organization_id is None:
+        return [], [], None
+    try:
+        from app.models.ctem_signal import CtemSignal
+        from app.services import ctem_case_owner
+        from app.services.ctem_case_loop import signal_products
+
+        async with db.begin_nested():
+            signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
+            names = list(dict.fromkeys(n for s in signals for n in ctem_case_owner.case_signal_asset_names(s) if n))[
+                :MAX_ASSETS
+            ]
+            ids = await _read_scope_ids(db, organization_id, names) if names else set()
+    except Exception:  # the signals never break a case read
+        logger.info("CTEM patch case members unavailable", exc_info=True)
+        return [], [], None
+    products = list(dict.fromkeys(p for s in signals for p in signal_products(s)))
+    return names, products, frozenset(ids) if names else None
+
+
 async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = False) -> dict[str, Any] | None:
-    """The running versions of a patch *case*'s products, each against its own fix (#3885), else ``None``."""
+    """The running versions of a patch *case*'s products, each against its own fix (#3885), else ``None``.
+
+    #6325: read on the case's own assets (:func:`patch_case_members`); the other assets running a
+    product are ``same_product_elsewhere``, never in the totals. A product that follows another's
+    builds and that the case names is read against that product's fix (:func:`patch_read_plan`).
+    """
     products = patch_products(case)
     if not products:
         return None
+    _names, named, member_ids = await patch_case_members(db, case)
+    plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     # #6302: an OS product is read on the assets' OS build, each asset against its own release's fix.
     answers = [
         (
-            product,
+            label,
             fixed,
             await read_running_versions(
                 db,
                 case.organization_id,
-                product_label=product,
+                product_label=label,
                 fixed_version=fixed if isinstance(fixed, str) else None,
                 with_devices=True,
                 case_id=getattr(case, "id", None),
                 platform_neutral=True,
                 newest_reading=True,
                 fixed_lines=tuple(fixed) if isinstance(fixed, list) else (),
-                os_fixes=os_line_filter(products, product),
+                os_fixes=os_line_filter(products, label),
+                member_ids=member_ids,
             ),
         )
-        for product, fixed in products
+        for label, fixed in plan
     ]
-    return merge_product_answers(answers, with_devices=with_devices)
+    merged = merge_product_answers(answers, with_devices=True, member_ids=member_ids)
+    if with_devices or merged is None:
+        return merged
+    merged.pop("devices", None)
+    merged.pop("devices_elsewhere", None)
+    return merged or None
 
 
 def reading_rows(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1462,7 +1608,9 @@ async def patch_case_unverified(db: AsyncSession, case: Any, answer: Mapping[str
     if members is None:
         return None
     products, rows = members
-    return patch_unverified(answer, products=products, compared=[p for p, _f in patch_products(case)], rows=rows)
+    # #6325: a product that follows a compared product's builds (WebView2 Runtime with Edge) is compared too.
+    plan = patch_read_plan(patch_products(case), [*products, getattr(case, "product_label", None)])
+    return patch_unverified(answer, products=products, compared=[p for p, _f in plan], rows=rows)
 
 
 async def patch_fixed_in_inventory(db: AsyncSession, case: Any, answer: Mapping[str, Any] | None) -> bool:
@@ -1564,8 +1712,13 @@ async def read_running_versions(
     case_view: bool = False,
     component: str | None = None,
     os_fixes: tuple[str, ...] | None = None,
+    member_ids: frozenset[str] | None = None,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
+
+    *member_ids* (#6325, a patch case's own assets, :func:`patch_case_members`): the totals count only
+    those asset ids, the other assets running the product are ``same_product_elsewhere``; an empty set
+    counts none (the case's assets are not in the inventory), never every asset.
 
     *os_fixes* (#6302, a patch case keeping one fix per OS release): only the assets whose OS build is
     on the release line of one of them count the OS (:func:`on_os_lines`).
@@ -1611,6 +1764,7 @@ async def read_running_versions(
             scope_names=scope_names,
             case_view=case_view,
             component=component,
+            member_ids=member_ids,
         )
         if newest is not _NOT_READ:
             return cast("dict[str, Any] | None", newest)
@@ -1632,6 +1786,8 @@ async def read_running_versions(
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case running versions unavailable", exc_info=True)
         return None
+    if member_ids is not None:
+        in_scope = set(member_ids)
     if not counted and not os_assets:
         return {"devices": {}} if with_devices else None
     rows: list[dict[str, Any]] = [
@@ -1649,7 +1805,7 @@ async def read_running_versions(
         a for row in rows if matches_case(product_label, row["vendor"], row["product"]) for a in row["asset_ids"]
     }
     rows += os_rows(os_assets, product_label=product_label, skip=counted_assets)
-    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
+    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label, strict=member_ids is not None)
     elsewhere = (
         {"asset_count": len(elsewhere_ids), "asset_ids": elsewhere_ids[:MAX_ROW_ASSET_IDS]} if elsewhere_ids else None
     )
@@ -1702,8 +1858,11 @@ async def _read_newest_versions(
     scope_names: list[str] | None = None,
     case_view: bool = False,
     component: str | None = None,
+    member_ids: frozenset[str] | None = None,
 ) -> Any:
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
+
+    *member_ids* (#6325): see :func:`read_running_versions`.
 
     *component* (#4872): only the readings of that file or bundle count, before the newest reading
     is picked (:func:`component_rows`); the answer names it (``component_path``), the assets whose
@@ -1729,6 +1888,8 @@ async def _read_newest_versions(
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case newest running versions unavailable", exc_info=True)
         return _NOT_READ
+    if member_ids is not None:
+        in_scope = set(member_ids)
     if len(found) >= MAX_INVENTORY_JOIN_ROWS:
         return _NOT_READ
     others: list[dict[str, Any]] = []
@@ -1736,7 +1897,7 @@ async def _read_newest_versions(
         found, others = component_rows(found, component, product_label)
     newest = newest_readings(found)
     rows = await asyncio.to_thread(reading_rows, newest)
-    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
+    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label, strict=member_ids is not None)
     answer = running_versions(
         rows,
         product_label=product_label,
@@ -2520,6 +2681,10 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     products = patch_products(case)
     if not products:
         return answer
+    # #6325: a product the case names that follows a map product's builds (WebView2 Runtime with Edge) is read too,
+    # so its member is never set apart as running no affected product.
+    _names, named, _ids = await patch_case_members(db, case)
+    plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     merged: dict[str, dict[str, Any]] = {}
     shown: dict[str, str] = {}
     # #6302: the assets of each OS family the case's products name, read once, placed on their release's fix.
@@ -2533,7 +2698,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
             on_product, off_line = os_assets_by_product(family_assets, product_fixes)
             placed.update(on_product)
             unplaced += [{**a, "family": family} for a in off_line]
-        for product, fixed in products:
+        for product, fixed in plan:
             keys = product_keys(product)
             if not keys:
                 continue
@@ -2553,10 +2718,13 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                 entry = merged.setdefault(
                     name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
                 )
-                entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]
+                named_as = read_group(product)
+                entry["versions"] = list(
+                    dict.fromkeys([*entry["versions"], *(f"{named_as} {v}" for v in seen.get("versions") or ())])
+                )
                 # #4415: the versions one reading lists beside the one that decided, named per product.
                 entry["also_reported"] = _bounded_also_reported(
-                    [*entry["also_reported"], *(f"{product} {v}" for v in seen.get("also_reported") or ())]
+                    [*entry["also_reported"], *(f"{named_as} {v}" for v in seen.get("also_reported") or ())]
                 )
                 entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
                 reading = state["reading"]
@@ -3237,15 +3405,21 @@ def scoped_rows(
 
 
 def split_scope(
-    rows: Iterable[Mapping[str, Any]], in_scope: set[str] | None, *, product_label: str | None
+    rows: Iterable[Mapping[str, Any]],
+    in_scope: set[str] | None,
+    *,
+    product_label: str | None,
+    strict: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """*rows* kept to the case's assets, and every other asset running the product, sorted and uncapped (pure).
 
     :func:`scoped_rows` serves the second part capped; the per-device history needs it whole
     (#3940), so an asset that only left the case's scope is never written as gone from the inventory.
+    *strict* (#6325, a patch case's members): an empty *in_scope* keeps no row, never every row.
     """
     copied = [dict(r) for r in rows]
-    if not in_scope:  # not scoped, or no asset of the inventory bears the case's names: every row counts
+    if in_scope is None or (not in_scope and not strict):
+        # not scoped, or no asset of the inventory bears the case's names: every row counts
         return copied, []
     kept: list[dict[str, Any]] = []
     elsewhere: set[str] = set()

@@ -54,7 +54,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   rechecks even when it writes nothing (`source_recheck_due` reads
   `rows_written` and `added` of this run and of `last_result`): only a run whose
   inventory gained an asset makes the recheck due, so a run that only updates
-  assets (every GitHub run moves `last_seen`) never re-decides the backlog. The
+  assets (every GitHub run moves `last_seen`) never re-decides the backlog.
+  An endpoint run (Defender, Intune) whose software changed also decides again
+  the `to_validate` signals of every source whose recorded software references
+  name a product it wrote (#5700, #6335): `version_not_verified` ones on the
+  products it read with a running version, `subject_unresolved` ones on every
+  product it wrote (its own source left out when the own-source recheck above
+  ran), in one `VersionRecheckMatcher` scan per run, same scan cap, match
+  budget, bulk CPU lane and savepoints (`recheck_version_unverified`). The
   recheck (source and held) is the signal side of the run: it is tracked as the
   pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
   `signal_recheck` on the result, never as the inventory's `warning`: a recheck

@@ -4655,12 +4655,42 @@ def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
     return list(out)
 
 
-def _version_unverified_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*."""
+def written_products(software: Mapping[str, Any] | None) -> list[str]:
+    """#6335: every product an endpoint read reports, with a running version or not, each once (pure)."""
+    out: dict[str, None] = {}
+    for rows in (software or {}).values():
+        for row in rows or ():
+            if isinstance(row, Mapping):
+                product = str(row.get("product") or "").strip()
+                if product:
+                    out[product] = None
+    return list(out)
+
+
+def _version_unverified_filter(
+    organization_id: uuid.UUID, since: datetime, *, unresolved: bool = False, exclude_source: str | None = None
+) -> tuple[Any, ...]:
+    """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*.
+
+    #6335: with *unresolved*, the ``to_validate`` / ``subject_unresolved`` signals of any source too, but
+    *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
+    """
+    from sqlalchemy import and_, or_
+
+    reason = CtemSignal.decision["reason_code"].as_string()
+    waiting: Any = reason == "version_not_verified"
+    if unresolved:
+        parked: Any = reason == "subject_unresolved"
+        if exclude_source:
+            parked = and_(
+                parked,
+                or_(CtemSignal.source_provider.is_(None), CtemSignal.source_provider != exclude_source),
+            )
+        waiting = or_(waiting, parked)
     return (
         CtemSignal.organization_id == organization_id,
         CtemSignal.state == "to_validate",
-        CtemSignal.decision["reason_code"].as_string() == "version_not_verified",
+        waiting,
         CtemSignal.updated_at < since,
     )
 
@@ -4683,34 +4713,62 @@ class VersionRecheckMatcher:
     Used by one recheck at a time, from its CPU lane thread (:func:`run_in_cpu_lane`).
     """
 
-    def __init__(self, products: list[str]) -> None:
+    def __init__(
+        self, products: list[str], written: list[str] | None = None, exclude_source: str | None = None
+    ) -> None:
         self.products = list(products)
+        # #6335: every product the read wrote (a version or not): a ``subject_unresolved`` signal of any source
+        # naming one of them is decided again too; empty keeps the #5700 ``version_not_verified`` recheck alone.
+        self.written = list(dict.fromkeys([*self.products, *(written or ())])) if written else []
+        self.exclude_source = exclude_source or None
         self.after: tuple[datetime, uuid.UUID] | None = None
         self.unfinished = False
         self._index: Any = None
         self._seen: dict[str, bool] = {}
+        self._written_index: Any = None
+        self._written_seen: dict[str, bool] = {}
 
-    def names(self, refs: list[Any]) -> bool:
-        """Whether one of *refs* (software references or matched products) names one of the products."""
+    @property
+    def unresolved(self) -> bool:
+        """#6335: whether the ``subject_unresolved`` signals are rechecked too."""
+        return bool(self.written)
+
+    def names(self, refs: list[Any], reason: str | None = None) -> bool:
+        """Whether one of *refs* (software references or matched products) names one of the products.
+
+        #6335: a *reason* ``subject_unresolved`` is matched against every written product, any other against
+        the products read with a running version.
+        """
+        written = reason == "subject_unresolved" and self.unresolved
+        seen = self._written_seen if written else self._seen
         for ref in refs:
             text = str(ref or "")
             if not text.strip():
                 continue
-            hit = self._seen.get(text)
+            hit = seen.get(text)
             if hit is None:
-                if self._index is None:
-                    from app.services.ctem_primary_assets import ProductIndex
-
-                    self._index = ProductIndex(self.products)
-                hit = self._seen[text] = self._index.any_match(text)
+                hit = seen[text] = self._index_for(written).any_match(text)
             if hit:
                 return True
         return False
 
+    def _index_for(self, written: bool) -> Any:
+        from app.services.ctem_primary_assets import ProductIndex
+
+        if written:
+            if self._written_index is None:
+                self._written_index = ProductIndex(self.written)
+            return self._written_index
+        if self._index is None:
+            self._index = ProductIndex(self.products)
+        return self._index
+
     def pick(
         self, page: list[Any], want: int, budget_s: float = VERSION_RECHECK_MATCH_BUDGET_S
     ) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
-        """The ids of *page* rows ``(id, updated_at, software_refs, products)`` naming a product, *want* at most.
+        """The ids of *page* rows ``(id, updated_at, software_refs, products[, reason_code])`` naming a product.
+
+        *want* ids at most.
 
         Answers the ids, the key of the last row read and whether the page was read to its end (False:
         *want* reached or *budget_s* spent). Pure CPU: called in a CPU lane thread, never on the loop.
@@ -4720,8 +4778,9 @@ class VersionRecheckMatcher:
         last: tuple[datetime, uuid.UUID] | None = None
         for row in page:
             sid, updated_at, refs, products = row[0], row[1], row[2], row[3]
+            reason = row[4] if len(row) > 4 else None
             last = (updated_at, sid)
-            if self.names([*_refs_list(refs), *_refs_list(products)]):
+            if self.names([*_refs_list(refs), *_refs_list(products)], reason):
                 ids.append(sid)
                 if len(ids) >= want:
                     return ids, last, False
@@ -4749,8 +4808,16 @@ async def _version_recheck_ids(
     scanned = 0
     exhausted = False
     while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
-        query = select(CtemSignal.id, CtemSignal.updated_at, reconcile["software_refs"], reconcile["products"]).where(
-            *_version_unverified_filter(organization_id, since)
+        query = select(
+            CtemSignal.id,
+            CtemSignal.updated_at,
+            reconcile["software_refs"],
+            reconcile["products"],
+            CtemSignal.decision["reason_code"].as_string(),
+        ).where(
+            *_version_unverified_filter(
+                organization_id, since, unresolved=matcher.unresolved, exclude_source=matcher.exclude_source
+            )
         )
         if after is not None:
             query = query.where(
@@ -4785,6 +4852,8 @@ async def recheck_version_unverified(
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
     matcher: VersionRecheckMatcher | None = None,
+    written: list[str] | None = None,
+    exclude_source: str | None = None,
 ) -> dict[str, int]:
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
@@ -4802,10 +4871,16 @@ async def recheck_version_unverified(
     :data:`VERSION_RECHECK_MATCH_BUDGET_S`; *matcher* (one per sync run) keeps the index, the answers per
     reference and the read position across rounds, moved only once a round's decisions are taken, and
     ``matcher.unfinished`` when the round was cut before the candidates ran out with fewer than *batch* found.
+
+    #6335: with *written* (every product the read wrote), the ``to_validate`` / ``subject_unresolved``
+    signals of any source naming one of them are decided again in the same scan, budget and lane: an
+    OpenCTI signal on a product a Defender or Intune read just wrote no longer waits for its next update.
+    *exclude_source* leaves out the unresolved signals of the sync's own source, already taken by
+    :func:`recheck_source_unmatched` in the same run.
     """
-    if not products:
+    if not products and not written and not (matcher is not None and matcher.unresolved):
         return {}
-    matcher = matcher if matcher is not None else VersionRecheckMatcher(products)
+    matcher = matcher if matcher is not None else VersionRecheckMatcher(products, written, exclude_source)
     matcher.unfinished = False
     want = max(1, int(batch))
     ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)

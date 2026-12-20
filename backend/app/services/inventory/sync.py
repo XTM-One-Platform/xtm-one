@@ -739,11 +739,14 @@ async def _signal_recheck(
     held: bool,
     source: bool,
     versions: list[str] | None = None,
+    written: list[str] | None = None,
 ) -> None:
     """#5083: the signal side of an inventory run, on its own tracked pass (:data:`SIGNAL_RECHECK_NAME`).
 
     #5700: *versions*, the products an endpoint read reported with a running version: the signals of any
     source parked ``version_not_verified`` on one of them are decided again (:func:`_recheck_version_unverified`).
+    #6335: *written*, every product that read wrote: the ``subject_unresolved`` signals of any source naming
+    one of them are decided again in the same pass (the sync's own source left out when *source* took it).
 
     Its outcome goes to ``result["signal_recheck"]`` and to the pass outcomes, never to the inventory's
     ``warning`` or counters: a recheck backlog or failure never turns an inventory sync orange. What it
@@ -773,9 +776,15 @@ async def _signal_recheck(
             outcome["source"] = unmatched
             if unmatched.get("error") or recheck_truncated(unmatched):
                 result["source_recheck_pending"] = True
-        if versions:
+        if versions or written:
             # #5700: a running version an endpoint read wrote can prove a CVE signal of any source parked for want of it.
-            outcome["versions"] = await _recheck_version_unverified(db, versions)
+            # #6335: a product it wrote can resolve the subject of a signal of any source parked subject_unresolved.
+            outcome["versions"] = await _recheck_version_unverified(
+                db,
+                list(versions or ()),
+                written=list(written or ()),
+                exclude_source=str(sync.source or "") if source else None,
+            )
         remaining = sum(
             int(part.get("remaining") or 0)
             for part in (outcome.get("held"), outcome.get("source"))
@@ -802,6 +811,7 @@ async def _signal_recheck(
         "held": held,
         "source": source,
         "versions": len(versions or ()),
+        "written": len(written or ()),
     }
     result["signal_recheck"] = await ctem_pass_runs.track(SIGNAL_RECHECK_NAME, settings, _work())
 
@@ -813,6 +823,15 @@ def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
     if getattr(plan, "error", None) or not result.get("software_changed"):
         return []
     return versioned_products(getattr(plan, "software", None))
+
+
+def written_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
+    """#6335: every product an endpoint read wrote, ``[]`` when it wrote none (pure)."""
+    from app.services.ctem_scope_gate_store import written_products
+
+    if getattr(plan, "error", None) or not result.get("software_changed"):
+        return []
+    return written_products(getattr(plan, "software", None))
 
 
 def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
@@ -894,7 +913,9 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
     return counts
 
 
-async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> dict[str, Any]:
+async def _recheck_version_unverified(
+    db: AsyncSession, products: list[str], *, written: list[str] | None = None, exclude_source: str | None = None
+) -> dict[str, Any]:
     """#5700: decide again the ``version_not_verified`` signals naming *products*; never fails the sync.
 
     The batches of :func:`_recheck_source_unmatched`: each in its own savepoint, halved on a statement
@@ -903,12 +924,14 @@ async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> 
     #6118: one :class:`VersionRecheckMatcher` for the run: the product index is built once, each reference
     matched once, and a round reads on after the candidates the round before it read; a round cut by
     the match budget or the scan cap (``matcher.unfinished``) is followed by another, never read as the end.
+    #6335: *written* widens the same matcher to the ``subject_unresolved`` signals of any source (but
+    *exclude_source*) naming a product the read wrote; same scan, budget, lane and savepoints.
     """
     from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
     from app.services.organizations import get_primary
 
-    if not products:
+    if not products and not written:
         return {}
     await db.flush()
     try:
@@ -924,7 +947,7 @@ async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> 
     since = datetime.now(UTC)
     counts: dict[str, Any] = {}
     batch = RECHECK_SYNC_BATCH
-    matcher = ctem_scope_gate_store.VersionRecheckMatcher(products)
+    matcher = ctem_scope_gate_store.VersionRecheckMatcher(products, written, exclude_source)
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
             async with db.begin_nested():
@@ -1049,9 +1072,13 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             source_due = False
         # #5700: the products this endpoint read wrote with a running version (only when its software changed).
         versions = version_recheck_products(plan, result)
-        if held_due or source_due or versions or _left_out_due(sync, plan):
+        # #6335: every product it wrote: the subject_unresolved signals of any source naming one are decided again.
+        written = written_recheck_products(plan, result)
+        if held_due or source_due or versions or written or _left_out_due(sync, plan):
             # #5083: the signal side of the run, on its own tracked pass, never on the inventory's status.
-            await _signal_recheck(db, sync, plan, result, previous, held=held_due, source=source_due, versions=versions)
+            await _signal_recheck(
+                db, sync, plan, result, previous, held=held_due, source=source_due, versions=versions, written=written
+            )
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:
