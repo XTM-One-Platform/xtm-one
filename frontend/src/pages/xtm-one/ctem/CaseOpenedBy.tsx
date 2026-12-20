@@ -21,6 +21,11 @@
  * Every loop trace button opens the shared trace sheet over the case (Sam,
  * 24 Nov 2026): the case route keeps its pathname and carries `?signal=<id>`,
  * so a reload reopens it and Back, Close or Escape return to the case.
+ *
+ * Short provenance since #6307 (Sam, 20 Dec 2026): when the case read carries
+ * `provenance`, the card opens with one line per source and its count ("6 signals
+ * from Microsoft Defender XDR", "1 signal from OpenCTI"), and the signal list
+ * above (gate decision and loop trace kept) folds behind "Show the signals".
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -35,7 +40,9 @@ import { useCtemCaseSignals, type CtemSignal } from "@/hooks/api/useCtemSignalsA
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
-import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseEvent, CtemCaseProvenance } from "@/hooks/api/useCtemCasesApi";
+import { signalProviderName } from "@/lib/signal-provider-name";
+import { SourceLogo } from "./inventory-icons";
 import { NO_SIGNAL_ORIGIN_LABEL, noSignalOrigin } from "./case-loop-reason";
 import { LoopTraceButton } from "./LoopTraceButton";
 import { LoopTraceSheet, useLoopTraceParam } from "./loop/LoopTraceSheet";
@@ -60,11 +67,89 @@ const LENS_LABEL: Record<string, string> = { inside: "Inside", outside: "Outside
 /** Subjects drawn as chips on a group line before "+N more". */
 const SUBJECT_CHIPS = 4;
 
-export function CaseOpenedBy({ caseId, history }: { caseId: string; history?: readonly CtemCaseEvent[] }) {
-  const { t_i18n } = useFormatter();
+export function CaseOpenedBy({
+  caseId,
+  history,
+  provenance,
+}: {
+  caseId: string;
+  history?: readonly CtemCaseEvent[];
+  /** #6307: the case's signals counted by source; absent on an older API (the list then shows unfolded). */
+  provenance?: CtemCaseProvenance;
+}) {
+  const { t_i18n, intl } = useFormatter();
   const { data, isLoading, isError } = useCtemCaseSignals(caseId);
   const groups = useMemo(() => groupOpenedBySignals(data?.signals ?? []), [data]);
   const trace = useLoopTraceParam();
+  const short = Boolean(provenance && provenance.total > 0);
+  const [listOpen, setListOpen] = useState(false);
+  const listId = `ctem-opened-by-list-${caseId}`;
+  const list = (
+    <ul className="space-y-3" id={short ? listId : undefined}>
+      {groups.map((group) => (
+        <li key={group.key}>
+          {group.signals.length <= OPENED_BY_DETAIL_MAX ? (
+            <ul className="space-y-3">
+              {group.signals.map((s) => (
+                <SignalDetail key={s.id} signal={s} />
+              ))}
+            </ul>
+          ) : (
+            <SignalGroup group={group} />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+
+  if (short && provenance) {
+    return (
+      <Card data-testid="ctem-case-opened-by">
+        <CardHeader>
+          <CardTitle>
+            <CaseCardTitleText icon={CASE_SECTION_ICON.opened_by}>{t_i18n("Opened by")}</CaseCardTitleText>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2 content-base">
+          <ul className="flex flex-col gap-1" data-testid="ctem-case-opened-by-provenance">
+            {provenance.by_source.map((s) => (
+              <li key={s.provider} className="flex min-w-0 items-center gap-2" data-testid="ctem-case-opened-by-source" data-source={s.provider}>
+                <SourceLogo source={s.provider} />
+                <span>
+                  {t_i18n("{count, plural, one {# signal from {source}} other {# signals from {source}}}", {
+                    count: s.count,
+                    source: signalProviderName(s.provider, t_i18n),
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 gap-1 self-start"
+            aria-expanded={listOpen}
+            aria-controls={listId}
+            onClick={() => setListOpen((v) => !v)}
+            data-testid="ctem-case-opened-by-provenance-toggle"
+          >
+            <Icon name="chevron-down" size={16} className={listOpen ? "rotate-180 transition-transform" : "transition-transform"} aria-hidden />
+            <span>{listOpen ? t_i18n("Hide the signals") : t_i18n("Show the signals ({count})", { count: formatCount(intl.locale, provenance.total) })}</span>
+          </Button>
+          {listOpen &&
+            (isLoading && !data ? (
+              <Skeleton className="h-10 w-full" />
+            ) : isError && !data ? (
+              <p className="text-default-secondary">{t_i18n("The signals of this case could not be read.")}</p>
+            ) : (
+              list
+            ))}
+        </CardContent>
+        <LoopTraceSheet signalId={trace.signal} onClose={trace.close} showOpenInSignals currentCaseId={caseId} />
+      </Card>
+    );
+  }
 
   return (
     <Card data-testid="ctem-case-opened-by">
@@ -83,21 +168,7 @@ export function CaseOpenedBy({ caseId, history }: { caseId: string; history?: re
             {t_i18n(NO_SIGNAL_ORIGIN_LABEL[noSignalOrigin(history)])}
           </p>
         ) : (
-          <ul className="space-y-3">
-            {groups.map((group) => (
-              <li key={group.key}>
-                {group.signals.length <= OPENED_BY_DETAIL_MAX ? (
-                  <ul className="space-y-3">
-                    {group.signals.map((s) => (
-                      <SignalDetail key={s.id} signal={s} />
-                    ))}
-                  </ul>
-                ) : (
-                  <SignalGroup group={group} />
-                )}
-              </li>
-            ))}
-          </ul>
+          list
         )}
       </CardContent>
       <LoopTraceSheet signalId={trace.signal} onClose={trace.close} showOpenInSignals currentCaseId={caseId} />

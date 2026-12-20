@@ -90,6 +90,8 @@ import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseFindings } from "./ctem/CaseFindings";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
+import { CaseAssetsCard } from "./ctem/CaseAssetsCard";
+import { MultiSelect } from "@/components/ui/multi-select";
 import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -805,6 +807,8 @@ export default function CtemCaseDetail() {
   // when the state refuses it. Before remediation a person starts it (with an owner, #1503); in
   // remediation or validation they resolve it.
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
+  // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
+  const assetTable = kase.asset_table;
   const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
@@ -824,6 +828,16 @@ export default function CtemCaseDetail() {
       separatorBefore: action === "merge",
     };
   });
+  // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
+  // open issues to move. Offered only to a person who decides and only when an open issue the caller sees remains.
+  const splittable = issueRows.filter((r) => !isRestrictedIssue(r.issue) && r.issue.open);
+  if (assetTable && ctemRights.decide && splittable.length > 0)
+    moreActions.push({
+      id: "ctem-case-split",
+      label: t_i18n("Split into a new case"),
+      onSelect: () => open("split"),
+      separatorBefore: true,
+    });
   if (header.canDelete)
     moreActions.push({
       id: "ctem-case-delete",
@@ -965,9 +979,16 @@ export default function CtemCaseDetail() {
         </Card>
       )}
 
+      {/* #6307: one asset table replaces Issues, Findings, Affected assets and Named in evidence when the API serves it;
+          the old sections stay only for an API older than #6307 PR A. Running versions stays on an upgrade case. */}
+      {assetTable && kase.remediation_kind === "upgrade" && (
+        <CaseRunningVersions productLabel={kase.product_label} fixedVersion={kase.fixed_version} versions={kase.running_versions} />
+      )}
+      {assetTable && <CaseAssetsCard table={assetTable} />}
+
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}
-      {versionsOrAssetsRender(kase) && (
+      {!assetTable && versionsOrAssetsRender(kase) && (
         <CaseVersionsAssetsRow pairable={pairable}>
           {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
           {kase.remediation_kind === "upgrade" && (
@@ -984,10 +1005,12 @@ export default function CtemCaseDetail() {
       )}
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
-      <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
+      {!assetTable && (
+        <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
+      )}
 
       {/* The exposure findings whose signal joined this case, each opening its own page (#5596). */}
-      <CaseFindings caseId={kase.id} />
+      {!assetTable && <CaseFindings caseId={kase.id} />}
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
@@ -997,7 +1020,7 @@ export default function CtemCaseDetail() {
 
       <CaseLoopProvider value={loopState}>
         {/* Origin of the case first, then who works it now (#2956). */}
-        <CaseOpenedBy caseId={kase.id} history={kase.history} />
+        <CaseOpenedBy caseId={kase.id} history={kase.history} provenance={kase.provenance} />
 
         {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
           <CaseWorkCard
@@ -1052,6 +1075,7 @@ export default function CtemCaseDetail() {
         <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
+      {!assetTable && (
       <Card>
         <CardHeader>
           <CardTitle>
@@ -1106,6 +1130,7 @@ export default function CtemCaseDetail() {
           />
         </CardContent>
       </Card>
+      )}
 
       <Card>
         <CardHeader>
@@ -1140,6 +1165,20 @@ export default function CtemCaseDetail() {
           </DialogHeader>
           <DialogBody className="space-y-4">
             {dialog === "start" && <p className="content-base">{t_i18n("You become the owner if the case has none.")}</p>}
+            {dialog === "split" && assetTable && (
+              <SettingsField id="case-split-issues" label={t_i18n("Issues to move")} required>
+                <MultiSelect
+                  id="case-split-issues"
+                  options={splittable.map((r) => ({ value: r.key, label: isRestrictedIssue(r.issue) ? r.key : issueLabel(r.issue, t_i18n) }))}
+                  selected={picked}
+                  onChange={setPicked}
+                  placeholder={t_i18n("Pick the open issues to move")}
+                  searchPlaceholder={t_i18n("Search")}
+                  emptyOptionsLabel={t_i18n("No open issue")}
+                  noMatchLabel={t_i18n("No match")}
+                />
+              </SettingsField>
+            )}
             {dialog === "split" && (
               <SettingsField
                 id="case-split-title"

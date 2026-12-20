@@ -25076,5 +25076,19 @@
   "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.",
   "Busy workers": "Busy workers",
   "Event loop delay (seconds)": "Event loop delay (seconds)",
-  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop."
+  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.",
+  "State at source": "State at source",
+  "Assets (case asset table)": "Assets",
+  "Not read (source state)": "Not read",
+  "Show assets not affected (case asset table)": "Show assets not affected",
+  "{source}: {state}": "{source}: {state}",
+  "{source}: {state}, last seen {date}": "{source}: {state}, last seen {date}",
+  "{source} could not be read: its state on this asset is unknown": "{source} could not be read: its state on this asset is unknown",
+  "{source} could not be read: its rows say Not read": "{source} could not be read: its rows say Not read",
+  "{count, plural, one {# signal from {source}} other {# signals from {source}}}": "{count, plural, one {# signal from {source}} other {# signals from {source}}}",
+  "Show the signals ({count})": "Show the signals ({count})",
+  "Hide the signals": "Hide the signals",
+  "Issues to move": "Issues to move",
+  "Pick the open issues to move": "Pick the open issues to move",
+  "No open issue": "No open issue"
 }
