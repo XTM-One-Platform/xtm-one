@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "Repricer les traces à 0 $",
   "Reprice $0 traces?": "Repricer les traces à 0 $ ?",
   "Reprice": "Repricer",
+  "Repricing started": "Recalcul des coûts lancé",
   "Nothing to reprice": "Rien à repricer",
   "{percent}% full": "{percent} % utilisé",
   "{summary}: click for details": "{summary} : cliquez pour voir le détail",
@@ -25144,5 +25145,6 @@
   "Open the finding page": "Ouvrir la page du constat",
   "Finding on this device": "Constat sur cet appareil",
   "Open the device page": "Ouvrir la page de l’appareil",
-  "No source reports a finding on this device.": "Aucune source ne signale de constat sur cet appareil."
+  "No source reports a finding on this device.": "Aucune source ne signale de constat sur cet appareil.",
+  "Repricing traces": "Recalcul des coûts des traces en cours"
 }
