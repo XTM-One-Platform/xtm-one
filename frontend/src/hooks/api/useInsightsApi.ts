@@ -21,6 +21,23 @@ export function useDepartmentMapping() {
   });
 }
 
+/**
+ * The departments an administrator picks as an agent's or a fleet's cost
+ * department (#6349): a side read of a settings form, so a failure never
+ * replaces the page (the field says it inline) and it is read only when shown.
+ */
+export function useCostDepartmentOptions(enabled: boolean) {
+  return useQuery<DepartmentMappingResponse, Error, { id: string; name: string }[]>({
+    queryKey: MAPPING_KEY,
+    queryFn: () => api.get("/insights/departments"),
+    enabled,
+    throwOnError: false,
+    retry: false,
+    select: (mapping) =>
+      mapping.departments.flatMap((department) => (department.id ? [{ id: department.id, name: department.name }] : [])),
+  });
+}
+
 export function useDepartmentPreview(enabled: boolean) {
   return useQuery<DepartmentPreview>({
     queryKey: PREVIEW_KEY,
