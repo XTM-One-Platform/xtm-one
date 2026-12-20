@@ -79,7 +79,9 @@ class CtemSignal(Base):
         Index("ix_ctem_signals_org_source", "organization_id", "source_provider"),
         Index("ix_ctem_signals_org_case", "organization_id", "case_id"),
         # #4524 slice 5: the related signals of a subject, read once per decided row (migration u4524sigsubj1).
-        Index("ix_ctem_signals_org_subject", "organization_id", "subject_kind", text("lower(subject_ref)")),
+        # #6359: ``id`` last, so the batch's read of a subject (``ORDER BY id LIMIT``) stops at its limit instead of
+        # sorting every signal of the subject (migration f6359relidx01, which replaced ix_ctem_signals_org_subject).
+        Index("ix_ctem_signals_org_subject_id", "organization_id", "subject_kind", text("lower(subject_ref)"), "id"),
         # #6010 reopen: the lookup retry's selection (``to_validate`` rows, oldest ``updated_at`` first, a LIMIT)
         # walks this index instead of sorting every to_validate row's decision (migration s6010retryidx1).
         Index("ix_ctem_signals_state_updated", "state", "updated_at"),

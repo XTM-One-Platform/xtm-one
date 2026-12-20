@@ -257,7 +257,7 @@ async def test_the_drain_records_one_signal_per_batch_and_counts_the_folds(monke
     async def delete_many(row_ids: list[Any]) -> None:
         deleted.extend(row_ids)
 
-    async def nothing(_batch: Any) -> set[Any]:
+    async def nothing(_batch: Any, **_k: Any) -> set[Any]:
         return set()
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())

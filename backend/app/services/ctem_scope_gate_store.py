@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
@@ -216,6 +216,17 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
 
 #: #6221 slice 2: the related signals a decision keeps per subject (the per-row read's limit).
 RELATED_READ_LIMIT = 100
+#: #6359: the subjects one statement of the batch's related-signals read names at most.
+RELATED_READ_CHUNK = 50
+#: #6359: the seconds the batch's related-signals read may take at most, and its share of the decision window.
+RELATED_READ_SECONDS = 4.0
+RELATED_READ_SHARE = 0.5
+#: #6359: a chunk of the read is started only with this much of its time left.
+RELATED_READ_MIN_SECONDS = 0.2
+
+
+class RelatedReadUnfinishedError(Exception):
+    """#6359: the batch's related-signals read did not reach this row's subject in its time: the row is deferred."""
 
 
 @dataclass
@@ -232,23 +243,38 @@ class _DecidePass:
     readers: dict[str, bool] = field(default_factory=dict)
     related: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None = None
     own: dict[int, bool] = field(default_factory=dict)
+    #: #6359: the rows whose subject the bounded read did not reach in its time; with *defer_unread* they are
+    #: deferred, else each reads its own related signals as before.
+    unread: set[int] = field(default_factory=set)
+    #: #6359: the rows whose subject's read failed for another reason: each reads its own, as before #6221.
+    fallback: set[int] = field(default_factory=set)
+    defer_unread: bool = False
+    #: #6359: when the read must end (a share of the decision window, :func:`related_read_until`).
+    read_until: float | None = None
+    #: #6359: the seconds the read took, for the pass phases (``related_read``).
+    read_seconds: float = 0.0
 
 
 _DECIDE_PASS: ContextVar[_DecidePass | None] = ContextVar("ctem_gate_decide_pass", default=None)
 
 
 @contextmanager
-def decide_reads_per_pass(rows: list[Any]) -> Iterator[None]:
+def decide_reads_per_pass(
+    rows: list[Any], *, read_until: float | None = None, defer_unread: bool = False
+) -> Iterator[_DecidePass]:
     """#6221 slice 2: inside it, the decisions of *rows* read the related signals in bulk, each recorder once and
     the case-opening switch once (:func:`ctem_case_opening.paused_verticals_per_pass`).
 
     Before it each row ran its own related query, its recorder's ``User`` read and a ``PlatformSettings`` read:
     0.15-0.25 s a row on ctem.one (``decide_related``). A read that does not answer fails its row as before: the
     row stays ``new`` and is read again by the next pass.
+
+    #6359: *read_until* bounds the related-signals read (:func:`_bulk_related`); with *defer_unread* a row whose
+    subject it did not reach is deferred (:class:`RelatedReadUnfinishedError`) instead of reading its own.
     """
     from app.services import ctem_case_opening
 
-    held = _DecidePass()
+    held = _DecidePass(read_until=read_until, defer_unread=defer_unread)
     for row in rows:
         ref = getattr(row, "subject_ref", None)
         kind = getattr(row, "subject_kind", None)
@@ -258,7 +284,7 @@ def decide_reads_per_pass(rows: list[Any]) -> Iterator[None]:
     token = _DECIDE_PASS.set(held)
     try:
         with ctem_case_opening.paused_verticals_per_pass():
-            yield
+            yield held
     finally:
         _DECIDE_PASS.reset(token)
 
@@ -309,7 +335,14 @@ async def _pass_related(db: AsyncSession, held: _DecidePass, row: Any) -> list[g
     if subject is None:
         return None
     if held.related is None:
-        held.related = await _bulk_related(db, held)
+        # #6359: read lazily only when the caller did not prepare it (:func:`prepare_related`); bounded the same way.
+        await prepare_related(db, held)
+    if id(row) in held.fallback or (id(row) in held.unread and not held.defer_unread):
+        return None
+    if id(row) in held.unread:
+        raise RelatedReadUnfinishedError(str(getattr(row, "id", "?")))
+    if held.related is None:
+        return None
     org, kind, ref, recorder, _by_agent = subject
     own = held.own[id(row)]
     group = held.related.get((org, kind, ref, recorder) if own else (org, kind, ref), [])
@@ -319,41 +352,139 @@ async def _pass_related(db: AsyncSession, held: _DecidePass, row: Any) -> list[g
     return kept[:RELATED_READ_LIMIT]
 
 
+def related_read_until(decide_by: float | None, now: float | None = None) -> float:
+    """#6359: when the batch's related-signals read must end: a share of the decision window, never past
+    :data:`RELATED_READ_SECONDS`, so the rows always keep time to be decided."""
+    moment = time.monotonic() if now is None else now
+    if decide_by is None:
+        return moment + RELATED_READ_SECONDS
+    return moment + min(RELATED_READ_SECONDS, max(0.0, (decide_by - moment) * RELATED_READ_SHARE))
+
+
+async def prepare_related(db: AsyncSession, held: _DecidePass) -> None:
+    """#6359: the related signals of the batch's subjects, read before any row is decided (:func:`_bulk_related`).
+
+    Timed apart (``held.read_seconds``, the pass phase ``related_read``). Never raises but for a lost session: a
+    subject the read did not reach in its time is ``unread`` (its rows deferred or read one by one, see
+    :class:`_DecidePass`), and a read that failed for another reason leaves its rows to their own read.
+    """
+    if held.related is not None:
+        return
+    started = time.monotonic()
+    try:
+        held.related = await _bulk_related(db, held)
+    except Exception as exc:
+        if session_unusable(exc):
+            raise
+        logger.warning("CTEM scope gate: related signals of the batch not read", exc_info=True)
+        held.related = {}
+        held.fallback.update(held.subjects)
+    finally:
+        held.read_seconds += time.monotonic() - started
+
+
 async def _bulk_related(
     db: AsyncSession, held: _DecidePass
 ) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
-    """#6221 slice 2: the signals on every subject of the batch, one query per reading rule (at most two).
+    """#6221 slice 2: the signals on every subject of the batch, read in bulk per reading rule.
 
     The rule of :func:`related_signals`: a recorder who reads every signal (``system``, an administrator, a row its
     own agent recorded) gets every signal of the subject, anyone else only their own. Each subject keeps the per-row
     limit plus the batch's rows on it, so a row still gets :data:`RELATED_READ_LIMIT` others once itself is left out.
+
+    #6359: the subjects are read in the batch's order, :data:`RELATED_READ_CHUNK` a statement, each statement one
+    ``LIMIT`` descent per subject (``ix_ctem_signals_org_subject_id``) under a server statement timeout ending at
+    the read's bound (``held.read_until``). One ranked query over every
+    signal of the batch's subjects held the pass's connection 17-21 s on ctem.one and no row was decided. The
+    subjects of a chunk cut by the bound, and those after it, are ``unread``.
     """
-    every: dict[tuple[Any, ...], int] = {}
-    mine: dict[tuple[Any, ...], int] = {}
+    every: dict[tuple[Any, ...], list[int]] = {}
+    mine: dict[tuple[Any, ...], list[int]] = {}
     for marker, (org, kind, ref, recorder, by_agent) in held.subjects.items():
         own = not by_agent and not await recorder_reads_all(db, recorder or None)
         held.own[marker] = own
         target = mine if own else every
         key = (org, kind, ref, recorder) if own else (org, kind, ref)
-        target[key] = target.get(key, 0) + 1
+        target.setdefault(key, []).append(marker)
     found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
-    for groups, own in ((every, False), (mine, True)):
-        if groups:
-            found.update(await _read_related(db, groups, own=own))
+    chunks = [
+        (dict(list(groups.items())[start : start + RELATED_READ_CHUNK]), own)
+        for groups, own in ((every, False), (mine, True))
+        for start in range(0, len(groups), RELATED_READ_CHUNK)
+    ]
+    restore: str | None = None
+    for index, (chunk, own) in enumerate(chunks):
+        left = RELATED_READ_SECONDS if held.read_until is None else held.read_until - time.monotonic()
+        read: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None = None
+        timed_out = True
+        if left >= RELATED_READ_MIN_SECONDS:
+            read, previous, timed_out = await _read_related_bounded(
+                db, {key: len(markers) for key, markers in chunk.items()}, own=own, seconds=left
+            )
+            restore = restore if restore is not None else previous
+        if read is None:
+            left_out = held.unread if timed_out else held.fallback
+            for _chunk, _own in chunks[index:]:
+                for markers in _chunk.values():
+                    left_out.update(markers)
+            logger.info(
+                "CTEM scope gate: related signals of %d subject(s) not read in time, their rows wait",
+                sum(len(c) for c, _o in chunks[index:]),
+            )
+            break
+        found.update(read)
+    if restore is not None:
+        # #6359: the timeout each chunk set for the transaction is given back to what it was.
+        await db.execute(text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": restore})
     return found
+
+
+async def _read_related_bounded(
+    db: AsyncSession, groups: dict[tuple[Any, ...], int], *, own: bool, seconds: float
+) -> tuple[dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None, str | None, bool]:
+    """#6359: :func:`_read_related` in a savepoint under a server statement timeout of *seconds*.
+
+    Answers the signals read (``None`` when the statement ran past its time or failed), the statement timeout the
+    transaction held before, and whether a ``None`` was the timeout. A cancelled statement rolls its savepoint back,
+    the setting with it, so the pass's transaction goes on. A lost session is raised (:func:`session_unusable`).
+    """
+    from app.core.utils import is_statement_timeout
+
+    previous: str | None = None
+    try:
+        async with db.begin_nested():
+            setting = (
+                await db.execute(
+                    text("SELECT current_setting('statement_timeout'), set_config('statement_timeout', :ms, true)"),
+                    {"ms": str(max(1, int(seconds * 1000)))},
+                )
+            ).first()
+            previous = str(setting[0]) if setting is not None else None
+            return await _read_related(db, groups, own=own), previous, False
+    except Exception as exc:
+        timed_out = is_statement_timeout(exc)
+        if session_unusable(exc) and not timed_out:
+            raise
+        if not timed_out:
+            logger.warning("CTEM scope gate: related signals of the batch not read", exc_info=True)
+        # The savepoint rolled back with the setting it made: nothing to give back.
+        return None, None, timed_out
 
 
 async def _read_related(
     db: AsyncSession, groups: dict[tuple[Any, ...], int], *, own: bool
 ) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
-    """#6221 slice 2: one query for *groups* (subject keys, with the recorder when *own*), ranked per group."""
+    """#6221 slice 2: one statement for *groups* (subject keys, with the recorder when *own*).
+
+    #6359: one ``ORDER BY id LIMIT`` per subject (the per-row limit plus the batch's rows on it), joined by
+    ``UNION ALL``: each is one descent of ``ix_ctem_signals_org_subject_id`` that stops at its limit, where the
+    ranked window read and sorted every signal of every subject first. The same signals, in the same order.
+    """
     subject = func.lower(CtemSignal.subject_ref)
-    columns = [CtemSignal.organization_id, CtemSignal.subject_kind, subject]
-    if own:
-        columns.append(CtemSignal.recorded_by)
-    rank = func.row_number().over(partition_by=columns, order_by=CtemSignal.id).label("rank")
-    inner = (
-        select(
+    parts = []
+    for key, rows_on_it in groups.items():
+        org, kind, ref = key[0], key[1], key[2]
+        part = select(
             CtemSignal.id,
             CtemSignal.organization_id,
             CtemSignal.subject_kind,
@@ -362,12 +493,11 @@ async def _read_related(
             CtemSignal.lens,
             CtemSignal.source_provider,
             CtemSignal.evidence["verdict"].as_string().label("verdict"),
-            rank,
-        )
-        .where(tuple_(*columns).in_(list(groups)))
-        .subquery()
-    )
-    statement = select(inner).where(inner.c.rank <= RELATED_READ_LIMIT + max(groups.values()))
+        ).where(CtemSignal.organization_id == org, CtemSignal.subject_kind == kind, subject == ref)
+        if own:
+            part = part.where(CtemSignal.recorded_by == key[3])
+        parts.append(part.order_by(CtemSignal.id).limit(RELATED_READ_LIMIT + rows_on_it))
+    statement = parts[0] if len(parts) == 1 else union_all(*parts)
     found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
     for item in (await db.execute(statement)).all():
         key: tuple[Any, ...] = (item.organization_id, item.subject_kind, item.subject)
@@ -3741,10 +3871,19 @@ async def _decide_again(
     from app.services.ctem_case_loop import open_cases_per_pass
 
     # #6221 slice 2: the related signals, recorders and case-opening switch read once for the batch, not once a row.
-    reads_per_pass = decide_reads_per_pass(rows)
-    reads_per_pass.__enter__()
+    # #6359: the related signals are read before the rows, a phase of their own (``related_read``) bounded by a
+    # share of the decision window; with *isolate* and a *deadline*, a row whose subject it did not reach waits.
+    reads_per_pass = decide_reads_per_pass(
+        rows,
+        read_until=related_read_until(decide_by) if decide_by is not None else None,
+        defer_unread=isolate and decide_by is not None,
+    )
+    held_reads = reads_per_pass.__enter__()
     checkpoint = _settings_fresh_after(checkpoint)
     try:
+        if rows and held_reads.subjects:
+            await prepare_related(db, held_reads)
+        _lap("related_read")
         # #6221: the held-row joins read the open cases of an organization once for the batch, not once a row.
         with open_cases_per_pass():
             await _decide_rows(
@@ -3907,6 +4046,12 @@ async def _decide_rows(
                         await decide()
                     else:
                         await asyncio.wait_for(decide(), timeout=limit)
+            except RelatedReadUnfinishedError:
+                # #6359: the batch's related-signals read did not reach this row's subject in its time: the row
+                # waits for the next pass like a row the deadline deferred, never counted failed.
+                forget_pass_open_cases()
+                counts["deferred"] = counts.get("deferred", 0) + 1
+                continue
             except TimeoutError:
                 # #6221: the savepoint rolled back: the open cases the pass held may carry its writes.
                 forget_pass_open_cases()

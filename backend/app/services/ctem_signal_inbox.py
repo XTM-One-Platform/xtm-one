@@ -654,13 +654,16 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         batch, folded = fold_signals(batch)
         batch, same_object = coalesce(batch)
         folded.extend(same_object)
+        # #6359: the backlog reads below end by a share of the time left, so the batch always reaches its recordings;
+        # under an OpenCTI create burst they ran past the budget and grace, and the cancelled batch settled nothing.
+        until = fold_until(deadline)
         # #4671: and the backlog's waiting deliveries of the batch's signals, absorbed into this batch's one.
-        batch, absorbed = await absorb_waiting(batch)
+        batch, absorbed = await absorb_waiting(batch, until=until)
         counts["absorbed"] = absorbed
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
-        superseded = await _superseded(batch)
+        superseded = await _superseded(batch, until=until)
         # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
-        superseded |= await _fold_into_later(batch)
+        superseded |= await _fold_into_later(batch, until=until)
         if superseded:
             folded.extend(superseded)
             batch = [row for row in batch if row[0] not in superseded]
@@ -717,6 +720,39 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     return counts
 
 
+#: #6359: the share of a batch's time left its backlog reads (:func:`absorb_waiting`, :func:`_superseded`,
+#: :func:`_fold_into_later`) may take together, and the least time a read is started with.
+FOLD_SHARE = 0.4
+FOLD_MIN_SECONDS = 0.2
+
+
+def fold_until(deadline: float | None, now: float | None = None) -> float | None:
+    """#6359: when the backlog reads of a drain batch must end: a share of its time left before the last recording
+    may start (*deadline* less :data:`RECORD_TIMEOUT_SECONDS`); ``None`` (no bound) without a *deadline*."""
+    if deadline is None:
+        return None
+    moment = time.monotonic() if now is None else now
+    return moment + max(0.0, (deadline - RECORD_TIMEOUT_SECONDS - moment) * FOLD_SHARE)
+
+
+def _time_left(until: float | None) -> float | None:
+    """#6359: the seconds left before *until* (``None``: no bound); 0 when too little is left to start a read."""
+    if until is None:
+        return None
+    left = until - time.monotonic()
+    return left if left >= FOLD_MIN_SECONDS else 0.0
+
+
+async def _bound_statements(db: Any, left: float | None) -> None:
+    """#6359: the statements of *db*'s transaction end after *left* seconds on the server (``SET LOCAL``)."""
+    if left is not None:
+        from sqlalchemy import text
+
+        await db.execute(
+            text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(max(1, int(left * 1000)))}
+        )
+
+
 #: #4671: waiting deliveries one batch absorbs into its software signals at most (:func:`absorb_waiting`):
 #: one NVD import delivers one ``has`` link per affected version (9,833 for one Chrome CVE on ctem.one,
 #: 11 Dec 2026), so the backlog holds thousands of deliveries of a few signals; a recording costs about
@@ -725,7 +761,7 @@ ABSORB_ROWS_MAX = 2000
 
 
 async def absorb_waiting(
-    batch: list[tuple[Any, ...]], *, now: datetime | None = None
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None, until: float | None = None
 ) -> tuple[list[tuple[Any, ...]], int]:
     """#4671: the waiting deliveries of the batch's software signals folded into the batch's row of each signal.
 
@@ -736,6 +772,9 @@ async def absorb_waiting(
     again, and the signal records once a batch for thousands of deliveries instead of once each. A
     row of another drain's batch or under a live lease is left alone. Answers the batch with the
     payloads written and the count absorbed. Never raises: a failed read or write absorbs nothing.
+
+    #6359: *until* (a ``time.monotonic()`` value) ends it: its statements carry a server timeout at it, and past
+    it the signals not merged yet keep their waiting deliveries for a later batch.
     """
     keyed: dict[str, int] = {}
     for index, row in enumerate(batch):
@@ -743,6 +782,9 @@ async def absorb_waiting(
         if key is not None:
             keyed[key] = index
     if not keyed:
+        return batch, 0
+    left = _time_left(until)
+    if left == 0.0:
         return batch, 0
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
@@ -753,6 +795,7 @@ async def absorb_waiting(
     out = list(batch)
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             waiting = (
                 await db.execute(
                     select(Row.id, Row.provider, Row.integration_id, Row.event_key, Row.payload, Row.object_key)
@@ -778,6 +821,9 @@ async def absorb_waiting(
                     )
             absorbed: list[Any] = []
             for into, rows in groups.items():
+                if until is not None and time.monotonic() >= until:
+                    # #6359: out of time: the rest wait for a later batch, nothing of theirs written or deleted.
+                    break
                 mine = out[into]
                 merged = await run_in_cpu_lane(partial(with_folded, mine[4], rows))
                 await db.execute(update(Row).where(Row.id == mine[0]).values(payload=merged))
@@ -798,7 +844,7 @@ async def _settle_cut_batch(settled: list[Any], unsettled: list[Any]) -> None:
     await _give_back(unsettled)
 
 
-async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
+async def _superseded(batch: list[tuple[Any, ...]], *, until: float | None = None) -> set[Any]:
     """#4280: the rows of *batch* whose OpenCTI object has a later live update waiting in the inbox.
 
     One read on ``ix_ctem_signal_inbox_object_key``: the latest live delivery of each object the
@@ -806,6 +852,8 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
     delivered), the way :func:`coalesce` folds within a batch; a dead-lettered later update never
     supersedes, so the row records as before. Rows accepted before the key existed are never read.
     Never raises: a failed read folds nothing, and every row records as before.
+
+    #6359: *until* ends the read on the server; a read out of time folds nothing.
     """
     keyed: dict[str, list[tuple[Any, ...]]] = {}
     for row in batch:
@@ -814,11 +862,15 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
             keyed.setdefault(key, []).append(row)
     if not keyed:
         return set()
+    left = _time_left(until)
+    if left == 0.0:
+        return set()
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             latest = (
                 await db.execute(
                     select(Row.object_key, func.max(Row.created_at))
@@ -838,7 +890,9 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
     return folded
 
 
-async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None = None) -> set[Any]:
+async def _fold_into_later(
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None, until: float | None = None
+) -> set[Any]:
     """#4888: the rows of *batch* whose software signal has a later live delivery waiting, folded into it.
 
     One read on ``ix_ctem_signal_inbox_object_key`` names the latest live delivery of each signal the
@@ -847,6 +901,8 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
     batch's row is folded: the signal records once, from that later delivery, with every version. A
     later delivery another drain holds is left alone and the batch's row records as before. Never
     raises: a failed read or write folds nothing.
+
+    #6359: *until* ends it: its statements carry a server timeout at it; a read out of time folds nothing.
     """
     keyed: dict[str, tuple[Any, ...]] = {}
     for row in batch:
@@ -855,6 +911,9 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
             keyed[key] = row
     if not keyed:
         return set()
+    left = _time_left(until)
+    if left == 0.0:
+        return set()
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
@@ -862,6 +921,7 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
     folded: set[Any] = set()
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             newest = (
                 select(Row.object_key, func.max(Row.created_at).label("newest"))
                 .where(Row.object_key.in_(list(keyed)), Row.dead_lettered_at.is_(None))
