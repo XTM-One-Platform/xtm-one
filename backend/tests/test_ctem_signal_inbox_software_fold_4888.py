@@ -111,6 +111,16 @@ def test_every_folded_product_reaches_the_gate_past_the_versions_kept() -> None:
     assert len(evidence["software"]) == 121
 
 
+def test_folded_skus_that_name_no_version_each_reach_the_gate() -> None:
+    # #6301: one Software per hardware SKU names no version: each folded delivery still brings its product.
+    batch = [_row(n, _has(n, f"Acme Router RX{n:03d}")) for n in range(127)]
+    kept, folded = inbox.fold_signals(batch)
+    assert len(kept) == 1 and len(folded) == 126
+    evidence = _record_fields(kept[0][4])["evidence"]
+    assert {p.casefold() for p in evidence["software"]} == {f"acme router rx{n:03d}" for n in range(127)}
+    assert len(evidence["software"]) == 127
+
+
 def test_folded_products_survive_a_second_fold() -> None:
     # #6301: a row already carrying folded products (an earlier drain) keeps them when folded again.
     first = inbox.with_folded(_has(1, "google chrome 1.0"), [_row(2, _has(2, "microsoft edge 1.0"))])

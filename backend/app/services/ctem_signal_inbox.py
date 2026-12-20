@@ -312,8 +312,9 @@ def _object_key(provider: str, integration_id: str, event_key: str, payload: Any
 SIGNAL_KEY_PREFIX = "sig:"
 
 
-def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, str] | None:
-    """#4888: the signal dedupe key and own version of an OpenCTI software ``has`` delivery, ``None`` otherwise.
+def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, str, str] | None:
+    """#4888: the signal dedupe key, own version and own product (#6301) of an OpenCTI software ``has``
+    delivery, ``None`` otherwise.
 
     A delivery naming a tracked organization is never folded: its recording reads that name.
     """
@@ -355,7 +356,9 @@ def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], list[str], int]:
 
     found = _software_fold(row[1], row[3], row[4])
     versions = [found[1]] if found and found[1] else []
-    products = [p for p in (folded_product(v) for v in versions) if p]
+    # #6301: the row's own product, also when its Software names no version (one Software per SKU).
+    own = found[2] if found and found[2] else ""
+    products = [own] if own else [p for p in (folded_product(v) for v in versions) if p]
     total = len(versions)
     carried = row[4].get(FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
     if isinstance(carried, Mapping):

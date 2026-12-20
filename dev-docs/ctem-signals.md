@@ -831,7 +831,9 @@ the gate: the folded payload (`_xtm_folded_versions`) carries the first
 `SOFTWARE_VERSIONS_KEPT` versions and, apart from them, the distinct product
 families of every folded delivery (`products`, bounded by
 `SOFTWARE_PRODUCTS_KEPT`), so a product folded past the versions kept still
-reaches `software`. Signals recorded before under `<CVE>|<family>` keep their key; a
+reaches `software`. Each folded delivery brings its own product
+(`software_fold` returns it with the key and the version), also when its
+Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` keep their key; a
 repair pass that merges them is a later slice of #6301.
 
 ## 4. Three ways in

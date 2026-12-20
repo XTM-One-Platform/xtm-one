@@ -541,15 +541,21 @@ def _fold_products(evidence: dict[str, Any], families: list[str]) -> None:
     from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT
 
     products = [v for v in evidence.get("software") or [] if isinstance(v, str) and v]
+    seen = {v.casefold() for v in products}
     for family in families:
-        if family and family not in products:
+        if family and family.casefold() not in seen:
+            seen.add(family.casefold())
             products.append(family[:200])
     if products:
         evidence["software"] = products[:SOFTWARE_PRODUCTS_KEPT]
 
 
-def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str] | None:
-    """#4888: the signal key and the own version of an OpenCTI software ``has`` delivery; ``None`` for any other.
+def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """#4888: the signal key, the own version and the own product of an OpenCTI software ``has`` delivery.
+
+    ``None`` for any other delivery. The product (#6301) is the family the delivery records in its
+    ``software`` evidence, lower-cased, ``""`` for a placeholder Software: a Software naming no version
+    (one Software per hardware SKU) still brings its product to the fold.
 
     The key is the dedupe key :func:`_opencti_signal` records the delivery under (the CVE alone since
     #6301, whatever the product; ``CVE|family`` before), so the signal inbox folds every delivery of one
@@ -573,7 +579,9 @@ def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str]
     evidence = fields.get("evidence")
     versions = evidence.get(SOFTWARE_VERSIONS_EVIDENCE) if isinstance(evidence, Mapping) else None
     own = versions[0] if isinstance(versions, list) and versions and isinstance(versions[0], str) else ""
-    return dedupe, own
+    named = evidence.get("software") if isinstance(evidence, Mapping) else None
+    product = named[0] if isinstance(named, list) and named and isinstance(named[0], str) else ""
+    return dedupe, own, product.strip().lower()[:200]
 
 
 def _indicator_sighting_signal(
