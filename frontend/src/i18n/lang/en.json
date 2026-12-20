@@ -21496,6 +21496,7 @@
   "{count, plural, one {# high} other {# high}}": "{count, plural, one {# high} other {# high}}",
   "{count, plural, one {# very high} other {# very high}}": "{count, plural, one {# very high} other {# very high}}",
   "Unmatched": "Unmatched",
+  "Waiting for a case": "Waiting for a case",
   "Parked": "Parked",
   "Not in your inventory": "Not in your inventory",
   "OpenAEV note ({type}): context, not a weakness": "OpenAEV note ({type}): context, not a weakness",

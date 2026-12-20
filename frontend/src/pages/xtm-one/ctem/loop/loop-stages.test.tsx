@@ -9,7 +9,7 @@ import { renderWithProviders } from "@/testing/providers";
 import { eventStatus, mergeActivity, signalActivity, type ActivityEvent } from "../activity-feed";
 import { ActivityFeed } from "../ActivityFeed";
 import { currentStage, LOOP_STAGES, signalLoop } from "./loop-stages";
-import { DecisionReason, decisionSentence, nextStepSentence } from "./DecisionReason";
+import { DecisionReason, decisionSentence, gateStep, nextStepSentence, signalStateLabel } from "./DecisionReason";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const t = (id: string) => id;
@@ -307,6 +307,18 @@ describe("decided signals in the trace and the row", () => {
     expect(currentStage(signalLoop(toCase))).toMatchObject({ key: "case", status: "current" });
     // #1505: an unmatched signal is parked at reconcile, no fault, never "Stopped".
     expect(currentStage(signalLoop(decided("to_validate", "subject_unresolved")))).toMatchObject({ key: "reconcile", status: "parked" });
+  });
+
+  // #6328 UX round 1 B1: a signal the case step parked after the gate passed its reconcile and scope gate.
+  it.each(["upgrade_asset_not_running_product", "pir_desk_hits_no_case"])("parks a %s signal at the case step, never at reconcile", (code) => {
+    const stages = signalLoop(decided("to_validate", code));
+    expect(stages.find((s) => s.key === "reconcile")?.status).toBe("passed");
+    expect(stages.find((s) => s.key === "scope")?.status).toBe("passed");
+    expect(currentStage(stages)).toMatchObject({ key: "case", status: "parked" });
+    const step = gateStep("case", "parked", "to_validate", decided("to_validate", code).decision, t);
+    expect(step?.decision).toBe("Waiting for a case");
+    expect(step?.next).toBeTruthy();
+    expect(signalStateLabel("to_validate", decided("to_validate", code).decision)).toBe("Waiting for a case");
   });
 
   it("labels an unmatched signal as such, never as a task to validate (#1505)", () => {

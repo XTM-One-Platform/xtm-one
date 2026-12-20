@@ -45,6 +45,18 @@ export interface LoopStageView {
   caseOpenedAt?: string | null;
 }
 
+/**
+ * #6328 UX round 1 B1: the `to_validate` codes the case step writes AFTER the scope gate sent the signal to a
+ * case (`ctem_case_loop.park_not_running`, `park_pir_desk_hits`): the signal passed Reconcile and the gate and
+ * is parked at "Case opened", never at Reconcile. Its chip reads "Waiting for a case", never "Unmatched".
+ */
+const PARKED_AFTER_GATE_CODES: ReadonlySet<string> = new Set(["upgrade_asset_not_running_product", "pir_desk_hits_no_case"]);
+
+/** Whether a signal is parked at the case step after the gate passed (#6328 UX round 1 B1). */
+export function parkedAfterGate(state: string, decision: { reason_code?: string | null } | null | undefined): boolean {
+  return state === "to_validate" && PARKED_AFTER_GATE_CODES.has(decision?.reason_code ?? "");
+}
+
 /** The stage index each state has passed, and the one it waits at or stopped at. */
 const STATE_PLACE: Record<CtemSignalState, { passed: number; at: number; stopped: boolean; parked?: boolean }> = {
   new: { passed: 0, at: 1, stopped: false },
@@ -68,8 +80,9 @@ export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | 
   if (progress) return caseLoop(signal, progress);
   // A confirmed signal the gate sent to a case passed the scope gate and waits
   // for the case step (CTEM-03); a confirmed one with no decision waits at the gate.
-  const place =
-    signal.state === "confirmed" && signal.decision?.outcome === "case"
+  const place = parkedAfterGate(signal.state, signal.decision)
+    ? { passed: 2, at: 3, stopped: true, parked: true }
+    : signal.state === "confirmed" && signal.decision?.outcome === "case"
       ? { passed: 2, at: 3, stopped: false }
       : (STATE_PLACE[signal.state] ?? STATE_PLACE.new);
   const stopStatus: LoopStageStatus = "parked" in place && place.parked ? "parked" : "stopped";

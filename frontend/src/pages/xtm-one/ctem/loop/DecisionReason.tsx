@@ -19,6 +19,7 @@ import { formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decision-primary-assets";
+import { parkedAfterGate } from "./loop-stages";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
@@ -315,9 +316,11 @@ function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): str
 /**
  * The English label of a signal's state, read with its decision: an Unmatched decision
  * taken while OpenCTI did not answer is not final and says so (UX r1 B1 on #2548):
- * "Waiting for OpenCTI" while a retry is scheduled (#6237: retries never stop).
+ * "Waiting for OpenCTI" while a retry is scheduled (#6237: retries never stop). A signal the case
+ * step parked after the gate matched it (#6328 UX round 1 B1) reads "Waiting for a case", never "Unmatched".
  */
 export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDecisionRecord | null | undefined): string {
+  if (parkedAfterGate(state, decision)) return "Waiting for a case";
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
@@ -463,7 +466,9 @@ export function gateStep(
   formatDay: (iso: string) => string = (iso) => iso,
   unmatchedRetentionDays?: number | null,
 ): GateStep | null {
-  if (stage !== "reconcile" && stage !== "scope") return null;
+  // #6328 UX round 1 B1: a signal parked at the case step after the gate passed shows its decision, reason and next step there.
+  const parkedAtCase = stage === "case" && status === "parked";
+  if (stage !== "reconcile" && stage !== "scope" && !parkedAtCase) return null;
   if (status === "stopped" || status === "parked") {
     return {
       decision: t_i18n(signalStateLabel(state, decision)),
