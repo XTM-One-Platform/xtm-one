@@ -1182,7 +1182,8 @@ async def _with_cve_software(
             lambda: ctem_cve_software.cve_software(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, cve_software=tuple(found), cve_lookup=how)
@@ -1236,7 +1237,8 @@ async def _with_threat_software(
             lambda: ctem_threat_software.threat_software(db, reader, threat_id, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: threat software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
@@ -1437,7 +1439,8 @@ async def _with_cve_fixes(
             lambda: ctem_cve_software.cve_fixes(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
     return fixed(found, how)
@@ -1524,7 +1527,8 @@ async def _with_cve_scores(
             lambda: ctem_cve_software.cve_scores(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         reader = None
         found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
@@ -1538,7 +1542,8 @@ async def _with_cve_scores(
             lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
             reuse_failure=reuse_failure,
         )
-    except Exception:  # the gate never fails on OpenCRQ
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
     return with_opencrq_scores(out, crq, crq_how)
@@ -1767,7 +1772,8 @@ async def _with_evidence_inventory(
         found = await _session_cached(
             db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
         return facts
     return replace(facts, evidence_inventory=tuple(found))
@@ -2123,7 +2129,8 @@ async def _prepare_each_row(
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
-        except Exception:
+        except Exception as exc:
+            _raise_if_session_unusable(exc)
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
         if index and bound is not None and time.monotonic() >= bound:
             # #4409: a row the deadline cut mid-read is not prepared: deciding it would record the reads
@@ -3943,6 +3950,19 @@ def _row_limit(row_seconds: float | None, deadline: float | None) -> float | Non
     if deadline is None:
         return max(0.0, row_seconds)
     return max(0.0, min(row_seconds, deadline - time.monotonic()))
+
+
+def _raise_if_session_unusable(exc: BaseException) -> None:
+    """Re-raise *exc* when it left the session unusable (:func:`session_unusable`), never a row's own failure.
+
+    A per-row read that swallowed a ``PendingRollbackError`` (the connection invalidated mid-pass, a worker
+    rollout) went on with the next row on the same dead session: each row logged the same failure, was marked
+    a failed read, and the pass ended in a rollback error instead of releasing its session at once. Raised, the
+    error reaches the pass's own handler (``ctem_background_passes._decide_within``), which keeps the batches
+    committed and starts the next run on a fresh session. Any other error is still the row's alone.
+    """
+    if session_unusable(exc):
+        raise exc
 
 
 def session_unusable(exc: BaseException) -> bool:

@@ -31,6 +31,7 @@ dev-docs/ctem-cases.md section 9bis.3 is the contract.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 import uuid
@@ -585,18 +586,52 @@ async def _cases_refresh(_deadline: float) -> None:
     task.add_done_callback(_REFRESH_TASKS.discard)
 
 
-async def _attack_surface(_deadline: float) -> None:
-    """CTEM-26: the outside lens, opt-in, its own cadence."""
-    from app.core.database import async_session
-    from app.services import ctem_attack_surface
+#: The seconds one external attack surface scan may take. The provider reads of a scan take minutes on a real
+#: perimeter: under the cycle's :data:`PASS_BUDGET_SECONDS` every scan was cancelled at 30 s, its slot backed off
+#: (to a day), and no scan completed for days. The scan now runs beside the cycle, bounded by these seconds.
+ATTACK_SURFACE_SCAN_SECONDS = 900.0
+#: The scan this process runs beside the cycle (``None``: none started), so a tick never starts a second one.
+_attack_surface_scan: list[asyncio.Task[None] | None] = [None]
 
+
+async def _attack_surface(_deadline: float) -> None:
+    """CTEM-26: the outside lens, opt-in, its own cadence.
+
+    The due scan runs in a task of its own (:func:`_run_attack_surface_scan`), outside the cycle budget: the
+    tick only starts it, and a tick that finds it still running starts nothing. Which scans are due, what a
+    scan reads and records, and the backoff after a scan that did not complete are unchanged.
+    """
     # #2528: the pass keeps its cadence slot for after a purge of every signal.
     if await _paused():
         return
-    async with async_session() as db:
-        counts = await ctem_attack_surface.scheduled_pass(db)
+    running = _attack_surface_scan[0]
+    if running is not None and not running.done():
+        return
+    # A fresh context: the cycle's hard limit and statement counter stay the cycle's, never the scan's.
+    _attack_surface_scan[0] = asyncio.create_task(
+        _run_attack_surface_scan(), name="ctem-attack-surface-scan", context=contextvars.Context()
+    )
+
+
+async def _run_attack_surface_scan(limit: float | None = None) -> None:
+    """One attack surface pass on its own session, cancelled past *limit* seconds (:data:`ATTACK_SURFACE_SCAN_SECONDS`)."""
+    from app.core.database import async_session
+    from app.services import ctem_attack_surface
+
+    seconds = ATTACK_SURFACE_SCAN_SECONDS if limit is None else limit
+    try:
+        # The cycle's hard limit is not this scan's: a cancellation is read against the scan's own limit.
+        with ctem_pass_runs.hard_limit(time.monotonic() + seconds):
+            async with async_session() as db:
+                counts = await asyncio.wait_for(ctem_attack_surface.scheduled_pass(db), timeout=seconds)
         if counts:
             logger.info("CTEM attack surface pass: %s", counts)
+    except TimeoutError:
+        logger.warning("CTEM attack surface scan stopped past its %ds limit", int(seconds))
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error("CTEM attack surface scan error: %s", format_exception_message(e), exc_info=True)
 
 
 async def _wiz_findings(deadline: float) -> None:
