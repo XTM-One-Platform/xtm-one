@@ -147,6 +147,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   then v2); a signal still unscored keeps `score_missing`, one the gate confirms
   waits for the case sweep. Then the open cases are re-decided as above. The
   totals add `score_missing_decided`.
+  #6320: the same rows are also decided again on schedule. The hourly case
+  sweep, after `recheck_parked` and on its budget share, runs
+  `recheck_score_missing_due`: the `score_missing` vulnerability watchlist
+  signals of every organization last decided more than 6 h ago
+  (`SCORE_MISSING_RECHECK_AFTER`), 200 oldest first, each in its own savepoint.
+  The OpenCTI update that scores a CVE sights the vulnerability's own signal,
+  never the `has` relationship signal keyed on the CVE, so without this pass a
+  hold "until a score is read" never ended. A row still unscored keeps
+  `score_missing` and goes to the back of the queue; the rules are unchanged.
   #5723: a signal its own agent recorded (`recorded_by` equal to
   `recorded_by_agent_id`, a side finding written by `update_ctem_case` before
   #5723) is read with the evaluator, else the fallback reader, like a `system`
