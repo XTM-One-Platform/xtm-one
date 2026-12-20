@@ -292,6 +292,7 @@ OS_FAMILY_LABELS: dict[str, str] = {
     "mac os x": "macOS",
     "apple mac os x": "macOS",
     "apple ios": "iOS",
+    "iphone os": "iOS",
     "apple iphone os": "iOS",
     "ipados": "iPadOS",
     "apple ipados": "iPadOS",
@@ -304,9 +305,105 @@ OS_FAMILY_LABELS: dict[str, str] = {
 }
 
 
+#: #6302: the words an OS product name may carry after its family name (``Windows 11 Version 25H2``,
+#: ``windows_server_2022``, ``Windows 10 for x64-based Systems``, ``(Server Core installation)``): a release,
+#: build, edition or architecture word. Any other word names another product (``Windows Defender``,
+#: ``Microsoft Windows Server Update Services``).
+_OS_TAIL = re.compile(
+    r"^(?:\d+(?:\.\d+)*|\d{2}h\d|r\d|sp\d|server|version|edition|ltsc|ltsb|for|based|systems|"
+    r"(?:x64|x86|arm64|32-bit|64-bit)(?:-based)?|enterprise|pro|professional|home|education|iot|core|"
+    r"installation|datacenter|standard|workstations?)$"
+)
+
+
 def os_family_of(product_label: str | None) -> str | None:
-    """The ``os_family`` an operating system case's product stands for, else ``None`` (#1430)."""
-    return OS_FAMILY_LABELS.get(_key(product_label))
+    """The ``os_family`` an operating system case's product stands for, else ``None`` (#1430).
+
+    #6302: a CPE-style label (``windows_11``, ``apple_macos``) and a per-release product name of a CVE
+    case (``Windows 11 Version 25H2``, ``Windows Server 2025 (Server Core installation)``) name their
+    family too: the family name, optionally behind its publisher, followed only by release, build,
+    edition or architecture words (:data:`_OS_TAIL`).
+    """
+    key = _key(product_label)
+    direct = OS_FAMILY_LABELS.get(key)
+    if direct or not key:
+        return direct
+    words = re.sub(r"[()_,]", " ", key).split()
+    for size in range(len(words), 0, -1):
+        family = OS_FAMILY_LABELS.get(" ".join(words[:size]))
+        if family:
+            return family if all(_OS_TAIL.match(word) for word in words[size:]) else None
+    return None
+
+
+def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
+    """The first *width* numeric parts of a dotted *version* (``10.0.26200.9911`` -> ``(10, 0, 26200)``), else ``None``."""
+    parts = str(version or "").strip().split(".")
+    if len(parts) < width or not all(p.isdigit() for p in parts[:width]):
+        return None
+    return tuple(int(p) for p in parts[:width])
+
+
+def os_assets_by_product(
+    assets: Iterable[Mapping[str, Any]], product_fixes: Iterable[tuple[str, Iterable[str]]]
+) -> tuple[dict[str, list[Mapping[str, Any]]], list[Mapping[str, Any]]]:
+    """#6302: the OS assets of one family placed on the case products whose fix is on their release line (pure).
+
+    *product_fixes* holds ``(product, fixes)`` for the case products of that family. A Windows CVE case keeps
+    one fix per release (``Windows 11 Version 24H2`` 10.0.26100.x, ``25H2`` 10.0.26200.x): an asset is
+    compared only with the fix of its own build line (the first three parts of a four-part build), so a
+    24H2 laptop is never read below the 25H2 fix, nor a 25H2 laptop on the 24H2 fix. An asset on no
+    line of the case (another release, an unknown build) is ``unplaced``: its caller reads it not
+    comparable, never "product not seen". A single product whose fixes are not builds (macOS 15.7.3)
+    takes every asset, as before.
+    """
+    pairs = [(p, [str(f).strip() for f in fixes if str(f or "").strip()]) for p, fixes in product_fixes]
+    every = [f for _p, fixes in pairs for f in fixes]
+    builds = any(len(f.split(".")) >= 4 for f in every)
+    if len(pairs) < 2 and not builds:
+        return {p: list(assets) for p, _f in pairs}, []
+    width = 3 if builds else 1
+    lines = {p: {line for f in fixes if (line := _build_line(f, width)) is not None} for p, fixes in pairs}
+    placed: dict[str, list[Mapping[str, Any]]] = {p: [] for p, _f in pairs}
+    unplaced: list[Mapping[str, Any]] = []
+    for asset in assets:
+        line = _build_line(asset.get("os_version"), width)
+        hits = [p for p, own in lines.items() if line is not None and line in own]
+        for product in hits:
+            placed[product].append(asset)
+        if not hits:
+            unplaced.append(asset)
+    return placed, unplaced
+
+
+def os_product_fixes(products: Iterable[tuple[str, str | list[str]]]) -> dict[str, list[tuple[str, list[str]]]]:
+    """#6302: per ``os_family``, the ``(product, fixes)`` of a patch case's products that name that OS (pure)."""
+    out: dict[str, list[tuple[str, list[str]]]] = {}
+    for product, fixed in products:
+        family = os_family_of(product)
+        if family:
+            out.setdefault(family, []).append((product, list(fixed) if isinstance(fixed, list) else [fixed]))
+    return out
+
+
+def os_line_filter(products: Iterable[tuple[str, str | list[str]]], product: str) -> tuple[str, ...] | None:
+    """#6302: the fixes whose build line an OS asset must be on to count for *product*, ``None`` for no filter (pure)."""
+    family = os_family_of(product)
+    group = os_product_fixes(products).get(family or "") if family else None
+    if not group:
+        return None
+    fixes = [str(f) for _p, own in group for f in own]
+    if len(group) < 2 and not any(len(f.split(".")) >= 4 for f in fixes):
+        return None
+    return tuple(f for p, own in group if p == product for f in own)
+
+
+def on_os_lines(assets: Iterable[Mapping[str, Any]], fixes: Iterable[str]) -> list[Mapping[str, Any]]:
+    """#6302: the OS *assets* whose build is on the release line of one of *fixes* (pure)."""
+    fixes = [str(f).strip() for f in fixes if str(f or "").strip()]
+    width = 3 if any(len(f.split(".")) >= 4 for f in fixes) else 1
+    lines = {line for f in fixes if (line := _build_line(f, width)) is not None}
+    return [a for a in assets if _build_line(a.get("os_version"), width) in lines]
 
 
 def _platform(value: Any) -> str | None:
@@ -480,6 +577,7 @@ def os_rows(
         rows.append(
             {
                 "name": asset.get("name"),
+                "display": asset.get("display") or asset.get("name"),
                 "asset_id": asset_id,
                 "asset_ids": [asset_id],
                 "vendor": "",
@@ -1046,6 +1144,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
     products = patch_products(case)
     if not products:
         return None
+    # #6302: an OS product is read on the assets' OS build, each asset against its own release's fix.
     answers = [
         (
             product,
@@ -1060,6 +1159,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
                 platform_neutral=True,
                 newest_reading=True,
                 fixed_lines=tuple(fixed) if isinstance(fixed, list) else (),
+                os_fixes=os_line_filter(products, product),
             ),
         )
         for product, fixed in products
@@ -1427,8 +1527,12 @@ async def read_running_versions(
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     case_view: bool = False,
     component: str | None = None,
+    os_fixes: tuple[str, ...] | None = None,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
+
+    *os_fixes* (#6302, a patch case keeping one fix per OS release): only the assets whose OS build is
+    on the release line of one of them count the OS (:func:`on_os_lines`).
 
     *component* (#4872): the file or bundle an upgrade case is keyed on (:func:`component_path_of`).
     Only the readings installed there count (:func:`component_rows`); an asset with none is not
@@ -1485,6 +1589,8 @@ async def read_running_versions(
             # #4827: the manifests each (vendor, product, version) row names, when its sync stored them.
             manifests_of: dict[tuple[str, str, str], list[str]] = read[2] if len(read) > 2 else {}
             os_assets = await _read_os_assets(db, organization_id, family) if family else []
+            if os_fixes is not None:
+                os_assets = [dict(a) for a in on_os_lines(os_assets, os_fixes)]
             platforms = await _read_platforms(db, organization_id, keys) if counted else {}
             in_scope = await _read_scope_ids(db, organization_id, scope_names) if counted and scope_names else None
     except Exception:  # the inventory never breaks a case read
@@ -2380,15 +2486,30 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
         return answer
     merged: dict[str, dict[str, Any]] = {}
     shown: dict[str, str] = {}
+    # #6302: the assets of each OS family the case's products name, read once, placed on their release's fix.
+    by_family = os_product_fixes(products)
+    placed: dict[str, list[Mapping[str, Any]]] = {}
+    unplaced: list[Mapping[str, Any]] = []
     try:
+        for family, product_fixes in by_family.items():
+            async with db.begin_nested():
+                family_assets = await _read_os_assets(db, case.organization_id, family)
+            on_product, off_line = os_assets_by_product(family_assets, product_fixes)
+            placed.update(on_product)
+            unplaced += [{**a, "family": family} for a in off_line]
         for product, fixed in products:
             keys = product_keys(product)
             if not keys:
                 continue
             async with db.begin_nested():
                 found = await _read_asset_rows(
-                    db, case.organization_id, keys, None, None, getattr(case, "id", None), readings=2
+                    db, case.organization_id, keys, None, os_family_of(product), getattr(case, "id", None), readings=2
                 )
+            if product in placed:
+                counted = {
+                    str(r["asset_id"]) for r in found if matches_case(product, r.get("vendor"), r.get("product"))
+                }
+                found = [*found, *os_rows(placed[product], product_label=product, skip=counted)]
             states = await asyncio.to_thread(patch_product_states, product, fixed, found)
             for name, state in states.items():
                 seen = state["seen"]
@@ -2417,10 +2538,43 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                 status = seen.get("status")
                 if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
                     entry["status"] = status
+                if seen.get("status_reason") and entry.get("status") == status:
+                    entry["status_reason"] = seen["status_reason"]
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM patch case asset versions unavailable", exc_info=True)
         return answer
+    for name, entry in os_unplaced_entries(unplaced).items():
+        if name not in merged:
+            merged[name] = entry
+            shown.setdefault(name, str(entry.pop("display", "") or name))
     return exposed_first(join_patch_assets(answer, merged, shown))
+
+
+def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """#6302: per asset name key, the entry of an OS asset on no release line of the case (pure).
+
+    The inventory reads the OS on the asset, so the product is seen: the row names the build it runs and
+    is ``not_comparable`` (:data:`FIX_NOT_KNOWN_FOR_LINE`; ``unknown`` when no build is read), never
+    "product not seen". Doubt counts as exposure.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for asset in assets:
+        name = _key(asset.get("name"))
+        if not name:
+            continue
+        build = str(asset.get("os_version") or "").strip() or UNKNOWN
+        source = str(asset.get("source") or "").strip()
+        out[name] = {
+            "asset_id": str(asset.get("asset_id") or ""),
+            "display": asset.get("display") or asset.get("name"),
+            "versions": [f"{asset.get('family') or 'OS'} {build}"],
+            "sources": [source] if source else [],
+            "also_reported": [],
+            "platform": asset.get("family"),
+            "status": "not_comparable",
+            "status_reason": FIX_NOT_KNOWN_FOR_LINE,
+        }
+    return out
 
 
 def patch_product_states(
@@ -3350,11 +3504,12 @@ async def _read_os_assets(
             asset.name_key,
             fields["os_version"]["value"].astext,
             func.coalesce(fields["os_version"]["source"].astext, fields["os_family"]["source"].astext),
+            asset.name,
         ).where(*where)
     )
     return [
-        {"asset_id": asset_id, "name": name, "os_version": version, "source": source}
-        for asset_id, name, version, source in result.all()
+        {"asset_id": asset_id, "name": name, "os_version": version, "source": source, "display": display}
+        for asset_id, name, version, source, display in result.all()
     ]
 
 

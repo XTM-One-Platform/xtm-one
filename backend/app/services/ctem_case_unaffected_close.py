@@ -10,6 +10,8 @@ remediation card asking a person to patch. This pass, run by the scheduled case
 sweep (:func:`app.services.ctem_case_loop.sweep`), reads each open patch case the
 way its page reads it and decides, rules only:
 
+- a member whose source still reports its finding open (the exposure findings store, #6302) is
+  exposed, whatever the inventory reads;
 - a member is ``not_affected`` when the inventory holds its asset and reads none of
   the case's products on it (``product_not_seen``) while its own signal reports no
   running version (#6264), or reads it on or above the fix (``status`` ``fixed``);
@@ -104,6 +106,10 @@ def member_verdict(
     tail = f"; signal {signal_id}" if signal_id else ""
     if not asset_id or not row.get("in_inventory"):
         return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
+    # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
+    open_at = str(row.get("open_at_source") or "")
+    if open_at:
+        return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}")
     signal_version = str(row.get("signal_version") or "")
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).
@@ -252,6 +258,53 @@ def fold_sightings(
     return out
 
 
+async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[Any]) -> dict[str, str]:
+    """#6302: per asset key, the source whose finding behind a case signal is still open there.
+
+    The finding a signal came from (``source_provider``, ``source_external_id``) is read in the exposure
+    findings store; an open one means the source reports the vulnerability on that device today.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    by_pair: dict[tuple[str, str], list[Any]] = {}
+    for signal in signals:
+        provider = str(getattr(signal, "source_provider", "") or "").lower()
+        external = str(getattr(signal, "source_external_id", "") or "")
+        if provider and external:
+            by_pair.setdefault((provider, external), []).append(signal)
+    if not by_pair or organization_id is None:
+        return {}
+    rows = (
+        await db.execute(
+            select(func.lower(F.source_provider), F.external_id, F.source_provider).where(
+                F.organization_id == organization_id,
+                F.state == "open",
+                tuple_(func.lower(F.source_provider), F.external_id).in_(list(by_pair)),
+            )
+        )
+    ).all()
+    out: dict[str, str] = {}
+    for provider, external, shown in rows:
+        for signal in by_pair.get((str(provider), str(external)), ()):
+            for name in case_signal_asset_names(signal):
+                out.setdefault(asset_key(name), str(shown or provider))
+    return out
+
+
+def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) -> list[dict[str, Any]]:
+    """#6302: the *rows* with ``open_at_source`` set where a source still reports the finding open (pure)."""
+    from app.services.ctem_case_assets import asset_key
+
+    return [
+        {**row, "open_at_source": open_at[key]} if (key := asset_key(row.get("name"))) in open_at else row
+        for row in rows
+    ]
+
+
 def _signal_of_name(signals: list[Any]) -> dict[str, str]:
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
@@ -275,6 +328,7 @@ async def decide_case(
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals))
+    rows = fold_open_at_source(rows, await _open_at_source(db, getattr(case, "organization_id", None), signals))
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()
