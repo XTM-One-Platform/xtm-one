@@ -217,6 +217,12 @@ def _merge_source(sources: list[dict[str, Any]], entry: dict[str, Any]) -> None:
         found["first_seen"] = first
 
 
+def _has_label(labels: Iterable[str], label: str) -> bool:
+    """Whether *label* is already in *labels*, case folded (#6369: "WebView2" and "Webview2" are one reading)."""
+    folded = label.casefold()
+    return any(str(seen).casefold() == folded for seen in labels)
+
+
 def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products: Iterable[str] = ()) -> None:
     products = list(case_products)
     product = finding_product(finding)
@@ -243,7 +249,7 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
     version = entry["installed_version"]
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
-        if version not in row["running_versions"] and label not in row["running_versions"]:
+        if not _has_label(row["running_versions"], version) and not _has_label(row["running_versions"], label):
             row["running_versions"].append(label)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
@@ -367,11 +373,22 @@ def closing(
             if until
             else "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed."
         )
+        # #6369: a device joined from the inventory below the fix is outside the decision: say so, never hide it.
+        outside = sum(1 for r in rows if r.get("joined") and r["state"] == "exposed")
+        blockers: list[str] = []
+        if outside:
+            blocker = (
+                f"{outside} device{'s' if outside != 1 else ''} outside the accepted risk "
+                f"run{'s' if outside == 1 else ''} below the fix"
+            )
+            blockers.append(blocker)
+            covers = "it" if outside == 1 else "them"
+            text += f" {blocker[0].upper()}{blocker[1:]}: the acceptance does not cover {covers}."
         return {
             "counts": counts,
             "closable": False,
             "text": text,
-            "blockers": [],
+            "blockers": blockers,
             "decision": None,
             "accepted": True,
             "accepted_until": until,
@@ -567,7 +584,7 @@ def fold(
         for version in asset.get("versions") or []:
             # #6338: a running version always names its product (a patch case's already do).
             shown = f"{label} {version}" if label and _is_version(version) else str(version)
-            if shown not in row["running_versions"]:
+            if not _has_label(row["running_versions"], shown):
                 row["running_versions"].append(shown)
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
@@ -639,7 +656,9 @@ def fold(
         row["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
-        if all_accepted or any(n in accepted for n in names):
+        # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
+        # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it.
+        if (all_accepted and not row["joined"]) or any(n in accepted for n in names):
             row["accepted"] = True
         for sub in row["other_products"]:
             sub["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
