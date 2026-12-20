@@ -1414,6 +1414,25 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/consistency")
+async def get_ctem_case_consistency(
+    limit: int = Query(default=500, ge=1, le=2000),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Read-only consistency report of the vulnerability cases' asset tables, administrators only (#6338).
+
+    Counts the cases and rows whose state contradicts their own inputs (sources, versions, retests) and
+    the resolved cases a source still reports open, with the breakdown per contradiction and a few case
+    ids each; nothing is written. Run before and after a deploy to compare.
+    """
+    _require_xtm_one()
+    from app.services import ctem_case_consistency as consistency
+
+    primary = await get_primary(db)
+    return await consistency.report(db, organization_id=primary.id if primary is not None else None, limit=limit)
+
+
 @router.get("/routing")
 async def get_ctem_case_routing(
     db: AsyncSession = Depends(get_db),
