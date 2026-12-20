@@ -91,8 +91,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
-        <span className="font-medium">{t_i18n("Why this state")}: </span>
-        {dated ? t_i18n("{reason}, read on {date}", { reason: t_i18n(reason.key, values), date: dated }) : t_i18n(reason.key, values)}
+        {t_i18n("Why this state: {reason}", {
+          reason: dated ? t_i18n("{reason}, read on {date}", { reason: t_i18n(reason.key, values), date: dated }) : t_i18n(reason.key, values),
+        })}
       </span>
       {sources.length > 0 ? (
         sources.map(source)
@@ -143,8 +144,7 @@ function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
   return (
     <ul className="flex flex-col gap-1 content-compact" data-testid="ctem-case-asset-other-products" aria-label={t_i18n("Other products on this device")}>
       {(row.other_products ?? []).map((other, i) => (
-        <li key={`${other.product ?? ""}:${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="ctem-case-asset-other-product" data-state={other.state}>
-          <Icon name="chevron-right" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+        <li key={`${other.product ?? ""}:${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-7" data-testid="ctem-case-asset-other-product" data-state={other.state}>
           <span className="font-medium">{other.product || t_i18n("Another product")}</span>
           {other.installed_version && <span>{t_i18n("Version seen: {version}", { version: other.installed_version })}</span>}
           {other.fixed_version && <span>{t_i18n("Fix: {version}", { version: other.fixed_version })}</span>}
@@ -188,10 +188,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         : null;
   return (
     <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={blockers.length === 0 ? "true" : "false"}>
-      <p>
-        <span className="font-medium">{t_i18n("What closes this case")}: </span>
-        {text}
-      </p>
+      <p>{t_i18n("What closes this case: {text}", { text })}</p>
       {decision && (
         <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-closing-decision">
           {t_i18n("Decision needed: {decision}", { decision })}

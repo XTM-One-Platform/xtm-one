@@ -190,6 +190,29 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("places the label colon from the catalog, with a no-break space in French", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsCard table={table([row("ok-01", "fixed"), row("dexpc", "accepted")])} />
+      </MemoryRouter>,
+      { locale: "fr" },
+    );
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/^Ce qui ferme ce cas\u00a0: /);
+  });
+
+  it("marks another product's sub-line with no disclosure chevron", () => {
+    draw(
+      table([
+        row("pc-01", "exposed", {
+          other_products: [{ product: "Edge", sources: [], installed_version: "1", fixed_version: "2", state: "exposed" }],
+        }),
+      ]),
+    );
+    const line = screen.getByTestId("ctem-case-asset-other-product");
+    expect(line.innerHTML).not.toMatch(/chevron/i);
+    expect(line.querySelector("button")).toBeNull();
+  });
+
   it("says the case closes at its next check when every row is settled", () => {
     draw(table([row("ok-01", "fixed"), row("dexpc", "accepted")]));
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/the case closes at its next check/);
