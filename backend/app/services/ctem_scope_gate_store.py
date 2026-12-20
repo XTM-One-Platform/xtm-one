@@ -3565,7 +3565,9 @@ async def recheck_parked(
                 .as_string()
                 .in_((gate.VERSION_NOT_AFFECTED_CODE, gate.ASSET_NOT_SEEN_CODE)),
             ),
-        )
+        ),
+        # #6360: a profile save never decides again a signal a rollback retracted.
+        not_rolled_back(),
     ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
@@ -4470,6 +4472,41 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
 HELD_BY_SCOPE: tuple[str, ...] = ("primary_asset_below_policy", "criticality_unknown", "below_scope_threshold")
+#: #6360: the evidence key a rollback writes on each signal it retracts (``ctem_attack_surface.rollback_provider_added_pass``).
+ROLLED_BACK_EVIDENCE = "rolled_back"
+
+
+def not_rolled_back() -> Any:
+    """#6360: the SQL clause of the signals no rollback retracted, for every sync recheck selection.
+
+    A rollback writes ``evidence.rolled_back`` on each signal it retracts: that tombstone keeps it out of
+    every recheck an inventory sync or a profile save runs, so a sync never decides it again. A new sighting
+    of the signal replaces its evidence (``ctem_signals.merge_evidence`` starts from the incoming evidence),
+    which lifts the tombstone: only a new sighting decides a retracted signal again.
+    """
+    return CtemSignal.evidence[ROLLED_BACK_EVIDENCE].as_string().is_(None)
+
+
+#: #6360: the confirmations (a case to open or a case joined) one held recheck of a sync makes at most when
+#: ``CTEM_RECHECK_HELD_OPEN_CAP`` is not set (0 or less: no cap); the rest stay held for the next sync.
+HELD_OPEN_CAP_DEFAULT = 50
+#: #6360: the states of a held signal the recheck confirmed: it opens a case at the next sweep, or joined one.
+OPENING_STATES: tuple[str, ...] = ("confirmed", "case_opened")
+
+
+def held_open_cap() -> int:
+    """#6360: ``CTEM_RECHECK_HELD_OPEN_CAP`` (0 or less: no cap), else :data:`HELD_OPEN_CAP_DEFAULT`."""
+    import os
+
+    try:
+        return int(os.environ.get("CTEM_RECHECK_HELD_OPEN_CAP") or HELD_OPEN_CAP_DEFAULT)
+    except ValueError:
+        return HELD_OPEN_CAP_DEFAULT
+
+
+def openings(counts: dict[str, int]) -> int:
+    """#6360: the signals *counts* (a recheck's counts by state) says were confirmed or joined to a case."""
+    return sum(int(counts.get(state) or 0) for state in OPENING_STATES)
 
 
 async def recheck_held(
@@ -4480,6 +4517,7 @@ async def recheck_held(
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
     prefetched: bool = False,
+    open_budget: int | None = None,
 ) -> dict[str, int]:
     """#1591 S3: the watchlist signals held for scope, decided before *since*, decided again.
 
@@ -4490,9 +4528,28 @@ async def recheck_held(
     ``updated_at`` moves past *since*, so the next call skips it. A signal the
     gate confirms waits for the case sweep (one case per fix key). The caller commits.
     *prefetched*: a caller deciding inside a savepoint ran :func:`prefetch_held` before it (#2781).
+
+    #6360: *open_budget* (when given) bounds the signals this call confirms (:data:`OPENING_STATES`): the rows
+    are decided in chunks no larger than the confirmations left, so the call never passes it, and the rows it
+    did not reach stay held, counted ``capped`` (their ``updated_at`` unchanged: the next sync takes them).
+    A rollback-retracted signal is never selected (:func:`not_rolled_back`).
     """
     rows = await _held_for_recheck(db, organization_id=organization_id, since=since, batch=batch)
-    return await _decide_again(db, rows, now=now, prefetched=prefetched)
+    if open_budget is None:
+        return await _decide_again(db, rows, now=now, prefetched=prefetched)
+    counts: dict[str, int] = {}
+    left = max(0, int(open_budget))
+    index = 0
+    while index < len(rows) and left > 0:
+        chunk = rows[index : index + left]
+        index += len(chunk)
+        decided = await _decide_again(db, chunk, now=now, prefetched=prefetched)
+        for state, count in decided.items():
+            counts[state] = counts.get(state, 0) + count
+        left -= openings(decided)
+    if index < len(rows):
+        counts["capped"] = len(rows) - index
+    return counts
 
 
 #: #4442: the reason code of a vulnerability signal the gate held because it read no score.
@@ -4701,6 +4758,7 @@ def _version_unverified_filter(
         CtemSignal.state == "to_validate",
         waiting,
         CtemSignal.updated_at < since,
+        not_rolled_back(),  # #6360: #6335's subject_unresolved widening never takes a retracted signal
     )
 
 
@@ -4942,6 +5000,7 @@ def _source_unmatched_filter(
         CtemSignal.source_provider == source,
         CtemSignal.updated_at < since,
         waiting,
+        not_rolled_back(),  # #6360
     )
 
 
@@ -4964,6 +5023,8 @@ def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]
         CtemSignal.state == "watchlist",
         CtemSignal.updated_at < since,
         CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+        # #6360: a signal a rollback retracted is decided again by a new sighting only, never by a sync.
+        not_rolled_back(),
     )
 
 

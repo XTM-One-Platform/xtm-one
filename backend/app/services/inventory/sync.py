@@ -587,6 +587,10 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
     ``truncated: true`` and ``remaining`` (one count with the same filter); :func:`run_sync`
     then leaves ``held_recheck_pending`` so the next run keeps draining.
 
+    #6360: at most :func:`ctem_scope_gate_store.held_open_cap` signals are confirmed (or joined to a case)
+    per run; a run that reaches it answers ``open_cap`` and, with signals left, ``truncated`` and
+    ``remaining``, so the recheck stays owed and the next sync goes on. Never a wave of cases from one sync.
+
     #2781: the OpenCTI reads of a batch are taken before its savepoint opens
     (:func:`ctem_scope_gate_store.prefetch_held`), never inside it: they release the
     connection with a commit, which would close the transaction the savepoint runs in.
@@ -609,12 +613,15 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
     counts: dict[str, Any] = {}
     batch = RECHECK_SYNC_BATCH
     ended_short = False
+    # #6360: the confirmations one sync's held recheck makes at most; the rest stay held and owed.
+    cap = ctem_scope_gate_store.held_open_cap()
+    budget: int | None = cap if cap > 0 else None
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
             await ctem_scope_gate_store.prefetch_held(db, organization_id=primary.id, since=since, batch=batch)
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_held(
-                    db, organization_id=primary.id, since=since, batch=batch, prefetched=True
+                    db, organization_id=primary.id, since=since, batch=batch, prefetched=True, open_budget=budget
                 )
         except Exception as exc:
             if _cut(exc):
@@ -625,13 +632,21 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
                 continue
             logger.warning("CTEM held signals not decided again after the sync", exc_info=True)
             return {**counts, "error": format_exception_message(exc)[:300]}
+        capped = int(decided.pop("capped", 0) or 0)
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
+        if budget is not None:
+            budget -= ctem_scope_gate_store.openings(decided)
+        if capped or (budget is not None and budget <= 0):
+            # #6360: the opening cap is reached: the signals left stay held, the recheck stays owed.
+            counts["open_cap"] = cap
+            break
         if sum(decided.values()) < batch:
             ended_short = True
             break
     if not ended_short:
         # #4206: the round cap is not completion: say the backlog was cut and how much is left.
+        # #6360: so is the opening cap: the next sync goes on from the signals left held.
         await _mark_truncated(
             db, counts, lambda: ctem_scope_gate_store.count_held(db, organization_id=primary.id, since=since)
         )
