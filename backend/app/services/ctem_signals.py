@@ -678,8 +678,15 @@ def _merge_products(before: dict[str, Any], incoming: dict[str, Any], merged: di
     stored_kept = _names(before)
     if not stored_kept and not _names(incoming):
         return
-    kept = list(dict.fromkeys([*stored_kept, *_names(incoming)]))
-    added = [v for v in dict.fromkeys(_names(incoming)) if v not in stored_kept]
+    # Distinct regardless of case: a release named as its own family keeps OpenCTI's spelling.
+    seen = {v.lower() for v in stored_kept}
+    kept = list(stored_kept)
+    added: list[str] = []
+    for value in _names(incoming):
+        if value.lower() not in seen:
+            seen.add(value.lower())
+            kept.append(value)
+            added.append(value)
     stored_total = before.get(SOFTWARE_PRODUCTS_TOTAL_EVIDENCE)
     stored_total = stored_total if isinstance(stored_total, int) and not isinstance(stored_total, bool) else 0
     merged[SOFTWARE_PRODUCTS_EVIDENCE] = kept[:SOFTWARE_PRODUCTS_KEPT]

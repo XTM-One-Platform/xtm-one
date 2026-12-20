@@ -5,7 +5,7 @@
 An NVD import with software delivers one ``has`` relationship per affected version, each its own
 OpenCTI object, so the object fold of #4280 never folded them: the scope gate ran once per version
 for one signal. The inbox now keys such a delivery on the signal the listener records it under
-(``CVE|family``, the CVE alone for a placeholder Software, #4514) and records one delivery per
+(the CVE alone since #6301, ``CVE|family`` before) and records one delivery per
 signal and batch, carrying every version. Nothing reads the inventory: a delivery is never dropped
 because the product is not installed today (the order-independence constraints of the issue).
 """
@@ -55,7 +55,7 @@ def test_the_versions_of_one_family_share_the_signal_key() -> None:
     second = inbox.signal_key("opencti", "i", "create", _has(2, "Google Chrome 107.0.5261.0"))
     assert first is not None and first == second
     assert first.startswith(inbox.SIGNAL_KEY_PREFIX)
-    assert f"{CVE}|google chrome" in first
+    assert first.endswith(f":{CVE}")
 
 
 def test_five_thousand_versions_record_once_with_fifty_versions_and_the_total() -> None:
@@ -84,13 +84,15 @@ def test_a_folded_sighting_adds_to_the_stored_total() -> None:
     assert merged[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 101
 
 
-def test_two_families_of_one_cve_keep_two_signals() -> None:
+def test_two_families_of_one_cve_fold_into_one_signal_naming_both() -> None:
+    # #6301: one signal per CVE; the folded deliveries' products join its ``software`` evidence.
     batch = [_row(n, _has(n, f"google chrome {n}.0")) for n in range(10)]
     batch += [_row(100 + n, _has(100 + n, f"microsoft edge {n}.0")) for n in range(10)]
     kept, folded = inbox.fold_signals(batch)
-    assert len(kept) == 2 and len(folded) == 18
-    keys = {_record_fields(row[4])["dedupe_key"] for row in kept}
-    assert len(keys) == 2
+    assert len(kept) == 1 and len(folded) == 19
+    evidence = _record_fields(kept[0][4])["evidence"]
+    assert set(evidence["software"]) == {"google chrome", "microsoft edge"}
+    assert evidence[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 20
 
 
 def test_a_placeholder_software_keeps_one_signal_per_cve() -> None:
@@ -231,10 +233,11 @@ async def test_the_drain_records_one_signal_per_batch_and_counts_the_folds(monke
     monkeypatch.setattr(inbox, "_fold_into_later", nothing)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     counts = await inbox.drain(400, deadline=time.monotonic() + 60.0)
-    assert counts["recorded"] == 2 and counts["coalesced"] == 398
+    # #6301: one CVE, one signal: the 400 deliveries of two products record once.
+    assert counts["recorded"] == 1 and counts["coalesced"] == 399
     assert sorted(deleted) == list(range(400))
     totals = sorted(_record_fields(p)["evidence"][signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] for p in recorded)
-    assert totals == [100, 300]
+    assert totals == [400]
 
 
 class _Later:

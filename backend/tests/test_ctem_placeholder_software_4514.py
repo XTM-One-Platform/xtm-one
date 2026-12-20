@@ -97,7 +97,8 @@ def test_a_real_software_signal_is_unchanged() -> None:
     signal = listeners._opencti_signal(_row(), _delivery("google chrome 107.0.5261.0", "CVE-2026-10001", 3))
     assert signal is not None
     assert signal["evidence"]["software"] == ["google chrome"]
-    assert signal["dedupe_key"] == "new_vulnerability:opencti:CVE-2026-10001|google chrome"
+    # #6301: keyed on the CVE alone, as a placeholder; the product stays in the evidence.
+    assert signal["dedupe_key"] == "new_vulnerability:opencti:CVE-2026-10001"
 
 
 def test_the_scope_gate_skips_a_placeholder_reference() -> None:

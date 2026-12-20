@@ -95,9 +95,11 @@ def test_seventeen_windows_builds_of_one_cve_are_one_signal_per_release_family()
         )
         assert fields is not None
         keys.add(fields["dedupe_key"])
-    assert keys == {f"new_vulnerability:opencti:{CVE}|windows server 2019"}
+    assert keys == {f"new_vulnerability:opencti:{CVE}"}
     other = listeners._opencti_signal(row, _relationship("Windows Server 2022 10.0.20348.1 (<10.0.20348.5870)", 99))
-    assert other is not None and other["dedupe_key"] == f"new_vulnerability:opencti:{CVE}|windows server 2022"
+    # #6301: another release family is a sighting of the CVE's one signal, its family in the evidence.
+    assert other is not None and other["dedupe_key"] == f"new_vulnerability:opencti:{CVE}"
+    assert other["evidence"]["software"] == ["windows server 2022"]
 
 
 # 2. OS build against the fix of its line -------------------------------------------------------
