@@ -1823,6 +1823,74 @@ async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) ->
     return None
 
 
+#: #6328: why a signal did not join the upgrade case of its fix: none of its assets runs the case's product.
+UPGRADE_ASSET_NOT_RUNNING_CODE = "upgrade_asset_not_running_product"
+
+
+def signal_member_assets(signal: Any) -> list[str]:
+    """The folded inventory assets *signal* would bring to a case (#6328, pure).
+
+    The assets its gate decision proved (:func:`ctem_primary_assets.decision_assets`, a name-only hop
+    left out) and the assets its evidence names.
+    """
+    from app.services.ctem_primary_assets import decision_assets
+
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    names = [*decision_assets(getattr(signal, "decision", None)), *_evidence_values(evidence, _ASSET_KEYS)]
+    return list(dict.fromkeys(_fold(n) for n in names if _fold(n)))
+
+
+async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool:
+    """Whether *signal* must not join the upgrade *case* its fix key found (#6328).
+
+    An ``upgrade:<vendor>/<product>`` case is one product's upgrade: a signal joins it only when one of
+    its assets (:func:`signal_member_assets`) runs that product, as the inventory reads it
+    (``ctem_case_versions.running_asset_names``: software rows or the OS family). A CVE shared with
+    another product (a hardware SKU, a repository reached by a name match) never makes a member alone.
+    Doubt never refuses: a case that is not an upgrade case, a dependency signal (a package in a
+    repository: Dependabot, Aikido, a language package CVE, whose asset is the repository the inventory
+    lists no software row for), a signal that names no asset, or a case whose running assets cannot be
+    read (no product label, inventory unreadable) joins as before.
+    """
+    if getattr(case, "remediation_kind", None) != "upgrade" or _dependency_signal(signal):
+        return False
+    assets = signal_member_assets(signal)
+    if not assets:
+        return False
+    from app.services.ctem_case_versions import running_asset_names
+
+    running = {_fold(n) for n in await running_asset_names(db, case)}
+    if not running:
+        return False
+    return not any(a in running for a in assets)
+
+
+def _dependency_signal(signal: Any) -> bool:
+    """Whether *signal* reports a package of a repository rather than a product an asset runs (#6328, pure)."""
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    fix = evidence.get("case_fix")
+    if isinstance(fix, dict) and fix.get("language_package"):
+        return True
+    return any(str(evidence.get(k) or "").strip() for k in ("affected_package", "repository"))
+
+
+def park_not_running(signal: Any, case: Any) -> None:
+    """Keep *signal* out of the upgrade *case* none of its assets runs, to validate with the reason (#6328)."""
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    held_key = str((getattr(case, "keys", None) or [""])[0])[:COLUMN_MAX]
+    signal.state = "to_validate"
+    signal.decision = {
+        **decision,
+        "outcome": "review",
+        "state": "to_validate",
+        "reason": f"none of the signal's assets runs the product of the open upgrade case {held_key}"[:COLUMN_MAX],
+        "reason_code": UPGRADE_ASSET_NOT_RUNNING_CODE,
+        "reason_params": {"case_key": held_key, "case_id": str(getattr(case, "id", "") or "")},
+    }
+
+
 async def open_from_signal(
     db: AsyncSession,
     signal: CtemSignal,
@@ -1880,6 +1948,10 @@ async def open_from_signal(
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is not None and await upgrade_join_refused(db, signal, case):
+        # #6328: an upgrade case is joined only by a signal whose assets run its product.
+        park_not_running(signal, case)
+        return None
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and hold_unjoined_hits(signal):
@@ -2181,7 +2253,8 @@ async def join_held_signal(
     if not await case_opening.is_on(db, vertical):
         return None
     case = await covering_case(db, signal, vertical=vertical)
-    if case is None:
+    if case is None or await upgrade_join_refused(db, signal, case):
+        # #6328: a held signal whose assets do not run the upgrade case's product stays as the gate decided it.
         return None
     fix = fix_of(signal)
     # #5935: a device accepted as a risk for this CVE or fix joins no covering case either: the held signal
