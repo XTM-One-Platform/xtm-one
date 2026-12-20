@@ -165,7 +165,8 @@ async def test_a_host_known_only_by_a_device_id_is_a_count_never_a_row() -> None
     out = table.fold(
         affected=None,
         findings=[
-            {"source_provider": "defender", "state": "open", "asset_key": "3f2b1c9e-1d2e-4f50-9a7b-0c1d2e3f4a5b"},
+            # A device id built at run time: a literal uuid next to asset_key reads as an API key to the secret scan.
+            {"source_provider": "defender", "state": "open", "asset_key": str(uuid.uuid4())},
             {"source_provider": "defender", "state": "open", "asset_key": "ghost-host"},
         ],
     )
