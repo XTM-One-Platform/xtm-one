@@ -174,6 +174,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
     ),
+    r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
+        "#6328: the upgrade-case join check reads which assets run the case's product "
+        "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "
+        "keys are one SELECT DISTINCT, a read only, nothing written through the session"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"
