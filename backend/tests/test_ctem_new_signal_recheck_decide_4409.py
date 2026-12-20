@@ -49,6 +49,10 @@ def _row(n: int) -> Any:
         decision=None,
         updated_at=NOW - timedelta(hours=2, seconds=-n),
         recorded_by=None,
+        # #6334: the real CtemSignal shape: source_provider and lens are NOT NULL, read by the lens re-settle.
+        source_provider="opencti",
+        lens="world",
+        evidence={"cve": "CVE-2026-0001"},
     )
 
 

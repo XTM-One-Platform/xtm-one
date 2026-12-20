@@ -2943,10 +2943,14 @@ async def evaluate(
     row.state = decision.state
     row.decision = decision.record
     # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
-    # never a second (inside) lens beside the CVE's world signal; one that resolved is inside.
+    # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
+    # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
     from app.services.ctem_has_lens_repair import settled_lens
 
-    row.lens = settled_lens(row.source_provider, row.evidence, decision.record.get("reason_code"), row.lens)
+    if isinstance(facts, gate.SignalFacts):
+        lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
+        if lens != facts.lens:
+            row.lens = lens
     mark_gate_attempt(row, at)
     # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
     try:
