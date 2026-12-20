@@ -192,7 +192,11 @@ async def list_exposure_intake(
     states = await findings.intake_states(db)
     options = await exposure_finding_inventory.modes(db)
     primary = await get_primary(db)
-    counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
+    try:
+        counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
+    except findings.IntakeCountsUnavailableError as exc:
+        # #6303: a timed-out count is an error state, never every source at zero findings.
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)}) from None
     out = []
     for iid, prov, name, status in rows:
         seen = counts.get(str(iid).lower(), {})
