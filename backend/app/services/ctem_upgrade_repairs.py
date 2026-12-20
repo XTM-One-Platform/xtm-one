@@ -43,6 +43,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_aikido_bare_name_repair import run_upgrade_repair as aikido_bare_name
     from app.services.ctem_case_device_id_repair import run_upgrade_repair as case_device_id
     from app.services.ctem_case_gate_route_repair import run_upgrade_repair as case_gate_route
+    from app.services.ctem_case_issue_fold import run_upgrade_repair as case_issue_fold
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import (
         run_merged_work_cleanup,
@@ -76,6 +77,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
         # #6301: the (CVE, family) has-signals folded into one signal per CVE, held ones kept, after the family fix.
         ("ctem-has-cve-key-repair", has_cve_key),
+        # #6301: one case issue per CVE x asset: the duplicate members and their join history rows folded.
+        ("ctem-case-issue-fold", case_issue_fold),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
         ("ctem-past-due-repair", past_due),

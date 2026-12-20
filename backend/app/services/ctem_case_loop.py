@@ -1990,7 +1990,7 @@ async def open_from_signal(
         # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
         if extra not in (case.keys or []):
             case.keys = [*(case.keys or []), extra]
-    _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created:
         await flag_decisions_on_join(db, signal, case, now=now)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
@@ -2070,7 +2070,7 @@ async def join_case(
     if not await case_opening.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return True
 
@@ -2208,7 +2208,7 @@ async def join_held_signal(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
     }
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
 
@@ -2287,7 +2287,7 @@ async def join_threat_hits(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
     }
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
 
@@ -2331,7 +2331,7 @@ async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: Cte
     return await flag_on_join(db, case, signal_id=str(signal.id), now=now)
 
 
-def _link(
+async def _link(
     db: AsyncSession,
     signal: CtemSignal,
     case: CtemCase,
@@ -2341,8 +2341,20 @@ def _link(
     now: datetime,
     created: bool,
 ) -> None:
-    db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
-    db.add(_event(case.id, rules.SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
+    """Attach *signal* to *case*: one ``signal`` member and one history row, unless an open member has its identity.
+
+    #6301: one case issue per CVE x asset. A joining signal whose source, CVEs and assets an open member
+    of the case already has folds into that member as a sighting (``ctem_case_issue_fold``): no new issue
+    row, no new "A signal joined the case" row; the signal is still linked to the case.
+    """
+    from app.services import ctem_case_issue_fold as issue_fold
+
+    member = None if created else await issue_fold.open_member_like(db, signal, case.id)
+    if member is not None:
+        issue_fold.fold_into_member(member, signal, now=now)
+    else:
+        db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
     signal.state = "case_opened"
     signal.case_id = case.id
     signal.updated_at = now
