@@ -119,6 +119,9 @@ class FleetUpdate(BaseModel):
     autonomy_level: Literal["full_gates", "medium", "low", "autonomous"] | None = None
     #: Admin only (#11624): hide the members' and the workspace's activity from non-admins.
     hide_activity_from_non_admins: bool | None = None
+    #: Admin only (#6349): the department (id or exact name) the members' unattended
+    #: usage counts for when the agent names none; "" or null in the body clears it.
+    cost_department_id: str | None = None
     #: The weekly health check: ``default`` (the seeded one), ``off``, or the id
     #: of an assignment of a home member that is the fleet's own check.
     health_check: str | None = Field(default=None, max_length=64)
@@ -384,6 +387,8 @@ class FleetResponse(BaseModel):
     is_company_managed: bool
     #: Runs, traces, work items and state hidden from non-admins (#11624).
     hide_activity_from_non_admins: bool = False
+    #: The department the members' unattended usage counts for (#6349); None = each owner's.
+    cost_department_id: str | None = None
     #: Seeded by the platform (``BUILTIN_FLEETS``): read-only except archiving
     #: and the run defaults (``services.fleets.BUILTIN_FLEET_WRITABLE_FIELDS``).
     is_builtin: bool = False

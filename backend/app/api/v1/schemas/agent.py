@@ -383,6 +383,8 @@ class AgentResponse(BaseModel):
     is_company_managed: bool = False
     #: Runs, traces, work items and state hidden from non-admins (#11624).
     hide_activity_from_non_admins: bool = False
+    #: The department its unattended usage counts for in LLM analytics (#6349); None = the fleet's, then the owner's.
+    cost_department_id: str | None = None
     #: A built-in's organization notes, appended after its persona (#914).
     customer_notes: str | None = None
     #: The customer-layer fields set on a built-in, kept across seed runs (#914).
@@ -799,6 +801,9 @@ class UpdateAgentRequest(BaseModel):
     is_company_managed: bool | None = None
     #: Admin only (#11624): hide this agent's activity from non-admins.
     hide_activity_from_non_admins: bool | None = None
+    #: Admin only (#6349): the department (id or exact name) its unattended usage
+    #: counts for in LLM analytics; "" or null in the body clears it.
+    cost_department_id: str | None = None
     #: A built-in's organization notes (#914), appended after its persona;
     #: null or "" clears them. Bounded by CUSTOMER_NOTES_MAX_CHARS.
     customer_notes: str | None = Field(default=None, max_length=4000)

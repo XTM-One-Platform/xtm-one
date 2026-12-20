@@ -3159,6 +3159,7 @@ def build_agent_builder_tool(
         temperature: str = "",
         reasoning_effort: str = "",
         organization_context_mode: str = "",
+        cost_department: str = "",
         builtin_tool_ids: str = "",
         tool_deny_list: str = "",
         prompt_ids: str = "",
@@ -3217,6 +3218,7 @@ def build_agent_builder_tool(
                 "temperature": temperature,
                 "reasoning_effort": reasoning_effort,
                 "organization_context_mode": organization_context_mode,
+                "cost_department": cost_department,
                 "builtin_tool_ids": builtin_tool_ids,
                 "tool_deny_list": tool_deny_list,
                 "prompt_ids": prompt_ids,
@@ -5664,6 +5666,7 @@ def build_agent_builder_tool(
         temperature: str = "",
         reasoning_effort: str = "",
         organization_context_mode: str = "",
+        cost_department: str = "",
         knowledge_base_ids: str = "",
         knowledge_base_permissions: str = "",
         mcp_server_ids: str = "",
@@ -5856,6 +5859,7 @@ def build_agent_builder_tool(
                 ("llm_model_source", llm_model_source),
                 ("reasoning_effort", reasoning_effort),
                 ("organization_context_mode", organization_context_mode),
+                ("cost_department", cost_department),
                 ("knowledge_base_ids", knowledge_base_ids),
                 ("mcp_server_ids", mcp_server_ids),
                 ("custom_tool_ids", custom_tool_ids),
@@ -6475,6 +6479,20 @@ def build_agent_builder_tool(
                 except ValueError as exc:
                     return f"Invalid {exc}."
                 updated.append("organization_context_mode")
+
+            # cost_department — admin only (#6349): the department its unattended
+            # usage counts for in LLM analytics; none/clear = the fleet's, then the owner's.
+            if (cost_department or "").strip():
+                caller = await _load_caller_user_for_builder(_db, uid)
+                if caller is None or not caller.is_admin:
+                    return "Only admins can set an agent's cost department (cost_department)."
+                from app.services.departments import resolve_cost_department
+
+                try:
+                    agent.cost_department_id = await resolve_cost_department(_db, cost_department)
+                except ValueError as exc:
+                    return f"Invalid cost_department: {exc}."
+                updated.append("cost_department")
 
             # temperature — float 0.0-2.0, or none/default/inherit to clear.
             _temp_val, _temp_err, _temp_provided = _parse_optional_float_arg(
@@ -14701,6 +14719,10 @@ def build_agent_builder_tool(
                         "default": "",
                     },
                     "organization_context_mode": {"enum": ["inherit", "always", "off"]},
+                    "cost_department": {
+                        "type": "string",
+                        "description": "Admin: department of unattended usage; 'none' clears.",
+                    },
                     "builtin_tool_ids": {
                         "type": "string",
                         "description": (

@@ -151,6 +151,26 @@ async def restart_walk(db: AsyncSession, *, rewrite: bool = False, since: date |
         state.department_rewrite_from = since
 
 
+async def backfill_state(db: AsyncSession) -> dict[str, Any]:
+    """Where the walk stands: the Departments screen and ``reattribute_llm_usage`` read it."""
+    state = await db.get(TraceAttributionBackfill, _STATE_ID)
+    if state is None:
+        return {"started": False, "completed_at": None, "cursor_date": None, "rewrite_requested_at": None}
+    return {
+        "started": True,
+        "completed_at": state.completed_at.isoformat() if state.completed_at else None,
+        "cursor_date": state.cursor_date.isoformat() if state.cursor_date else None,
+        "rewrite_requested_at": (
+            state.department_rewrite_before.isoformat() if state.department_rewrite_before else None
+        ),
+        "rewrite_since": (
+            state.department_rewrite_from.isoformat()
+            if state.department_rewrite_before and state.department_rewrite_from
+            else None
+        ),
+    }
+
+
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
     start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
     return start, start + timedelta(days=1)

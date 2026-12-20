@@ -45,6 +45,7 @@ def _constant_named_tools() -> set[str]:
         GET_PLATFORM_AI_SETTINGS,
         GET_PLATFORM_STORAGE_REPORT,
         LIST_OAUTH_DEFAULTS,
+        REATTRIBUTE_LLM_USAGE,
         UPDATE_PLATFORM_AI_SETTINGS,
         UPSERT_OAUTH_DEFAULT,
     )
@@ -64,6 +65,7 @@ def _constant_named_tools() -> set[str]:
         LIST_OAUTH_DEFAULTS,
         UPSERT_OAUTH_DEFAULT,
         DELETE_OAUTH_DEFAULT,
+        REATTRIBUTE_LLM_USAGE,
         CREATE_INTEGRATION_APP_SECRET,
         APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
         EXTRACT_STIX_FROM_DOCUMENT,

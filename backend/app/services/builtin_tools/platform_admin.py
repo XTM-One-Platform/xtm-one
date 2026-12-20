@@ -61,12 +61,17 @@ GET_PLATFORM_STORAGE_REPORT = "get_platform_storage_report"
 LIST_OAUTH_DEFAULTS = "list_oauth_defaults"
 UPSERT_OAUTH_DEFAULT = "upsert_oauth_default"
 DELETE_OAUTH_DEFAULT = "delete_oauth_default"
+REATTRIBUTE_LLM_USAGE = "reattribute_llm_usage"
 
 _REASONING_EFFORTS = ("low", "medium", "high", "max")
 
 _FORBIDDEN = (
     "Error 403: only an administrator can read or change the platform AI settings; "
     "the person this agent acts for is not one."
+)
+
+_FORBIDDEN_ANALYTICS = (
+    "Error 403: only an administrator can re-attribute the stored LLM usage; the person this agent acts for is not one."
 )
 
 _FORBIDDEN_OAUTH_DEFAULTS = (
@@ -679,6 +684,46 @@ def build_platform_admin_tools(
             logger.error("get_platform_storage_report failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the storage report could not be read right now."
 
+    async def _reattribute(**args: Any) -> str:
+        # The department of the stored usage resolved again from the current rules
+        # (#6349): Settings > Departments > Apply to history, bounded to a window.
+        from datetime import UTC, date, datetime
+
+        from app.services.audit import log_audit
+        from app.services.tracing.attribution_backfill import backfill_state, restart_walk
+
+        raw = str(args.get("since") or "").strip()
+        try:
+            since = date.fromisoformat(raw) if raw else None
+        except ValueError:
+            return "Error: since is an ISO day (YYYY-MM-DD), or empty for every day."
+        if since is not None and since > datetime.now(UTC).date():
+            return "Error: since is a past day."
+        try:
+            async with database.async_session() as db:
+                admin = await _admin(db, user_id)
+                if admin is None:
+                    return _FORBIDDEN_ANALYTICS
+                await restart_walk(db, rewrite=True, since=since)
+                await log_audit(
+                    db,
+                    user=admin,
+                    action="configure",
+                    entity_type="observability",
+                    entity_name="Departments",
+                    summary=(
+                        f"Applied the department mapping to the stored usage since {since.isoformat()}"
+                        if since
+                        else "Applied the department mapping to the stored usage"
+                    ),
+                )
+                await db.commit()
+                state = await backfill_state(db)
+            return json.dumps(state, ensure_ascii=False, default=str)
+        except Exception as exc:
+            logger.error("reattribute_llm_usage failed: %s", format_exception_message(exc), exc_info=True)
+            return "Error: the re-attribution could not be started right now; nothing was changed."
+
     async def _list_oauth_defaults(**_args: Any) -> str:
         from app.api.v1.settings import list_oauth_defaults
 
@@ -869,6 +914,19 @@ def build_platform_admin_tools(
         ),
         ToolDefinition(
             source="builtin:platform_insights",
+            name=REATTRIBUTE_LLM_USAGE,
+            description=(
+                "Re-resolve the department of stored LLM usage from since on (all if empty) with today's rules, "
+                "after a cost department change. Background walk: answers its state. Admins only, audited."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"since": {"type": "string", "description": "First day, YYYY-MM-DD."}},
+                "additionalProperties": False,
+            },
+        ),
+        ToolDefinition(
+            source="builtin:platform_insights",
             name=LIST_OAUTH_DEFAULTS,
             description=(
                 "List the admin OAuth defaults (Settings > Integrations > OAuth Defaults): per provider, whether a client id, a "
@@ -927,4 +985,5 @@ def build_platform_admin_tools(
         LIST_OAUTH_DEFAULTS: _list_oauth_defaults,
         UPSERT_OAUTH_DEFAULT: _upsert_oauth_default,
         DELETE_OAUTH_DEFAULT: _delete_oauth_default,
+        REATTRIBUTE_LLM_USAGE: _reattribute,
     }

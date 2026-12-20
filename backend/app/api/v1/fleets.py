@@ -423,6 +423,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
             is_archived=bool(f.is_archived),
             is_company_managed=bool(f.is_company_managed),
             hide_activity_from_non_admins=bool(getattr(f, "hide_activity_from_non_admins", False)),
+            cost_department_id=str(f.cost_department_id) if getattr(f, "cost_department_id", None) else None,
             is_builtin=bool(f.is_builtin),
             shared_group_ids=f.shared_group_ids,
             shared_group_permissions=f.shared_group_permissions,
@@ -629,6 +630,17 @@ async def update_fleet(
                 detail="Only admins can hide a fleet's activity from non-admins",
             )
         fleet.hide_activity_from_non_admins = body.hide_activity_from_non_admins
+    # The department the members' unattended usage counts for (#6349): an
+    # administrator's choice, since it moves spend between departments.
+    if "cost_department_id" in fields:
+        if not user.is_admin:
+            raise HTTPException(status_code=403, detail="Only admins can set a fleet's cost department")
+        from app.services.departments import resolve_cost_department
+
+        try:
+            fleet.cost_department_id = await resolve_cost_department(db, body.cost_department_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"cost_department_id: {exc}") from None
     # ``null`` is meaningful for both run defaults: it clears them.
     if "budget_config" in fields:
         fleet.budget_config = assert_budget_within_ceiling(

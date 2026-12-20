@@ -86,6 +86,8 @@ CUSTOMER_LAYER_FIELDS = frozenset(
         "enabled",
         "approve_tool_calls",
         "hide_activity_from_non_admins",
+        # The department its unattended usage counts for (#6349): the deployment's, never seeded.
+        "cost_department_id",
     }
 )
 

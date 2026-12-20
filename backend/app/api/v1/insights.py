@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.core.utils import safe_uuid
-from app.models.department import Department, DepartmentGroupRule, TraceAttributionBackfill
+from app.models.department import Department, DepartmentGroupRule
 from app.models.group import Group
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
@@ -97,22 +97,9 @@ class HistoryRewrite(BaseModel):
 
 
 async def _backfill_state(db: AsyncSession) -> dict[str, Any]:
-    state = await db.get(TraceAttributionBackfill, 1)
-    if state is None:
-        return {"started": False, "completed_at": None, "cursor_date": None, "rewrite_requested_at": None}
-    return {
-        "started": True,
-        "completed_at": state.completed_at.isoformat() if state.completed_at else None,
-        "cursor_date": state.cursor_date.isoformat() if state.cursor_date else None,
-        "rewrite_requested_at": (
-            state.department_rewrite_before.isoformat() if state.department_rewrite_before else None
-        ),
-        "rewrite_since": (
-            state.department_rewrite_from.isoformat()
-            if state.department_rewrite_before and state.department_rewrite_from
-            else None
-        ),
-    }
+    from app.services.tracing.attribution_backfill import backfill_state
+
+    return await backfill_state(db)
 
 
 async def _mapping(db: AsyncSession) -> DepartmentMappingResponse:
