@@ -87,7 +87,9 @@ def scoped_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
 
 
 def test_the_read_plan_adds_the_plain_name_and_the_follower_the_case_names() -> None:
-    plan = versions.patch_read_plan([(EDGE_ADVISORY, EDGE_FIX), (WIN_26H2, "10.0.26300.9000")], ["edge_webview2_runtime"])
+    plan = versions.patch_read_plan(
+        [(EDGE_ADVISORY, EDGE_FIX), (WIN_26H2, "10.0.26300.9000")], ["edge_webview2_runtime"]
+    )
     labels = [label for label, _fix in plan]
     assert labels == [
         EDGE_ADVISORY,

@@ -1212,7 +1212,9 @@ def merge_product_answers(
             {**row, "product": shown, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
             for row in read_one.get("versions") or ()
             if not any(
-                r["product"] == shown and r.get("version") == row.get("version") and r.get("asset_ids") == row.get("asset_ids")
+                r["product"] == shown
+                and r.get("version") == row.get("version")
+                and r.get("asset_ids") == row.get("asset_ids")
                 for r in rows
             )
         ]
@@ -1295,9 +1297,9 @@ async def patch_case_members(db: AsyncSession, case: Any) -> tuple[list[str], li
 
         async with db.begin_nested():
             signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
-            names = list(
-                dict.fromkeys(n for s in signals for n in ctem_case_owner.case_signal_asset_names(s) if n)
-            )[:MAX_ASSETS]
+            names = list(dict.fromkeys(n for s in signals for n in ctem_case_owner.case_signal_asset_names(s) if n))[
+                :MAX_ASSETS
+            ]
             ids = await _read_scope_ids(db, organization_id, names) if names else set()
     except Exception:  # the signals never break a case read
         logger.info("CTEM patch case members unavailable", exc_info=True)
@@ -2679,6 +2681,10 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     products = patch_products(case)
     if not products:
         return answer
+    # #6325: a product the case names that follows a map product's builds (WebView2 Runtime with Edge) is read too,
+    # so its member is never set apart as running no affected product.
+    _names, named, _ids = await patch_case_members(db, case)
+    plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     merged: dict[str, dict[str, Any]] = {}
     shown: dict[str, str] = {}
     # #6302: the assets of each OS family the case's products name, read once, placed on their release's fix.
@@ -2692,7 +2698,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
             on_product, off_line = os_assets_by_product(family_assets, product_fixes)
             placed.update(on_product)
             unplaced += [{**a, "family": family} for a in off_line]
-        for product, fixed in products:
+        for product, fixed in plan:
             keys = product_keys(product)
             if not keys:
                 continue
@@ -2712,10 +2718,13 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                 entry = merged.setdefault(
                     name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
                 )
-                entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]
+                named_as = read_group(product)
+                entry["versions"] = list(
+                    dict.fromkeys([*entry["versions"], *(f"{named_as} {v}" for v in seen.get("versions") or ())])
+                )
                 # #4415: the versions one reading lists beside the one that decided, named per product.
                 entry["also_reported"] = _bounded_also_reported(
-                    [*entry["also_reported"], *(f"{product} {v}" for v in seen.get("also_reported") or ())]
+                    [*entry["also_reported"], *(f"{named_as} {v}" for v in seen.get("also_reported") or ())]
                 )
                 entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
                 reading = state["reading"]
