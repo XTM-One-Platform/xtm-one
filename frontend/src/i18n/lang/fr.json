@@ -25150,5 +25150,14 @@
   "Finding on this device": "Constat sur cet appareil",
   "Open the device page": "Ouvrir la page de l’appareil",
   "No source reports a finding on this device.": "Aucune source ne signale de constat sur cet appareil.",
-  "Repricing traces": "Repricing des traces en cours"
+  "Repricing traces": "Repricing des traces en cours",
+  "Cost department": "Département de coût",
+  "A deleted department": "Un département supprimé",
+  "Where the agent's runs with nobody behind them count in LLM analytics. Empty: the fleet's, then the owner's department.": "Où comptent dans l'analytique LLM les exécutions de l'agent lancées par personne. Vide : celui de la flotte, puis le département du propriétaire.",
+  "Where the members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.": "Où comptent dans l'analytique LLM les exécutions des membres lancées par personne, sauf si un agent fixe le sien. Vide : le département de chaque propriétaire.",
+  "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Legal for the agents of a legal office. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.": "Le département qui paie l'usage qu'aucune personne n'a lancé : missions, webhooks, canaux et exécutions de flotte. Exemple : Juridique pour les agents d'un bureau juridique. Lu quand l'usage est enregistré ; l'usage passé ne bouge qu'après Paramètres > Organisation > Départements > Appliquer le mappage à l'historique.",
+  "The departments could not be read. Try again later.": "Les départements n'ont pas pu être lus. Réessayez plus tard.",
+  "The fleet's or the owner's": "Celui de la flotte ou du propriétaire",
+  "Each owner's": "Celui de chaque propriétaire",
+  "No department yet: create them in Settings > Organization > Departments.": "Aucun département pour l'instant : créez-les dans Paramètres > Organisation > Départements."
 }
