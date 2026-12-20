@@ -455,6 +455,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `cve_scores`, `resolve`) with `prepare_rows` the rows it reached, and
    `decide_<step>` for every decided row by step of `evaluate`. Measurement
    only: no read, bound or decision changes.
+   #6359: the batch's related-signals read (`prepare_related`) runs before any
+   row is decided, as the phase `related_read`, never lazily inside the first
+   row's decision (where a per-row cut cannot end a running statement: one
+   ranked query held the connection 17-21 s and no row was decided). It reads
+   `RELATED_READ_CHUNK` subjects a statement, one `ORDER BY id LIMIT` per
+   subject on `ix_ctem_signals_org_subject_id`, each statement in a savepoint
+   under a server `statement_timeout` ending at `related_read_until` (half the
+   decision window, at most `RELATED_READ_SECONDS`). With a deadline, a row
+   whose subject was not read in time is `deferred` (never failed, no attempt);
+   a read that failed for another reason leaves its rows to their own read.
+   The signals each row sees, and the decision rules, are unchanged.
    #4409 sixth reopen: with the bulk read answering in about a second, the
    prefetch still held its whole window on one row: a CVE that OpenCTI relates
    to hundreds of Software names made each `gate.resolve` scan every pair of

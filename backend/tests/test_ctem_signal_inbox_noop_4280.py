@@ -125,7 +125,7 @@ async def test_the_drain_settles_noops_without_recording_them(monkeypatch: pytes
         stamped.append(integration_id)
         return True
 
-    async def nothing_superseded(_batch: Any) -> set[Any]:
+    async def nothing_superseded(_batch: Any, **_k: Any) -> set[Any]:
         return set()
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())

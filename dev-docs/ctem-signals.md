@@ -846,6 +846,13 @@ reaches `software`. Each folded delivery brings its own product
 (`software_fold` returns it with the key and the version), also when its
 Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` keep their key; a
 repair pass that merges them is a later slice of #6301.
+The backlog reads of a drain batch (`absorb_waiting`, `_superseded`,
+`_fold_into_later`) end together at `fold_until`: `FOLD_SHARE` of the time left
+before the last recording may start. Each runs under a server
+`statement_timeout` at that bound, and `absorb_waiting` stops merging groups
+past it; a read out of time folds nothing and its waiting deliveries stay for
+a later batch (#6359: under an OpenCTI create burst they ran past the budget
+and grace, and the cancelled batch settled nothing).
 
 ## 4. Three ways in
 

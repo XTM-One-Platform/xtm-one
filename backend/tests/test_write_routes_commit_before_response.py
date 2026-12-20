@@ -179,6 +179,10 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "
         "keys are one SELECT DISTINCT, a read only, nothing written through the session"
     ),
+    r"depth limit at _read_related in app\.services\.ctem_scope_gate_store\._read_related_bounded": (
+        "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
+        "transaction-local statement timeout given back after the read; a read only, nothing written"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"

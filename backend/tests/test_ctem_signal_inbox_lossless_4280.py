@@ -339,7 +339,7 @@ async def test_a_batch_deletes_its_settled_rows_in_one_statement(monkeypatch: py
     async def delete_many(row_ids: list[Any]) -> None:
         calls.append(list(row_ids))
 
-    async def nothing(_batch: Any) -> set[Any]:
+    async def nothing(_batch: Any, **_k: Any) -> set[Any]:
         return set()
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())

@@ -48,6 +48,10 @@ class _Result:
     def all(self) -> list[Any]:
         return self._rows
 
+    def first(self) -> Any:
+        # #6359: the read's ``current_setting`` / ``set_config`` of the statement timeout.
+        return ("30s", "x")
+
     def scalars(self) -> _Result:
         # The per-row read of :func:`related_signals` selects the stored rows themselves.
         return _Result(self._stored, self._stored)
@@ -61,15 +65,21 @@ class _Db:
         self.clock = clock
         self.stored = stored
         self.queries: list[str] = []
+        self.timeouts: list[str] = []
         self.user_reads: list[Any] = []
 
     def begin_nested(self) -> _Nested:
         return _Nested()
 
-    async def execute(self, statement: Any) -> _Result:
-        self.clock.t += RELATED_QUERY_SECONDS
+    async def execute(self, statement: Any, _params: Any = None) -> _Result:
         dialect: Any = postgresql.dialect
-        self.queries.append(str(statement.compile(dialect=dialect())))
+        sql = str(statement.compile(dialect=dialect()))
+        if "statement_timeout" in sql:
+            # #6359: the server-side bound of the batch's read, counted apart.
+            self.timeouts.append(sql)
+            return _Result([], [])
+        self.clock.t += RELATED_QUERY_SECONDS
+        self.queries.append(sql)
         return _Result(
             [
                 SimpleNamespace(
@@ -172,7 +182,10 @@ async def test_a_25_row_batch_reads_related_once_each_recorder_once_and_the_swit
 
     assert counts == {"watchlist": 25}
     assert len(db.queries) == 1, "one bulk related query for the batch"
-    assert "row_number() OVER (PARTITION BY" in db.queries[0]
+    # #6359: one ``ORDER BY id LIMIT`` descent per subject, never a window ranking every signal of the subjects.
+    assert "row_number()" not in db.queries[0]
+    assert "UNION ALL" in db.queries[0] and "ORDER BY ctem_signals.id" in db.queries[0] and "LIMIT" in db.queries[0]
+    assert db.timeouts, "the read runs under a server statement timeout"
     assert sorted(map(str, db.user_reads)) == sorted([ALICE, BOB]), "one read per recorder"
     assert clock.settings_reads == 1, "one case-opening switch read for the batch"
     assert phases["decide_related"] < 1.0
