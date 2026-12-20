@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "$0トレースの再計算",
   "Reprice $0 traces?": "$0トレースを再計算しますか？",
   "Reprice": "再計算",
+  "Repricing started": "再計算を開始しました",
   "Nothing to reprice": "再計算の対象はありません",
   "{percent}% full": "{percent}% 使用中",
   "{summary}: click for details": "{summary}：クリックで詳細を表示",
@@ -25144,5 +25145,6 @@
   "Open the finding page": "検出事項のページを開く",
   "Finding on this device": "このデバイスの検出事項",
   "Open the device page": "デバイスのページを開く",
-  "No source reports a finding on this device.": "このデバイスで検出事項を報告しているソースはありません。"
+  "No source reports a finding on this device.": "このデバイスで検出事項を報告しているソースはありません。",
+  "Repricing traces": "トレースを再計算しています"
 }
