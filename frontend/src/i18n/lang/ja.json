@@ -24963,7 +24963,7 @@
   "No source read an open finding in 30 days": "30 日間に未解決の検出事項を読み取ったソースはありません",
   "CTEM source signals not resolved": "CTEM ソースのシグナルが未解決",
   "Unresolved signals": "未解決のシグナル",
-  "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an asset sync that does not bring the source's assets in, or a source that names them by an id the inventory does not know.": "このソースで絞り込んだ CTEM > シグナル を開き、シグナルが解決されない理由を確認してください。ソースのアセットを取り込まないアセット同期か、インベントリが認識しない ID でアセットを指定するソースが原因です。",
+  "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.": "このソースで絞り込んだ CTEM > シグナル を開き、アセットを指定しているシグナルを確認してください。ソースがインベントリの認識しない ID でアセットを指定しているか、それらを取り込むアセット同期が実行されていません。",
   "Finding not found": "検出事項が見つかりません",
   "This finding is gone: its source no longer reports it, or it was never read here.": "この検出事項はありません。ソースがもう報告していないか、ここで読み取られたことがありません。",
   "A source named these hosts in its evidence, but no inventory record stands behind them: they are blind spots until an inventory source reports them.": "ソースが証拠でこれらのホストを挙げましたが、インベントリのレコードがありません。インベントリソースが報告するまで死角です。",
