@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -55,6 +55,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_device_case_fold_repair import run_upgrade_repair as device_case_fold
     from app.services.ctem_drift_validation_reopen import run_upgrade_repair as drift_validation_reopen
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
+    from app.services.ctem_has_cve_key_repair import run_upgrade_repair as has_cve_key
     from app.services.ctem_lookup_wait_repair import run_upgrade_repair as lookup_wait
     from app.services.ctem_mapped_cve_repair import run_upgrade_repair as mapped_cve
     from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
@@ -72,6 +73,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
 
     return [
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
+        # #6301: the (CVE, family) has-signals folded into one signal per CVE, held ones kept, after the family fix.
+        ("ctem-has-cve-key-repair", has_cve_key),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
         ("ctem-past-due-repair", past_due),
