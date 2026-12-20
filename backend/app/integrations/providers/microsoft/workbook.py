@@ -104,12 +104,27 @@ def _is_formula(cell: Any) -> bool:
     return isinstance(cell, str) and cell.startswith("=")
 
 
-def _same(expected: Any, values_cell: Any, formula_cell: Any) -> bool:
-    """Whether a cell read back holds what was written (a null written is not checked)."""
+def _same(expected: Any, values_cell: Any, formula_cell: Any, text_cell: Any = None) -> bool:
+    """Whether a cell read back holds what was written (a null written is not checked).
+
+    Excel normalises what it stores: a formula reads back upper-cased outside its
+    strings (``=sum(a1)`` -> ``=SUM(A1)``), and a text it recognises is stored as a
+    number or a date serial (``2026-01-05``, ``12%``); such a cell counts as written
+    when its formula, value or displayed text matches.
+    """
     if expected is None:
         return True
     if _is_formula(expected):
-        return str(formula_cell or "").replace(" ", "") == str(expected).replace(" ", "")
+        return _formula_key(formula_cell) == _formula_key(expected)
+    if isinstance(expected, str) and (
+        _formula_key(formula_cell) == _formula_key(expected) or str(text_cell or "") == expected
+    ):
+        return True
+    if isinstance(expected, str) and values_cell is not None and not isinstance(values_cell, str):
+        try:
+            return float(expected.replace(",", "")) == float(values_cell)
+        except ValueError:
+            pass
     if isinstance(expected, bool):
         return values_cell is expected or str(values_cell).lower() == str(expected).lower()
     if isinstance(expected, (int, float)):
@@ -118,6 +133,12 @@ def _same(expected: Any, values_cell: Any, formula_cell: Any) -> bool:
         except (TypeError, ValueError):
             return False
     return str(values_cell if values_cell is not None else "") == str(expected)
+
+
+def _formula_key(cell: Any) -> str:
+    """A formula compared without spaces and case, its quoted strings kept as written."""
+    parts = str(cell if cell is not None else "").split('"')
+    return '"'.join(part if i % 2 else part.replace(" ", "").upper() for i, part in enumerate(parts))
 
 
 def _tsv(rows: list[list[Any]]) -> list[str]:
@@ -189,7 +210,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             f"{item.item_base}/workbook/{sheet}/range(address='{address}')",
             _PROVIDER,
             "read the range back",
-            params={"$select": "address,values,formulas,numberFormat"},
+            params={"$select": "address,values,formulas,text,numberFormat"},
             headers=headers or None,
         )
         if err or resp is None:
@@ -256,24 +277,45 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             item, err = await _workbook(client, url, item_path, site_id)
             if err or item is None:
                 return err or "Error: item not found."
-            resp, err = await ctx.request(
+            # 1. The shape alone (no cells), so a huge range is never downloaded whole.
+            shape_resp, err = await ctx.request(
                 client,
                 "get",
                 f"{item.item_base}/workbook/{sheet}/{target}",
                 _PROVIDER,
+                "read the range shape",
+                params={"$select": "address,rowCount,columnCount"},
+            )
+            if err or shape_resp is None:
+                return err or "Error: Microsoft Graph returned nothing for the range."
+            shape = shape_resp.json() or {}
+            row_count, col_count = int(shape.get("rowCount") or 0), int(shape.get("columnCount") or 0)
+            full = str(shape.get("address") or "").split("!")[-1]
+            if not row_count or not col_count or not full:
+                return "The range is empty.\n" + _facts(item, [f"Range: {full or 'empty'}"])
+            # 2. Only the window shown: its top-left corner and at most the cap.
+            window, err = _block_address(
+                full.split(":")[0], min(row_count, _MAX_READ_ROWS), min(col_count, _MAX_READ_COLS)
+            )
+            if err:
+                return err
+            resp, err = await ctx.request(
+                client,
+                "get",
+                f"{item.item_base}/workbook/{sheet}/range(address='{window}')",
+                _PROVIDER,
                 "read the range",
-                params={"$select": "address,rowCount,columnCount,values,formulas,numberFormat"},
+                params={"$select": "address,values,formulas,numberFormat"},
             )
             if err or resp is None:
                 return err or "Error: Microsoft Graph returned nothing for the range."
         data = resp.json() or {}
         rows = data.get("formulas" if formulas else "values") or []
-        row_count, col_count = int(data.get("rowCount") or len(rows)), int(data.get("columnCount") or 0)
         cut = ""
         if row_count > _MAX_READ_ROWS or col_count > _MAX_READ_COLS:
             cut = f" (showing {min(row_count, _MAX_READ_ROWS)} of {row_count} rows, {min(col_count, _MAX_READ_COLS)} of {col_count} columns)"
         formats = sorted({str(f) for row in (data.get("numberFormat") or []) for f in row if f and f != "General"})
-        lines = [f"Range: {data.get('address') or ''}{cut}", *_tsv(rows)]
+        lines = [f"Range: {full}{cut}", *_tsv(rows)]
         if formats:
             lines.append("Number formats used: " + ", ".join(formats[:10]))
         return f"Read {'formulas' if formulas else 'values'} of the range.\n" + _facts(item, lines)
@@ -320,15 +362,20 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 after, err = await _read_back(client, item, sheet, address, headers)
             if err or after is None:
                 return f"The write was accepted but not read back: {err}"
-        got_values, got_formulas = after.get("values") or [], after.get("formulas") or []
+        got_values, got_formulas, got_text = (after.get(k) or [] for k in ("values", "formulas", "text"))
+
+        def _at(grid_read: list[list[Any]], r: int, c: int) -> Any:
+            return grid_read[r][c] if r < len(grid_read) and c < len(grid_read[r]) else None
+
         wrong = [
             f"{_column_letters((_parse_cell(start_cell) or (1, 1))[0] + c)}{(_parse_cell(start_cell) or (1, 1))[1] + r}"
             for r, row in enumerate(grid)
             for c, cell in enumerate(row)
             if not _same(
                 cell,
-                (got_values[r][c] if r < len(got_values) and c < len(got_values[r]) else None),
-                (got_formulas[r][c] if r < len(got_formulas) and c < len(got_formulas[r]) else None),
+                _at(got_values, r, c),
+                _at(got_formulas, r, c),
+                _at(got_text, r, c),
             )
         ]
         if wrong:

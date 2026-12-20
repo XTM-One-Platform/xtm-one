@@ -293,13 +293,21 @@ async def test_table_rows_are_appended_and_the_last_one_read_back(graph: FakeGra
     assert "rows 7 to 8" in result.content
 
 
+def _read_route(shape: dict[str, Any], cells: dict[str, Any]) -> Callable[[httpx.Request], httpx.Response]:
+    """One range URL answered as its shape or its cells, by the ``$select`` asked."""
+    return lambda r: httpx.Response(200, json=cells if "values" in r.url.params.get("$select", "") else shape)
+
+
 @pytest.mark.asyncio
 async def test_read_range_quarantines_the_cells(graph: FakeGraph) -> None:
     graph.on("GET", ME_ITEM, _json(_item()))
     graph.on(
         "GET",
         f"{ITEM}/workbook/worksheets/Spend/range(address='A1:B2')",
-        _json({"address": "Spend!A1:B2", "rowCount": 2, "columnCount": 2, "values": [["Month", "Cost"], ["Jan", 12]]}),
+        _read_route(
+            {"address": "Spend!A1:B2", "rowCount": 2, "columnCount": 2},
+            {"address": "Spend!A1:B2", "values": [["Month", "Cost"], ["Jan", 12]]},
+        ),
     )
 
     result = await _call(
@@ -331,6 +339,37 @@ async def test_a_locked_upload_points_at_the_workbook_tools(graph: FakeGraph, mo
 
     assert result.is_error
     assert "write_microsoft_workbook_range" in result.content
+
+
+@pytest.mark.asyncio
+async def test_a_huge_range_downloads_only_the_window_shown(graph: FakeGraph) -> None:
+    graph.on("GET", ME_ITEM, _json(_item()))
+    graph.on(
+        "GET",
+        f"{ITEM}/workbook/worksheets/Spend/usedRange(valuesOnly=true)",
+        _json({"address": "Spend!B2:AZ200001", "rowCount": 200000, "columnCount": 51}),
+    )
+    graph.on(
+        "GET",
+        f"{ITEM}/workbook/worksheets/Spend/range(address='B2:AE101')",
+        _json({"address": "Spend!B2:AE101", "values": [["x"] * 30] * 100}),
+    )
+
+    result = await _call("read_microsoft_workbook_range", item_path="Finance/Ledger.xlsx", worksheet="Spend")
+
+    assert not result.is_error, result.content
+    assert "showing 100 of 200000 rows, 30 of 51 columns" in result.content
+    used = [r for r in graph.requests if "usedRange" in r.url.path]
+    assert used and all("values" not in r.url.params.get("$select", "") for r in used)
+
+
+def test_read_back_accepts_what_excel_normalises() -> None:
+    assert workbook._same("=sum(a1:a3)", 6, "=SUM(A1:A3)")
+    assert workbook._same('=IF(A1="ok",1,0)', 1, '=IF(A1="ok",1,0)')
+    assert not workbook._same('=IF(A1="ok",1,0)', 1, '=IF(A1="OK",1,0)')
+    assert workbook._same("2026-01-05", 46027, 46027, "2026-01-05")
+    assert workbook._same("1,250", 1250, 1250, "1250")
+    assert not workbook._same("Jan", "Feb", "Feb", "Feb")
 
 
 # ── classification ────────────────────────────────────────────────────────
