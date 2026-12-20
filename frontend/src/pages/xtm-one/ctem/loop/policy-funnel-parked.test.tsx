@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// #6328 UX round 2 B1: the Policy funnel's outcome line says what is true. A signal parked at the case
+// step after the gate passed reads "Scope gate: In scope" with the passed icon, never "Unmatched" with the
+// stopped icon; any other state reads the same label as its chip.
+
+import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+
+import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+import { renderWithProviders } from "@/testing/providers";
+import { PolicyFunnel } from "./PolicyFunnel";
+
+function decisionFor(reasonCode: string, outcome: string) {
+  return {
+    outcome,
+    reason_code: reasonCode,
+    reason_params: { case_key: "upgrade:microsoft/windows" },
+    policy_checks: [{ rule: "cvss_min", value: 9.8, threshold: 7, passed: true }],
+  } as unknown as CtemSignal["decision"];
+}
+
+describe("Policy funnel outcome line of a signal parked after the gate (#6328 UX r2 B1)", () => {
+  it.each([
+    ["upgrade_asset_not_running_product", "review"],
+    ["pir_desk_hits_no_case", "to_validate"],
+  ])("reads 'Scope gate: In scope', not stopped, for %s", async (reasonCode, outcome) => {
+    renderWithProviders(<PolicyFunnel state="to_validate" decision={decisionFor(reasonCode, outcome)} />);
+    const line = await screen.findByTestId("ctem-policy-funnel-outcome");
+    expect(line).toHaveTextContent("Scope gate: In scope");
+    expect(line).not.toHaveTextContent("Unmatched");
+    expect(line).toHaveAttribute("data-stopped", "false");
+  });
+
+  it("keeps 'Unmatched' and the stopped icon for a signal the gate did not join", async () => {
+    renderWithProviders(<PolicyFunnel state="to_validate" decision={decisionFor("subject_unresolved", "review")} />);
+    const line = await screen.findByTestId("ctem-policy-funnel-outcome");
+    expect(line).toHaveTextContent("Scope gate: Unmatched");
+    expect(line).toHaveAttribute("data-stopped", "true");
+  });
+});
