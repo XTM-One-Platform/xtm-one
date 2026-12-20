@@ -2413,6 +2413,9 @@ export interface Agent {
   /** Admin-only switch (#11624): runs, traces, work items and shared state of
    *  this company-managed agent are hidden from non-admins. */
   hide_activity_from_non_admins?: boolean;
+  /** Admin-set (#6349): the department its unattended usage counts for in LLM
+   *  analytics; null follows the fleet's, then the owner's department. */
+  cost_department_id?: string | null;
   web_enabled: boolean;
   web_token: string | null;
   /** Suggested prompts displayed in the web widget greeting screen. */

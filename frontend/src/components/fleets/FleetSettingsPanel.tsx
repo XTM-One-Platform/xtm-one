@@ -35,6 +35,7 @@ import { useNavigate } from "react-router-dom";
 import { ColorPicker, Textarea, Spinner } from "@filigran/design-system";
 
 import { BudgetLimitFields } from "@/components/budget/BudgetLimitFields";
+import { CostDepartmentSelect } from "@/components/cost-department-select";
 import { OutcomesCard } from "@/components/roi/OutcomesCard";
 import { Button } from "@/components/ui/button";
 import { CompanyManagedSwitch } from "@/components/ui/company-managed-switch";
@@ -89,6 +90,7 @@ interface SettingsForm {
   orchestrator_agent_id: string | null;
   is_company_managed: boolean;
   hide_activity_from_non_admins: boolean;
+  cost_department_id: string | null;
   shared_group_ids: string[] | null;
   shared_group_permissions: Record<string, string> | null;
 }
@@ -103,6 +105,7 @@ function formOf(fleet: Fleet): SettingsForm {
     orchestrator_agent_id: fleet.orchestrator_agent_id,
     is_company_managed: fleet.is_company_managed,
     hide_activity_from_non_admins: fleet.hide_activity_from_non_admins ?? false,
+    cost_department_id: fleet.cost_department_id ?? null,
     shared_group_ids: fleet.shared_group_ids ?? null,
     shared_group_permissions: fleet.shared_group_permissions ?? null,
   };
@@ -222,13 +225,19 @@ export function FleetSettingsPanel({
 
   const exposedShown = exposed.filter((id) => id !== form.orchestrator_agent_id);
 
+  // A built-in fleet: the administrator's two settings, sent only when they changed.
   const saveActivityOnly = async () => {
-    if (form.hide_activity_from_non_admins === (fleet.hide_activity_from_non_admins ?? false)) {
+    const body: FleetSettingsUpdate = {};
+    if (form.hide_activity_from_non_admins !== (fleet.hide_activity_from_non_admins ?? false)) {
+      body.hide_activity_from_non_admins = form.hide_activity_from_non_admins;
+    }
+    if (form.cost_department_id !== (fleet.cost_department_id ?? null)) body.cost_department_id = form.cost_department_id;
+    if (Object.keys(body).length === 0) {
       onClose();
       return;
     }
     try {
-      await updateFleet.mutateAsync({ hide_activity_from_non_admins: form.hide_activity_from_non_admins });
+      await updateFleet.mutateAsync(body);
     } catch (err) {
       setError(fleetRefusalMessage(err, t_i18n) ?? t_i18n("The fleet was not saved."));
       return;
@@ -273,6 +282,7 @@ export function FleetSettingsPanel({
     if (isAdmin && changed.hide_activity_from_non_admins !== undefined) {
       body.hide_activity_from_non_admins = changed.hide_activity_from_non_admins;
     }
+    if (isAdmin && "cost_department_id" in changed) body.cost_department_id = changed.cost_department_id ?? null;
     if (changed.shared_group_ids !== undefined) body.shared_group_ids = form.is_company_managed ? [] : (form.shared_group_ids ?? []);
     if (changed.shared_group_permissions !== undefined) body.shared_group_permissions = form.shared_group_permissions ?? {};
     const grants = shareGrants.toPayload(form.is_company_managed);
@@ -371,6 +381,13 @@ export function FleetSettingsPanel({
               description={t_i18n("Runs, traces, work items and shared state of the members and of the fleet's workspace are visible to administrators only.")}
               checked={form.hide_activity_from_non_admins}
               onCheckedChange={(checked) => update({ hide_activity_from_non_admins: checked })}
+            />
+          )}
+          {activityOnly && (
+            <CostDepartmentSelect
+              scope="fleet"
+              value={form.cost_department_id}
+              onChange={(cost_department_id) => update({ cost_department_id })}
             />
           )}
 
@@ -549,6 +566,16 @@ export function FleetSettingsPanel({
                 />
               </div>
             </SettingsField>
+
+            {/* Administrators only (#6349): it moves spend between departments in LLM analytics. */}
+            {isAdmin && !activityOnly && (
+              <CostDepartmentSelect
+                scope="fleet"
+                value={form.cost_department_id}
+                onChange={(cost_department_id) => update({ cost_department_id })}
+                disabled={readOnly}
+              />
+            )}
 
             <section aria-labelledby="fleet-run-defaults-title" className="space-y-3 border-t border-elevation-subtle-soft pt-4">
               <div className="space-y-1">

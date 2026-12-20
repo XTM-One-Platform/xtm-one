@@ -25146,5 +25146,14 @@
   "Open the finding page": "Open the finding page",
   "Finding on this device": "Finding on this device",
   "Open the device page": "Open the device page",
-  "No source reports a finding on this device.": "No source reports a finding on this device."
+  "No source reports a finding on this device.": "No source reports a finding on this device.",
+  "Cost department": "Cost department",
+  "A deleted department": "A deleted department",
+  "Where the agent's runs with nobody behind them count in LLM analytics. Empty: the fleet's, then the owner's department.": "Where the agent's runs with nobody behind them count in LLM analytics. Empty: the fleet's, then the owner's department.",
+  "Where the members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.": "Where the members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.",
+  "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Legal for the agents of a legal office. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.": "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Legal for the agents of a legal office. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.",
+  "The departments could not be read. Try again later.": "The departments could not be read. Try again later.",
+  "The fleet's or the owner's": "The fleet's or the owner's",
+  "Each owner's": "Each owner's",
+  "No department yet: create them in Settings > Organization > Departments.": "No department yet: create them in Settings > Organization > Departments."
 }

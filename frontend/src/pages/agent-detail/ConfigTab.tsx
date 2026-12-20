@@ -256,6 +256,7 @@ export function ConfigTab({
   const [disableChat, setDisableChat] = useState(agent.disable_chat);
   const [hideRuns, setHideRuns] = useState(agent.hide_runs);
   const [hideActivity, setHideActivity] = useState(agent.hide_activity_from_non_admins ?? false);
+  const [costDepartmentId, setCostDepartmentId] = useState<string | null>(agent.cost_department_id ?? null);
   const [humanInTheLoop, setHumanInTheLoop] = useState(agent.human_in_the_loop);
   const [hitlPrompt, setHitlPrompt] = useState<string | null>(agent.human_in_the_loop_prompt);
   const [companyManaged, setCompanyManaged] = useState(agent.is_company_managed);
@@ -994,7 +995,7 @@ export function ConfigTab({
   const startEditingGeneral = () => {
     setName(agent.name); setIcon(agent.icon); setDescription(agent.description || "");
     setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent)); setDecisionDraft(decisionDraftFromConfig(agent.config));
-    setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false);
+    setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false); setCostDepartmentId(agent.cost_department_id ?? null);
     setHumanInTheLoop(agent.human_in_the_loop); setHitlPrompt(agent.human_in_the_loop_prompt);
     setGeneralCommitMessage("");
     setEditingGeneral(true);
@@ -1002,7 +1003,7 @@ export function ConfigTab({
   const cancelEditingGeneral = () => {
     setName(agent.name); setIcon(agent.icon); setDescription(agent.description || "");
     setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent)); setDecisionDraft(decisionDraftFromConfig(agent.config));
-    setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false);
+    setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false); setCostDepartmentId(agent.cost_department_id ?? null);
     setHumanInTheLoop(agent.human_in_the_loop); setHitlPrompt(agent.human_in_the_loop_prompt);
     setGeneralCommitMessage("");
     setEditingGeneral(false);
@@ -1238,6 +1239,7 @@ export function ConfigTab({
     disable_chat: boolean;
     hide_runs: boolean;
     hide_activity_from_non_admins: boolean;
+    cost_department_id: string | null;
     human_in_the_loop: boolean;
     human_in_the_loop_prompt: string | null;
   };
@@ -1263,6 +1265,7 @@ export function ConfigTab({
     disable_chat: disableChat,
     hide_runs: hideRuns,
     hide_activity_from_non_admins: hideActivity,
+    cost_department_id: costDepartmentId,
     human_in_the_loop: humanInTheLoop,
     human_in_the_loop_prompt: hitlPrompt?.trim() ? hitlPrompt : null,
   });
@@ -1288,6 +1291,7 @@ export function ConfigTab({
     disable_chat: a.disable_chat,
     hide_runs: a.hide_runs,
     hide_activity_from_non_admins: a.hide_activity_from_non_admins ?? false,
+    cost_department_id: a.cost_department_id ?? null,
     human_in_the_loop: a.human_in_the_loop,
     human_in_the_loop_prompt: a.human_in_the_loop_prompt,
   });
@@ -1316,6 +1320,7 @@ export function ConfigTab({
       disable_chat: "disable_chat",
       hide_runs: "hide_runs",
       hide_activity_from_non_admins: "hide_activity_from_non_admins",
+      cost_department_id: "cost_department_id",
       human_in_the_loop: "human_in_the_loop",
       human_in_the_loop_prompt: "human_in_the_loop_prompt",
     };
@@ -1540,6 +1545,8 @@ export function ConfigTab({
           setHideRuns={setHideRuns}
           hideActivity={hideActivity}
           setHideActivity={setHideActivity}
+          costDepartmentId={costDepartmentId}
+          setCostDepartmentId={setCostDepartmentId}
           humanInTheLoop={humanInTheLoop}
           setHumanInTheLoop={setHumanInTheLoop}
           hitlPrompt={hitlPrompt}
