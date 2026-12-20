@@ -285,8 +285,11 @@ async def _run_opencrq(
     if err:
         return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), ids
 
-    async def call(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
+    async def send(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
         return await _trpc(base_url, headers, procedure, label, input=body, mutation=True, tenant_id=tenant or "")
+
+    # #6357: the asset upserts, the evidence push and the withdrawals all retry a transport failure in the run.
+    call = crq.retrying(send)
 
     organization_id = await _organization_id(db)
     asset_ids = {k.removeprefix(OPENCRQ_ASSET_PREFIX): v for k, v in ids.items() if k.startswith(OPENCRQ_ASSET_PREFIX)}
@@ -310,7 +313,7 @@ async def _run_opencrq(
                     ocrq_out.push_input(bodies[begin : begin + ocrq_out.PUSH_BATCH]),
                 )
                 if err:
-                    failure = str(err)
+                    failure = err  # #6357: the TrpcError itself, so the run tells a dropped connection apart
                     break
                 for source_id, (supporting_id, _outcome) in ocrq_out.push_answers(result).items():
                     asset_ids[source_id] = supporting_id

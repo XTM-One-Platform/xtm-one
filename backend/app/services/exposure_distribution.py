@@ -102,12 +102,21 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         return RunStats("opencrq", supported=False)
     planned = int(evidence.get("push") or 0)
     in_scope = evidence.get("in_scope")
+    kind = str(evidence.get("error_kind") or "")
+    taken = evidence.get("taken")
+    if error and kind == "connection":
+        # #6357: the connection dropped; OpenCRQ refused nothing. What it took counts as pushed, the rest waits
+        # for the run that resumes at the failed page (the transient retry, within the hour).
+        pushed, rejected = (taken if isinstance(taken, int) and not isinstance(taken, bool) else 0), 0
+    else:
+        pushed, rejected = (0, planned) if error else (planned, 0)
     return RunStats(
         "opencrq",
-        pushed=0 if error else planned,
+        pushed=pushed,
         withdrawn=0 if error else int(evidence.get("withdraw") or 0),
-        rejected=planned if error else 0,
+        rejected=rejected,
         error=error[:500],
+        error_kind=kind,
         in_scope=int(in_scope) if isinstance(in_scope, int) else None,
         skipped=skip_counts(evidence.get("skipped")),
         partial=evidence.get("complete") is False,
@@ -529,11 +538,21 @@ class FindingPager:
         self.waiting = 0
         self.pages = 0
         self.rows = 0
+        self._stopped = False
 
     @property
     def whole(self) -> bool:
         """Whether the run read every finding from the first one: only then may it withdraw."""
         return self.start is None and not self.waiting
+
+    def stop(self) -> None:
+        """End the read after the page in hand, which the next run reads again (#6357).
+
+        A push that failed on that page's transport (the retries spent) stops the run there: :attr:`cursor` is
+        where that page began, so the next run resumes from it and loses nothing; :attr:`waiting` counts the
+        findings from it on. ``None`` when it was the first page of the order: the next run starts from the head.
+        """
+        self._stopped = True
 
     async def pages_iter(self) -> AsyncIterator[list[dict[str, Any]]]:
         import time
@@ -547,6 +566,10 @@ class FindingPager:
             self.pages += 1
             self.rows += len(rows)
             yield rows
+            if self._stopped:
+                self.cursor = cursor
+                self.waiting = max(await self._count_left(cursor), 1)
+                return
             if next_cursor is None:
                 self.cursor = None
                 return

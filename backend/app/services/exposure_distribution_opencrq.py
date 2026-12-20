@@ -19,7 +19,9 @@ Rules (#4639):
 - closure: a finding this sync pushed that is fixed, purged or left the filters is withdrawn
   (``withdrawPushedEvidence``, XTM One's report only), never after a cut read or a failed push;
 - batches of :data:`PUSH_BATCH`; the first error stops the run (back-pressure, a 429 included) and
-  withdraws nothing;
+  withdraws nothing; a transport failure (no response, a gateway 502/503/504) is first tried again with
+  :data:`TRANSPORT_RETRY_DELAYS`, then stops the run at its page, the resume cursor of the next run, and is
+  recorded as a connection failure, never as refused findings (#6357);
 - an OpenCRQ without opencrq#713 answers :data:`NEEDS_OPENCRQ_EVIDENCE` and the assets still sync.
 
 The pushed findings are kept in the sync's ``outbound_ids`` under :data:`EVIDENCE_PREFIX` keys
@@ -28,10 +30,11 @@ The pushed findings are kept in the sync's ``outbound_ids`` under :data:`EVIDENC
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,6 +58,11 @@ PAGE_SIZE = 500
 #: #5533: a run reads every finding its filters select, page by page to the end; only this time budget stops a
 #: read early, and then the findings left are counted (they wait for the next run, nothing is withdrawn).
 READ_BUDGET_SECONDS = 600.0
+#: #6357: the waits before each new try of a push call that met a transport failure (no response, or a gateway
+#: 502/503/504): the evidence and asset upserts are idempotent on ``(source, externalId)``, so a retry is safe.
+TRANSPORT_RETRY_DELAYS: tuple[float, ...] = (2.0, 10.0, 30.0)
+#: The gateway statuses that mean OpenCRQ never answered the call itself.
+TRANSPORT_STATUSES = frozenset({502, 503, 504})
 #: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
 #: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
 DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
@@ -297,6 +305,10 @@ class EvidencePlan:
     planned: int = 0
     #: #5592: where a read cut by its time budget stopped; the next run resumes there ("" for a whole read).
     cursor: str = ""
+    #: #6357: the findings OpenCRQ took in this run (None: nothing pushed, a preview).
+    taken: int | None = None
+    #: #6357: ``connection`` when the run stopped on a transport failure its retries did not clear, else "".
+    error_kind: str = ""
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -321,7 +333,50 @@ class EvidencePlan:
                 for _, a, b in self.push[:20]
             ],
             "error": self.error,
+            "error_kind": self.error_kind,
+            "taken": self.taken,
         }
+
+
+Trpc = Callable[[str, str, dict[str, Any]], Awaitable[tuple[Any, Any]]]
+
+
+def is_transport_failure(err: Any) -> bool:
+    """Whether *err* means the call never got OpenCRQ's answer (#6357), so OpenCRQ refused nothing.
+
+    A :class:`~app.integrations.providers.opencrq._common.TrpcError` with no response (a dropped connection, an
+    incomplete chunked read) or with a gateway status; a plain error string is an answer and never one.
+    """
+    return bool(err) and (bool(getattr(err, "transport", False)) or getattr(err, "status", None) in TRANSPORT_STATUSES)
+
+
+def retrying(trpc: Trpc) -> Trpc:
+    """*trpc* tried again after :data:`TRANSPORT_RETRY_DELAYS` while it meets a transport failure (#6357).
+
+    Any other error, OpenCRQ's refusal included, is answered at once. Wrapping twice adds no retry.
+    """
+    if getattr(trpc, "retries_transport", False):
+        return trpc
+
+    async def call(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
+        result, err = await trpc(procedure, label, body)
+        for attempt, delay in enumerate(TRANSPORT_RETRY_DELAYS, start=1):
+            if not is_transport_failure(err):
+                break
+            logger.warning(
+                "OpenCRQ %s: transport failure (%s), try %d/%d in %.0fs",
+                label,
+                str(err)[:200],
+                attempt,
+                len(TRANSPORT_RETRY_DELAYS),
+                delay,
+            )
+            await asyncio.sleep(delay)
+            result, err = await trpc(procedure, label, body)
+        return result, err
+
+    call.retries_transport = True  # type: ignore[attr-defined]
+    return call
 
 
 def evidence_body(
@@ -510,7 +565,9 @@ async def run_evidence(
     *inputs*: the optional evidence inputs the OpenCRQ takes (:func:`evidence_inputs`).
 
     *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
-    connection and tenant, so the push runs as that user.
+    connection and tenant, so the push runs as that user. A transport failure is tried again in the run
+    (:func:`retrying`); one its retries do not clear stops the run at its page, which the next run reads
+    again (the resume cursor), and is recorded as ``error_kind`` ``connection``, never as refused findings (#6357).
 
     #5592: the findings are read one page at a time from *start* (the cursor a run cut by its read budget left,
     ``None`` for the first finding), each page planned and pushed before the next is read; *prepare*, when given,
@@ -524,6 +581,7 @@ async def run_evidence(
         return EvidencePlan(), out
     from app.services.exposure_distribution import encode_cursor, gate_filter
 
+    trpc = retrying(trpc)
     # #5592: one page at a time, planned and pushed before the next is read; the run keeps its counters, a sample
     # of what it pushed, and the keys it wanted (for the withdrawals of a whole read), never the findings.
     pager = finding_pages(db, organization_id, filters, start=start)
@@ -531,6 +589,7 @@ async def run_evidence(
     wanted: set[str] = set()
     plan = EvidencePlan()
     errors: list[str] = []
+    taken = [0]
     async for page in pager.pages_iter():
         # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
         kept, scope_skips = await gate_filter(db, organization_id, page, filters, assets=assets)
@@ -540,6 +599,9 @@ async def run_evidence(
             failure = await prepare(page)
             if failure:
                 errors.append(str(failure))
+                if is_transport_failure(failure):
+                    plan.error_kind = "connection"
+                    pager.stop()
         part = plan_evidence(kept, index, pushed_assets, previous, complete=False, inputs=inputs, wanted=wanted)
         plan.in_scope += len(page)
         plan.planned += len(part.push)
@@ -547,8 +609,13 @@ async def run_evidence(
             plan.skipped[reason] = plan.skipped.get(reason, 0) + count
         plan.push.extend(part.push[: max(0, 20 - len(plan.push))])  # the sample the card shows
         if apply and not errors:
-            await _push_evidence(trpc, part.push, out, errors)
+            failed = await _push_evidence(trpc, part.push, out, errors, taken)
             await _mark_used(db, organization_id, page, out)
+            if is_transport_failure(failed):
+                # #6357: the connection dropped and the retries did not clear it: the run stops on this page,
+                # the next one reads it again (its evidence upsert is idempotent), nothing counts as refused.
+                plan.error_kind = "connection"
+                pager.stop()
         del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
     plan.waiting = pager.waiting
     plan.cursor = encode_cursor(pager.cursor)
@@ -565,6 +632,7 @@ async def run_evidence(
         )
     if not apply:
         return plan, out
+    plan.taken = taken[0]
     if plan.withdraw and plan.complete and not errors:
         for start in range(0, len(plan.withdraw), PUSH_BATCH):
             keys = plan.withdraw[start : start + PUSH_BATCH]
@@ -575,6 +643,8 @@ async def run_evidence(
             )
             if err:
                 errors.append(str(err))
+                if is_transport_failure(err):
+                    plan.error_kind = "connection"
                 break
             for key in keys:
                 out.pop(key, None)
@@ -583,9 +653,16 @@ async def run_evidence(
 
 
 async def _push_evidence(
-    trpc: Any, push: Sequence[tuple[str, str, dict[str, Any]]], out: dict[str, str], errors: list[str]
-) -> None:
-    """Push one page's evidence in batches of :data:`PUSH_BATCH`; the keys OpenCRQ took land in *out*."""
+    trpc: Any,
+    push: Sequence[tuple[str, str, dict[str, Any]]],
+    out: dict[str, str],
+    errors: list[str],
+    taken: list[int] | None = None,
+) -> Any:
+    """Push one page's evidence in batches of :data:`PUSH_BATCH`; the keys OpenCRQ took land in *out*.
+
+    Answers the error that stopped the page (``None`` when every batch went); *taken* counts what OpenCRQ took.
+    """
     for begin in range(0, len(push), PUSH_BATCH):
         batch = push[begin : begin + PUSH_BATCH]
         result, err = await trpc(
@@ -593,7 +670,7 @@ async def _push_evidence(
         )
         if err:
             errors.append(str(err))
-            return
+            return err
         answered = {
             evidence_key(str(i.get("source") or ""), str(i.get("externalId") or ""))
             for i in ((result or {}).get("items") or [] if isinstance(result, Mapping) else result or [])
@@ -602,6 +679,9 @@ async def _push_evidence(
         for key, asset_id, _ in batch:
             if key in answered:
                 out[key] = asset_id
+                if taken is not None:
+                    taken[0] += 1
+    return None
 
 
 async def _mark_used(
