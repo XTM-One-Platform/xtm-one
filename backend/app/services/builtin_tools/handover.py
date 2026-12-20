@@ -233,6 +233,17 @@ COMMISSION_KEY_PROPERTY: dict[str, str] = {
 }
 
 
+#: The ``workspace_paths`` argument of ``spawn_background_task`` (#6354).
+WORKSPACE_PATHS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": (
+        "Files or directories of your sandbox workspace copied into the task's own before it "
+        "starts (its workspace is otherwise empty); its writes stay in its copy."
+    ),
+}
+
+
 def commission_taken_text(taken: object, target_name: str, *, mine: bool) -> str:
     """The answer of a spawn whose commission key another task holds (#6023).
 
@@ -447,18 +458,29 @@ def build_sub_agent_tools(
         return owned, None
 
     async def _spawn_background_task(
-        agent_id: str, task: str, output_schema: object = None, commission_key: str = ""
+        agent_id: str,
+        task: str,
+        output_schema: object = None,
+        commission_key: str = "",
+        workspace_paths: object = None,
     ) -> str:
         """Spawn a background task on another agent (or a copy of self).
 
         ``output_schema`` (optional) fixes the result's shape: the task's run
         answers one JSON object valid against it. ``commission_key`` (optional)
         names the work: a task of the same user on the same agent holding that key
-        answers instead and nothing is spawned (#6023).
+        answers instead and nothing is spawned (#6023). ``workspace_paths``
+        (optional) names files or directories of the caller's sandbox workspace
+        copied into the task's own before it starts (#6354).
         """
         _call_schema, _schema_error = parse_call_output_schema(output_schema)
         if _schema_error:
             return _schema_error
+        from app.services.sandbox_workspace.inherit import WORKSPACE_INHERIT_KEY, inherit_metadata, parse_paths
+
+        _inherit_paths, _paths_error = parse_paths(workspace_paths)
+        if _paths_error:
+            return _paths_error
         # Resolve the target — self-fan-out first (``"self"`` / own id / slug),
         # then the peer handover list.
         target = None
@@ -599,6 +621,16 @@ def build_sub_agent_tools(
                         **(
                             {INHERITED_TEMPLATE_PICKS_KEY: dict(inherited_template_picks)}
                             if inherited_template_picks
+                            else {}
+                        ),
+                        # The caller's workspace files the worker copies in (#6354).
+                        **(
+                            {
+                                WORKSPACE_INHERIT_KEY: inherit_metadata(
+                                    _inherit_paths, conversation_id=conversation_id, assignment_run_id=resolved_parent
+                                )
+                            }
+                            if _inherit_paths
                             else {}
                         ),
                     }
@@ -1007,6 +1039,7 @@ def build_sub_agent_tools(
                     },
                     "output_schema": CALL_OUTPUT_SCHEMA_PROPERTY,
                     "commission_key": COMMISSION_KEY_PROPERTY,
+                    "workspace_paths": WORKSPACE_PATHS_PROPERTY,
                 },
                 "required": ["agent_id", "task"],
             },

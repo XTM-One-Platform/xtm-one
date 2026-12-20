@@ -4551,6 +4551,16 @@ async def _execute_sub_agent_task(
             task_workspace_id = await load_conversation_workspace_id(
                 db, str(task.conversation_id) if task.conversation_id else None
             )
+            # The spawning turn's workspace files it named, copied into the
+            # task's run workspace before its turn (#6354). A resumed attempt
+            # copies nothing again and gets the same note.
+            from app.services.sandbox_workspace.inherit import copy_for_task
+
+            _inherit_note = await copy_for_task(
+                task.metadata_json, user_id=_turn_user_id, assignment_run_id=assignment_run_id
+            )
+            if _inherit_note:
+                task_description = f"{task_description}\n\n{_inherit_note}"
             # A work item this task claims is held by its child run, else by
             # the task itself: released when the task ends. Its trace
             # is checkpointed from its open, span by span, so a turn the engine
