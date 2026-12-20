@@ -1734,6 +1734,10 @@ class IdentifierLookup:
     #: Each FQDN value no asset holds as an FQDN or a name, with the assets its bare first label
     #: names: ``{"count": N, "items": [{"id", "name"}]}``. Never an answer, only a hint.
     possible: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: #6306: each value found ``ambiguous``, the ``(id, name)`` of the assets of its tier (at most
+    #: :data:`MAX_POSSIBLE_MATCHES`, ordered as ``found`` reads them), so a caller that knows which of
+    #: them the value is paired with can settle it. Never part of the ``lookup_assets`` answer.
+    candidates: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
 
 def _hostname_fqdns(identifiers: Mapping[str, Any] | None) -> set[str]:
@@ -2037,6 +2041,10 @@ async def match_assets_by_identifier(
                 "match_kind": kind,
                 "ambiguous": len(found) > 1,
             }
+            if len(found) > 1:
+                out.candidates[value] = [
+                    (str(a.id), str(_summary(a, [], 0)["name"] or value)) for a in found[:MAX_POSSIBLE_MATCHES]
+                ]
     for value, ids in near.items():
         candidates = _ordered(ids)
         if candidates:

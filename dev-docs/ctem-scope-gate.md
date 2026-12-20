@@ -92,6 +92,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   identifiers are that device's. An opaque identifier (a UUID, a 32 or 40 hex
   digit machine id, `is_opaque_identifier`) is never recorded as a host, and a
   stored decision's list is read without one, so older cases need no backfill.
+  At the case read, an identifier the inventory matcher answers ambiguous (two
+  unreconciled records of one device hold it) folds as the alias of the one
+  candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
+  with none, or several, it stays unresolved, never guessed.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or

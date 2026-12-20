@@ -594,7 +594,12 @@ def add_aliases(row: dict[str, Any], aliases: Iterable[str]) -> None:
 
 
 async def inventory_names(
-    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str], *, index: Any = None
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    names: Iterable[str],
+    *,
+    index: Any = None,
+    ambiguous: dict[str, list[tuple[str, str]]] | None = None,
 ) -> dict[str, tuple[str, str]]:
     """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
 
@@ -603,6 +608,8 @@ async def inventory_names(
     or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
     more read the inventory's identifier index once, or use *index* when the caller already read it
     (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
+    #6306: when *ambiguous* is given, each name the matcher answers ambiguous is written there with the
+    ``(id, name)`` of its candidates, for :func:`settle_ambiguous`; it is still left out of the answer.
     """
     from app.services.inventory import asset_store as store
 
@@ -613,9 +620,12 @@ async def inventory_names(
     try:
         async with db.begin_nested():
             if len(wanted) <= store.MAX_LOOKUP_KEYS:
-                for value, hit in (await store.find_assets_by_identifier(db, organization_id, wanted)).items():
+                looked = await store.match_assets_by_identifier(db, organization_id, wanted)
+                for value, hit in looked.found.items():
                     if hit.get("id") and not hit.get("ambiguous"):
                         out[value] = (str(hit["id"]), str(hit.get("name") or value))
+                if ambiguous is not None:
+                    ambiguous.update({v: list(c) for v, c in looked.candidates.items() if v not in out})
             else:
                 if index is None:
                     index = await store.identifier_index(db, organization_id)
@@ -623,6 +633,8 @@ async def inventory_names(
                     _kind, assets = index.match(value, exact_ids=True)
                     if len(assets) == 1:
                         out[value] = (str(assets[0].id), assets[0].name or value)
+                    elif len(assets) > 1 and ambiguous is not None:
+                        ambiguous[value] = [(str(a.id), a.name or value) for a in assets[: store.MAX_POSSIBLE_MATCHES]]
     except Exception:  # a read is served unfolded whatever the inventory answers
         logger.info("CTEM case asset identities unavailable", exc_info=True)
         return {}
@@ -669,16 +681,47 @@ def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) ->
     return out, aliases
 
 
-def fold_issue(issue: Any, resolved: Mapping[str, tuple[str, str]]) -> Any:
+def settle_ambiguous(
+    names: Iterable[str],
+    resolved: Mapping[str, tuple[str, str]],
+    ambiguous: Mapping[str, list[tuple[str, str]]],
+) -> dict[str, tuple[str, str]]:
+    """#6306: the names of one issue the matcher answered ambiguous, settled on the issue's own asset (pure).
+
+    A device's directory id two inventory records hold (two unreconciled records of one laptop) is
+    ambiguous to the matcher; when exactly one of its candidates is an asset the same issue already
+    names, the id is that asset's (the finding paired them), so it folds as its alias. Any other
+    ambiguous name stays unresolved: never guessed.
+    """
+    listed = [str(n or "").strip() for n in names]
+    own = {resolved[n][0]: resolved[n] for n in listed if n in resolved}
+    out: dict[str, tuple[str, str]] = {}
+    for name in listed:
+        if name in resolved or name not in ambiguous:
+            continue
+        hits = {asset_id for asset_id, _ in ambiguous[name] if asset_id in own}
+        if len(hits) == 1:
+            out[name] = own[next(iter(hits))]
+    return out
+
+
+def fold_issue(
+    issue: Any, resolved: Mapping[str, tuple[str, str]], ambiguous: Mapping[str, list[tuple[str, str]]] | None = None
+) -> Any:
     """*issue* (a ``SourceIssue``) with its ``assets`` folded by inventory identity (#4295, pure).
 
     A host its evidence recorded as not in the inventory that the inventory now answers joins the
     assets (as that asset, or as one of its aliases) and leaves ``assets_not_in_inventory``, so one
-    host is never an inventory asset and "not in the inventory" at once.
+    host is never an inventory asset and "not in the inventory" at once. #6306: a name the matcher
+    answered *ambiguous* folds onto the one candidate the issue already names (:func:`settle_ambiguous`).
     """
     from dataclasses import replace
 
     unmatched = tuple(getattr(issue, "assets_not_in_inventory", ()) or ())
+    if ambiguous:
+        settled = settle_ambiguous([*issue.assets, *unmatched], resolved, ambiguous)
+        if settled:
+            resolved = {**resolved, **settled}
     now_known = [n for n in unmatched if str(n or "").strip() in resolved]
     names, aliases = fold_names([*issue.assets, *now_known], resolved)
     if not now_known and not aliases and list(issue.assets) == names:
@@ -708,12 +751,14 @@ async def fold_issues(
             for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
         )
     )
-    extra = {} if index is None else {"index": index}
+    ambiguous: dict[str, list[tuple[str, str]]] = {}
+    extra: dict[str, Any] = {"ambiguous": ambiguous} if index is None else {"index": index, "ambiguous": ambiguous}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
     resolved = {**resolved, **await host_identities(db, organization_id, names, resolved)}
+    ambiguous = {n: c for n, c in ambiguous.items() if n not in resolved}
     changed = 0
     for member_id, issue in list(issues.items()):
-        folded = fold_issue(issue, resolved) if resolved else issue
+        folded = fold_issue(issue, resolved, ambiguous) if resolved else issue
         if folded is not issue:
             issues[member_id] = folded
             changed += 1
