@@ -1744,6 +1744,34 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   statements whatever the case holds: the signals (1), their findings (1 per
   500 keys) and the asset names (1, none without a linked finding); never one
   per signal or asset.
+- One state per row (#6338): each row carries `state`, `state_reason` (the
+  sentence the page shows) and `state_at` (the date of the reading it rests
+  on), set by the one pure rule `ctem_case_asset_table.row_state`, worst first:
+  `exposed` (a source reports the case product open and no newer reading
+  proves it fixed, the newest reading is below the fix, or another product on
+  the device is still reported open), `fix_unknown` (a version is read, no fix
+  is known for that product or platform), `no_data` (no source reads the
+  product on the device: not in the inventory, silent past `SILENT_DAYS`, or no
+  source reports it), `accepted` (a valid per-device acceptance of the case's
+  CVE, or the case itself accepted), `fixed`, `not_affected`. The latest dated
+  reading wins: a conclusive retest (`validations[].running_versions`) newer
+  than an open finding makes the row `fixed`; a source's `fixed` newer than the
+  inventory reading wins over `below_fixed`. Rows are per product: a finding of
+  another product than the case's (`is_case_product`) is a sub-line
+  (`other_products[]`: `product`, `sources`, `installed_version`,
+  `fixed_version`, `state`), never folded into the case product's version or
+  fix; a source's fix is shown on the row only when it is a version (a KB is
+  never the fix of Node.js); every running version names its product. A
+  manual case with no fix on the case takes the newest `fixed_version` a
+  validation recorded (`known_fix`). Each source entry carries what the
+  drill-down shows: `source_link`, `title`, `product`, `installed_version`,
+  `fixed_version`, `first_seen`, `last_seen`, `fixed_at`. The table adds
+  `state_counts` and `closing` (`counts`, `closable`, `text`: "Closes when ...",
+  `blockers`, `decision`: what a person decides when no path closes it).
+  `open_at_source` counts the rows a source still reports open (accepted rows
+  apart), and `with_head_counts` makes it the head's `open_at_source_count` on
+  every case, open or resolved, on the page and in `get_ctem_case`; the member
+  issues' own count stays served as `open_at_source_issue_count`.
 - History: vertical event list with actor (person Avatar, or the system or
   agent icon of 7.0), time
   (relative with the locale date in its tooltip), reason, evidence link.

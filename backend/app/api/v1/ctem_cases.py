@@ -1510,6 +1510,11 @@ async def get_ctem_case(
             _scopes_of(case, rendered),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
+    # so "open at source" says one number on the page; the member issues' own count stays served apart.
+    from app.services.ctem_case_asset_table import with_head_counts
+
+    with_head_counts(body)
     # #4827: the inventory's running versions clear "no running version reported" on the same read.
     version_match.reconcile_unverified(body, body.get("running_versions"))
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
