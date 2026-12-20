@@ -161,6 +161,7 @@ class _DummyAgent:
         self.reasoning_effort = None
         self.max_iterations = None
         self.budget_config = None
+        self.cost_department_id = None
         self.guardrails = None
         self.prepare_tool_ref = None
         self.finalize_tool_ref = None

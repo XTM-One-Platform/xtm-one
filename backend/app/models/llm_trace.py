@@ -120,6 +120,10 @@ class LLMTrace(Base):
     department_backfilled: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default="false"
     )
+    # Which rule placed the department (#6349, ``attribution.DEPARTMENT_BASES``):
+    # ``person``, ``agent_department``, ``fleet_department`` or ``owner``.
+    # NULL = resolved before the rule existed (a person's department).
+    department_basis: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # The agent's name when the trace was written: a deleted agent keeps a label.
     agent_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Input tokens a prompt cache served (part of ``input_tokens``); NULL on older traces.
@@ -247,6 +251,7 @@ class LLMDailyStats(Base):
             "attributed_user_id",
             "attribution",
             "department_id",
+            "department_basis",
             # The name predates the attribution columns: kept, so the
             # aggregator's ON CONFLICT of a replica still on the older build
             # names a constraint that exists during a rolling deploy.
@@ -297,6 +302,7 @@ class LLMDailyStats(Base):
     department_backfilled: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default="false"
     )
+    department_basis: Mapped[str | None] = mapped_column(String(20), nullable=True)
     agent_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     total_cached_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(

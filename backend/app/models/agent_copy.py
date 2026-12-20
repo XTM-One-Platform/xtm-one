@@ -154,6 +154,8 @@ AGENT_COPY_FIELDS: tuple[str, ...] = (
     "wait_policy",
     "organization_context_mode",
     "budget_config",
+    # Same instance: the copy serves the same department as its source (#6349).
+    "cost_department_id",
     "guardrails",
     "prepare_tool_ref",
     "finalize_tool_ref",
@@ -474,6 +476,10 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "never leave the instance that holds them."
         ),
         "browser_profile_read_only": "Paired with browser_profile_ids, which does not travel.",
+        "cost_department_id": (
+            "Department UUID of the source instance; the importing instance "
+            "names the department the agent serves itself."
+        ),
         "llm_provider_id": (
             "LLMConfig UUID of the source instance; the portable "
             "``llm_provider``/``llm_model`` pair is carried instead."
@@ -838,6 +844,10 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "browser profiles they may use on the clone, deliberately."
         ),
         "browser_profile_read_only": "Paired with browser_profile_ids, which a clone does not carry.",
+        "cost_department_id": (
+            "A department of the publisher's organization: the installer names "
+            "the department the clone serves, deliberately."
+        ),
         "knowledge_base_ids": (
             "Re-keyed: bindable KBs are bound, any other recreated as an empty KB owned by the installer."
         ),

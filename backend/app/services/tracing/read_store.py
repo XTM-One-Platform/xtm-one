@@ -685,6 +685,7 @@ def _today_live_stats_query(
             trace_base.c.attribution.label("attribution"),
             trace_base.c.department_id.label("department_id"),
             func.coalesce(func.sum(trace_base.c.cached_input_tokens), 0).label("total_cached_input_tokens"),
+            trace_base.c.department_basis.label("department_basis"),
         )
         .select_from(trace_base.outerjoin(feedback_sub, feedback_sub.c.trace_id == trace_base.c.id))
         # Group by the BARE model column, not func.coalesce(model, ""). A second
@@ -704,6 +705,7 @@ def _today_live_stats_query(
             trace_base.c.attributed_user_id,
             trace_base.c.attribution,
             trace_base.c.department_id,
+            trace_base.c.department_basis,
         )
     )
     return query
@@ -882,6 +884,7 @@ def combined_daily_stats_subquery(
         daily_base.c.attribution.label("attribution"),
         daily_base.c.department_id.label("department_id"),
         daily_base.c.total_cached_input_tokens.label("total_cached_input_tokens"),
+        daily_base.c.department_basis.label("department_basis"),
     )
 
     # The ``date < today`` guard is the rollup arm's, so a stray same-day rollup

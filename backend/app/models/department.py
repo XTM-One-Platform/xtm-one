@@ -68,7 +68,8 @@ class TraceAttributionBackfill(Base):
     first, ``cursor_date`` the oldest one done; ``completed_at`` is set once
     the oldest day with data is done. ``department_rewrite_before`` is an
     administrator's "apply the mapping to history": every department resolved
-    before that instant is resolved again.
+    before that instant is resolved again, on the days from
+    ``department_rewrite_from`` on (NULL: every day; #6349).
     """
 
     __tablename__ = "trace_attribution_backfill"
@@ -77,6 +78,7 @@ class TraceAttributionBackfill(Base):
     cursor_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     department_rewrite_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    department_rewrite_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
