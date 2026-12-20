@@ -52,6 +52,7 @@ import {
 import type { ModelPricingRow, ModelPricingSyncResult } from "@/types";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDateTime } from "@/lib/utils";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { AiDisabledNotice } from "@/components/ui/ai-disabled";
@@ -123,8 +124,15 @@ function parseOptionalPrice(value: string): number | null {
 
 export function ModelPricingSection() {
   const aiOff = useAiActionDisabled();
-  const { t_i18n } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   const fieldId = useId();
+  // A reprice count is drawn compact ("3.6K"), its exact value on hover.
+  const shownCount = (value: number) => formatCount(locale, value);
+  const countTip = (value: number, text: string) => (
+    <Tip content={exactCount(locale, value)}>
+      <span tabIndex={0} className={TIP_WRAP_FOCUS_RING}>{text}</span>
+    </Tip>
+  );
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -673,7 +681,7 @@ export function ModelPricingSection() {
             <div role="status" className="rounded-sm border border-feedback-info-primary/30 bg-feedback-info-primary/10 p-3 content-compact text-feedback-info-primary">
               <p className="font-medium text-feedback-info-primary">{t_i18n("Repricing traces")}</p>
               <p className="mt-1">
-                {t_i18n("Traces: {count}", { count: repriceJob.counts.traces_updated })} | {t_i18n("Spans: {count}", { count: repriceJob.counts.spans_updated })}
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))}
               </p>
             </div>
           ) : null}
@@ -681,8 +689,9 @@ export function ModelPricingSection() {
           {repriceJob?.state === "done" ? (
             <div className="rounded-sm border border-feedback-success-primary/30 bg-feedback-success-primary/10 p-3 content-compact text-feedback-success-primary">
               <p className="font-medium text-feedback-success-primary">{t_i18n("Traces repriced")}</p>
+              {repriceJob.finished_at ? <p className="mt-1">{t_i18n("Finished {date}", { date: formatDateTime(repriceJob.finished_at) })}</p> : null}
               <p className="mt-1">
-                {t_i18n("Traces: {count}", { count: repriceJob.counts.traces_updated })} | {t_i18n("Spans: {count}", { count: repriceJob.counts.spans_updated })} | {t_i18n("Days re-aggregated: {count}", { count: repriceJob.counts.days_reaggregated })}
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))} | {countTip(repriceJob.counts.days_reaggregated, t_i18n("Days re-aggregated: {count}", { count: shownCount(repriceJob.counts.days_reaggregated) }))}
               </p>
             </div>
           ) : null}
@@ -690,9 +699,11 @@ export function ModelPricingSection() {
           {repriceJob?.state === "failed" ? (
             <div role="alert" className="rounded-sm border border-feedback-error-primary/30 bg-feedback-error-primary/10 p-3 content-compact text-feedback-error-primary">
               <p className="font-medium text-feedback-error-primary">{t_i18n("Trace repricing failed")}</p>
+              {repriceJob.finished_at ? <p className="mt-1">{t_i18n("Finished {date}", { date: formatDateTime(repriceJob.finished_at) })}</p> : null}
               {repriceJob.error ? <p className="mt-1">{repriceJob.error}</p> : null}
               <p className="mt-1">
-                {t_i18n("Traces: {count}", { count: repriceJob.counts.traces_updated })} | {t_i18n("Spans: {count}", { count: repriceJob.counts.spans_updated })}
+                {t_i18n("Repriced before the failure:")}{" "}
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))}
               </p>
             </div>
           ) : null}
