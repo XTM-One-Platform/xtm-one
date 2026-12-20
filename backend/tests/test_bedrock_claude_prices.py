@@ -186,6 +186,8 @@ def test_each_endpoint_of_each_model_is_priced_by_exactly_one_row(prefix):
         ("global.anthropic.claude-opus-5-5", "claude-opus-5-5", False),
         ("us-gov.anthropic.claude-opus-5-5", "claude-opus-5-5", True),
         ("global.anthropic.claude-fable-5-1", "claude-fable-5-1", False),
+        ("global.anthropic.claude-haiku-5-5", "claude-haiku-5-5", False),
+        ("eu.anthropic.claude-haiku-5-5", "claude-haiku-5-5", True),
         ("eu.anthropic.claude-fable-5", "claude-fable-5", True),
         ("anthropic.claude-mythos-preview", "claude-mythos-preview", True),
         # Earlier models: the list price on every endpoint, the global one included.
