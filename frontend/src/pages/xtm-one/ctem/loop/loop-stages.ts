@@ -36,6 +36,13 @@ export interface LoopStageView {
   status: LoopStageStatus;
   /** When the stage was reached, when the signal tells it. */
   at: string | null;
+  /**
+   * #6305: the case reached this stage before this signal joined it, so `at` is the case's time,
+   * never the signal's: the trace labels it as the case's step.
+   */
+  beforeJoin?: boolean;
+  /** #6305: on the "Case opened" stage of a signal that joined an older case, when the case itself was opened. */
+  caseOpenedAt?: string | null;
 }
 
 /** The stage index each state has passed, and the one it waits at or stopped at. */
@@ -78,7 +85,20 @@ export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | 
   });
 }
 
-/** The stages of a `case_opened` signal placed by its case's progress (#4447). */
+/** Epoch milliseconds of an ISO time, null for none or an unreadable one. */
+function epoch(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const value = Date.parse(iso);
+  return Number.isNaN(value) ? null : value;
+}
+
+/**
+ * The stages of a `case_opened` signal placed by its case's progress (#4447). A signal that joined
+ * a case already open (#6305) reads "Joined the case" at its own join time, the case's opening beside
+ * it, and every later stage the case reached before the join is marked `beforeJoin`: its date is the
+ * case's, never the signal's. Without a join time the signal's decision (then its first sighting)
+ * bounds it, so no stage earlier than the signal is ever drawn as the signal's own.
+ */
 function caseLoop(
   signal: Pick<CtemSignal, "first_seen_at" | "decision">,
   progress: NonNullable<CtemSignal["case_progress"]>,
@@ -88,6 +108,11 @@ function caseLoop(
   const decidedAt = signal.decision?.decided_at ?? null;
   const reached = progress.reached as Partial<Record<LoopStageKey, string | null>>;
   const prioritize = LOOP_STAGES.findIndex((stage) => stage.key === "prioritize");
+  const joinedAt = progress.joined_at ?? decidedAt ?? signal.first_seen_at;
+  const join = epoch(joinedAt);
+  const opened = epoch(progress.case_opened_at);
+  // The signal opened its case when the case is no older than the join: the trace is unchanged.
+  const joinedOlder = join !== null && opened !== null && opened < join;
   return LOOP_STAGES.map((stage, index) => {
     let status: LoopStageStatus = "not_reached";
     // Prioritize opens every case; a later stage the case never entered (no time in its
@@ -98,7 +123,12 @@ function caseLoop(
     if (index === 0) time = signal.first_seen_at;
     else if (index <= 3) time = decidedAt;
     else if (status !== "not_reached" && status !== "skipped") time = reached[stage.key] ?? null;
-    return { key: stage.key, label: stage.label, status, at: time };
+    if (stage.key === "case" && joinedOlder) {
+      return { key: stage.key, label: "Joined the case", status, at: joinedAt, caseOpenedAt: progress.case_opened_at ?? null };
+    }
+    const reachedAt = epoch(time);
+    const beforeJoin = index > 3 && join !== null && reachedAt !== null && reachedAt < join;
+    return beforeJoin ? { key: stage.key, label: stage.label, status, at: time, beforeJoin } : { key: stage.key, label: stage.label, status, at: time };
   });
 }
 

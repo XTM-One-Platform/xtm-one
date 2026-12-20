@@ -989,7 +989,7 @@ CASE_LOOP_STAGES: tuple[str, ...] = ("prioritize", "validate", "decide", "mobili
 STOP_RESOLUTIONS: frozenset[str] = frozenset({"accepted_risk", "dismissed", "not_relevant"})
 
 
-def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
+def case_progress(case: Any, events: list[Any], *, member: str | None = None) -> dict[str, Any]:
     """Where a signal's case stands in the loop stages after ``case opened`` (#4447), from its status and history.
 
     ``stage`` is the stage the case waits at (an open status) or ``close`` (a closed one); ``status`` is
@@ -1000,6 +1000,11 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
 
     A stage is passed only when it ran (#5355): the case went past ``validate`` with no ``validation``
     event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
+
+    ``joined_at`` is when the signal *member* (``signal:<id>``) was attached to the case, from its
+    earliest ``signal`` event, and ``case_opened_at`` the case's own opening (#6305): a signal that
+    joined a case open for days tells the stages the case reached before it from the ones after.
+    Both are ``None`` when unknown (no member named, no ``signal`` event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
 
@@ -1025,12 +1030,15 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
     if stage != "validate" and not validated:
         reached.pop("validate", None)
+    joins = sorted(e.at for e in events if member and e.kind == "signal" and e.issue == member and e.at)
     return {
         "stage": stage,
         "status": status,
         "case_state": state,
         "resolution_kind": resolution,
         "reached": {key: reached[key] for key in CASE_LOOP_STAGES if key in reached},
+        "joined_at": _iso(joins[0]) if joins else None,
+        "case_opened_at": _iso(getattr(case, "created_at", None)),
     }
 
 
@@ -1044,21 +1052,26 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     if signal.case_id is None:
         return None
     from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services.ctem_case_loop import SIGNAL_SOURCE
 
     found = (await db.execute(select(CtemCase).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
     if found is None or (getattr(found, "demo", False) and not admin):
         return None
+    member = f"{SIGNAL_SOURCE}:{signal.id}"
     events = list(
         (
             await db.execute(
                 select(CtemCaseEvent).where(
                     CtemCaseEvent.case_id == found.id,
-                    CtemCaseEvent.kind.in_(("state", VALIDATION_EVENT_KIND)),
+                    or_(
+                        CtemCaseEvent.kind.in_(("state", VALIDATION_EVENT_KIND)),
+                        and_(CtemCaseEvent.kind == "signal", CtemCaseEvent.issue == member),
+                    ),
                 )
             )
         ).scalars()
     )
-    return case_progress(found, events)
+    return case_progress(found, events, member=member)
 
 
 def _state_condition(state: str) -> Any:
