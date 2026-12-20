@@ -1696,6 +1696,28 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   viewer.
 - Assets and primary assets (from #11543 when present; otherwise "Link assets
   in Settings > Organization").
+- One row per asset (#6307, backend slice A): `GET /ctem-cases/{id}` also
+  answers `asset_table` and `provenance`, built by
+  `services/ctem_case_asset_table.py` from the affected assets the inventory
+  read already built (`ctem_case_versions.assets_for_case`) and the findings
+  whose signal joined the case, so the page draws one table instead of Issues,
+  Findings, Affected assets and Named in evidence. A row is an asset (its
+  inventory id, else its name or alias): `running_versions`, `fixed_version`,
+  `version_status`, `sources` (one entry per provider, `open` when any of its
+  findings on the asset is open, else `fixed`, with `last_seen` and
+  `finding_id`), `last_seen`, `severity`, `cvss`, `epss`, `kev`, `affected`
+  and `apart_reason` (an open finding at a source keeps the asset affected,
+  whatever the inventory read). A host known only by a raw device id is never
+  a row: `ids_only` counts it per provider. `sources_unread` names the
+  products the read could not reach and `findings_unread` says the findings
+  store did not answer: nothing is dropped silently. `state_conflict` is true
+  when a resolved case still has a source reporting an open finding (the close
+  rule and its repair pass belong to #6302; this flag only shows it).
+  `provenance` counts the case's signals per source, largest first
+  (`{by_source: [{provider, count}], total}`). The read runs a fixed number of
+  statements whatever the case holds: the signals (1), their findings (1 per
+  500 keys) and the asset names (1, none without a linked finding); never one
+  per signal or asset.
 - History: vertical event list with actor (person Avatar, or the system or
   agent icon of 7.0), time
   (relative with the locale date in its tooltip), reason, evidence link.
