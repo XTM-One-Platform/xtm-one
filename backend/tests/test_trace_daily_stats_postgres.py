@@ -1327,6 +1327,63 @@ async def test_repricing_replaces_a_stale_rollup_and_leaves_no_row_behind(monkey
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_the_dry_run_counts_what_the_real_run_applies(monkeypatch):
+    """#6346: the preview reads grouped counts instead of walking the rows, and finds exactly what
+    the real run then writes: priced rows, rows with no usage, spans that fall back to their
+    trace's model, a span with a usage payload and no token column."""
+    from app.services.tracing import repricing
+
+    _flat_price(monkeypatch)
+    monkeypatch.setattr(repricing, "_BATCH_SIZE", 2)
+    day = (datetime.now(UTC) - timedelta(days=3)).date()
+
+    async with _temp_database("copilot_reprice_dry_run") as session_factory, session_factory() as session:
+        for index in range(5):
+            await _insert_trace(session, started_at=_noon(day) + timedelta(minutes=index))
+        await session.execute(text("UPDATE llm_traces SET total_cost = NULL"))
+        await session.execute(
+            text(
+                'UPDATE llm_traces SET input_tokens = 0, output_tokens = NULL, metadata = \'{"provider": "Anthropic"}\' '
+                "WHERE id = (SELECT id FROM llm_traces ORDER BY id LIMIT 1)"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO llm_spans (id, trace_id, type, name, started_at, input_tokens, output_tokens, usage_details) "
+                "SELECT gen_random_uuid(), id, 'GENERATION', 'call', started_at, NULL, NULL, "
+                "CAST('{\"input_tokens\": 4}' AS jsonb) FROM llm_traces"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO llm_spans (id, trace_id, type, name, started_at, input_tokens, output_tokens, usage_details) "
+                "SELECT gen_random_uuid(), id, 'SPAN', 'tool', started_at, 0, 0, CAST('{}' AS jsonb) FROM llm_traces"
+            )
+        )
+        await session.commit()
+
+        preview = await repricing.reprice_null_costs(session, dry_run=True)
+        assert (await session.execute(text("SELECT count(*) FROM llm_traces WHERE total_cost IS NULL"))).scalar() == 5
+
+        applied = await repricing.reprice_null_costs(session)
+
+    counters = (
+        "traces_updated",
+        "traces_skipped_no_price",
+        "traces_skipped_no_usage",
+        "traces_skipped_effective_from",
+        "spans_updated",
+        "spans_skipped_no_price",
+        "spans_skipped_no_usage",
+        "spans_skipped_effective_from",
+    )
+    assert {name: getattr(preview, name) for name in counters} == {name: getattr(applied, name) for name in counters}
+    assert (preview.traces_updated, preview.traces_skipped_no_usage) == (4, 1)
+    assert (preview.spans_updated, preview.spans_skipped_no_usage) == (5, 5)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_repricing_leaves_an_expired_days_rollup_alone(monkeypatch):
     """A trace older than the retention window can
     still be there - the purge deletes a day in batches, and only once it has a
