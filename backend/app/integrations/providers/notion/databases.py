@@ -1004,7 +1004,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             return f"Templates ({len(templates)}):\n" + "\n".join(lines)
 
-    async def create_notion_database(parent_page_id: str, title: str, properties_json: str) -> str:
+    async def create_notion_database(
+        parent_page_id: str, title: str, properties_json: str, is_inline: bool = False
+    ) -> str:
         """Create a new database under a parent page.
 
         properties_json: JSON object defining columns, e.g.:
@@ -1039,6 +1041,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 "title": [{"type": "text", "text": {"content": title}}],
                 "initial_data_source": {"properties": props},
             }
+            if is_inline:
+                body["is_inline"] = True
             resp, err = await safe_request(
                 client,
                 "post",
@@ -1057,6 +1061,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     "title": [{"type": "text", "text": {"content": title}}],
                     "properties": props,
                 }
+                if is_inline:
+                    body["is_inline"] = True
                 resp, err = await safe_request(
                     client,
                     "post",
@@ -1074,9 +1080,12 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 db["id"],
                 db.get("url", ""),
             )
-            return f"Database created: {db.get('url', '')} (ID: {db['id']})"
+            inline = " inline in its page" if db.get("is_inline") else ""
+            return f"Database created{inline}: {db.get('url', '')} (ID: {db['id']})"
 
-    async def update_notion_database(database_id: str, title: str = "", properties_json: str = "") -> str:
+    async def update_notion_database(
+        database_id: str, title: str = "", properties_json: str = "", is_inline: bool | None = None
+    ) -> str:
         """Update a database title and/or properties (columns).
 
         properties_json: JSON object with property updates.
@@ -1092,8 +1101,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             title,
             bool(properties_json),
         )
-        if not title and not properties_json:
-            return "Error: Provide at least a title or properties_json to update."
+        if not title and not properties_json and is_inline is None:
+            return "Error: Provide at least a title, properties_json or is_inline to update."
 
         results: list[str] = []
         async with _client() as client:
@@ -1190,6 +1199,21 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     logger.warning("update_notion_database: error: %s", err)
                     return err
                 results.append("title updated")
+
+            if is_inline is not None:
+                # is_inline lives on the database container, never on its data source.
+                _, err = await safe_request(
+                    client,
+                    "patch",
+                    f"{_BASE_URL}/databases/{database_id}",
+                    _PROVIDER,
+                    "update database inline display",
+                    json={"is_inline": bool(is_inline)},
+                )
+                if err:
+                    logger.warning("update_notion_database: error: %s", err)
+                    return err
+                results.append("shown inline" if is_inline else "shown as a full page")
 
         logger.info(
             "update_notion_database: %s for %s",
@@ -1355,6 +1379,11 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         "type": "string",
                         "description": "Database properties (columns) as JSON",
                     },
+                    "is_inline": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Show the database inline in the page instead of as a child page",
+                    },
                 },
                 "required": ["parent_page_id", "title", "properties_json"],
             },
@@ -1385,6 +1414,10 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         "type": "string",
                         "description": "Properties to update/add as JSON (optional)",
                         "default": "",
+                    },
+                    "is_inline": {
+                        "type": "boolean",
+                        "description": "true: show inline in its page; false: as a child page (optional)",
                     },
                 },
                 "required": ["database_id"],

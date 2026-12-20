@@ -13,6 +13,8 @@ Search across the Notion API (2025-09-03). Split by domain (mirrors the
 * ``search``     - search_notion, list_notion_children.
 * ``pages``      - page read / properties / create / update / move / trash.
 * ``databases``  - query, list, schema, templates, create, update.
+* ``views``      - database views: list / get / create (tab, linked view on a
+                   page, dashboard widget) / update / delete.
 * ``blocks``     - get / list children / append / update / delete blocks.
 * ``files``      - the Direct Upload API tool (upload_notion_file).
 * ``comments``   - list / add comments.
@@ -29,7 +31,7 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from . import blocks, comments, databases, files, pages, search, users
+from . import blocks, comments, databases, files, pages, search, users, views
 from ._common import (
     _NOTION_RICH_TEXT_LIMIT,  # noqa: F401 - re-exported for tests
     _PAGE_NOT_DATABASE_SENTINEL,  # noqa: F401 - re-exported for tests
@@ -92,6 +94,7 @@ def build_tools(
     tools += search.register(ctx, noting)
     tools += pages.register(ctx, noting)
     tools += databases.register(ctx, noting)
+    tools += views.register(ctx, noting)
     tools += blocks.register(ctx, noting)
     tools += files.register(ctx, noting, persist_file_fn=persist_file_fn)
     tools += comments.register(ctx, noting)
