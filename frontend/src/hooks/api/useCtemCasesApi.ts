@@ -776,6 +776,40 @@ export interface CtemCaseAssetSource {
   state: CtemCaseAssetSourceState;
   last_seen: string | null;
   finding_id: string | null;
+  /** #6338: what the state badge's tooltip and drawer name: the finding at its source, its product and versions. */
+  first_seen?: string | null;
+  fixed_at?: string | null;
+  source_link?: string | null;
+  title?: string | null;
+  product?: string | null;
+  installed_version?: string | null;
+  fixed_version?: string | null;
+}
+
+/** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
+export type CtemCaseAssetRowState = "exposed" | "fix_unknown" | "no_data" | "accepted" | "fixed" | "not_affected";
+
+/** #6338: a finding of another product than the case's on the same device, a sub-line of its row. */
+interface CtemCaseAssetOtherProduct {
+  product: string | null;
+  sources: CtemCaseAssetSource[];
+  installed_version: string | null;
+  fixed_version: string | null;
+  state: "exposed" | "fixed";
+}
+
+/** #6338: the newest conclusive reading a retest made on the device, when one did. */
+interface CtemCaseAssetValidated {
+  provider?: string | null;
+  version: string;
+  at?: string | null;
+  status: "fixed" | "below_fixed" | null;
+}
+
+/** #6338: what closes the case, from its rows. */
+interface CtemCaseAssetClosing {
+  counts: Record<CtemCaseAssetRowState, number>;
+  closable: boolean;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
@@ -799,6 +833,11 @@ export interface CtemCaseAssetRow {
   apart_reason: string | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
+  /** #6338: the row's one state, and the date of the reading it rests on. */
+  state: CtemCaseAssetRowState;
+  state_at?: string | null;
+  other_products?: CtemCaseAssetOtherProduct[];
+  validated?: CtemCaseAssetValidated | null;
 }
 
 export interface CtemCaseAssetTable {
@@ -814,6 +853,8 @@ export interface CtemCaseAssetTable {
   sources_unread: string[];
   /** Assets a source still reports open. */
   open_at_source: number;
+  /** #6338: what closes the case, from the same rows. */
+  closing?: CtemCaseAssetClosing;
 }
 
 export interface CtemCaseProvenance {
