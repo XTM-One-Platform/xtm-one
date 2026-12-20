@@ -48,6 +48,8 @@ STATUS_TTL_SECONDS = 7 * 24 * 3600
 LOCK_TTL_SECONDS = 15 * 60
 #: What a second start is answered while a job runs.
 BUSY_DETAIL = "A reprice of the traces is already running: wait for it to end."
+#: The error of a job that ended without reaching its normal end (task cancelled, process gone).
+INTERRUPTED_ERROR = "The reprice was interrupted before its end (process stopped); start it again."
 
 _LOCAL: dict[str, Any] = {"status": None}
 _JOBS: set[asyncio.Task[Any]] = set()
@@ -106,18 +108,42 @@ async def _write_status(status: dict[str, Any]) -> None:
         logger.info("Model pricing reprice: status kept in this process only", exc_info=True)
 
 
+def _ended_if_stale(status: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A ``running`` status no batch refreshed for longer than the lock TTL is an interrupted job.
+
+    A hard kill (OOM, eviction) never reaches the job's own end: its status would read ``running``
+    for the whole status TTL and keep the page busy, while its lock already expired.
+    """
+    if status is None or status.get("state") != "running":
+        return status
+    try:
+        updated = datetime.fromisoformat(status["updated_at"])
+    except (KeyError, TypeError, ValueError):
+        return status
+    if (datetime.now(UTC) - updated).total_seconds() <= LOCK_TTL_SECONDS:
+        return status
+    ended = dict(status)
+    ended["state"] = "failed"
+    ended["error"] = INTERRUPTED_ERROR
+    ended["finished_at"] = ended.get("finished_at") or status["updated_at"]
+    return ended
+
+
 async def read_status() -> dict[str, Any] | None:
-    """The last job's status (any pod), or None when no job ran in the status TTL."""
+    """The last job's status (any pod), or None when no job ran in the status TTL.
+
+    A job left ``running`` by a process that died is answered ``failed`` (:data:`INTERRUPTED_ERROR`).
+    """
     try:
         client = await _redis()
         raw = await client.get(STATUS_KEY)
         if raw:
             stored: dict[str, Any] = json.loads(raw)
-            return stored
+            return _ended_if_stale(stored)
     except Exception:
         logger.info("Model pricing reprice: status read from this process only", exc_info=True)
     local: dict[str, Any] | None = _LOCAL["status"]
-    return local
+    return _ended_if_stale(local)
 
 
 async def _take_lock(owner: str) -> bool:
@@ -188,7 +214,11 @@ async def _audit(sessions: Any, actor_id: uuid.UUID, status: dict[str, Any]) -> 
 
 
 async def run_job(status: dict[str, Any], actor_id: uuid.UUID, owner: str, *, sessions: Any = None) -> dict[str, Any]:
-    """Run one job to its end; the final status. Never raises: a failure is the status's ``error``."""
+    """Run one job to its end; the final status. A failure is the status's ``error``.
+
+    A cancelled task (shutdown) ends ``failed`` with :data:`INTERRUPTED_ERROR`, written and audited,
+    then re-raises the cancellation.
+    """
     if sessions is None:
         from app.core.database import async_session as sessions
 
@@ -197,6 +227,7 @@ async def run_job(status: dict[str, Any], actor_id: uuid.UUID, owner: str, *, se
         await _write_status(status)
         await _refresh_lock(owner)
 
+    cancelled: asyncio.CancelledError | None = None
     try:
         async with sessions() as db:
             result = await reprice_null_costs(
@@ -207,6 +238,12 @@ async def run_job(status: dict[str, Any], actor_id: uuid.UUID, owner: str, *, se
             )
         status["counts"] = _counts(result)
         status["state"] = "done"
+    except asyncio.CancelledError as exc:
+        # A shutdown cancels the task: CancelledError is no Exception, the job still ends as failed.
+        logger.warning("Model pricing reprice job %s interrupted (task cancelled)", status["id"])
+        cancelled = exc
+        status["state"] = "failed"
+        status["error"] = INTERRUPTED_ERROR
     except Exception as exc:
         logger.error(
             "Model pricing reprice job %s failed: %s", status["id"], format_exception_message(exc), exc_info=True
@@ -221,6 +258,8 @@ async def run_job(status: dict[str, Any], actor_id: uuid.UUID, owner: str, *, se
         await _release_lock()
     if status["state"] == "done" or status["counts"]["traces_updated"] or status["counts"]["spans_updated"]:
         await _audit(sessions, actor_id, status)
+    if cancelled is not None:
+        raise cancelled
     return status
 
 

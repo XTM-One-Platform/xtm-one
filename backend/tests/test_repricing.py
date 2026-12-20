@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -652,6 +654,50 @@ async def test_a_job_that_failed_before_any_commit_writes_no_audit(monkeypatch, 
 
     assert final["state"] == "failed"
     assert jobs.audited == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_job_ends_failed_not_running_and_releases_its_lock(monkeypatch, jobs):
+    """A shutdown cancels the task: CancelledError is no Exception, the job must still end."""
+
+    async def _cancelled(db, *, model, enforce_effective_from, on_batch):
+        del db, model, enforce_effective_from
+        await on_batch(repricing.RepriceNullCostsResult(traces_updated=2, spans_updated=1))
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(jobs.module, "reprice_null_costs", _cancelled)
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    status = jobs.module.new_status("job-4", actor, model=None, enforce_effective_from=False)
+    jobs.redis.values[jobs.module.LOCK_KEY] = "job-4"
+
+    with pytest.raises(asyncio.CancelledError):
+        await jobs.module.run_job(status, actor.id, "job-4", sessions=_sessions_of(_FakeSession([])))
+
+    stored = await jobs.module.read_status()
+    assert stored["state"] == "failed"
+    assert stored["error"] == jobs.module.INTERRUPTED_ERROR
+    assert stored["finished_at"]
+    assert jobs.module.LOCK_KEY not in jobs.redis.values
+    assert len(jobs.audited) == 1 and jobs.audited[0]["counts"]["traces_updated"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_running_status_older_than_the_lock_ttl_reads_as_interrupted(jobs):
+    """A hard kill never reaches the job's end: its stale running status must not keep the page busy."""
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    stale = jobs.module.new_status("job-5", actor, model=None, enforce_effective_from=False)
+    stale["updated_at"] = (datetime.now(UTC) - timedelta(seconds=jobs.module.LOCK_TTL_SECONDS + 60)).isoformat()
+    jobs.redis.values[jobs.module.STATUS_KEY] = json.dumps(stale)
+
+    read = await jobs.module.read_status()
+
+    assert read["state"] == "failed"
+    assert read["error"] == jobs.module.INTERRUPTED_ERROR
+    assert read["finished_at"] == stale["updated_at"]
+
+    fresh = jobs.module.new_status("job-6", actor, model=None, enforce_effective_from=False)
+    jobs.redis.values[jobs.module.STATUS_KEY] = json.dumps(fresh)
+    assert (await jobs.module.read_status())["state"] == "running"
 
 
 @pytest.mark.asyncio
