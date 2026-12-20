@@ -14,6 +14,10 @@ reported the finding open on three laptops. This module folds them into one view
   (``ctem_case_versions.assets_for_case``) with the findings, per asset: running version and status
   against the fix, the live state per source (open / fixed), last seen, severity, CVSS, EPSS, KEV.
 - :func:`provenance` (pure) counts the signals that opened or joined the case per source.
+- :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, fix unknown, no data,
+  accepted, fixed, not affected), with its reason and the date of the reading it rests on; the version
+  status, the sources and ``affected`` never contradict it. :func:`closing` says what closes the case from
+  the same rows, and ``open_at_source`` is the case's one count of devices a source still reports open.
 
 Nothing is hidden: a finding the read could not load is never a "fixed" source; a source the case
 read could not reach is named in ``sources_unread``; a case resolved while a source reports an open
@@ -26,6 +30,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select, tuple_
@@ -78,6 +83,13 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
     return {"by_source": by_source, "total": sum(counts.values())}
 
 
+#: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
+STATES = ("exposed", "fix_unknown", "no_data", "accepted", "fixed", "not_affected")
+#: #6338: a device no source has read for this long is silent: its row says since when, never a guess.
+SILENT_DAYS = 14
+_STATE_RANK = {s: i for i, s in enumerate(STATES)}
+
+
 def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
     return {
         "name": name,
@@ -95,6 +107,15 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "kev": False,
         "affected": True,
         "apart_reason": None,
+        # #6338: the findings of another product than the case's (a bundled Brotli in Visual Studio, Edge
+        # WebView2 on a Chrome case), each its own sub-line, never folded into the case product's columns.
+        "other_products": [],
+        "validated": None,
+        "accepted": False,
+        "reading_at": None,
+        "state": None,
+        "state_reason": None,
+        "state_at": None,
     }
 
 
@@ -116,26 +137,91 @@ def _merge_score(
     row["kev"] = bool(row["kev"] or kev)
 
 
-def _with_source(row: dict[str, Any], finding: Mapping[str, Any]) -> None:
-    provider = str(finding.get("source_provider") or "").strip().lower() or "unknown"
-    state = "open" if finding.get("state") == "open" else "fixed"
+def _is_version(value: Any) -> bool:
+    from app.services import ctem_fixed_version as fixed_versions
+
+    return fixed_versions.parse_version(str(value or "")) is not None
+
+
+def _compare(left: Any, right: Any) -> int | None:
+    from app.services import ctem_fixed_version as fixed_versions
+
+    return fixed_versions.compare_versions(str(left or ""), str(right or ""))
+
+
+def finding_product(finding: Mapping[str, Any]) -> str | None:
+    """The product a finding names, readable (``software``, else vendor and product), else ``None`` (pure)."""
+    shown = str(finding.get("software") or "").strip()
+    if shown:
+        return shown
+    parts = [str(finding.get(k) or "").strip() for k in ("software_vendor", "software_product")]
+    return " ".join(p for p in parts if p) or None
+
+
+def is_case_product(finding: Mapping[str, Any], case_products: Iterable[str]) -> bool:
+    """Whether *finding* is about one of the case's products (pure, #6338).
+
+    A finding that names no software is read as the case's (nothing says otherwise); a case that names no
+    product takes every finding as its own.
+    """
+    from app.services.ctem_case_versions import matches_case
+
+    labels = [str(p) for p in case_products if str(p or "").strip()]
+    vendor, product = finding.get("software_vendor"), finding.get("software_product")
+    if not labels or not (str(vendor or "").strip() or str(product or "").strip()):
+        return True
+    for label in labels:
+        if matches_case(label, vendor, product) or matches_case(label, None, finding.get("software")):
+            return True
+        # A product named without its publisher (``chrome`` for Google Chrome, #5293) is still the case's.
+        if _key(product) and _key(product) in _key(label).split():
+            return True
+    return False
+
+
+def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, Any]:
+    return {
+        "provider": str(finding.get("source_provider") or "").strip().lower() or "unknown",
+        "state": "open" if finding.get("state") == "open" else "fixed",
+        "last_seen": finding.get("last_seen_at"),
+        "first_seen": finding.get("first_seen_at"),
+        "fixed_at": finding.get("fixed_at"),
+        "finding_id": finding.get("id"),
+        # #6338: what the drill-down and the tooltip name: the finding at its source, its product and versions.
+        "source_link": finding.get("source_link"),
+        "title": finding.get("title"),
+        "product": product,
+        "installed_version": str(finding["installed_version"]) if finding.get("installed_version") else None,
+        "fixed_version": str(finding["fixed_version"]) if finding.get("fixed_version") else None,
+    }
+
+
+def _merge_source(sources: list[dict[str, Any]], entry: dict[str, Any]) -> None:
+    """*entry* into *sources*, one per provider and product: open at the source wins, newest last seen kept."""
+    found = next(
+        (s for s in sources if (s["provider"], s.get("product")) == (entry["provider"], entry["product"])), None
+    )
+    if found is None:
+        sources.append(entry)
+        return
+    if entry["state"] == "open" and found["state"] != "open":
+        for k in ("state", "finding_id", "source_link", "title", "installed_version", "fixed_version"):
+            found[k] = entry[k]
+    seen = entry["last_seen"]
+    if seen and (found["last_seen"] is None or str(seen) > str(found["last_seen"])):
+        found["last_seen"] = seen
+    first = entry.get("first_seen")
+    if first and (found.get("first_seen") is None or str(first) < str(found["first_seen"])):
+        found["first_seen"] = first
+
+
+def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products: Iterable[str] = ()) -> None:
+    products = list(case_products)
+    product = finding_product(finding)
+    entry = _source_entry(finding, product)
     seen = finding.get("last_seen_at")
-    entry = next((s for s in row["sources"] if s["provider"] == provider), None)
-    if entry is None:
-        entry = {"provider": provider, "state": state, "last_seen": seen, "finding_id": finding.get("id")}
-        row["sources"].append(entry)
-    else:
-        # Open at the source wins: one open finding of the provider on the asset keeps it open.
-        if state == "open" and entry["state"] != "open":
-            entry["state"], entry["finding_id"] = "open", finding.get("id")
-        if seen and (entry["last_seen"] is None or str(seen) > str(entry["last_seen"])):
-            entry["last_seen"] = seen
     if seen and (row["last_seen"] is None or str(seen) > str(row["last_seen"])):
         row["last_seen"] = seen
-    if finding.get("installed_version") and finding["installed_version"] not in row["running_versions"]:
-        row["running_versions"].append(str(finding["installed_version"]))
-    if not row["fixed_version"] and finding.get("fixed_version"):
-        row["fixed_version"] = str(finding["fixed_version"])
     _merge_score(
         row,
         severity=finding.get("severity"),
@@ -143,6 +229,185 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any]) -> None:
         epss=finding.get("epss"),
         kev=finding.get("kev"),
     )
+    if not is_case_product(finding, products):
+        # #6338: another product's finding is a sub-line, its version and fix never shown as the case product's.
+        sub = next((o for o in row["other_products"] if _key(o["product"]) == _key(product)), None)
+        if sub is None:
+            sub = {"product": product, "sources": []}
+            row["other_products"].append(sub)
+        _merge_source(sub["sources"], entry)
+        return
+    _merge_source(row["sources"], entry)
+    version = entry["installed_version"]
+    if version:
+        label = f"{product} {version}" if product and not version.startswith(product) else version
+        if version not in row["running_versions"] and label not in row["running_versions"]:
+            row["running_versions"].append(label)
+    # A source's fix is shown only when it is a version of this product (never a KB of another update).
+    if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
+        row["fixed_version"] = entry["fixed_version"]
+
+
+def _older(left: Any, right: Any) -> bool:
+    """Whether ISO stamp *left* is strictly before *right* (an unknown side is never older)."""
+    return bool(left) and bool(right) and str(left) < str(right)
+
+
+def _sub_state(sub: Mapping[str, Any]) -> str:
+    return "exposed" if any(s["state"] == "open" for s in sub.get("sources") or ()) else "fixed"
+
+
+def _silent_since(row: Mapping[str, Any], now: datetime | None) -> str | None:
+    seen = row.get("last_seen")
+    if not seen or now is None:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(seen))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    return str(seen) if now - stamp > timedelta(days=SILENT_DAYS) else None
+
+
+def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[str, str, Any]:
+    """``(state, reason, at)`` of one asset row (pure, #6338): THE one rule of the table, every column agrees.
+
+    - ``accepted``: a person accepted the risk on this asset.
+    - ``exposed``: a source reports the case product open and no newer reading proves it fixed; or the
+      newest reading runs it below the fix; or another product on the device is still reported open.
+    - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
+    - ``not_affected``: the inventory reads the device and the product is not on it.
+    - ``fix_unknown``: a version is read and no fixed version is known for this product or platform.
+    - ``no_data``: no source reads the case product on the device; the reason says why (not in the
+      inventory, silent since a date, no source reports it).
+
+    *at* is the date of the reading the state rests on, ``None`` when none is dated.
+    """
+    if row.get("accepted"):
+        return "accepted", "risk accepted on this asset", None
+    validated = row.get("validated") or None
+    open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
+    newest_open = max((str(s["last_seen"]) for s in open_sources if s.get("last_seen")), default=None)
+    if validated and validated.get("status") == "fixed" and (not open_sources or _older(newest_open, validated["at"])):
+        return (
+            "fixed",
+            f"{validated['provider'] or 'retest'} read {validated['version']}, at or above the fix",
+            validated["at"],
+        )
+    if validated and validated.get("status") == "below_fixed":
+        return (
+            "exposed",
+            f"{validated['provider'] or 'retest'} read {validated['version']}, below the fix",
+            validated["at"],
+        )
+    if open_sources:
+        first = open_sources[0]
+        return "exposed", f"{first['provider']} reports it open", first.get("last_seen")
+    status = row.get("version_status")
+    fixed_sources = [s for s in row.get("sources") or () if s["state"] == "fixed"]
+    newest_fixed = max((str(s["last_seen"]) for s in fixed_sources if s.get("last_seen")), default=None)
+    if status == "below_fixed":
+        # A source that reports it fixed after the inventory's reading wins: the latest reading is the state.
+        # An undated inventory reading is never newer than a dated source.
+        if newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed)):
+            return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
+        return "exposed", "runs a version below the fix", row.get("reading_at")
+    others = [o for o in row.get("other_products") or () if _sub_state(o) == "exposed"]
+    if others:
+        return "exposed", f"{others[0]['product'] or 'another product'} still reported open", None
+    if status == "fixed":
+        return "fixed", "runs a version at or above the fix", row.get("reading_at")
+    if fixed_sources:
+        return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
+    if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
+        return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
+    if row.get("running_versions"):
+        return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
+    if not row.get("in_inventory"):
+        return "no_data", "not in the inventory and no source reports it", None
+    silent = _silent_since(row, now)
+    if silent:
+        return "no_data", f"no source has read the device since {silent[:10]}", silent
+    return "no_data", "no source reports this product on the device", None
+
+
+def closing(rows: Iterable[Mapping[str, Any]], *, ids_only: int = 0, fix_label: str | None = None) -> dict[str, Any]:
+    """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
+
+    ``closable`` is false when no path closes it: a device whose fix is not known, or a device no
+    source reads, keeps it open until a person decides; ``decision`` names that decision.
+    """
+    counts = {s: 0 for s in STATES}
+    below = by_source = 0
+    for row in rows:
+        counts[row["state"]] = counts.get(row["state"], 0) + 1
+        if row["state"] == "exposed":
+            if any(s["state"] == "open" for s in row.get("sources") or ()) or any(
+                _sub_state(o) == "exposed" for o in row.get("other_products") or ()
+            ):
+                by_source += 1
+            else:
+                below += 1
+    no_data = counts["no_data"] + ids_only
+    parts: list[str] = []
+    if below:
+        target = f"at or above {fix_label}" if fix_label else "at or above the fix"
+        parts.append(f"{below} device{'s' if below != 1 else ''} {'is' if below == 1 else 'are'} {target}")
+    if by_source:
+        parts.append(f"the sources stop reporting it on {by_source} device{'s' if by_source != 1 else ''}")
+    blockers: list[str] = []
+    if counts["fix_unknown"]:
+        blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
+    if no_data:
+        blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
+    closable = not counts["fix_unknown"] and not no_data
+    if not parts and not blockers:
+        text = "Every device is fixed, not affected or accepted: the case closes at its next check."
+    elif parts:
+        text = "Closes when " + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
+    else:
+        text = "No device left to fix, but " + ", ".join(blockers) + ": a person decides."
+    decision = None
+    if counts["fix_unknown"]:
+        decision = "set the fixed version of the product, or accept the risk on those devices"
+    elif no_data:
+        decision = "read those devices (inventory sync or a retest), or set them apart"
+    return {"counts": counts, "closable": closable, "text": text, "blockers": blockers, "decision": decision}
+
+
+def case_products(case: Any) -> list[tuple[str, str | None]]:
+    """``(product, fix)`` pairs the case is about, its map of fixes first, else its label and fix (pure, #6338)."""
+    from app.services import ctem_fixed_version as fixed_versions
+
+    out: list[tuple[str, str | None]] = []
+    raw = getattr(case, "fixed_versions", None)
+    for product, value in raw.items() if isinstance(raw, dict) else ():
+        fixes = fixed_versions.fixes_of_product(value)
+        if str(product or "").strip():
+            out.append((str(product).strip(), fixes[0] if len(fixes) == 1 else (", ".join(fixes) or None)))
+    label = str(getattr(case, "product_label", None) or "").strip()
+    if label and not any(_key(p) == _key(label) for p, _ in out):
+        out.append((label, str(getattr(case, "fixed_version", None) or "").strip() or None))
+    return out
+
+
+def _validated_by_asset(validations: Any, products: list[str], fix: str | None) -> dict[str, dict[str, Any]]:
+    """Per asset name key, the newest conclusive reading of the case product a validation recorded (pure)."""
+    from app.services import ctem_version_match as matching
+
+    out: dict[str, dict[str, Any]] = {}
+    for read in matching.validated_versions(validations):
+        name = _key(read.get("asset"))
+        if not name or name in out:
+            continue
+        product = read.get("product") or ""
+        if product and products and not is_case_product({"software": product, "software_product": product}, products):
+            continue
+        cmp = _compare(read["version"], fix) if fix else None
+        status = None if cmp is None else ("below_fixed" if cmp < 0 else "fixed")
+        out[name] = {**read, "status": status}
+    return out
 
 
 def fold(
@@ -152,6 +417,11 @@ def fold(
     case_fixed_version: str | None = None,
     case_state: str | None = None,
     sources_unread: Iterable[str] = (),
+    products: Iterable[tuple[str, str | None]] = (),
+    validations: Any = None,
+    accepted_assets: Iterable[str] = (),
+    all_accepted: bool = False,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """The case's assets, one row each (pure).
 
@@ -160,15 +430,27 @@ def fold(
     renders them. A finding joins the row of its inventory asset, else the row of the affected asset
     of the same name (or alias), else a row of its own named by its asset key. A host known only by a
     raw device id is never a row: it is counted in ``ids_only``.
+
+    #6338: *products* (``(product, fix)``, :func:`case_products`) split each row per product: a finding of
+    another product is a sub-line (``other_products``); *validations* (the case's) give the newest reading
+    a retest made, newer than a source's word; *accepted_assets* are the names of the assets whose risk a
+    person accepted. Each row then carries ``state``, ``state_reason`` and ``state_at`` (:func:`row_state`),
+    and the table ``closing`` (:func:`closing`).
     """
+    product_fixes = list(products)
+    product_names = [p for p, _ in product_fixes]
+    fix = case_fixed_version or next((f for _, f in product_fixes if f), None)
+    accepted = {_key(a) for a in accepted_assets if _key(a)}
     rows: dict[str, dict[str, Any]] = {}
     by_name: dict[str, str] = {}
     ids_only: dict[str, set[str]] = {}
+    aliases: dict[str, list[str]] = {}
 
     def _index(key: str, names: Iterable[Any]) -> None:
         for name in names:
             if _key(name):
                 by_name.setdefault(_key(name), key)
+                aliases.setdefault(key, []).append(_key(name))
 
     for asset in (affected or {}).get("assets") or []:
         name = str(asset.get("name") or "").strip()
@@ -181,15 +463,22 @@ def fold(
         key = f"id:{asset_id}" if asset_id else f"name:{_key(name)}"
         row = rows.setdefault(key, _new_row(name, asset_id))
         row["in_inventory"] = bool(asset.get("in_inventory", asset_id is not None))
+        label = product_names[0] if len(product_names) == 1 else None
         for version in asset.get("versions") or []:
-            if str(version) not in row["running_versions"]:
-                row["running_versions"].append(str(version))
+            # #6338: a running version always names its product (a patch case's already do).
+            shown = f"{label} {version}" if label and _is_version(version) else str(version)
+            if shown not in row["running_versions"]:
+                row["running_versions"].append(shown)
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
             row["version_status"] = status
+        reading = asset.get("version_reading") or {}
+        row["reading_at"] = reading.get("synced_at") if isinstance(reading, Mapping) else None
         if asset.get("affected") is False:
             row["affected"] = False
             row["apart_reason"] = asset.get("apart_reason") or None
+        if asset.get("accepted") or asset.get("apart_reason") == "accepted_risk":
+            row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:
             row["last_seen"] = (asset["asset_seen"][0] or {}).get("seen_at")
         _merge_score(
@@ -218,26 +507,58 @@ def fold(
         if key not in rows:
             rows[key] = _new_row(name or str(asset_id), str(asset_id) if asset_id else None)
             _index(key, [name])
-        _with_source(rows[key], finding)
+        _with_source(rows[key], finding, product_names)
 
-    for row in rows.values():
-        row["fixed_version"] = row["fixed_version"] or case_fixed_version or None
+    validated = _validated_by_asset(validations, product_names, fix)
+    for key, row in rows.items():
+        row["fixed_version"] = row["fixed_version"] or fix or None
         row["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
+        names = [_key(row["name"]), *aliases.get(key, [])]
+        row["validated"] = next((validated[n] for n in names if n in validated), None)
+        if all_accepted or any(n in accepted for n in names):
+            row["accepted"] = True
+        for sub in row["other_products"]:
+            sub["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
+            first = sub["sources"][0] if sub["sources"] else {}
+            sub["installed_version"] = first.get("installed_version")
+            sub["fixed_version"] = first.get("fixed_version")
+            sub["state"] = _sub_state(sub)
         # A source that reports the finding open on the asset keeps it affected, whatever the inventory read.
         if any(s["state"] == "open" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
+        row["state"], row["state_reason"], row["state_at"] = row_state(row, now=now)
+        if row["state"] in {"fixed", "not_affected", "accepted"} and not any(
+            s["state"] == "open" for s in row["sources"]
+        ):
+            row["affected"] = False
+        # "Not read" alone never shows next to a version read: the version status follows the state.
+        if row["version_status"] == "not_read" and row["running_versions"]:
+            row["version_status"] = "not_comparable"
 
     ordered = sorted(
         rows.values(),
         key=lambda r: (
-            not r["affected"],
+            _STATE_RANK.get(r["state"], 99),
             not any(s["state"] == "open" for s in r["sources"]),
             not r["kev"],
             -(r["cvss"] or 0.0),
             _key(r["name"]),
         ),
     )
-    open_at_source = sum(1 for r in ordered if any(s["state"] == "open" for s in r["sources"]))
+    # #6338: one count, from the rows: a row a source still reports open for this CVE, on any product.
+    open_at_source = sum(
+        1
+        for r in ordered
+        if r["state"] != "accepted"
+        and (
+            (r["state"] == "exposed" and any(s["state"] == "open" for s in r["sources"]))
+            or any(o["state"] == "exposed" for o in r["other_products"])
+        )
+    )
+    ids_count = sum(len(v) for v in ids_only.values())
+    fix_label = None
+    if fix and len(product_names) <= 1:
+        fix_label = f"{product_names[0]} {fix}" if product_names else fix
     return {
         "rows": ordered[:MAX_ROWS],
         "total": len(ordered),
@@ -245,13 +566,15 @@ def fold(
         "affected_count": sum(1 for r in ordered if r["affected"]),
         "not_affected_count": sum(1 for r in ordered if not r["affected"]),
         "ids_only": {
-            "count": sum(len(v) for v in ids_only.values()),
+            "count": ids_count,
             "providers": sorted(p for p in ids_only if p != "inventory"),
         },
         "sources_unread": sorted({str(s) for s in sources_unread if s}),
         "open_at_source": open_at_source,
         # #6307: the page never shows a closed case over an open finding without saying so; #6302 owns the rule.
         "state_conflict": bool(case_state in _CLOSED_STATES and open_at_source > 0),
+        "state_counts": {s: sum(1 for r in ordered if r["state"] == s) for s in STATES},
+        "closing": closing(ordered, ids_only=ids_count, fix_label=fix_label),
     }
 
 
@@ -293,6 +616,61 @@ async def _findings_of(
     return [ef.with_asset(r, names) for r in rows]
 
 
+def known_fix(case: Any) -> str | None:
+    """The fix the case knows from anywhere (pure, #6338): its fixed version, else one a validation recorded.
+
+    A manual case keeps ``fixed_versions`` empty while a retest or an operator named the fixed build on a
+    validation entry (``fixed_version``); the rows are compared with it too, never left "not read".
+    """
+    fixed = str(getattr(case, "fixed_version", None) or "").strip()
+    if fixed:
+        return fixed
+    entries = [v for v in getattr(case, "validations", None) or () if isinstance(v, Mapping)]
+    for entry in sorted(entries, key=lambda v: str(v.get("at") or ""), reverse=True):
+        named = str(entry.get("fixed_version") or "").strip()
+        if named and _is_version(named):
+            return named
+    return None
+
+
+#: The most accepted-risk cases one table read looks at.
+_ACCEPTED_READ_LIMIT = 50
+
+
+async def _accepted_assets_of(db: AsyncSession, case: Any) -> list[str]:
+    """The devices a person accepted as a risk for this case's CVE (#6338): one statement, names only.
+
+    A per-device copy closed ``accepted_risk`` holds ``patch:asset/<device>`` and the CVE key of the case
+    (``patch:vulnerability/<cve>``); its acceptance counts while ``accepted_until`` is ahead.
+    """
+    from sqlalchemy import String, cast, or_
+
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_case_loop as loop
+
+    cve_keys = [k for k in getattr(case, "keys", None) or [] if isinstance(k, str) and loop.cve_of_key(k)]
+    if not cve_keys:
+        return []
+    found = await db.execute(
+        select(CtemCase.keys)
+        .where(
+            CtemCase.organization_id == case.organization_id,
+            CtemCase.state == "accepted_risk",
+            CtemCase.demo.is_(False),
+            CtemCase.accepted_until > datetime.now(UTC),
+            or_(*(cast(CtemCase.keys, String).contains(f'"{k}"', autoescape=True) for k in cve_keys)),
+        )
+        .limit(_ACCEPTED_READ_LIMIT)
+    )
+    out: list[str] = []
+    for (keys,) in found.all():
+        held = [k for k in keys or [] if isinstance(k, str)]
+        if not any(k in cve_keys for k in held):
+            continue
+        out += [k[len(loop.DEVICE_KEY_PREFIX) :] for k in held if k.startswith(loop.DEVICE_KEY_PREFIX)]
+    return out
+
+
 async def read(
     db: AsyncSession, case: Any, affected: Mapping[str, Any] | None, *, sources_unread: Iterable[str] = ()
 ) -> dict[str, Any]:
@@ -304,6 +682,7 @@ async def read(
     unread = list(sources_unread)
     signals: list[tuple[str, str]] = []
     findings: list[dict[str, Any]] = []
+    accepted: list[str] = []
     findings_unread = False
     try:
         async with db.begin_nested():
@@ -312,12 +691,22 @@ async def read(
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table: findings unread for case %s", getattr(case, "id", None), exc_info=True)
         findings_unread = True
+    try:
+        async with db.begin_nested():
+            accepted = await _accepted_assets_of(db, case)
+    except Exception:  # an unread acceptance never hides a row: it shows its own state
+        logger.info("CTEM case asset table: accepted devices unread for case %s", getattr(case, "id", None))
+    state = getattr(case, "state", None)
     table = fold(
         affected=affected,
         findings=findings,
-        case_fixed_version=getattr(case, "fixed_version", None),
-        case_state=getattr(case, "state", None),
+        case_fixed_version=known_fix(case),
+        case_state=state,
         sources_unread=unread,
+        products=case_products(case),
+        validations=getattr(case, "validations", None),
+        accepted_assets=accepted,
+        all_accepted=state == "accepted_risk",
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}
@@ -363,6 +752,24 @@ async def affected_for_case(
         # #5772: the members still affected, so a header can say "N members, 0 affected".
         affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
     return affected
+
+
+def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
+    """*body* (a case read) with its head's ``open_at_source_count`` taken from its table (#6338, in place).
+
+    Before #6338 the head counted the member issues a source reported open, and only on a closed case
+    (#2675: 0 on an open one), while the table counted the devices: two numbers for one fact, and a
+    member issue's flag is never cleared by a later "fixed" finding of the same device. The head now says
+    the table's count on every case; the members' own count stays served as ``open_at_source_issue_count``.
+    A read without a table keeps the members' count.
+    """
+    table = body.get("asset_table")
+    if not isinstance(table, Mapping):
+        return body
+    if "open_at_source_count" in body:
+        body["open_at_source_issue_count"] = body["open_at_source_count"]
+    body["open_at_source_count"] = int(table.get("open_at_source") or 0)
+    return body
 
 
 def for_agents(answer: Mapping[str, Any]) -> dict[str, Any]:

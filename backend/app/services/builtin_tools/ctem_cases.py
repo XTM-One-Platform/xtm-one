@@ -1555,6 +1555,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 extra = await case_read_extra(db, shown[0], shown[2], running, user_id=str(scope))
                 # One page under the answer budget (#2681), whatever the size of each row.
                 rendered = _bounded_issues(shown[2], issues_offset, limit=limit, fields=fields, extra=extra)
+                # #6338: the head's open-at-source count is the table's, as the case page reads it.
+                from app.services.ctem_case_asset_table import with_head_counts
+
+                with_head_counts(rendered)
                 elapsed = time.perf_counter() - started
                 if elapsed > _SLOW_READ_SECONDS:
                     logger.info(

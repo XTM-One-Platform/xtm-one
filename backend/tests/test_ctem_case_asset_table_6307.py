@@ -103,14 +103,12 @@ async def test_the_ctem_one_shape_gives_six_rows_with_the_live_state_per_source_
     assert {r["name"] for r in rows[:3]} == OPEN
     assert len(rows) == 6 and out["asset_table"]["total"] == 6
     for row in rows:
-        assert row["sources"] == [
-            {
-                "provider": "defender",
-                "state": "open" if row["name"] in OPEN else "fixed",
-                "last_seen": row["sources"][0]["last_seen"],
-                "finding_id": row["sources"][0]["finding_id"],
-            }
+        assert [(s["provider"], s["state"]) for s in row["sources"]] == [
+            ("defender", "open" if row["name"] in OPEN else "fixed")
         ]
+        assert row["sources"][0]["last_seen"] and row["sources"][0]["finding_id"]
+        # #6338: one state per row; a dated "fixed" at the source beats an undated inventory reading.
+        assert row["state"] == ("exposed" if row["name"] in OPEN else "fixed")
         assert row["running_versions"] == ["10.0.26100.2605"] and row["fixed_version"] == "10.0.26100.4061"
         assert row["kev"] is True and row["cvss"] == 7.8 and row["severity"] == "high"
     assert out["asset_table"]["open_at_source"] == 3
