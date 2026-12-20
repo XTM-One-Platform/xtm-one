@@ -77,10 +77,19 @@ def proven_hop(hop: Any) -> bool:
     A ``rule`` link with no version verified (a name, a CPE or a family met in the inventory, a
     hop recorded before ``version_verified`` existed) is a possible exposure: it stays in the
     decision record as context and is never one of the case's assets.
+
+    #6328: the link source proves the asset reaches its primary asset, never that it runs the
+    software: a hop whose software was met by a ``name`` match only (one word of the reference,
+    ``cc`` inside ``siemens desigo_cc 10.0``) with no version verified is a possible exposure on
+    every link source, ``manual`` and ``opencrq`` included, so it never makes a case member.
     """
-    return isinstance(hop, dict) and (
-        bool(hop.get("version_verified")) or str(hop.get("source") or "") in PROVEN_SOURCES
-    )
+    if not isinstance(hop, dict):
+        return False
+    if hop.get("version_verified"):
+        return True
+    if str(hop.get("match") or "") == "name":
+        return False
+    return str(hop.get("source") or "") in PROVEN_SOURCES
 
 
 def decision_assets(decision: Any) -> list[str]:
