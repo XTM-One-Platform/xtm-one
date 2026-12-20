@@ -137,4 +137,7 @@ def test_the_case_read_and_the_case_page_resolve_the_issue_named_rows() -> None:
     tool = (root / "services" / "builtin_tools" / "ctem_cases.py").read_text()
     page = (root / "api" / "v1" / "ctem_cases.py").read_text()
     assert "case_assets.resolve_named_rows(" in tool
-    assert "case_assets.resolve_named_rows(" in page
+    # #6307: the page resolves them through the asset table's shared input, the agents' case read too.
+    shared = (root / "services" / "ctem_case_asset_table.py").read_text()
+    assert "ctem_case_asset_table.affected_for_case(" in page
+    assert "case_assets.resolve_named_rows(" in shared

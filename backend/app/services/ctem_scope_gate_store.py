@@ -1182,7 +1182,8 @@ async def _with_cve_software(
             lambda: ctem_cve_software.cve_software(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, cve_software=tuple(found), cve_lookup=how)
@@ -1236,7 +1237,8 @@ async def _with_threat_software(
             lambda: ctem_threat_software.threat_software(db, reader, threat_id, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: threat software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
@@ -1437,7 +1439,8 @@ async def _with_cve_fixes(
             lambda: ctem_cve_software.cve_fixes(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
     return fixed(found, how)
@@ -1524,7 +1527,8 @@ async def _with_cve_scores(
             lambda: ctem_cve_software.cve_scores(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         reader = None
         found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
@@ -1538,7 +1542,8 @@ async def _with_cve_scores(
             lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
             reuse_failure=reuse_failure,
         )
-    except Exception:  # the gate never fails on OpenCRQ
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
     return with_opencrq_scores(out, crq, crq_how)
@@ -1767,7 +1772,8 @@ async def _with_evidence_inventory(
         found = await _session_cached(
             db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
         return facts
     return replace(facts, evidence_inventory=tuple(found))
@@ -2123,7 +2129,8 @@ async def _prepare_each_row(
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
-        except Exception:
+        except Exception as exc:
+            _raise_if_session_unusable(exc)
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
         if index and bound is not None and time.monotonic() >= bound:
             # #4409: a row the deadline cut mid-read is not prepared: deciding it would record the reads
@@ -3945,6 +3952,19 @@ def _row_limit(row_seconds: float | None, deadline: float | None) -> float | Non
     return max(0.0, min(row_seconds, deadline - time.monotonic()))
 
 
+def _raise_if_session_unusable(exc: BaseException) -> None:
+    """Re-raise *exc* when it left the session unusable (:func:`session_unusable`), never a row's own failure.
+
+    A per-row read that swallowed a ``PendingRollbackError`` (the connection invalidated mid-pass, a worker
+    rollout) went on with the next row on the same dead session: each row logged the same failure, was marked
+    a failed read, and the pass ended in a rollback error instead of releasing its session at once. Raised, the
+    error reaches the pass's own handler (``ctem_background_passes._decide_within``), which keeps the batches
+    committed and starts the next run on a fresh session. Any other error is still the row's alone.
+    """
+    if session_unusable(exc):
+        raise exc
+
+
 def session_unusable(exc: BaseException) -> bool:
     """#4687: whether *exc* left the session's transaction unusable (its connection lost or invalidated).
 
@@ -4513,6 +4533,55 @@ async def recheck_score_missing(
         return {}
     await prepare_cve_reads(db, rows, release=False)
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+
+
+#: #6320: how long a ``score_missing`` hold waits before its scores are read again (OpenCTI scores a CVE later).
+SCORE_MISSING_RECHECK_AFTER = timedelta(hours=6)
+#: #6320: the ``score_missing`` rows one scheduled recheck call selects at most.
+SCORE_MISSING_RECHECK_BATCH = 200
+
+
+def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
+    """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` before *cutoff*."""
+    return (
+        CtemSignal.state == "watchlist",
+        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
+        CtemSignal.updated_at < cutoff,
+        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
+    )
+
+
+async def recheck_score_missing_due(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = SCORE_MISSING_RECHECK_BATCH,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """#6320: the vulnerability signals held ``score_missing`` for :data:`SCORE_MISSING_RECHECK_AFTER`, decided again.
+
+    ``missing_score`` ``hold`` keeps a signal on the watchlist until a score is read, but nothing else re-reads
+    it: :func:`recheck_held` takes the scope reasons only, and the OpenCTI update that scores a CVE sights the
+    vulnerability's own signal, never the relationship signal keyed on the CVE. Every organization's oldest
+    such rows are decided again with the same gate, each in its own savepoint, within *deadline*: a row now
+    scored is weighed on today's policy, one still unscored keeps ``score_missing`` and its moved
+    ``updated_at`` puts it back at the end of the queue. A signal the gate confirms waits for the case sweep.
+    The caller commits.
+    """
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    return await _decide_again(db, rows, now=now, isolate=True, deadline=deadline)
 
 
 async def recheck_source_unmatched(
