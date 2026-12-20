@@ -147,7 +147,7 @@ function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
         <li key={`${other.product ?? ""}:${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-7" data-testid="ctem-case-asset-other-product" data-state={other.state}>
           <span className="font-medium">{other.product || t_i18n("Another product")}</span>
           {other.installed_version && <span>{t_i18n("Version seen: {version}", { version: other.installed_version })}</span>}
-          {other.fixed_version && <span>{t_i18n("Fix: {version}", { version: other.fixed_version })}</span>}
+          {other.fixed_version && <span>{t_i18n("Fixed version: {version}", { version: other.fixed_version })}</span>}
           <ToneBadge tone={other.state === "exposed" ? "orange" : "green"}>{t_i18n(ROW_STATE_LABEL[other.state])}</ToneBadge>
         </li>
       ))}
@@ -178,7 +178,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   if (conditions.length === 0 && blockers.length === 0) text = t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
   else if (conditions.length > 0) {
     text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
-    if (blockers.length > 0) text = `${text} ${t_i18n("Also: {blockers}.", { blockers: formatList(blockers, intl.locale) })}`;
+    // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
+    if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
   } else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   const decision =
     fixUnknown > 0

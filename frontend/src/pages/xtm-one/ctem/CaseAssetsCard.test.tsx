@@ -200,6 +200,28 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/^Ce qui ferme ce cas\u00a0: /);
   });
 
+  it("writes Japanese sub-lines and the two-sentence closing line with full-width colons and no space after the full stop", () => {
+    const t = table([
+      row("open-01", "exposed", {
+        other_products: [{ product: "Edge", sources: [], installed_version: "3.0.2", fixed_version: "3.0.13", state: "exposed" }],
+      }),
+      row("mac-01", "fix_unknown"),
+    ]);
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsCard table={t} />
+      </MemoryRouter>,
+      { locale: "ja" },
+    );
+    const line = screen.getByTestId("ctem-case-asset-other-product").textContent ?? "";
+    expect(line).toContain("検出バージョン：3.0.2");
+    expect(line).toContain("修正バージョン：3.0.13");
+    expect(line).not.toMatch(/[^\d]:/);
+    const closing = screen.getByTestId("ctem-case-asset-closing").textContent ?? "";
+    expect(closing).toContain("。また：");
+    expect(closing).not.toMatch(/。 /);
+  });
+
   it("marks another product's sub-line with no disclosure chevron", () => {
     draw(
       table([

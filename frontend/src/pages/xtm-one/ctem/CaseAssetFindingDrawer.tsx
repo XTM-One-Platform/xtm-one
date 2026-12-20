@@ -101,7 +101,7 @@ export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow
                 </span>
               </span>
               {deviceHref && (
-                <RouterLink to={deviceHref} className={`self-start content-compact ${linkClass}`} data-testid="ctem-case-asset-drawer-device">
+                <RouterLink to={deviceHref} className={`self-start ${linkClass}`} data-testid="ctem-case-asset-drawer-device">
                   {t_i18n("Open the device page")}
                 </RouterLink>
               )}
