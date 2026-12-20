@@ -20,7 +20,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
 * Reversible - the downgrade rebuilds the old index, then drops the new one under the lock_timeout belt.
 
 Revision ID: f6359relidx01
-Revises: e6303intidx01
+Revises: c6349costdept1
 Create Date: 2026-12-20
 """
 
@@ -36,7 +36,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "f6359relidx01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "e6303intidx01"
+down_revision: str | None = "c6349costdept1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
