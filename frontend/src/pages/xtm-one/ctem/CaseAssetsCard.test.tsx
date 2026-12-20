@@ -53,7 +53,8 @@ function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCase
     cvss_version: "3.1",
     epss: 0.97,
     kev: true,
-    affected: state !== "not_affected" && state !== "fixed",
+    // The backend invariant (ctem_case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
+    affected: state !== "not_affected" && state !== "fixed" && state !== "accepted",
     apart_reason: null,
     restricted: false,
     state,
@@ -93,12 +94,14 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       ]),
     );
     const badges = screen.getAllByTestId("ctem-case-asset-state");
-    expect(badges.map((b) => b.getAttribute("data-state"))).toEqual(["exposed", "fix_unknown", "no_data", "accepted"]);
+    // Fixed stays in the default view; only Not affected waits behind the switch.
+    expect(badges.map((b) => b.getAttribute("data-state"))).toEqual(["exposed", "fix_unknown", "no_data", "accepted", "fixed"]);
     expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Exposed (asset state)",
       "Fix unknown (asset state)",
       "No data (asset state): Not in inventory (no data reason)",
       "Accepted (asset state)",
+      "Fixed (asset state)",
     ]);
     expect(screen.queryByText(/Not read/)).toBeNull();
   });
@@ -254,6 +257,21 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("ctem-case-asset-table-show-not-affected"));
     expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(2);
+  });
+
+  it("shows Fixed and Accepted rows in the default view, which the backend marks not affected", () => {
+    const t = table([row("web-01", "exposed"), row("lap-01", "fixed"), row("lap-02", "accepted"), row("db-01", "not_affected")]);
+    expect(t.rows.filter((r) => !r.affected).map((r) => r.name)).toEqual(["lap-01", "lap-02", "db-01"]);
+    expect(shownAssetRows(t, false).map((r) => r.name)).toEqual(["web-01", "lap-01", "lap-02"]);
+    draw(t);
+    const states = screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("data-state"));
+    expect(states).toEqual(["exposed", "accepted", "fixed"]);
+  });
+
+  it("draws no not-affected switch when only Fixed rows are settled", () => {
+    draw(table([row("lap-01", "fixed"), row("lap-02", "fixed")]));
+    expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(2);
+    expect(screen.queryByTestId("ctem-case-asset-table-show-not-affected")).toBeNull();
   });
 
   it("says when signals name devices by id only and when a source was not read", () => {

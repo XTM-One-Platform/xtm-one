@@ -216,7 +216,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       { replace: true },
     );
   const rows = shownAssetRows(table, showNotAffected);
-  const notAffectedListed = table.rows.filter((r) => !r.affected).length;
+  const notAffectedListed = table.rows.filter((r) => r.state === "not_affected").length;
   const reasonText = (r: CtemCaseAssetRow): string => {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
     return t_i18n(reason.key, reason.values);

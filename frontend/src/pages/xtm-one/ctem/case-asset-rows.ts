@@ -161,7 +161,10 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
   return { below, bySource, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
 }
 
-/** The rows shown: every affected asset, plus the ones no affected product runs on when the switch is on. */
+/**
+ * The rows shown: every row but the Not affected ones, which the switch adds. Visibility follows the row's state,
+ * never `affected`: the backend sets `affected` false on Fixed and Accepted rows too, and those stay in view.
+ */
 export function shownAssetRows(table: CtemCaseAssetTable, showNotAffected: boolean): CtemCaseAssetRow[] {
-  return showNotAffected ? table.rows : table.rows.filter((r) => r.affected);
+  return showNotAffected ? table.rows : table.rows.filter((r) => r.state !== "not_affected");
 }
