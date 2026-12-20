@@ -1413,11 +1413,23 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
     inline refresh reaches it, and ``aggregate_daily_stats`` then rolls back.
     On the request session that rollback expired the admin loaded for the
     request: the audit's read of ``user.id`` raised ``MissingGreenlet`` - every
-    cost committed, a 500, and no audit entry."""
-    from app.api.v1.settings import ModelPricingRepriceRequest, reprice_null_cost_traces
-    from app.models.audit_log import AuditLog
-    from app.services.tracing import repricing
+    cost committed, a 500, and no audit entry.
 
+    The route starts a background job since #6346: the test drives that job to
+    its end on the temp database and reads its final status and audit row."""
+    import asyncio
+
+    from app.api.v1.settings import ModelPricingRepriceRequest, reprice_null_cost_traces
+    from app.core import database
+    from app.models.audit_log import AuditLog
+    from app.services.tracing import reprice_jobs, repricing
+
+    async def _no_redis():
+        raise RuntimeError("no Redis in this test: the job keeps its status in process")
+
+    monkeypatch.setattr(reprice_jobs, "_redis", _no_redis)
+    monkeypatch.setattr(reprice_jobs, "_LOCAL", {"status": None})
+    monkeypatch.setattr(reprice_jobs, "_JOBS", set())
     _flat_price(monkeypatch)
     day = (datetime.now(UTC) - timedelta(days=3)).date()
 
@@ -1444,6 +1456,8 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
             return await refresh(*args, **kwargs)
 
         monkeypatch.setattr(repricing, "_refresh_daily_stats", _backfill_gets_there_first)
+        # The job opens its own session from app.core.database: point it at the temp database.
+        monkeypatch.setattr(database, "async_session", session_factory)
 
         async with session_factory() as session:
             user = await session.get(User, admin_id)
@@ -1455,8 +1469,14 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
                 _ai_gate=None,
             )
 
-        assert response.traces_updated == 1
-        assert response.days_reaggregated == 0
+        assert response.job is not None and response.job["state"] == "running"
+        jobs = list(reprice_jobs._JOBS)
+        assert len(jobs) == 1
+        final = await asyncio.wait_for(jobs[0], timeout=60)
+
+        assert final["state"] == "done", final["error"]
+        assert final["counts"]["traces_updated"] == 1
+        assert final["counts"]["days_reaggregated"] == 0
         async with session_factory() as session:
             summaries = (await session.execute(text("SELECT summary FROM audit_logs"))).scalars().all()
         assert summaries == ["Repriced NULL-cost traces (1 traces, 0 spans)"]

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -527,31 +529,185 @@ async def test_a_batch_loads_only_the_columns_it_prices(monkeypatch):
     assert not re.search(r"llm_spans\.(input|output|metadata|model_parameters|tool_arguments)\b", span_select)
 
 
+class _FakeRedis:
+    """The few Redis calls the reprice job makes: set (nx, ex), get, delete."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    async def set(self, key, value, nx=False, ex=None):
+        del ex
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def delete(self, key):
+        self.values.pop(key, None)
+
+
 @pytest.fixture
-def audits(monkeypatch):
-    calls: list[dict] = []
+def jobs(monkeypatch):
+    """The reprice job module on a fake Redis, its audit recorded, its status trail kept."""
+    from app.services.tracing import reprice_jobs
 
-    async def _log_audit(db, **kwargs):
-        calls.append(kwargs)
-        db.log.append("audit")
+    redis = _FakeRedis()
 
-    monkeypatch.setattr("app.api.v1.settings.log_audit", _log_audit)
-    return calls
+    async def _redis():
+        return redis
+
+    monkeypatch.setattr(reprice_jobs, "_redis", _redis)
+    monkeypatch.setattr(reprice_jobs, "_LOCAL", {"status": None})
+    trail: list[dict] = []
+    real_write = reprice_jobs._write_status
+
+    async def _write(status):
+        await real_write(status)
+        trail.append({"state": status["state"], **status["counts"]})
+
+    monkeypatch.setattr(reprice_jobs, "_write_status", _write)
+    audited: list[dict] = []
+
+    async def _audit(_sessions, actor_id, status):
+        audited.append({"actor": actor_id, **status})
+
+    monkeypatch.setattr(reprice_jobs, "_audit", _audit)
+    return SimpleNamespace(module=reprice_jobs, redis=redis, trail=trail, audited=audited)
 
 
-@pytest.fixture
-def own_sessions(monkeypatch):
-    """The sessions opened with ``async_session()`` rather than the request's."""
-    opened: list[_FakeSession] = []
-
+def _sessions_of(db):
     @contextlib.asynccontextmanager
     async def _session():
-        session = _FakeSession([])
-        opened.append(session)
-        yield session
+        yield db
 
-    monkeypatch.setattr("app.core.database.async_session", _session)
-    return opened
+    return _session
+
+
+@pytest.mark.asyncio
+async def test_a_reprice_larger_than_one_batch_runs_as_a_job_with_progress_and_one_audit(monkeypatch, jobs):
+    """#6346: 3,601 traces outlived the request limit. The job prices batch by
+    batch on its own session, writes its running totals after each batch, ends
+    done, releases its lock and audits what it applied once."""
+    _patch_prices(monkeypatch, _HAIKU_PRICE)
+    _patch_rebuild(monkeypatch)
+    monkeypatch.setattr(repricing, "_BATCH_SIZE", 1)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    db = _FakeSession(
+        [[_trace(started_at=yesterday)], [_trace(started_at=yesterday)], [_trace(started_at=yesterday)], [], []]
+    )
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    status = jobs.module.new_status("job-1", actor, model=None, enforce_effective_from=False)
+    jobs.redis.values[jobs.module.LOCK_KEY] = "job-1"
+
+    final = await jobs.module.run_job(status, actor.id, "job-1", sessions=_sessions_of(db))
+
+    assert final["state"] == "done"
+    assert final["error"] is None and final["finished_at"]
+    assert final["counts"]["traces_updated"] == 3
+    assert [step["traces_updated"] for step in jobs.trail if step["state"] == "running"] == [1, 2, 3]
+    assert db.log.count("commit") >= 3
+    assert jobs.module.LOCK_KEY not in jobs.redis.values
+    assert len(jobs.audited) == 1
+    assert jobs.audited[0]["actor"] == actor.id
+    assert "3 traces" in jobs.module.summary_of(jobs.audited[0])
+    assert (await jobs.module.read_status())["state"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_job_reports_failed_with_what_it_applied_and_audits_it(monkeypatch, jobs):
+    _patch_prices(monkeypatch, _HAIKU_PRICE)
+    _patch_rebuild(monkeypatch)
+    monkeypatch.setattr(repricing, "_BATCH_SIZE", 1)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    broken = _trace(started_at=yesterday, metadata_json={"provider": "anthropic"})
+    _failing_price_for(monkeypatch, "anthropic")
+    db = _FakeSession([[_trace(started_at=yesterday)], [broken], []])
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    status = jobs.module.new_status("job-2", actor, model="claude-haiku-4-5-20251001", enforce_effective_from=False)
+
+    final = await jobs.module.run_job(status, actor.id, "job-2", sessions=_sessions_of(db))
+
+    assert final["state"] == "failed"
+    assert "database went away" in final["error"]
+    assert final["counts"]["traces_updated"] == 1
+    assert len(jobs.audited) == 1
+    summary = jobs.module.summary_of(jobs.audited[0])
+    assert "failed" in summary and "1 traces" in summary and "model=claude-haiku-4-5-20251001" in summary
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_failed_before_any_commit_writes_no_audit(monkeypatch, jobs):
+    _patch_prices(monkeypatch, _HAIKU_PRICE)
+
+    async def _resolve(self, model, provider):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(repricing._PriceMemo, "resolve", _resolve)
+    db = _FakeSession([[_trace(started_at=datetime.now(UTC) - timedelta(days=1))], []])
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    status = jobs.module.new_status("job-3", actor, model=None, enforce_effective_from=False)
+
+    final = await jobs.module.run_job(status, actor.id, "job-3", sessions=_sessions_of(db))
+
+    assert final["state"] == "failed"
+    assert jobs.audited == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_job_ends_failed_not_running_and_releases_its_lock(monkeypatch, jobs):
+    """A shutdown cancels the task: CancelledError is no Exception, the job must still end."""
+
+    async def _cancelled(db, *, model, enforce_effective_from, on_batch):
+        del db, model, enforce_effective_from
+        await on_batch(repricing.RepriceNullCostsResult(traces_updated=2, spans_updated=1))
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(jobs.module, "reprice_null_costs", _cancelled)
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    status = jobs.module.new_status("job-4", actor, model=None, enforce_effective_from=False)
+    jobs.redis.values[jobs.module.LOCK_KEY] = "job-4"
+
+    with pytest.raises(asyncio.CancelledError):
+        await jobs.module.run_job(status, actor.id, "job-4", sessions=_sessions_of(_FakeSession([])))
+
+    stored = await jobs.module.read_status()
+    assert stored["state"] == "failed"
+    assert stored["error"] == jobs.module.INTERRUPTED_ERROR
+    assert stored["finished_at"]
+    assert jobs.module.LOCK_KEY not in jobs.redis.values
+    assert len(jobs.audited) == 1 and jobs.audited[0]["counts"]["traces_updated"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_running_status_older_than_the_lock_ttl_reads_as_interrupted(jobs):
+    """A hard kill never reaches the job's end: its stale running status must not keep the page busy."""
+    actor = SimpleNamespace(id=uuid4(), email="admin@example.com")
+    stale = jobs.module.new_status("job-5", actor, model=None, enforce_effective_from=False)
+    stale["updated_at"] = (datetime.now(UTC) - timedelta(seconds=jobs.module.LOCK_TTL_SECONDS + 60)).isoformat()
+    jobs.redis.values[jobs.module.STATUS_KEY] = json.dumps(stale)
+
+    read = await jobs.module.read_status()
+
+    assert read["state"] == "failed"
+    assert read["error"] == jobs.module.INTERRUPTED_ERROR
+    assert read["finished_at"] == stale["updated_at"]
+
+    fresh = jobs.module.new_status("job-6", actor, model=None, enforce_effective_from=False)
+    jobs.redis.values[jobs.module.STATUS_KEY] = json.dumps(fresh)
+    assert (await jobs.module.read_status())["state"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_a_second_job_is_refused_while_one_holds_the_lock(jobs):
+    jobs.redis.values[jobs.module.LOCK_KEY] = "another-pod"
+
+    with pytest.raises(jobs.module.RepriceBusyError):
+        await jobs.module.start(
+            SimpleNamespace(id=uuid4(), email="a@example.com"), model=None, enforce_effective_from=False
+        )
 
 
 async def _call_reprice_route(db, **body):
@@ -567,87 +723,50 @@ async def _call_reprice_route(db, **body):
 
 
 @pytest.mark.asyncio
-async def test_the_route_commits_its_audit_before_answering(monkeypatch, audits):
-    """``get_db`` only commits after the response is sent."""
-    _patch_prices(monkeypatch, _HAIKU_PRICE)
-    _patch_rebuild(monkeypatch)
-    db = _FakeSession([[_trace(started_at=datetime.now(UTC) - timedelta(days=2))], [], []])
+async def test_the_route_starts_a_job_and_answers_at_once(monkeypatch):
+    """A real run never prices in the request: it answers ``running`` with the job."""
+    from app.services.tracing import reprice_jobs
 
-    response = await _call_reprice_route(db)
+    started: list[dict] = []
 
-    assert response.traces_updated == 1
-    assert len(audits) == 1
-    assert db.log[-2:] == ["audit", "commit"]
+    async def _start(actor, *, model, enforce_effective_from):
+        started.append({"model": model, "enforce_effective_from": enforce_effective_from})
+        return {"id": "job-9", "state": "running"}
+
+    monkeypatch.setattr(reprice_jobs, "start", _start)
+    db = _FakeSession([])
+
+    response = await _call_reprice_route(db, model="claude-haiku-4-5-20251001", enforce_effective_from=True)
+
+    assert response.status == "running"
+    assert response.job == {"id": "job-9", "state": "running"}
+    assert started == [{"model": "claude-haiku-4-5-20251001", "enforce_effective_from": True}]
+    assert db.statements == [] and db.log == []
 
 
 @pytest.mark.asyncio
-async def test_a_failed_reprice_audits_what_it_applied_before_the_500(monkeypatch, audits, own_sessions):
-    """With per-batch commits a failed request is not
-    atomic any more. What the committed batches applied is audited - and
-    committed, on a session of its own - before the error is answered."""
-    _patch_prices(monkeypatch, _HAIKU_PRICE)
-    _patch_rebuild(monkeypatch)
-    monkeypatch.setattr(repricing, "_BATCH_SIZE", 1)
-    yesterday = datetime.now(UTC) - timedelta(days=1)
-    broken = _trace(started_at=yesterday, metadata_json={"provider": "anthropic"})
-    _failing_price_for(monkeypatch, "anthropic")
-    db = _FakeSession([[_trace(started_at=yesterday)], [broken], []])
+async def test_the_route_answers_409_while_a_job_runs(monkeypatch):
+    from app.services.tracing import reprice_jobs
+
+    async def _start(actor, *, model, enforce_effective_from):
+        raise reprice_jobs.RepriceBusyError(reprice_jobs.BUSY_DETAIL)
+
+    monkeypatch.setattr(reprice_jobs, "start", _start)
 
     with pytest.raises(HTTPException) as excinfo:
-        await _call_reprice_route(db, model="claude-haiku-4-5-20251001")
+        await _call_reprice_route(_FakeSession([]))
 
-    assert excinfo.value.status_code == 500
-    assert "1 trace(s)" in excinfo.value.detail
-    assert len(audits) == 1
-    summary = audits[0]["summary"]
-    assert "1 traces" in summary and "failed" in summary
-    assert "model=claude-haiku-4-5-20251001" in summary
-    assert [session.log for session in own_sessions] == [["audit", "commit"]]
-    # The failed batch is left to the request's teardown rollback.
-    assert db.log == ["lock", "mark_stale", "commit"]
+    assert excinfo.value.status_code == 409
 
 
 @pytest.mark.asyncio
-async def test_a_failed_inline_rebuild_still_answers_and_audits_the_run(monkeypatch, audits, own_sessions):
-    """The inline rebuild runs once every batch is
-    committed. Its failure - a lost connection the rebuild's own rollback
-    cannot recover from - must not turn a run that applied its costs into an
-    unaudited 500: every day it would rebuild keeps its stale rows and its
-    record, which the backfill rebuilds."""
-    import app.services.trace_storage as trace_storage
-
+async def test_a_dry_run_counts_in_the_request_and_writes_nothing(monkeypatch):
     _patch_prices(monkeypatch, _HAIKU_PRICE)
-
-    async def _broken(_db, target, **_kwargs):
-        raise ConnectionError("connection lost during the rollback")
-
-    monkeypatch.setattr(trace_storage, "rebuild_daily_stats", _broken)
     db = _FakeSession([[_trace(started_at=datetime.now(UTC) - timedelta(days=2))], [], []])
 
-    response = await _call_reprice_route(db)
+    response = await _call_reprice_route(db, dry_run=True)
 
+    assert response.status == "ok" and response.dry_run is True
     assert response.traces_updated == 1
-    assert response.days_reaggregated == 0
-    assert len(audits) == 1
-    assert db.log[-2:] == ["audit", "commit"]
-
-
-@pytest.mark.asyncio
-async def test_a_reprice_that_failed_before_any_commit_writes_no_audit(monkeypatch, audits, own_sessions):
-    _patch_prices(monkeypatch, _HAIKU_PRICE)
-    _patch_rebuild(monkeypatch)
-
-    async def _resolve(self, model, provider):
-        raise RuntimeError("database went away")
-
-    monkeypatch.setattr(repricing._PriceMemo, "resolve", _resolve)
-    db = _FakeSession([[_trace(started_at=datetime.now(UTC) - timedelta(days=1))], []])
-
-    with pytest.raises(HTTPException) as excinfo:
-        await _call_reprice_route(db)
-
-    assert excinfo.value.status_code == 500
-    assert excinfo.value.detail == "Failed to reprice traces; see server logs."
-    assert audits == []
-    assert own_sessions == []
+    assert response.job is None
     assert "commit" not in db.log

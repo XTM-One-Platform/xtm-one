@@ -44,13 +44,15 @@ import {
   useObservabilityConfig,
   useModelPricingStatus,
   useRepriceNullCostTraces,
+  useModelPricingRepriceJob,
   useSyncModelCatalogSource,
   useSyncModelPricingFromSeed,
   useUpdateModelPricingRow,
 } from "@/hooks/api/useSettingsApi";
-import type { ModelPricingRepriceResult, ModelPricingRow, ModelPricingSyncResult } from "@/types";
+import type { ModelPricingRow, ModelPricingSyncResult } from "@/types";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDateTime } from "@/lib/utils";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { AiDisabledNotice } from "@/components/ui/ai-disabled";
@@ -122,8 +124,15 @@ function parseOptionalPrice(value: string): number | null {
 
 export function ModelPricingSection() {
   const aiOff = useAiActionDisabled();
-  const { t_i18n } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   const fieldId = useId();
+  // A reprice count is drawn compact ("3.6K"), its exact value on hover.
+  const shownCount = (value: number) => formatCount(locale, value);
+  const countTip = (value: number, text: string) => (
+    <Tip content={exactCount(locale, value)}>
+      <span tabIndex={0} className={TIP_WRAP_FOCUS_RING}>{text}</span>
+    </Tip>
+  );
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -143,7 +152,10 @@ export function ModelPricingSection() {
   const [catalogUrlDraft, setCatalogUrlDraft] = useState<string | null>(null);
   const [catalogUrlError, setCatalogUrlError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<ModelPricingSyncResult | null>(null);
-  const [lastRepriceResult, setLastRepriceResult] = useState<ModelPricingRepriceResult | null>(null);
+  // The last reprice job (#6346): it runs in the background, this follows it to its end.
+  const { data: repriceJobData } = useModelPricingRepriceJob();
+  const repriceJob = repriceJobData?.job ?? null;
+  const repriceRunning = repriceJob?.state === "running";
   // A price dated by its administrator applies from that date: the
   // traces before it keep no cost rather than an anachronistic one.
   const [fromEffectiveDate, setFromEffectiveDate] = useState(false);
@@ -174,7 +186,7 @@ export function ModelPricingSection() {
       .slice(0, 30);
   }, [editor.provider, providers]);
 
-  const inFlight = syncFromSeed.isPending || syncCatalog.isPending || importPayload.isPending || repriceNullCosts.isPending;
+  const inFlight = syncFromSeed.isPending || syncCatalog.isPending || importPayload.isPending || repriceNullCosts.isPending || repriceRunning;
   const catalog = status?.catalog ?? null;
   const storedCatalogUrl = catalog?.source_url ?? catalog?.default_source_url ?? "";
   const catalogUrl = catalogUrlDraft ?? storedCatalogUrl;
@@ -234,13 +246,8 @@ export function ModelPricingSection() {
 
   const runReprice = () => {
     repriceNullCosts.mutate({ enforce_effective_from: fromEffectiveDate }, {
-      onSuccess: (result) => {
-        setLastRepriceResult(result);
-        toast({
-          title: t_i18n("Traces repriced"),
-          description: result.message,
-          variant: "success",
-        });
+      onSuccess: () => {
+        toast({ title: t_i18n("Repricing started"), variant: "info" });
       },
       onError: (error) => {
         toast({ title: t_i18n("Trace repricing failed"), description: error.message, variant: "error" });
@@ -492,8 +499,8 @@ export function ModelPricingSection() {
                 size="sm"
                 onClick={handleRepriceNullCosts}
                 disabled={inFlight || aiOff}
-                className="gap-1.5" aria-busy={repriceNullCosts.isPending || undefined}>
-                {repriceNullCosts.isPending && <Spinner size="sm" tone="inherit" />}{!repriceNullCosts.isPending && <Calculator className="h-3.5 w-3.5" />}
+                className="gap-1.5" aria-busy={repriceNullCosts.isPending || repriceRunning || undefined}>
+                {(repriceNullCosts.isPending || repriceRunning) && <Spinner size="sm" tone="inherit" />}{!(repriceNullCosts.isPending || repriceRunning) && <Calculator className="h-3.5 w-3.5" />}
                 {t_i18n("Reprice $0 traces")}
               </Button>
             </Tip>
@@ -670,12 +677,33 @@ export function ModelPricingSection() {
             </div>
           ) : null}
 
-          {lastRepriceResult ? (
+          {repriceJob?.state === "running" ? (
+            <div role="status" className="rounded-sm border border-feedback-info-primary/30 bg-feedback-info-primary/10 p-3 content-compact text-feedback-info-primary">
+              <p className="font-medium text-feedback-info-primary">{t_i18n("Repricing traces")}</p>
+              <p className="mt-1">
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))}
+              </p>
+            </div>
+          ) : null}
+
+          {repriceJob?.state === "done" ? (
             <div className="rounded-sm border border-feedback-success-primary/30 bg-feedback-success-primary/10 p-3 content-compact text-feedback-success-primary">
               <p className="font-medium text-feedback-success-primary">{t_i18n("Traces repriced")}</p>
-              <p className="mt-1">{lastRepriceResult.message}</p>
+              {repriceJob.finished_at ? <p className="mt-1">{t_i18n("Finished {date}", { date: formatDateTime(repriceJob.finished_at) })}</p> : null}
               <p className="mt-1">
-                {t_i18n("Traces: {count}", { count: lastRepriceResult.traces_updated })} | {t_i18n("Spans: {count}", { count: lastRepriceResult.spans_updated })} | {t_i18n("Days re-aggregated: {count}", { count: lastRepriceResult.days_reaggregated })}
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))} | {countTip(repriceJob.counts.days_reaggregated, t_i18n("Days re-aggregated: {count}", { count: shownCount(repriceJob.counts.days_reaggregated) }))}
+              </p>
+            </div>
+          ) : null}
+
+          {repriceJob?.state === "failed" ? (
+            <div role="alert" className="rounded-sm border border-feedback-error-primary/30 bg-feedback-error-primary/10 p-3 content-compact text-feedback-error-primary">
+              <p className="font-medium text-feedback-error-primary">{t_i18n("Trace repricing failed")}</p>
+              {repriceJob.finished_at ? <p className="mt-1">{t_i18n("Finished {date}", { date: formatDateTime(repriceJob.finished_at) })}</p> : null}
+              {repriceJob.error ? <p className="mt-1">{repriceJob.error}</p> : null}
+              <p className="mt-1">
+                {t_i18n("Repriced before the failure:")}{" "}
+                {countTip(repriceJob.counts.traces_updated, t_i18n("Traces: {count}", { count: shownCount(repriceJob.counts.traces_updated) }))} | {countTip(repriceJob.counts.spans_updated, t_i18n("Spans: {count}", { count: shownCount(repriceJob.counts.spans_updated) }))}
               </p>
             </div>
           ) : null}

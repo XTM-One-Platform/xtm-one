@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "$0トレースの再計算",
   "Reprice $0 traces?": "$0トレースを再計算しますか？",
   "Reprice": "再計算",
+  "Repricing started": "再計算を開始しました",
   "Nothing to reprice": "再計算の対象はありません",
   "{percent}% full": "{percent}% 使用中",
   "{summary}: click for details": "{summary}：クリックで詳細を表示",
@@ -5885,12 +5886,14 @@
   "Trace Storage": "トレースストレージ",
   "Trace not found": "トレースが見つかりません",
   "Trace repricing failed": "トレースの再計算に失敗しました",
+  "Repriced before the failure:": "失敗前に再計算済み：",
   "Trace retention (days)": "トレース保持期間（日）",
   "Trace supervision allow-list": "トレース監督の許可リスト",
   "Trace supervision targets:": "トレース監督の対象：",
   "Traces": "トレース",
   "Traces (7d)": "トレース（7日間）",
   "Traces repriced": "トレースを再計算しました",
+  "Finished {date}": "{date} に完了",
   "Traces: {count}": "トレース: {count}",
   "Tracing Export": "トレースのエクスポート",
   "Track all user actions across the platform: creation, updates, deletions, configuration changes, and more.": "作成、更新、削除、設定変更など、プラットフォーム全体のユーザーアクションを追跡します。",
@@ -25146,5 +25149,6 @@
   "Open the finding page": "検出事項のページを開く",
   "Finding on this device": "このデバイスの検出事項",
   "Open the device page": "デバイスのページを開く",
-  "No source reports a finding on this device.": "このデバイスで検出事項を報告しているソースはありません。"
+  "No source reports a finding on this device.": "このデバイスで検出事項を報告しているソースはありません。",
+  "Repricing traces": "トレースを再計算しています"
 }

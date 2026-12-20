@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "Recalcular trazas a 0 $",
   "Reprice $0 traces?": "¿Recalcular trazas a 0 $?",
   "Reprice": "Recalcular",
+  "Repricing started": "Recálculo iniciado",
   "Nothing to reprice": "Nada que recalcular",
   "{percent}% full": "{percent} % ocupado",
   "{summary}: click for details": "{summary}: haz clic para ver el detalle",
@@ -5885,12 +5886,14 @@
   "Trace Storage": "Almacenamiento de trazas",
   "Trace not found": "Traza no encontrada",
   "Trace repricing failed": "Error al recalcular el precio de las trazas",
+  "Repriced before the failure:": "Recalculadas antes del fallo:",
   "Trace retention (days)": "Retención de trazas (días)",
   "Trace supervision allow-list": "Lista de permitidos para la supervisión de trazas",
   "Trace supervision targets:": "Destinos de supervisión de trazas:",
   "Traces": "Trazas",
   "Traces (7d)": "Trazas (7 d)",
   "Traces repriced": "Trazas recalculadas",
+  "Finished {date}": "Finalizado el {date}",
   "Traces: {count}": "Trazas: {count}",
   "Tracing Export": "Exportación de trazas",
   "Track all user actions across the platform: creation, updates, deletions, configuration changes, and more.": "Siga todas las acciones de los usuarios en la plataforma: creaciones, actualizaciones, eliminaciones, cambios de configuración y más.",
@@ -25146,5 +25149,6 @@
   "Open the finding page": "Abrir la página del hallazgo",
   "Finding on this device": "Hallazgo en este dispositivo",
   "Open the device page": "Abrir la página del dispositivo",
-  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo."
+  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo.",
+  "Repricing traces": "Recalculando las trazas"
 }

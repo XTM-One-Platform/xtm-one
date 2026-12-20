@@ -4909,6 +4909,7 @@
   "Reprice $0 traces": "Reprice $0 traces",
   "Reprice $0 traces?": "Reprice $0 traces?",
   "Reprice": "Reprice",
+  "Repricing started": "Repricing started",
   "Nothing to reprice": "Nothing to reprice",
   "{percent}% full": "{percent}% full",
   "{summary}: click for details": "{summary}: click for details",
@@ -5890,12 +5891,14 @@
   "Trace Storage": "Trace Storage",
   "Trace not found": "Trace not found",
   "Trace repricing failed": "Trace repricing failed",
+  "Repriced before the failure:": "Repriced before the failure:",
   "Trace retention (days)": "Trace retention (days)",
   "Trace supervision allow-list": "Trace supervision allow-list",
   "Trace supervision targets:": "Trace supervision targets:",
   "Traces": "Traces",
   "Traces (7d)": "Traces (7d)",
   "Traces repriced": "Traces repriced",
+  "Finished {date}": "Finished {date}",
   "Traces: {count}": "Traces: {count}",
   "Tracing Export": "Tracing Export",
   "Track all user actions across the platform: creation, updates, deletions, configuration changes, and more.": "Track all user actions across the platform: creation, updates, deletions, configuration changes, and more.",
@@ -25146,5 +25149,6 @@
   "Open the finding page": "Open the finding page",
   "Finding on this device": "Finding on this device",
   "Open the device page": "Open the device page",
-  "No source reports a finding on this device.": "No source reports a finding on this device."
+  "No source reports a finding on this device.": "No source reports a finding on this device.",
+  "Repricing traces": "Repricing traces"
 }

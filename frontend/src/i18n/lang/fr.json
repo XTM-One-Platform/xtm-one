@@ -4905,6 +4905,7 @@
   "Reprice $0 traces": "Repricer les traces à 0 $",
   "Reprice $0 traces?": "Repricer les traces à 0 $ ?",
   "Reprice": "Repricer",
+  "Repricing started": "Repricing des traces lancé",
   "Nothing to reprice": "Rien à repricer",
   "{percent}% full": "{percent} % utilisé",
   "{summary}: click for details": "{summary} : cliquez pour voir le détail",
@@ -5885,12 +5886,14 @@
   "Trace Storage": "Stockage des traces",
   "Trace not found": "Trace introuvable",
   "Trace repricing failed": "Échec du repricing des traces",
+  "Repriced before the failure:": "Repricées avant l'échec :",
   "Trace retention (days)": "Rétention des traces (jours)",
   "Trace supervision allow-list": "Liste d'autorisation pour la supervision des traces",
   "Trace supervision targets:": "Cibles de supervision des traces :",
   "Traces": "Traces",
   "Traces (7d)": "Traces (7 j)",
   "Traces repriced": "Traces repricées",
+  "Finished {date}": "Terminé le {date}",
   "Traces: {count}": "Traces : {count}",
   "Tracing Export": "Export des traces",
   "Track all user actions across the platform: creation, updates, deletions, configuration changes, and more.": "Suivez toutes les actions des utilisateurs sur la plateforme : créations, mises à jour, suppressions, changements de configuration, etc.",
@@ -25146,5 +25149,6 @@
   "Open the finding page": "Ouvrir la page du constat",
   "Finding on this device": "Constat sur cet appareil",
   "Open the device page": "Ouvrir la page de l’appareil",
-  "No source reports a finding on this device.": "Aucune source ne signale de constat sur cet appareil."
+  "No source reports a finding on this device.": "Aucune source ne signale de constat sur cet appareil.",
+  "Repricing traces": "Repricing des traces en cours"
 }
