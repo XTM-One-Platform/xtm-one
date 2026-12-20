@@ -83,19 +83,6 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
   matches the row another source holds (Intune); a row matched that way is
   never listed as a host not in the inventory. IPs are never an identity key.
-- Device identifiers (#6306): an evidence value equal to an inventory row's
-  `device_id` (the Entra device id Intune and Defender share) or `serial` names
-  that row, as the inventory matcher answers (#5614). A device-scoped finding
-  (`event` in `DEVICE_SCOPED_EVENTS`: Defender's `defender_device_vulnerability`,
-  whose `assets` are one device's name, machine id and identity keys) that
-  matched an inventory asset records no `unmatched_assets`: its other
-  identifiers are that device's. An opaque identifier (a UUID, a 32 or 40 hex
-  digit machine id, `is_opaque_identifier`) is never recorded as a host, and a
-  stored decision's list is read without one, so older cases need no backfill.
-  At the case read, an identifier the inventory matcher answers ambiguous (two
-  unreconciled records of one device hold it) folds as the alias of the one
-  candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
-  with none, or several, it stays unresolved, never guessed.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or
@@ -160,6 +147,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   then v2); a signal still unscored keeps `score_missing`, one the gate confirms
   waits for the case sweep. Then the open cases are re-decided as above. The
   totals add `score_missing_decided`.
+  #6320: the same rows are also decided again on schedule. The hourly case
+  sweep, after `recheck_parked` and on its budget share, runs
+  `recheck_score_missing_due`: the `score_missing` vulnerability watchlist
+  signals of every organization last decided more than 6 h ago
+  (`SCORE_MISSING_RECHECK_AFTER`), 200 oldest first, each in its own savepoint.
+  The OpenCTI update that scores a CVE sights the vulnerability's own signal,
+  never the `has` relationship signal keyed on the CVE, so without this pass a
+  hold "until a score is read" never ended. A row still unscored keeps
+  `score_missing` and goes to the back of the queue; the rules are unchanged.
   #5723: a signal its own agent recorded (`recorded_by` equal to
   `recorded_by_agent_id`, a side finding written by `update_ctem_case` before
   #5723) is read with the evaluator, else the fallback reader, like a `system`
