@@ -25146,5 +25146,14 @@
   "Open the finding page": "Abrir la página del hallazgo",
   "Finding on this device": "Hallazgo en este dispositivo",
   "Open the device page": "Abrir la página del dispositivo",
-  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo."
+  "No source reports a finding on this device.": "Ninguna fuente indica un hallazgo en este dispositivo.",
+  "Cost department": "Departamento de coste",
+  "A deleted department": "Un departamento eliminado",
+  "Where the agent's runs with nobody behind them count in LLM analytics. Empty: the fleet's, then the owner's department.": "Dónde cuentan en la analítica de LLM las ejecuciones del agente que nadie inició. Vacío: el de la flota y, después, el departamento del propietario.",
+  "Where the members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.": "Dónde cuentan en la analítica de LLM las ejecuciones de los miembros que nadie inició, salvo que un agente fije el suyo. Vacío: el departamento de cada propietario.",
+  "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Legal for the agents of a legal office. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.": "El departamento que paga el uso que ninguna persona inició: asignaciones, webhooks, canales y ejecuciones de flota. Ejemplo: Legal para los agentes de una oficina legal. Se lee al guardar el uso; el uso pasado solo cambia tras Configuración > Organización > Departamentos > Aplicar la asignación al historial.",
+  "The departments could not be read. Try again later.": "No se pudieron leer los departamentos. Inténtelo más tarde.",
+  "The fleet's or the owner's": "El de la flota o el del propietario",
+  "Each owner's": "El de cada propietario",
+  "No department yet: create them in Settings > Organization > Departments.": "Aún no hay departamentos: créelos en Configuración > Organización > Departamentos."
 }
