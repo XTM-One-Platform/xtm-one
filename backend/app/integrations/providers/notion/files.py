@@ -114,6 +114,66 @@ def _is_notion_file_host(url: str) -> bool:
     return bool(host) and any(host == suffix or host.endswith("." + suffix) for suffix in _NOTION_FILE_HOST_SUFFIXES)
 
 
+# ── Image width and alignment at upload time ───────────────────────────
+# Notion has no width or alignment field on an image block (UI-only, see
+# ``_NOTION_ALIGNMENT_UI_ONLY``), but a ``column`` accepts ``width_ratio``.
+# A sized image is therefore the image in one column of a ``column_list``,
+# empty spacer columns taking the rest of the row: Notion renders the image at
+# its column's width, so it lands at the requested share of the page, placed
+# left, centre or right by where the spacers sit. No manual resize.
+_NOTION_IMAGE_WIDTHS = {"full": 1.0, "two_thirds": 2 / 3, "half": 0.5, "third": 1 / 3}
+_NOTION_IMAGE_ALIGNS = ("left", "center", "right")
+# ``align`` without ``width``: the width a chart reads best at.
+_NOTION_IMAGE_DEFAULT_WIDTH = 0.7
+_NOTION_IMAGE_MIN_PERCENT = 20
+_NOTION_IMAGE_MAX_PERCENT = 95
+
+
+def _parse_image_width(width: str) -> tuple[float | None, str | None]:
+    """``(fraction, error)`` for a ``width`` argument; ``(None, None)`` when blank.
+
+    A named width (full, two_thirds, half, third) or a percentage of the page
+    width ("70" or "70%"), bounded so a spacer column keeps a usable width.
+    """
+    value = (width or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not value:
+        return None, None
+    if value in _NOTION_IMAGE_WIDTHS:
+        return _NOTION_IMAGE_WIDTHS[value], None
+    number = value[:-1] if value.endswith("%") else value
+    try:
+        percent = float(number)
+    except ValueError:
+        percent = -1.0
+    if percent == 100:
+        return 1.0, None
+    if not _NOTION_IMAGE_MIN_PERCENT <= percent <= _NOTION_IMAGE_MAX_PERCENT:
+        return None, (
+            f"Error: width must be one of {', '.join(_NOTION_IMAGE_WIDTHS)} or a "
+            f"percentage of the page width from {_NOTION_IMAGE_MIN_PERCENT} to "
+            f"{_NOTION_IMAGE_MAX_PERCENT} (got '{width}'). Nothing has been uploaded."
+        )
+    return percent / 100, None
+
+
+def _image_column_ratios(fraction: float, align: str) -> list[tuple[str, float]]:
+    """The columns that place an image at ``fraction`` of the page, in order.
+
+    Each entry is ``("image" | "spacer", width_ratio)``; the ratios sum to 1
+    (the rounding remainder goes to the image column).
+    """
+    rest = 1 - fraction
+    if align == "left":
+        parts = [("image", fraction), ("spacer", rest)]
+    elif align == "right":
+        parts = [("spacer", rest), ("image", fraction)]
+    else:
+        parts = [("spacer", rest / 2), ("image", fraction), ("spacer", rest / 2)]
+    rounded = [(kind, round(ratio, 4)) for kind, ratio in parts]
+    remainder = round(1 - sum(ratio for _, ratio in rounded), 4)
+    return [(kind, round(ratio + remainder, 4) if kind == "image" else ratio) for kind, ratio in rounded]
+
+
 def _caption_rich_text(text: str) -> list[dict]:
     """Plain (non-markdown) rich-text array for a file block caption."""
     text = (text or "").strip()
@@ -374,8 +434,14 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         block_type: str = "auto",
         attach_as: str = "block",
         after_block_id: str = "",
+        columns: list[tuple[str, float]] | None = None,
     ) -> tuple[str | None, str | None]:
         """Attach an uploaded file to a page (block / icon / cover) or property.
+
+        ``columns`` (page-body block mode, from ``_image_column_ratios``) wraps
+        the block in a ``column_list``: the block sits in the ``image`` column,
+        each ``spacer`` column holds one empty paragraph (Notion refuses an
+        empty column), and ``new_block_id`` is then the column list's ID.
 
         Returns ``(error, new_block_id)``: ``error`` is ``None`` on success;
         ``new_block_id`` is the created block's ID (page-body block mode only,
@@ -430,7 +496,29 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         # pdf/image/video/audio blocks reject it.
         if resolved_type == "file" and filename:
             inner["name"] = filename
-        body: dict[str, Any] = {"children": [{"type": resolved_type, resolved_type: inner}]}
+        file_block: dict[str, Any] = {"type": resolved_type, resolved_type: inner}
+        top_block = file_block
+        if columns:
+            top_block = {
+                "type": "column_list",
+                "column_list": {
+                    "children": [
+                        {
+                            "type": "column",
+                            "column": {
+                                "width_ratio": ratio,
+                                "children": [
+                                    file_block
+                                    if kind == "image"
+                                    else {"type": "paragraph", "paragraph": {"rich_text": []}}
+                                ],
+                            },
+                        }
+                        for kind, ratio in columns
+                    ]
+                },
+            }
+        body: dict[str, Any] = {"children": [top_block]}
         # ``after`` (a sibling block ID) inserts the block right AFTER that
         # block instead of at the end of the page - the only way to place a
         # file under a specific heading (Notion has no move-block API). Without
@@ -456,6 +544,53 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             new_block_id = None
         return None, new_block_id
 
+    async def _read_back_columns(client: AutoRefreshClient, column_list_id: str) -> list[float] | None:
+        """The ``width_ratio`` Notion stored on each column of a column list.
+
+        ``None`` when the read fails; a column Notion returns without a ratio
+        reads as an equal share. The tool result states these values, not the
+        ones requested.
+        """
+        resp, err = await _throttled_request(
+            client,
+            "get",
+            f"{_BASE_URL}/blocks/{column_list_id}/children",
+            _PROVIDER,
+            "read back image columns",
+            params={"page_size": 10},
+        )
+        if err:
+            return None
+        try:
+            results = [b for b in resp.json().get("results", []) if b.get("type") == "column"]
+        except (ValueError, AttributeError):  # pragma: no cover - defensive
+            return None
+        if not results:
+            return None
+        equal = 1 / len(results)
+        ratios: list[float] = []
+        for block in results:
+            ratio = (block.get("column") or {}).get("width_ratio")
+            ratios.append(float(ratio) if isinstance(ratio, (int, float)) else equal)
+        return ratios
+
+    def _layout_note(columns: list[tuple[str, float]], stored: list[float] | None, column_list_id: str | None) -> str:
+        """What the result says about a sized image: the ratios Notion stored."""
+        container = f" in column list {column_list_id}" if column_list_id else ""
+        if stored is None or len(stored) != len(columns):
+            requested = ", ".join(f"{kind} {round(ratio * 100)}%" for kind, ratio in columns)
+            return (
+                f"Layout sent{container}: columns {requested}; the read-back of the stored "
+                "widths failed, so check the page before telling the user it is sized."
+            )
+        image_index = next(i for i, (kind, _) in enumerate(columns) if kind == "image")
+        share = round(stored[image_index] * 100)
+        place = "centred" if len(columns) == 3 else "left" if image_index == 0 else "right"
+        listed = ", ".join(f"{kind} {round(ratio * 100)}%" for (kind, _), ratio in zip(columns, stored, strict=True))
+        return (
+            f"Layout applied (read back){container}: image at {share}% of the page width, {place} (columns {listed})."
+        )
+
     def _upload_error(msg: str) -> ToolResult:
         """Flag an upload failure so it is recorded as a tool error, not success."""
         return ToolResult(tool_call_id="", content=msg, is_error=True)
@@ -470,6 +605,8 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         block_type: str = "auto",
         attach_as: str = "block",
         after_block_id: str = "",
+        width: str = "",
+        align: str = "",
         alignment: str = "",
         expect_colors: object = None,
         forbid_colors: object = None,
@@ -532,6 +669,16 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
           - ``attach_as="page_icon"`` / ``"page_cover"``: set the page's icon
             or cover image to the uploaded file (use an image).
 
+        SIZE AND ALIGNMENT (page-body image blocks): ``width`` (full,
+        two_thirds, half, third, or a percentage 20-95) and ``align`` (left,
+        center, right; default center) place the image in a ``column_list``
+        whose image column has that ``width_ratio`` and whose empty spacer
+        columns take the rest, so it lands sized and placed with no manual
+        resize. ``align`` alone uses 70%. Without both, or with width=full, the
+        call attaches a plain image block exactly as before. The result states
+        the column ratios Notion stored (read back) and the column list's ID,
+        which ``after_block_id`` then chains from.
+
         PLACEMENT: by default the file block is appended at the END of the page.
         To place it directly UNDER a specific block (e.g. a period heading),
         pass ``after_block_id`` = that block's ID (find it with
@@ -552,6 +699,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         block_type = (block_type or "auto").strip().lower()
         attach_as = (attach_as or "block").strip().lower()
         after_block_id = (after_block_id or "").strip()
+        align = (align or "").strip().lower()
 
         # Refused BEFORE the upload so nothing lands on the page under a false
         # promise; the agent resends the same call without the argument and
@@ -560,7 +708,33 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             alignment, "the uploaded file", nothing_done="nothing has been uploaded"
         )
         if alignment_refusal:
-            return _upload_error(alignment_refusal)
+            return _upload_error(
+                f"{alignment_refusal} For a page-body image, pass align (left, center, "
+                "right) with width (full, two_thirds, half, third or a percentage) "
+                "instead: the image is placed in sized columns."
+            )
+        image_fraction, err = _parse_image_width(width)
+        if err:
+            return _upload_error(err)
+        if align and align not in _NOTION_IMAGE_ALIGNS:
+            return _upload_error(
+                f"Error: align must be one of {', '.join(_NOTION_IMAGE_ALIGNS)} (got '{align}'). "
+                "Nothing has been uploaded."
+            )
+        if align and image_fraction is None:
+            image_fraction = _NOTION_IMAGE_DEFAULT_WIDTH
+        sized = image_fraction is not None
+        if sized and (attach_as != "block" or property_name):
+            return _upload_error(
+                "Error: width / align size an image block in the page body; they "
+                "cannot be combined with property_name or attach_as=page_icon/page_cover. "
+                "Nothing has been uploaded."
+            )
+        if sized and block_type not in ("auto", "image"):
+            return _upload_error(
+                f"Error: width / align apply to an image block only (block_type='{block_type}'). "
+                "Nothing has been uploaded."
+            )
         if not page_id:
             return _upload_error(
                 "Error: page_id is required (a Notion page ID, or a container block ID such as a toggle or column)."
@@ -695,6 +869,18 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                         "user's last screenshot, then call again. " + format_visual_summary(summary)
                     )
 
+        columns: list[tuple[str, float]] | None = None
+        if sized:
+            sized_type = _notion_file_block_type(content_type) if block_type == "auto" else block_type
+            if sized_type != "image":
+                return _upload_error(
+                    f"Error: width / align apply to an image block only; {label} renders "
+                    f"as a {sized_type} block. Nothing has been uploaded."
+                )
+            # ``full`` is the page width: a plain image block, as before.
+            if image_fraction is not None and image_fraction < 1:
+                columns = _image_column_ratios(image_fraction, align or "center")
+
         # Once the bytes were read, every outcome - success, a failed send, a
         # file uploaded but not attached - carries the summary: the agent's
         # next move (retry, tell the user) is about that image either way.
@@ -720,6 +906,10 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                 block_type=block_type,
                 attach_as=attach_as,
                 after_block_id=after_block_id,
+                columns=columns,
+            )
+            stored_ratios = (
+                await _read_back_columns(client, new_block_id) if columns and not err and new_block_id else None
             )
             if err:
                 return _upload_error(
@@ -747,7 +937,11 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             # the one they will ask the agent to fix - say up front that the
             # API cannot. Compact ``file`` rows and full-width
             # pdf/video/audio readers have no alignment to speak of.
-            if rendered == "image":
+            if columns:
+                alignment_note = f" {_layout_note(columns, stored_ratios, new_block_id)}"
+            elif sized:
+                alignment_note = " Layout applied: full page width (a plain image block)."
+            elif rendered == "image":
                 alignment_note = f" {_NOTION_ALIGNMENT_NOTE}"
         size_note = f" ({round(len(data) / 1024, 1)} KB)" if data is not None else ""
         chain_hint = (
@@ -938,10 +1132,9 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                 "UNDER that block instead. The returned new block ID can be fed "
                 "back as after_block_id to stack files in order. "
                 "Handles files up to 100 MB (multi-part automatically). "
-                "Alignment (left/center/right) is a UI-only setting in Notion "
-                "and cannot be set through the API: an uploaded image block is "
-                "centered by default and the user aligns it in Notion (hover the "
-                "image > alignment icon) - do not pass an alignment. "
+                "Block alignment is a UI-only setting in Notion and cannot be set "
+                "through the API, so never pass alignment; to size and place an "
+                "image, pass width and align (charts: width='70', align='center'). "
                 "RENDERED IMAGES (a diagram, a screenshot): LOOK at the PNG with "
                 "read_file_content in this run and compare it with the user's "
                 "last screenshot before uploading - a DOM/geometry probe is not a "
@@ -1007,6 +1200,19 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                             "The tool returns the new block's ID; pass it here on "
                             "the next call to stack files in order."
                         ),
+                    },
+                    "width": {
+                        "type": "string",
+                        "description": (
+                            "Optional, image blocks: full, two_thirds, half, third or a "
+                            "percentage 20-95 of the page width. Placed in sized columns, "
+                            "no manual resize. Omit for today's native width."
+                        ),
+                    },
+                    "align": {
+                        "type": "string",
+                        "enum": list(_NOTION_IMAGE_ALIGNS),
+                        "description": "Optional, image blocks: left, center (default) or right; alone it sizes the image at 70%.",
                     },
                     "property_name": {
                         "type": "string",
