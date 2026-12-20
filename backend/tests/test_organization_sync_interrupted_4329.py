@@ -209,7 +209,7 @@ def _lock_key(sync: SimpleNamespace) -> str:
         ),
     ],
 )
-async def test_a_sync_cut_inside_the_recheck_savepoint_is_retried_not_failed(
+async def test_a_sync_cut_inside_the_recheck_savepoint_keeps_its_inventory_and_owes_the_recheck(
     run_stubs: dict[str, Any], redis: _Redis, cut: BaseException
 ) -> None:
     sync = _sync()
@@ -222,13 +222,12 @@ async def test_a_sync_cut_inside_the_recheck_savepoint_is_retried_not_failed(
     else:
         assert await osync.run_due_syncs(db, now=NOW) == 0
     result = sync.last_result
-    assert result["interrupted"] is True and result["transient"] is True
-    assert result["error"] == osync.INTERRUPTED_ERROR
-    assert "PendingRollbackError" not in result["error"]
-    assert result["retry_attempt"] == 1
-    assert NOW < sync.next_run_at <= NOW + osync.RETRY_DELAYS[0]
-    # Nothing committed from the cut run: its rows were rolled back before the failure was recorded.
-    assert db.committed == [] and db.calls == ["rollback", "commit"]
+    # #6358 (reverses #4329's whole rollback): the inventory was committed at its checkpoint, before the
+    # recheck; only the recheck was cut, and it stays owed to the next run. No error, no retry.
+    assert result["recheck_interrupted_at"] and result["source_recheck_pending"] is True
+    assert not result.get("error") and "retry_attempt" not in result and not result.get("interrupted")
+    assert sync.next_run_at == osync.next_run(sync, NOW)
+    assert db.committed == [1, 2, 3] and db.calls == ["commit", "rollback", "commit"]
     # The run's audit never ran on the dead session, and the lock is free for the retry.
     assert run_stubs["audit"] == []
     assert _lock_key(sync) not in redis.until

@@ -24,6 +24,11 @@ Rules:
   :data:`LOCK_SECONDS`, and a tick that finds it held tries again soon;
 - a run cut by a worker shutdown (#4329: a cancellation, a closed connection)
   is never recorded as an ordinary failure: it is retried within the hour;
+- #6358: the inventory a run wrote is committed before its signal side (a checkpoint), which frees
+  the organization's asset lock and survives a worker stop; the signal side runs under a wall
+  budget (:data:`RECHECK_WALL_SECONDS`) and what it leaves stays owed to the next run; a cut never
+  spends the retry budget, and a repeating sync with no finished run for too long is run again
+  (:func:`overdue`), at a worker's start too;
 - an audit log entry for each run that changed the profile or failed;
 - no model call.
 """
@@ -31,6 +36,7 @@ Rules:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import time
@@ -108,6 +114,28 @@ RECHECK_SYNC_BATCH = 100
 RECHECK_MIN_BATCH = 10
 #: Recheck batches one run decides at most (the rest waits for the next run: the recheck is idempotent).
 RECHECK_MAX_ROUNDS = 50
+#: #6358: the wall seconds the signal side of one run spends at most; what is left stays owed to the next run.
+RECHECK_WALL_SECONDS = 240.0
+#: #6358: how long a repeating sync may go without a finished run before the scheduler runs it again.
+OVERDUE_AFTER: dict[str, timedelta] = {
+    "hourly": timedelta(hours=3),
+    "daily": timedelta(hours=26),
+    "weekly": timedelta(days=8),
+}
+#: #6358: an overdue sync is queued again at most this often.
+OVERDUE_RETRY = timedelta(minutes=30)
+#: #6358: the fields of a result that say how a run was retried or queued: never carried to a later run.
+_RUN_STATE_FIELDS = ("retry_attempt", "retry_at", "queued_behind_writer")
+#: #6358: when the signal side of the current run must stop (``time.monotonic``), ``None`` outside one.
+_RECHECK_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "inventory_recheck_deadline", default=None
+)
+
+
+def _recheck_out_of_time() -> bool:
+    """#6358: whether the signal side of the current run spent :data:`RECHECK_WALL_SECONDS`."""
+    deadline = _RECHECK_DEADLINE.get()
+    return deadline is not None and time.monotonic() >= deadline
 
 
 class SyncRefusedError(ValueError):
@@ -368,7 +396,8 @@ def schedule_after(sync: Any, result: dict[str, Any] | None, *, prior_attempts: 
 def _prior_attempts(sync: Any) -> int:
     """The retries already made since the last run that did not fail transiently."""
     last = getattr(sync, "last_result", None)
-    if not isinstance(last, dict) or not last.get("transient"):
+    if not isinstance(last, dict) or not last.get("transient") or last.get("interrupted"):
+        # #6358: a run cut by a worker stop never spends the retry budget.
         return 0
     try:
         return max(0, int(last.get("retry_attempt") or 0))
@@ -610,6 +639,8 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
     batch = RECHECK_SYNC_BATCH
     ended_short = False
     for _ in range(RECHECK_MAX_ROUNDS):
+        if _recheck_out_of_time():
+            break  # #6358: the rest is owed to the next run (truncated below)
         try:
             await ctem_scope_gate_store.prefetch_held(db, organization_id=primary.id, since=since, batch=batch)
             async with db.begin_nested():
@@ -813,7 +844,41 @@ async def _signal_recheck(
         "versions": len(versions or ()),
         "written": len(written or ()),
     }
-    result["signal_recheck"] = await ctem_pass_runs.track(SIGNAL_RECHECK_NAME, settings, _work())
+    # #6358: one wall budget for the whole signal side, read by every recheck loop.
+    token = _RECHECK_DEADLINE.set(time.monotonic() + RECHECK_WALL_SECONDS)
+    try:
+        result["signal_recheck"] = await ctem_pass_runs.track(SIGNAL_RECHECK_NAME, settings, _work())
+    finally:
+        _RECHECK_DEADLINE.reset(token)
+
+
+async def _checkpoint(
+    db: AsyncSession, sync: OrganizationContextSync, result: dict[str, Any], *, held: bool, source: bool
+) -> None:
+    """#6358: commit the inventory a run wrote before its signal side.
+
+    The asset writes hold the organization's advisory lock for their transaction: committed here, the
+    lock is free for every other writer while the recheck runs (it was held for hours, and every other
+    sync failed busy behind it), and a worker stop during the recheck no longer rolls the inventory
+    back. The row records the run as finished with its recheck owed, so a cut recheck is taken by the
+    next run (``held_recheck_pending``, ``source_recheck_pending``).
+    """
+    if not _session_usable(db):
+        return
+    at = datetime.now(UTC)
+    staged = {k: v for k, v in result.items() if k not in _RUN_STATE_FIELDS}
+    staged["inventory_committed_at"] = at.isoformat()
+    staged["ended_at"] = at.isoformat()
+    staged["recheck_owed"] = {"held": held, "source": source}
+    if held:
+        staged["held_recheck_pending"] = True
+    if source:
+        staged["source_recheck_pending"] = True
+    sync.last_run_at = at
+    sync.last_result = staged
+    await db.commit()
+    result["inventory_committed_at"] = staged["inventory_committed_at"]
+    result["recheck_owed"] = {"held": held, "source": source}
 
 
 def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
@@ -880,6 +945,8 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
     batch = RECHECK_SYNC_BATCH
     ended_short = False
     for _ in range(RECHECK_MAX_ROUNDS):
+        if _recheck_out_of_time():
+            break  # #6358: the rest is owed to the next run (truncated below)
         try:
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_source_unmatched(
@@ -949,6 +1016,9 @@ async def _recheck_version_unverified(
     batch = RECHECK_SYNC_BATCH
     matcher = ctem_scope_gate_store.VersionRecheckMatcher(products, written, exclude_source)
     for _ in range(RECHECK_MAX_ROUNDS):
+        if _recheck_out_of_time():
+            counts["truncated"] = True  # #6358: the wall budget is spent
+            break
         try:
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_version_unverified(
@@ -1000,6 +1070,10 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         if (getattr(sync, "direction", None) or "inbound") == "outbound":
             await _run_outbound(db, sync, owner, result, trigger=trigger)
             return result
+        # #6358: where a run spends its time, on its result: the read, the writes, the signal side.
+        phases: dict[str, float] = {}
+        result["phases"] = phases
+        read_from = time.monotonic()
         plan, _version = await imp.preview_import(
             db,
             user_id=owner.id,
@@ -1011,6 +1085,8 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             excluded_ids=list(getattr(sync, "excluded_external_ids", None) or []),
             sync_id=str(sync.id),
         )
+        phases["read_seconds"] = round(time.monotonic() - read_from, 1)
+        written_from = time.monotonic()
         result["added"], result["updated"] = len(plan.new), len(plan.updated)
         # Superseded rows (#1591: an older build's supporting-asset primary assets) count as removed, so a run
         # that only drops them still saves the cleaned profile.
@@ -1074,11 +1150,17 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         versions = version_recheck_products(plan, result)
         # #6335: every product it wrote: the subject_unresolved signals of any source naming one are decided again.
         written = written_recheck_products(plan, result)
+        phases["write_seconds"] = round(time.monotonic() - written_from, 1)
         if held_due or source_due or versions or written or _left_out_due(sync, plan):
+            # #6358: the inventory is committed first: the asset lock is freed and a worker stop keeps it.
+            await _checkpoint(db, sync, result, held=held_due, source=source_due)
+            recheck_from = time.monotonic()
             # #5083: the signal side of the run, on its own tracked pass, never on the inventory's status.
             await _signal_recheck(
                 db, sync, plan, result, previous, held=held_due, source=source_due, versions=versions, written=written
             )
+            phases["recheck_seconds"] = round(time.monotonic() - recheck_from, 1)
+            result.pop("recheck_owed", None)  # the signal side ended: what it left is in the pending flags
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:
@@ -1288,6 +1370,12 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
     Each sync commits on its own, so one that fails never undoes another.
     """
     now = now or datetime.now(UTC)
+    try:
+        if await queue_overdue(db, now=now):
+            await db.commit()
+    except Exception as exc:  # the repair never stops the due syncs
+        logger.warning("Overdue organization syncs not queued: %s", format_exception_message(exc))
+        await db.rollback()
     due_ids = list(
         (
             await db.execute(
@@ -1376,6 +1464,25 @@ async def _record_failure(
         "started_at": started.isoformat(),
     }
     previous = dict(failed.last_result) if isinstance(failed.last_result, dict) else {}
+    # #6358: how an earlier run was retried or queued is never this run's: a cut never inherits a spent budget.
+    for key in _RUN_STATE_FIELDS:
+        previous.pop(key, None)
+    if interrupted and _committed_since(previous, started):
+        # #6358: the cut came after this run's inventory checkpoint: the inventory is written and the run
+        # finished; only its signal side was cut, and stays owed to the next run (the pending flags the
+        # checkpoint wrote). Never an error, never a retry: the schedule takes over.
+        previous["recheck_interrupted_at"] = datetime.now(UTC).isoformat()
+        owed_value = previous.get("recheck_owed")
+        owed: dict[str, Any] = owed_value if isinstance(owed_value, dict) else {}
+        if owed.get("held"):
+            previous["held_recheck_pending"] = True
+        if owed.get("source"):
+            previous["source_recheck_pending"] = True
+        previous.pop("error", None)
+        failed.last_result = previous
+        failed.next_run_at = next_run(failed, now)
+        await db.commit()
+        return
     if interrupted:
         # #4329: a worker shutdown cut the run; its writes were one transaction, rolled back: nothing
         # half-written, so the run is retried within the hour, never recorded as the sync's failure.
@@ -1402,7 +1509,6 @@ async def _record_failure(
         # #4190, #5131: another writer held the organization's asset lock. The sync is queued behind it,
         # never failed: the last run it records stays the previous one, and it runs again at the next tick
         # after BUSY_RETRY.
-        previous = dict(failed.last_result) if isinstance(failed.last_result, dict) else {}
         previous["queued_behind_writer"] = True
         failed.last_result = previous
         failed.next_run_at = now + BUSY_RETRY
@@ -1417,6 +1523,82 @@ async def _record_failure(
         failed.last_run_at = ended
     failed.last_result = result
     await db.commit()
+
+
+def _committed_since(previous: dict[str, Any], started: datetime) -> bool:
+    """#6358: whether *previous* is the inventory checkpoint of the run that started at *started*."""
+    stamp = previous.get("inventory_committed_at")
+    if not stamp:
+        return False
+    try:
+        return datetime.fromisoformat(str(stamp)) >= started
+    except ValueError:
+        return False
+
+
+def overdue(sync: Any, now: datetime) -> bool:
+    """#6358: whether a repeating sync went too long without a finished run and is not queued soon (pure).
+
+    Its last finished run (``last_run_at``, which a cut run never moves) is older than
+    :data:`OVERDUE_AFTER` for its frequency, its next run is more than :data:`OVERDUE_RETRY` away, and
+    its last attempt started over :data:`OVERDUE_RETRY` ago. A sync whose last run failed for a reason
+    of its own (not transient) is left to its schedule: running it again would only fail again.
+    """
+    window = OVERDUE_AFTER.get(str(getattr(sync, "frequency", "") or ""))
+    if window is None or not getattr(sync, "enabled", False) or str(getattr(sync, "paused_reason", "") or ""):
+        return False
+    if getattr(sync, "section", None) == ALL_SECTIONS:
+        return False
+    last_run = getattr(sync, "last_run_at", None)
+    if last_run is not None and now - last_run < window:
+        return False
+    due = getattr(sync, "next_run_at", None)
+    if due is not None and due <= now + OVERDUE_RETRY:
+        return False
+    last = getattr(sync, "last_result", None)
+    last = last if isinstance(last, dict) else {}
+    if last.get("error") and not last.get("transient"):
+        return False
+    attempt = last.get("interrupted_at") or last.get("started_at")
+    if attempt:
+        try:
+            if now - datetime.fromisoformat(str(attempt)) < OVERDUE_RETRY:
+                return False
+        except ValueError:
+            pass
+    return True
+
+
+async def queue_overdue(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """#6358: queue every overdue sync (:func:`overdue`) for this tick; answers how many. The caller commits.
+
+    Read at every tick of :func:`run_due_syncs`, so the first tick after a release or a worker start
+    repairs a sync left days behind instead of leaving it to its next daily slot.
+    """
+    now = now or datetime.now(UTC)
+    rows = (
+        (
+            await db.execute(
+                select(OrganizationContextSync).where(
+                    OrganizationContextSync.enabled.is_(True),
+                    OrganizationContextSync.paused_reason == "",
+                    OrganizationContextSync.frequency != ONCE,
+                    OrganizationContextSync.section != ALL_SECTIONS,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    queued = 0
+    for sync in rows:
+        if overdue(sync, now):
+            queue_now(sync, now)
+            queued += 1
+            logger.warning(
+                "Organization sync %s has no finished run since %s: queued again (#6358)", sync.id, sync.last_run_at
+            )
+    return queued
 
 
 def failure_distribution(previous: Any, error: str, now: datetime) -> dict[str, Any] | None:
