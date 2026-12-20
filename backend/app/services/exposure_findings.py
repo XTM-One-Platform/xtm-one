@@ -705,8 +705,31 @@ def _midnight_after(at: datetime) -> datetime:
     return start if start == at else start + timedelta(days=1)
 
 
+class IntakeCountsUnavailableError(RuntimeError):
+    """#6303: the intake counts could not be read (a statement timeout): the caller answers an error, never zeros."""
+
+    code = "intake_counts_unavailable"
+
+
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
     """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab).
+
+    #6303: a statement timeout raises :class:`IntakeCountsUnavailableError` (the API answers 503 with its code), so
+    a cancelled read is never shown as sources with no finding.
+    """
+    from app.core.utils import is_statement_timeout
+
+    try:
+        return await _intake_counts(db, organization_id, days=days)
+    except Exception as exc:
+        if not is_statement_timeout(exc):
+            raise
+        logger.warning("Exposure intake counts unread: statement timeout (organization %s)", organization_id)
+        raise IntakeCountsUnavailableError("The intake counts could not be read in time") from exc
+
+
+async def _intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int) -> dict[str, dict[str, Any]]:
+    """The read of :func:`intake_counts`.
 
     #5820: a row with its CVE as asset (:func:`on_an_asset`) is not counted.
 
@@ -715,7 +738,9 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     ``ix_exposure_findings_org_last_seen``): the same count whatever the number of findings. The last sighting is
     read from the findings, never from the counts (a same-day sighting does not touch them): per integration, its
     newest open finding on an asset from the start of its latest counted day, one row read backwards on
-    ``ix_exposure_findings_org_last_seen``. Three statements whatever the number of findings.
+    ``ix_exposure_findings_org_integration_seen`` (#6303: on ``ix_exposure_findings_org_last_seen`` the walk passed
+    every other integration's sightings of the day and hit the statement timeout at production size). Three
+    statements whatever the number of findings.
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.exposure_finding import ExposureFindingCount as C
