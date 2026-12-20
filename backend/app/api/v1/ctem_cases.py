@@ -1675,43 +1675,19 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         running = await case_versions.for_case(db, case)
         # The asset count agrees with the running versions this read serves (#2225).
         version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
-        # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
-        # The hosts a validation ran on, with their provenance, after the issues' own (#2395).
-        affected = case_assets.with_attached(
-            await case_versions.assets_for_case(db, case, rendered.get("issues") or []),
-            case_assets.attached_assets(case.validations),
-        )
-        # Copies (a cached view is never changed in place), then the module ids of each attached
-        # host, rows stored before #2448 included: asset_id is the inventory id.
+        # Copies (a cached view is never changed in place) of the issue-named assets, enriched in the
+        # same lookups as the affected assets (#6307: the agents' case read builds the same input).
+        from app.services import ctem_case_asset_table
+
         assets = [dict(a) for a in rendered.get("assets") or []]
-        await case_assets.enrich_source_ids(db, [*assets, *(affected.get("assets") or [])])
-        # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
-        await case_assets.resolve_named_rows(
-            db,
-            getattr(case, "organization_id", None),
-            [*assets, *(affected.get("assets") or [])],
-            # #5987: a control member resolves by the source device id it carries, never an ambiguous name.
-            device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
-        )
-        # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
-        case_assets.mark_inventory_rows(affected.get("assets"))
+        affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
         # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
         not_held = await case_assets.drop_ambiguous_names(
             db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
         )
-        if getattr(case, "remediation_kind", None) == "patch":
-            # #4331: a member no affected product runs on is set apart, out of the exposed count;
-            # a row with no product reading says when each source last saw the asset.
-            # #6264: a member whose own signal reports the product running is never set apart.
-            await case_versions.set_apart_with_signals(db, case, affected)
-            await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
-            # #5772: the members still affected, so a header can say "N members, 0 affected".
-            affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
         # #6307: one row per asset (inventory version, live state per source) and the signals per source, read
         # with a fixed number of statements whatever the case holds; the page's single table and short provenance.
-        from app.services import ctem_case_asset_table
-
         table = await ctem_case_asset_table.read(
             db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
         )
