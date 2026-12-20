@@ -228,8 +228,9 @@ async def test_a_sync_cut_inside_the_recheck_savepoint_keeps_its_inventory_and_o
     assert not result.get("error") and "retry_attempt" not in result and not result.get("interrupted")
     assert sync.next_run_at == osync.next_run(sync, NOW)
     assert db.committed == [1, 2, 3] and db.calls == ["commit", "rollback", "commit"]
-    # The run's audit never ran on the dead session, and the lock is free for the retry.
-    assert run_stubs["audit"] == []
+    # #6358: the run's audit entry was flushed on the live session before the checkpoint committed it with
+    # the inventory (one entry, never one on the dead session), and the lock is free for the retry.
+    assert len(run_stubs["audit"]) == 1 and run_stubs["audit"][0]["details"]["rows_written"] == 3
     assert _lock_key(sync) not in redis.until
     # The run's own times, never the tick's alone.
     assert result["started_at"] and result["ended_at"] >= result["started_at"]

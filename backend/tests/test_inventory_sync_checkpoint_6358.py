@@ -164,7 +164,7 @@ def run_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     from app.services import audit, ctem_scope_gate_store, organizations
     from app.services.inventory import platform_import as imp
 
-    state: dict[str, Any] = {"recheck": None, "rounds": 0}
+    state: dict[str, Any] = {"recheck": None, "rounds": 0, "audits": 0}
 
     async def preview_import(db: _Db, **_kw: Any) -> tuple[SimpleNamespace, None]:
         return _plan(), None
@@ -185,8 +185,9 @@ def run_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def count_source_unmatched(_db: Any, **_kw: Any) -> int:
         return 7
 
-    async def log_audit(_db: Any, **_kw: Any) -> None:
-        return None
+    async def log_audit(db: _Db, **_kw: Any) -> None:
+        state["audits"] += 1
+        db.calls.append("audit")
 
     monkeypatch.setattr(imp, "preview_import", preview_import)
     monkeypatch.setattr(imp, "apply_record_import", apply_record_import)
@@ -211,6 +212,8 @@ async def test_a_cut_during_the_recheck_keeps_the_inventory_and_owes_the_recheck
         await osync.run_due_syncs(cast(Any, db), now=NOW)
     # The inventory was committed before the recheck: the worker stop never rolled it back.
     assert db.committed == [1, 2, 3]
+    # Its audit entry was flushed before that commit: the committed write is never left without one.
+    assert run_stubs["audits"] == 1 and db.calls.index("audit") < db.calls.index("commit")
     result = sync.last_result
     assert result["rows_written"] == 3 and result["inventory_committed_at"]
     assert result["source_recheck_pending"] is True and result["recheck_interrupted_at"]
@@ -225,6 +228,8 @@ async def test_the_next_run_drains_the_recheck_a_cut_left(run_stubs: dict[str, A
     db = _Db(sync, overdue_rows=[])
     assert await osync.run_due_syncs(cast(Any, db), now=NOW) == 1
     assert run_stubs["rounds"] >= 1
+    # One audit entry per run, written before the checkpoint, never a second one at the end.
+    assert run_stubs["audits"] == 1
     assert not sync.last_result.get("source_recheck_pending")
     assert sync.last_result["phases"]["read_seconds"] >= 0
 

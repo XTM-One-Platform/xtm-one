@@ -1047,7 +1047,6 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
     finds another run of the same sync in progress is ``skipped`` and writes
     nothing.
     """
-    from app.services.audit import log_audit
     from app.services.inventory import platform_import as imp
     from app.services.organization import profile as org_context
 
@@ -1151,7 +1150,17 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         # #6335: every product it wrote: the subject_unresolved signals of any source naming one are decided again.
         written = written_recheck_products(plan, result)
         phases["write_seconds"] = round(time.monotonic() - written_from, 1)
+        if plan.software_rows:
+            result["software_rows"] = plan.software_rows
+        if plan.software_error:
+            # Devices synced but their software could not be read: said, never a silent zero (#1251).
+            result["software_unread"] = len(plan.software_unread)
+            result["software_error"] = plan.software_error[:500]
+        audited = False
         if held_due or source_due or versions or written or _left_out_due(sync, plan):
+            # #6358: the run's audit entry is flushed before the checkpoint commits it with the inventory:
+            # a recheck cut by a worker stop keeps both, never a committed write without its audit entry.
+            audited = await _log_run_audit(db, sync, owner, result, trigger=trigger)
             # #6358: the inventory is committed first: the asset lock is freed and a worker stop keeps it.
             await _checkpoint(db, sync, result, held=held_due, source=source_due)
             recheck_from = time.monotonic()
@@ -1161,52 +1170,14 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             )
             phases["recheck_seconds"] = round(time.monotonic() - recheck_from, 1)
             result.pop("recheck_owed", None)  # the signal side ended: what it left is in the pending flags
-        if plan.software_rows:
-            result["software_rows"] = plan.software_rows
-        if plan.software_error:
-            # Devices synced but their software could not be read: said, never a silent zero (#1251).
-            result["software_unread"] = len(plan.software_unread)
-            result["software_error"] = plan.software_error[:500]
         # #5219: an inventory run carries no findings block: each findings source reports its own reader's run
         # on the Signals > Sources row (exposure_intake.state.last_run), never on an inventory sync.
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
         if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
             result["transient"] = True
-        if (
-            result["version"] is not None
-            or result.get("rows_written")
-            or result["error"]
-            or result.get("software_error")
-        ) and _session_usable(db):
-            # #4329: never on a session left to roll back: its flush would only raise PendingRollbackError.
-            await log_audit(
-                db,
-                user=owner,
-                action="trigger",
-                entity_type="organization_context_sync",
-                entity_id=sync.id,
-                entity_name=f"{sync.section} from {sync.source}",
-                summary=(
-                    f"Organization sync of {sync.section} from {sync.source} ({trigger}): "
-                    + (
-                        f"failed: {result['error']}"
-                        if result["error"]
-                        else f"{result['added']} added, {result['updated']} updated, {result['removed']} removed, "
-                        + (
-                            f"version {result['version']}"
-                            if result["version"] is not None
-                            else "written to the asset records"
-                        )
-                        + (
-                            f"; software of {result['software_unread']} device(s) unreadable: {result['software_error']}"
-                            if result.get("software_error")
-                            else ""
-                        )
-                    )
-                )[:500],
-                details={**result, "trigger": trigger},
-            )
+        if not audited:
+            await _log_run_audit(db, sync, owner, result, trigger=trigger)
         return result
     finally:
         ended = datetime.now(UTC)
@@ -1215,6 +1186,47 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         sync.last_result = dict(result)
         await _stop(heartbeat)
         await _release_lock(sync_id)
+
+
+async def _log_run_audit(
+    db: AsyncSession, sync: OrganizationContextSync, owner: User, result: dict[str, Any], *, trigger: str
+) -> bool:
+    """Flush the audit entry of an inbound run that wrote or failed; answers whether one was written.
+
+    #6358: called before the checkpoint commits the inventory, so a recheck cut after it never leaves a
+    committed write without its audit entry; otherwise at the end of the run.
+    """
+    from app.services.audit import log_audit
+
+    if not (
+        result["version"] is not None or result.get("rows_written") or result["error"] or result.get("software_error")
+    ) or not _session_usable(db):
+        # #4329: never on a session left to roll back: its flush would only raise PendingRollbackError.
+        return False
+    await log_audit(
+        db,
+        user=owner,
+        action="trigger",
+        entity_type="organization_context_sync",
+        entity_id=sync.id,
+        entity_name=f"{sync.section} from {sync.source}",
+        summary=(
+            f"Organization sync of {sync.section} from {sync.source} ({trigger}): "
+            + (
+                f"failed: {result['error']}"
+                if result["error"]
+                else f"{result['added']} added, {result['updated']} updated, {result['removed']} removed, "
+                + (f"version {result['version']}" if result["version"] is not None else "written to the asset records")
+                + (
+                    f"; software of {result['software_unread']} device(s) unreadable: {result['software_error']}"
+                    if result.get("software_error")
+                    else ""
+                )
+            )
+        )[:500],
+        details={**result, "trigger": trigger},
+    )
+    return True
 
 
 async def _run_outbound(
