@@ -198,14 +198,47 @@ async def test_a_failed_re_read_costs_only_its_own_cve(monkeypatch: pytest.Monke
     assert found["CVE-1"][0] is None and found["CVE-2"][0] == ["nginx"]
 
 
-def _per_row_read(db: Any) -> Any:
+class _Clock:
+    """A virtual monotonic clock: it moves only when a modelled OpenCTI read waits on it (:meth:`wait`).
+
+    The pass's CPU work (the doubles build thousands of relations) costs it nothing, so a loaded CI runner
+    never spends the 5 s bulk read budget or the 20 s pass budget on CPU stolen between two rows: the
+    merge group run 50641013243 timed the bulk read out after 5.0 s of wall clock and decided 9 rows of 500.
+    """
+
+    def __init__(self) -> None:
+        self.now = time.monotonic()
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def wait(self, seconds: float) -> None:
+        self.now += max(0.0, seconds)
+        # One loop turn: the timers the move made due (a wait_for past its budget) fire now.
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+async def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """The modules' ``time.monotonic`` and the event loop's ``time()`` (``asyncio.wait_for`` budgets) on one clock."""
+    virtual = _Clock()
+    fake_time = SimpleNamespace(
+        monotonic=virtual.monotonic, time=time.time, perf_counter=time.perf_counter, process_time=time.process_time
+    )
+    monkeypatch.setattr(cve, "time", fake_time)
+    monkeypatch.setattr(store, "time", fake_time)
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", virtual.monotonic)
+    return virtual
+
+
+def _per_row_read(db: Any, clock: _Clock) -> Any:
     """The per-row OpenCTI read: a cache hit when the bulk prefetch seeded the row, else the slow read."""
 
     async def _remote(_db: Any, _row: Any, facts: Any, *_a: Any, **_kw: Any) -> Any:
         if store._session_hit(db, ("cve_software", "reader", (facts.subject_ref,))) is not None:
             return facts
         left = cve.read_timeout()
-        await asyncio.sleep(min(ROW_READ_SECONDS, left or 0.0))
+        await clock.wait(min(ROW_READ_SECONDS, left or 0.0))
         return facts
 
     return _remote
@@ -222,10 +255,12 @@ def _deciding(db: Any, stamp: list[int]) -> Any:
 
 
 async def test_lookup_retry_batch_500_budget_20s_decides_the_batch_past_one_heavy_cve(
-    opencti: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+    opencti: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, clock: _Clock
 ) -> None:
     # The issue's pass acceptance and Sam's throughput ask: before #5972 the same store prepared 1 row,
     # decided 0 and seeded 0 keys per run (bulk_unanswered_failed 25, prefetch 10.9 s).
+    # #6341: the budgets run on the virtual clock (:class:`_Clock`): the seconds measured are the modelled
+    # OpenCTI waits alone, never the runner's load.
     async def _none(*_a: Any, **_kw: Any) -> None:
         return None
 
@@ -242,15 +277,15 @@ async def test_lookup_retry_batch_500_budget_20s_decides_the_batch_past_one_heav
     monkeypatch.setattr(store, "_primary_assets", _none)
     monkeypatch.setattr(store, "read_scenarios", _scenarios)
     monkeypatch.setattr(store, "_prefetch_rows_bulk", _no_rows_bulk)
-    monkeypatch.setattr(store, "_with_remote_software", _per_row_read(db))
+    monkeypatch.setattr(store, "_with_remote_software", _per_row_read(db, clock))
     monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
     monkeypatch.setattr(store, "LOOKUP_RETRY_ROW_SECONDS", 1.0)
 
     progress = store.LookupRetryProgress()
-    started = time.monotonic()
-    run = store.recheck_lookup_failed(db, now=NOW, batch=500, deadline=time.monotonic() + 20.0, progress=progress)
+    started = clock.monotonic()
+    run = store.recheck_lookup_failed(db, now=NOW, batch=500, deadline=clock.monotonic() + 20.0, progress=progress)
     counts = await asyncio.wait_for(run, timeout=25)
-    spent = time.monotonic() - started
+    spent = clock.monotonic() - started
     phases = progress.phases
     decided = sum(v for k, v in counts.items() if k != "deferred")
     print(  # noqa: T201 - the figures quoted in the PR body
