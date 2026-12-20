@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#6301: one case issue per CVE x asset, at the join and once over the stored cases.
+
+A case groups its source issues as ``signal`` members (``ctem_case_issues``), one row per member signal,
+each with a ``signal`` history row ("A signal joined the case"). Before this change a further signal
+about a CVE the case already held on the same assets (a vendor listing one OpenCTI Software per hardware
+SKU, a re-sighting under another key) added one more identical row and one more history row: 187 issue
+rows and 561 history rows for one CVE on one production case.
+
+The identity of a member is :func:`member_identity`: its source, the CVEs it names and the inventory
+assets its decision matched (``ctem_primary_assets.decision_assets``). Two members with one identity
+are one issue of the case.
+
+- **At the join** (:func:`open_member_like`, :func:`fold_into_member`, called by
+  ``ctem_case_loop._link``): a signal whose identity an open member of the case already has folds into
+  that member as a sighting: the member's evidence merged (every product kept), its ``seen_count``
+  summed and ``last_seen_at`` widened. The signal is linked to the case (``case_id``, ``case_opened``,
+  ``decision.folded_into_member``) but adds no issue row and no history row. A signal that names no CVE
+  is never folded: it joins as before.
+- **Once over the stored cases** (:func:`repair_duplicate_members`, :func:`run_upgrade_repair`): per
+  case, the members with one identity fold into the oldest (its row open when any of them was); the
+  other rows go, with their ``signal``, ``issue_closed`` and ``issue_reopened`` history rows, and the
+  kept ``signal`` history row says how many signals joined. The member signals stay linked to the case
+  (they are its provenance), nothing a person wrote is touched, a pinned member is re-pointed to the
+  kept one. Dry run by default; idempotent (a folded case has one row per identity).
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections import defaultdict
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import String, cast, delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.utils import format_exception_message
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
+
+logger = logging.getLogger(__name__)
+
+#: The member source of a signal (``ctem_case_loop.SIGNAL_SOURCE``).
+SIGNAL_SOURCE = "signal"
+#: Open members a join compares against; a case past it joins the signal as its own row (never a wrong fold).
+MEMBER_SCAN_LIMIT = 2000
+#: The history kinds about one member that go with a folded-away member.
+MEMBER_EVENT_KINDS: tuple[str, ...] = ("signal", "issue_closed", "issue_reopened")
+#: The decision key naming the member a joining signal folded into.
+FOLDED_INTO = "folded_into_member"
+UPGRADE_REPAIR_VERSION = "6301b"
+#: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
+UPGRADE_MARKER_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}"
+_UPGRADE_LOCK_KEY = "ctem-case-issue-fold"
+#: An attempt recorded for this long keeps a restarted worker from starting the scan again (#5703).
+UPGRADE_ATTEMPT_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}:attempt"
+UPGRADE_RETRY_SECONDS = 6 * 3600
+
+
+def member_identity(signal: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]] | None:
+    """``(source, CVEs, assets)`` of a member signal; ``None`` when it names no CVE (pure).
+
+    The source is the signal's provider (lower case), the CVEs every CVE id it names
+    (``ctem_case_loop.signal_cves``), the assets the inventory names its decision matched, case folded.
+    """
+    from app.services.ctem_case_loop import signal_cves
+    from app.services.ctem_primary_assets import decision_assets
+
+    cves = tuple(sorted(signal_cves(signal)))
+    if not cves:
+        return None
+    assets = tuple(sorted({a.casefold() for a in decision_assets(getattr(signal, "decision", None))}))
+    provider = str(getattr(signal, "source_provider", "") or "").strip().lower()
+    return provider, cves, assets
+
+
+def _member_join(case_id: Any, *, open_only: bool) -> Any:
+    clause = (
+        (CtemCaseIssue.case_id == case_id)
+        & (CtemCaseIssue.source == SIGNAL_SOURCE)
+        & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+    )
+    return clause & CtemCaseIssue.open.is_(True) if open_only else clause
+
+
+async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.UUID) -> CtemSignal | None:
+    """The oldest open member signal of *case_id* with the identity of *signal*, else ``None``."""
+    identity = member_identity(signal)
+    if identity is None:
+        return None
+    query = (
+        select(CtemSignal)
+        .join(CtemCaseIssue, _member_join(case_id, open_only=True))
+        .where(
+            CtemSignal.organization_id == signal.organization_id,
+            func.lower(CtemSignal.source_provider) == identity[0],
+        )
+        .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+        .limit(MEMBER_SCAN_LIMIT)
+    )
+    if signal.id is not None:
+        query = query.where(CtemSignal.id != signal.id)
+    for row in (await db.execute(query)).scalars():
+        if member_identity(row) == identity:
+            return row
+    return None
+
+
+def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -> None:
+    """Record *signal* as a sighting of *member*: evidence merged, count summed, last seen widened."""
+    from app.services.ctem_signals import merge_evidence
+
+    member.evidence = merge_evidence(dict(member.evidence or {}), dict(signal.evidence or {}))
+    member.seen_count = int(member.seen_count or 1) + int(signal.seen_count or 1)
+    if signal.last_seen_at and (member.last_seen_at is None or signal.last_seen_at > member.last_seen_at):
+        member.last_seen_at = signal.last_seen_at
+    member.updated_at = now
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    signal.decision = {**decision, FOLDED_INTO: f"{SIGNAL_SOURCE}:{member.id}"}
+
+
+async def _counts(db: AsyncSession, organization_id: uuid.UUID) -> tuple[int, int]:
+    """``(signal members, signal history rows)`` over the organization's cases."""
+    members = await db.scalar(
+        select(func.count(CtemCaseIssue.id))
+        .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+        .where(CtemCase.organization_id == organization_id, CtemCaseIssue.source == SIGNAL_SOURCE)
+    )
+    events = await db.scalar(
+        select(func.count(CtemCaseEvent.id))
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(CtemCase.organization_id == organization_id, CtemCaseEvent.kind == "signal")
+    )
+    return int(members or 0), int(events or 0)
+
+
+async def repair_duplicate_members(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True
+) -> dict[str, Any]:
+    """Fold the members of one identity of every case of *organization_id* into one; dry run unless told.
+
+    Answers ``cases`` (cases with a fold), ``members_removed``, ``events_removed`` and the
+    ``members_before`` / ``members_after`` and ``signal_events_before`` / ``signal_events_after`` counts.
+    The caller commits.
+    """
+    members_before, events_before = await _counts(db, organization_id)
+    out: dict[str, Any] = {
+        "dry_run": dry_run,
+        "cases": 0,
+        "members_removed": 0,
+        "events_removed": 0,
+        "members_before": members_before,
+        "signal_events_before": events_before,
+    }
+    crowded = list(
+        (
+            await db.execute(
+                select(CtemCaseIssue.case_id)
+                .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+                .where(CtemCase.organization_id == organization_id, CtemCaseIssue.source == SIGNAL_SOURCE)
+                .group_by(CtemCaseIssue.case_id)
+                .having(func.count(CtemCaseIssue.id) > 1)
+            )
+        ).scalars()
+    )
+    for case_id in sorted(crowded, key=str):
+        found = (
+            await db.execute(
+                select(CtemCaseIssue, CtemSignal)
+                .join(CtemSignal, _member_join(case_id, open_only=False))
+                .where(CtemSignal.organization_id == organization_id)
+            )
+        ).all()
+        groups: dict[tuple[str, tuple[str, ...], tuple[str, ...]], list[tuple[CtemCaseIssue, CtemSignal]]] = (
+            defaultdict(list)
+        )
+        for issue, signal in found:
+            identity = member_identity(signal)
+            if identity is not None:
+                groups[identity].append((issue, signal))
+        removed: list[tuple[CtemCaseIssue, CtemSignal, int]] = []
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            group.sort(key=lambda pair: (pair[1].first_seen_at or datetime.min.replace(tzinfo=UTC), str(pair[1].id)))
+            kept_issue, kept_signal = group[0]
+            if not dry_run and not kept_issue.open and any(issue.open for issue, _ in group):
+                kept_issue.open = True
+            removed.extend((issue, kept_signal, len(group)) for issue, _ in group[1:])
+        if not removed:
+            continue
+        out["cases"] += 1
+        out["members_removed"] += len(removed)
+        gone = [f"{SIGNAL_SOURCE}:{issue.external_id}" for issue, _, _ in removed]
+        events_gone = await db.scalar(
+            select(func.count(CtemCaseEvent.id)).where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind.in_(MEMBER_EVENT_KINDS),
+                CtemCaseEvent.issue.in_(gone),
+            )
+        )
+        out["events_removed"] += int(events_gone or 0)
+        if dry_run:
+            continue
+        await db.execute(
+            delete(CtemCaseEvent)
+            .where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind.in_(MEMBER_EVENT_KINDS),
+                CtemCaseEvent.issue.in_(gone),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await db.execute(
+            delete(CtemCaseIssue)
+            .where(CtemCaseIssue.id.in_([issue.id for issue, _, _ in removed]))
+            .execution_options(synchronize_session=False)
+        )
+        # The kept member's join row says how many signals joined (one row per CVE and asset).
+        joined = {f"{SIGNAL_SOURCE}:{signal.id}": n for _, signal, n in removed}
+        for member, count in joined.items():
+            event = (
+                await db.execute(
+                    select(CtemCaseEvent)
+                    .where(
+                        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "signal", CtemCaseEvent.issue == member
+                    )
+                    .order_by(CtemCaseEvent.at)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if event is not None:
+                event.reason = f"{count} signals joined (#6301)"
+        case = await db.get(CtemCase, case_id)
+        pinned = list(case.pinned_issues or []) if case is not None else []
+        if case is not None and set(pinned) & set(gone):
+            renamed = {
+                f"{SIGNAL_SOURCE}:{issue.external_id}": f"{SIGNAL_SOURCE}:{kept.id}" for issue, kept, _ in removed
+            }
+            case.pinned_issues = list(dict.fromkeys(renamed.get(p, p) for p in pinned))
+        await db.flush()
+    if dry_run:
+        out["members_after"] = members_before - out["members_removed"]
+        out["signal_events_after"] = events_before - out["events_removed"]
+    else:
+        out["members_after"], out["signal_events_after"] = await _counts(db, organization_id)
+    logger.info("CTEM #6301 case issue fold: %s", out)
+    return out
+
+
+async def _upgrade_done() -> bool | None:
+    """Whether the boot repair already ran for this version; ``None`` when Redis cannot say."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        return bool(await client.exists(UPGRADE_MARKER_KEY))
+    except Exception as exc:
+        logger.warning("CTEM case issue fold: marker not read (%s)", format_exception_message(exc))
+        return None
+
+
+async def _mark_upgrade_done() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+    except Exception as exc:
+        logger.warning("CTEM case issue fold: marker not written (%s)", format_exception_message(exc))
+
+
+async def _claim_attempt() -> bool:
+    """Record this attempt; False when one was recorded within :data:`UPGRADE_RETRY_SECONDS` (True when unreadable)."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        taken = await client.set(UPGRADE_ATTEMPT_KEY, datetime.now(UTC).isoformat(), nx=True, ex=UPGRADE_RETRY_SECONDS)
+        return bool(taken)
+    except Exception as exc:
+        logger.warning("CTEM case issue fold: attempt not recorded (%s)", format_exception_message(exc))
+        return True
+
+
+async def run_upgrade_repair() -> dict[str, int]:
+    """#6301: fold the duplicate case members of every organization once per repair version, at boot.
+
+    One replica at a time (a session advisory lock), on the maintenance engine; the dry run is logged
+    first, then the fold, one organization per transaction, with the before / after counts of each.
+    An organization whose repair fails is logged and the next one runs; the marker is written only
+    when every organization was repaired. Never raises; answers the summed counts.
+    """
+    from app.core.database import maintenance_session as async_session
+    from app.models.organization import Organization
+
+    names = ("cases", "members_removed", "events_removed")
+    totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(names, 0)}
+    try:
+        if await _upgrade_done():
+            return totals
+        if not await _claim_attempt():
+            logger.info("CTEM case issue fold %s: attempted recently, not started again", UPGRADE_REPAIR_VERSION)
+            return totals
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
+                failed = 0
+                for org_id in org_ids:
+                    try:
+                        async with async_session() as db:
+                            await repair_duplicate_members(db, org_id, dry_run=True)
+                            out = await repair_duplicate_members(db, org_id, dry_run=False)
+                            await db.commit()
+                    except Exception as exc:
+                        failed += 1
+                        logger.error(
+                            "CTEM case issue fold %s failed on organization %s: %s",
+                            UPGRADE_REPAIR_VERSION,
+                            org_id,
+                            format_exception_message(exc),
+                        )
+                        continue
+                    totals["organizations"] += 1
+                    if out.get("members_removed"):
+                        logger.info(
+                            "CTEM case issue fold %s on organization %s: signal members %s -> %s, "
+                            "signal history rows %s -> %s, cases=%s",
+                            UPGRADE_REPAIR_VERSION,
+                            org_id,
+                            out.get("members_before"),
+                            out.get("members_after"),
+                            out.get("signal_events_before"),
+                            out.get("signal_events_after"),
+                            out.get("cases"),
+                        )
+                    for name in names:
+                        totals[name] += int(out.get(name) or 0)
+                if not failed:
+                    await _mark_upgrade_done()
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+        logger.info("CTEM #6301 case issue fold at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM case issue fold at upgrade not run: %s", format_exception_message(exc))
+    return totals
+
+
+__all__ = [
+    "UPGRADE_REPAIR_VERSION",
+    "fold_into_member",
+    "member_identity",
+    "open_member_like",
+    "repair_duplicate_members",
+    "run_upgrade_repair",
+]

@@ -111,6 +111,16 @@ Without a tech stack in the profile, OpenCTI contributes nothing (no case from
 the whole vulnerability base: that would be a pass-through); the list says
 "Add your tech stack in Settings > Organization to build cases from OpenCTI".
 
+**One case issue per CVE x asset (#6301).** A case member's identity is its source, the CVEs it
+names and the inventory assets its decision matched (`ctem_case_issue_fold.member_identity`). A
+signal joining a case whose open member already has that identity folds into the member as a
+sighting (evidence merged, `seen_count` summed, `last_seen_at` widened, the signal linked with
+`decision.folded_into_member`): no new issue row, no new "A signal joined the case" history row. A
+signal naming no CVE joins as its own member. The boot repair `ctem-case-issue-fold` folds the
+stored duplicates into the oldest member once, removes their member history rows, writes on the
+kept join row how many signals joined, and logs the signal member and history counts before and
+after per organization.
+
 ### 4.2 Remediation key
 
 The key is computed per issue, first rule that answers wins:
