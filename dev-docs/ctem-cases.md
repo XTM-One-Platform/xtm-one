@@ -294,6 +294,18 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+The inventory reads stay bounded on a large estate (#6303): the case's product
+keys resolve to the organization's stored `product_key` values once
+(`ctem_case_versions.stored_keys_of` over `software_store.stored_product_keys`,
+one read per organization and cache window, #6248), and every software read
+binds that exact list (`product_filter(..., stored)`), an `IN` the
+`(organization_id, product_key, version)` index serves, never the unanchored
+`LIKE` patterns that scanned every software row; a product no asset runs reads
+nothing. The REST case read takes `running_versions` from the answer the cases
+list shares (`ctem_version_match.shared_for_case`: kept per case version,
+`updated_at`, one read in flight per case on the worker, in a session of its
+own), never a second inventory read on the request's connection.
+
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name (`inventory_scope` `case`), the other assets running the product
 are `same_product_elsewhere` (count, ids, names), never counted; when the
