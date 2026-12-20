@@ -45,6 +45,7 @@ unresolved and attaches nothing.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -59,6 +60,8 @@ PROVENANCE_ISSUE = "issue"
 PROVENANCE_INVENTORY = "inventory"
 PROVENANCE_INFERRED = "name_match_inferred"
 PROVENANCE_ANALYST = "analyst"
+#: #6306: a host the case's own evidence requests name, which no member issue names.
+PROVENANCE_DECISION = "decision"
 #: The id space of a row's ``asset_id`` (#2448): the CTEM inventory, never a module.
 ID_SPACE = "inventory"
 #: ``asset_count_source`` when the attached assets are the only count.
@@ -72,6 +75,7 @@ _WORDS: dict[str, str] = {
     PROVENANCE_INVENTORY: "running the product in the inventory",
     PROVENANCE_INFERRED: "inferred from a name match",
     PROVENANCE_ANALYST: "attached by an analyst",
+    PROVENANCE_DECISION: "named in a decision of the case",
 }
 _MAX_LINE_ASSETS = 10
 _MAX_CONTEXT_CHARS = 800
@@ -347,7 +351,7 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
 
 
 #: The provenances whose rows carry a name only until the read resolves them (#2492).
-_NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY})
+_NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY, PROVENANCE_DECISION})
 
 
 async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
@@ -552,8 +556,46 @@ def attached_assets(validations: Iterable[Any] | None) -> list[dict[str, Any]]:
     return out[:MAX_ATTACHED]
 
 
-def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The case's assets: those its visible issues name, then the attached ones they do not (pure)."""
+#: #6306: one host name as an evidence request writes it (a hostname, an FQDN, an IP): no space, at most 253 characters.
+_HOST_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,252}")
+_HOST_SPLIT = re.compile(r"[,;\n]+|\s+and\s+")
+#: The most hosts the case's decisions add to its assets (#6306).
+MAX_DECISION_HOSTS = 10
+
+
+def decision_hosts(events: Iterable[Any]) -> list[str]:
+    """The hosts the case's evidence requests were asked on, oldest first, each once (#6306, pure).
+
+    *events* are the case events in any order (``kind``, ``to_value``, ``evidence``, ``at``). Each
+    ``open`` request's ``evidence`` (the assets the fact is confirmed on, free text) is split on commas,
+    semicolons, new lines and "and"; a part kept is one host name (no space), never an opaque device
+    id (``ctem_primary_assets.is_opaque_identifier``). A sentence is never read as a host: never guessed.
+    """
+    from app.services.ctem_primary_assets import is_opaque_identifier
+
+    asked = [
+        e
+        for e in events
+        if getattr(e, "kind", None) == "evidence_request" and getattr(e, "to_value", None) != "answered"
+    ]
+    asked.sort(key=lambda e: str(getattr(e, "at", "") or ""))
+    out: dict[str, str] = {}
+    for event in asked:
+        for part in _HOST_SPLIT.split(str(getattr(event, "evidence", "") or "")):
+            name = part.strip().strip(".")
+            if not _HOST_SHAPE.fullmatch(name) or is_opaque_identifier(name):
+                continue
+            out.setdefault(asset_key(name), name)
+    return list(out.values())[:MAX_DECISION_HOSTS]
+
+
+def merged_assets(
+    issues: Iterable[Mapping[str, Any]], attached: Iterable[Mapping[str, Any]], decided: Iterable[str] = ()
+) -> list[dict[str, Any]]:
+    """The case's assets: those its visible issues name, then the attached ones they do not (pure).
+
+    #6306: then the *decided* hosts (:func:`decision_hosts`) neither names, provenance ``decision``.
+    """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for issue in issues:
@@ -572,6 +614,10 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
         if asset_key(asset.get("name")) not in seen:
             seen.add(asset_key(asset.get("name")))
             out.append(dict(asset))
+    for name in decided:
+        if asset_key(name) and asset_key(name) not in seen:
+            seen.add(asset_key(name))
+            out.append({"name": str(name).strip(), "provenance": PROVENANCE_DECISION})
     return out
 
 
