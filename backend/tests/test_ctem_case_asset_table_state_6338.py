@@ -153,6 +153,69 @@ def test_a_retest_newer_than_the_finding_wins_and_is_dated() -> None:
     assert out["open_at_source"] == 0
 
 
+def test_a_retest_at_the_fix_with_another_product_open_stays_exposed() -> None:
+    validations = [
+        {
+            "conclusive": True,
+            "evidence_type": "remediation",
+            "provider": "openaev",
+            "ref": "r-2",
+            "at": NOW.isoformat(),
+            "running_versions": [{"asset": "lapt-87", "product": "Node.js", "version": "24.22.1"}],
+        }
+    ]
+    out = table.fold(
+        affected={"assets": [_asset("lapt-87")]},
+        findings=[
+            _finding(
+                "lapt-87",
+                software_vendor="microsoft",
+                software_product="visual_studio_2022",
+                software="Microsoft Visual Studio 2022",
+                installed_version="17.14.25.0",
+            )
+        ],
+        products=NODE,
+        case_fixed_version="24.22.1",
+        validations=validations,
+        now=NOW,
+    )
+    row = _row(out, "lapt-87")
+    # The retest reads the case product at the fix; the open sub-line keeps the row exposed, and every
+    # count agrees with it: the row, ``affected``, ``open_at_source`` and the closing line.
+    assert row["state"] == "exposed" and "Visual Studio" in row["state_reason"]
+    assert row["affected"] is True
+    assert out["open_at_source"] == 1
+    assert not out["closing"]["text"].startswith("Every device is fixed")
+    assert "the sources stop reporting it on 1 device" in out["closing"]["text"]
+
+
+def test_a_newer_fixed_source_with_another_product_open_stays_exposed() -> None:
+    out = table.fold(
+        affected={
+            "assets": [
+                _asset("dexpc", versions=["24.16.0"], status="below_fixed", version_reading={"synced_at": EARLY})
+            ]
+        },
+        findings=[
+            _finding("dexpc", state="fixed", software_product="node.js", last_seen_at=LATE),
+            _finding(
+                "dexpc",
+                software_vendor="microsoft",
+                software_product="visual_studio_2022",
+                software="Microsoft Visual Studio 2022",
+            ),
+        ],
+        products=NODE,
+        case_fixed_version="24.22.1",
+        now=NOW,
+    )
+    row = _row(out, "dexpc")
+    assert row["state"] == "exposed" and "Visual Studio" in row["state_reason"]
+    assert out["open_at_source"] == 1
+    assert not out["closing"]["text"].startswith("Every device is fixed")
+
+
 def test_a_manual_case_takes_the_fix_a_validation_named() -> None:
     case = SimpleNamespace(fixed_version=None, validations=[{"at": EARLY, "fixed_version": "153.0.8010.36"}])
     assert table.known_fix(case) == "153.0.8010.36"

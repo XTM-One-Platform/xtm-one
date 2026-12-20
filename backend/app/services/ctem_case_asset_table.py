@@ -289,7 +289,15 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
     validated = row.get("validated") or None
     open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
     newest_open = max((str(s["last_seen"]) for s in open_sources if s.get("last_seen")), default=None)
+    # Another product on the device still reported open keeps the row exposed, before any "fixed" return:
+    # the state, ``affected``, ``open_at_source`` and :func:`closing` must agree (#6338 review).
+    others = [o for o in row.get("other_products") or () if _sub_state(o) == "exposed"]
+    other_open = None
+    if others:
+        other_open = ("exposed", f"{others[0]['product'] or 'another product'} still reported open", None)
     if validated and validated.get("status") == "fixed" and (not open_sources or _older(newest_open, validated["at"])):
+        if other_open:
+            return other_open
         return (
             "fixed",
             f"{validated['provider'] or 'retest'} read {validated['version']}, at or above the fix",
@@ -311,11 +319,12 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
         # A source that reports it fixed after the inventory's reading wins: the latest reading is the state.
         # An undated inventory reading is never newer than a dated source.
         if newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed)):
+            if other_open:
+                return other_open
             return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
         return "exposed", "runs a version below the fix", row.get("reading_at")
-    others = [o for o in row.get("other_products") or () if _sub_state(o) == "exposed"]
-    if others:
-        return "exposed", f"{others[0]['product'] or 'another product'} still reported open", None
+    if other_open:
+        return other_open
     if status == "fixed":
         return "fixed", "runs a version at or above the fix", row.get("reading_at")
     if fixed_sources:
