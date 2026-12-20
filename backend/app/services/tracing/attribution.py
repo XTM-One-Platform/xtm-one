@@ -302,7 +302,7 @@ async def served_departments(
     runs: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, bool]] = {}
     run_ids = _ids(r.assignment_run_id for r in refs.values())
     if run_ids:
-        rows = await db.execute(
+        run_rows = await db.execute(
             select(
                 AssignmentRun.id,
                 AssignmentRun.agent_id,
@@ -315,7 +315,7 @@ async def served_departments(
             .outerjoin(Agent, Agent.id == AssignmentRun.agent_id)
             .where(AssignmentRun.id.in_(run_ids))
         )
-        for row in rows.all():
+        for row in run_rows.all():
             owners = {row.assignment_owner, row.agent_owner} - {None}
             acting = row.user_id or row.assignment_owner or row.agent_owner
             unattended = row.triggered_by_user_id is None and (acting is None or acting in owners)
@@ -338,13 +338,17 @@ async def served_departments(
                 ).where(LLMTrace.id.in_(parent_ids), LLMTrace.attribution.is_not(None))
             )
         ).all()
-        parent_refs = {
-            row.id: TraceRefs(row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id)
+        parent_refs: dict[Hashable, TraceRefs] = {
+            row.id: TraceRefs(
+                row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id
+            )
             for row in rows
         }
-        parent_people = {row.id: (row.attributed_user_id, row.attribution) for row in rows}
+        parent_people: dict[Hashable, tuple[uuid.UUID | None, str]] = {
+            row.id: (row.attributed_user_id, row.attribution or "") for row in rows
+        }
         resolved = await served_departments(db, parent_refs, parent_people, depth=depth - 1)
-        parents = {parent_id: (parent_people[parent_id][0], placed) for parent_id, placed in resolved.items()}
+        parents = {row.id: (row.attributed_user_id, resolved[row.id]) for row in rows if row.id in resolved}
 
     serving: dict[Hashable, uuid.UUID] = {}
     placed: dict[Hashable, tuple[uuid.UUID | None, str]] = {}
@@ -367,9 +371,7 @@ async def served_departments(
     agent_ids = _ids(serving.values())
     own = {
         row.id: row.cost_department_id
-        for row in (
-            await db.execute(select(Agent.id, Agent.cost_department_id).where(Agent.id.in_(agent_ids)))
-        ).all()
+        for row in (await db.execute(select(Agent.id, Agent.cost_department_id).where(Agent.id.in_(agent_ids)))).all()
     }
     fleets = {
         row.agent_id: row.cost_department_id

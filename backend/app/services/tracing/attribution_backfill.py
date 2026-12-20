@@ -396,7 +396,8 @@ async def _rollup_departments(db: AsyncSession, day: date, mapping: DepartmentMa
             .values(department_id=department_id, department_basis=basis, department_backfilled=True)
             .execution_options(synchronize_session=False)
         )
-        changed += result.rowcount or 0
+        # An UPDATE answers a CursorResult; the base Result type has no rowcount.
+        changed += getattr(result, "rowcount", 0) or 0
     return changed
 
 

@@ -60,14 +60,14 @@ _COLUMNS: dict[str, dict[str, str]] = {
 }
 
 
-def _columns(conn, table: str) -> set[str]:
+def _columns(conn: sa.engine.Connection, table: str) -> set[str]:
     inspector = sa.inspect(conn)
     if not inspector.has_table(table):
         return set()
     return {column["name"] for column in inspector.get_columns(table)}
 
 
-def _grain(conn) -> tuple[str, ...] | None:
+def _grain(conn: sa.engine.Connection) -> tuple[str, ...] | None:
     """The columns of the rollup's unique constraint, in order; None without one."""
     row = conn.execute(
         sa.text(
@@ -84,7 +84,7 @@ def _grain(conn) -> tuple[str, ...] | None:
     return tuple(row) if row else None
 
 
-def _move_grain(conn, columns: tuple[str, ...], index: str) -> None:
+def _move_grain(conn: sa.engine.Connection, columns: tuple[str, ...], index: str) -> None:
     """Put the rollup's unique constraint on *columns*: build *index* in place, then move the constraint onto it."""
     if _grain(conn) == columns:
         return

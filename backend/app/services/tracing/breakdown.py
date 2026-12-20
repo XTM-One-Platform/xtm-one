@@ -91,7 +91,7 @@ class Selection:
             else_=literal(UNATTRIBUTED_KEY),
         )
 
-    def basis_key(self, columns: Any):
+    def basis_key(self, columns: Any) -> Any:
         """Which rule placed the row's department (#6349): ``attribution.DEPARTMENT_BASES``,
         ``unattributed`` (nobody) or ``unstamped`` (not stamped yet). A row resolved
         before the rule existed counts as ``person``."""
