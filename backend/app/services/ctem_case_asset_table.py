@@ -536,9 +536,9 @@ def fold(
         if any(s["state"] == "open" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
         row["state"], row["state_reason"], row["state_at"] = row_state(row, now=now)
-        if row["state"] in {"fixed", "not_affected", "accepted"} and not any(
-            s["state"] == "open" for s in row["sources"]
-        ):
+        # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
+        # conclusive retest at the fix): the row is not counted affected while its state says fixed.
+        if row["state"] in {"fixed", "not_affected", "accepted"}:
             row["affected"] = False
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
@@ -716,6 +716,9 @@ async def read(
         validations=getattr(case, "validations", None),
         accepted_assets=accepted,
         all_accepted=state == "accepted_risk",
+        # #6338 S3: the clock the silent-device rule reads; without it a device no source read for weeks
+        # was never said silent on a live read.
+        now=datetime.now(UTC),
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}
