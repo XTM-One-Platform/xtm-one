@@ -156,6 +156,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       sortValue: (r) => r.fixed_version ?? "",
       csv: (r) => r.fixed_version ?? "",
       hideable: true,
+      // Below 56rem the Status column says whether the fix is reached; the version itself is back from Columns (UX r1 B2 on #6315).
+      hideBelow: "4xl",
     },
     {
       key: "version_status",
