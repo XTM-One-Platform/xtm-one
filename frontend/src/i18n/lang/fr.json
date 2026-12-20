@@ -25073,5 +25073,16 @@
   "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "Usage agentique en temps réel par rapport à l'allocation incluse de 3 000 par an, sans plafond quotidien ni mensuel. Installez une licence Filigran pour porter votre propre capacité.",
   "Busy workers": "Workers saturés",
   "Event loop delay (seconds)": "Retard de la boucle d’événements (secondes)",
-  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Donnez au worker plus de CPU ou une autre réplique, et lisez dans ses journaux les blocages que nomme la surveillance de la boucle d’événements : le worker est en vie, mais son travail attend derrière une boucle saturée."
+  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Donnez au worker plus de CPU ou une autre réplique, et lisez dans ses journaux les blocages que nomme la surveillance de la boucle d’événements : le worker est en vie, mais son travail attend derrière une boucle saturée.",
+  "State at source": "État à la source",
+  "{source}: {state}": "{source} : {state}",
+  "{source}: {state}, last seen {date}": "{source} : {state}, vu pour la dernière fois le {date}",
+  "{source} could not be read: its state on this asset is unknown": "{source} n’a pas pu être lu : son état sur cet actif est inconnu",
+  "{source} could not be read: its rows say Not read": "{source} n’a pas pu être lu : ses lignes indiquent Non lu",
+  "{count, plural, one {# signal from {source}} other {# signals from {source}}}": "{count, plural, one {# signal de {source}} other {# signaux de {source}}}",
+  "Show the signals ({count})": "Afficher les signaux ({count})",
+  "Hide the signals": "Masquer les signaux",
+  "Issues to move": "Problèmes à déplacer",
+  "Pick the open issues to move": "Choisissez les problèmes ouverts à déplacer",
+  "No open issue": "Aucun problème ouvert"
 }
