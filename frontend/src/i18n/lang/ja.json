@@ -25132,6 +25132,8 @@
   "{count, plural, one {# device has no known fix} other {# devices have no known fix}}": "{count, plural, other {# 台のデバイスに既知の修正版がありません}}",
   "{count, plural, one {# device has no data} other {# devices have no data}}": "{count, plural, other {# 台のデバイスにデータがありません}}",
   "Every device is fixed, not affected or accepted: the case closes at its next check.": "すべてのデバイスが修正済み、影響なし、または受容済みです。次回の確認でケースは閉じます。",
+  "The risk is accepted until {date}: the case reopens then, unless the devices are fixed.": "リスクは{date}まで受容されています。その時点でデバイスが修正されていなければ、ケースは再オープンされます。",
+  "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.": "リスクは受容されています。受容の期限が切れた時点でデバイスが修正されていなければ、ケースは再オープンされます。",
   "Closes when {conditions}.": "{conditions}したときに閉じます。",
   "{closes} Also: {blockers}.": "{closes}また：{blockers}。",
   "No device is left to fix, but {blockers}: a person decides.": "修正するデバイスは残っていませんが、{blockers}。担当者が判断します。",
