@@ -21496,6 +21496,7 @@
   "{count, plural, one {# high} other {# high}}": "{count, plural, one {# alta} other {# altas}}",
   "{count, plural, one {# very high} other {# very high}}": "{count, plural, one {# muy alta} other {# muy altas}}",
   "Unmatched": "Sin vincular",
+  "Waiting for a case": "En espera de un caso",
   "Parked": "En reserva",
   "Not in your inventory": "No está en su inventario",
   "OpenAEV note ({type}): context, not a weakness": "Nota de OpenAEV ({type}): contexto, no una debilidad",
