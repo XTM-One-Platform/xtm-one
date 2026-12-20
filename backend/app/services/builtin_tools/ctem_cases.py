@@ -922,13 +922,15 @@ def _cve_rollups(rendered: dict[str, Any], issues: list[dict[str, Any]]) -> dict
     """Case-level CVE rollups from every issue row, whatever the page cut (#2681).
 
     ``cve_ids`` and ``kev_cve_ids`` list the CVEs of the open rows, ``lead_cve`` the KEV one
-    first then the highest CVSS and EPSS. When the signal facts were not read
-    (``members_facts_unread``) and nothing restricts the aggregates, ``kev_count``,
-    ``max_cvss`` and ``max_epss`` stay null (#2225: unknown, never a number read as exact)
+    first then the highest CVSS and EPSS. A closed case (#6304) reads every visible row: its
+    members read ``open: false`` once the decision lands, and its CVEs still say what it was
+    about. When the signal facts were not read (``members_facts_unread``) and nothing restricts
+    the aggregates, ``kev_count``, ``max_cvss`` and ``max_epss`` stay null (#2225: unknown, never a number read as exact)
     and the rows answer ``rows_kev_count``, ``rows_max_cvss`` and ``rows_max_epss``,
     lower bounds of the case that ``rows_facts`` names as such.
     """
-    open_rows = [r for r in issues if r.get("open") and r.get("cve")]
+    closed = rendered.get("state") in CLOSED_STATES
+    open_rows = [r for r in issues if (closed or r.get("open")) and r.get("cve")]
     # A signal row names every KEV CVE of its signal in ``kev_cves`` (#2755), not only its first.
     named_kev = {str(c) for r in open_rows for c in (r.get("kev_cves") or ())}
     # #5606: the CVEs the duplicate sweep re-keyed the case on, recorded on the case.

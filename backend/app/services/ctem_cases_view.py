@@ -1543,12 +1543,27 @@ def case_priority(severity: str | None, details: list[Any]) -> str:
     return rules.default_priority(details) if details else "low"
 
 
+def counts_for_facts(state: str | None, row: CtemCaseIssue) -> bool:
+    """Whether *row* is a member the case's CVE, KEV, CVSS and EPSS facts are computed on (#6304).
+
+    An open case counts its open members (a member closed at source no longer weighs on it). A
+    closed case counts every member: its rows read closed once the decision lands, and its facts
+    say what the case was about (audit, reopen), never a "0 KEV" with no score.
+    """
+    return state in CLOSED_STATES or bool(row.open)
+
+
 def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict[str, Any] | None:
     """The list row of *case* for this viewer, ``None`` when they see none of its issues."""
     visible = visible_members(rows, view)
     if not visible:
         return None
-    details = [view.issues[_member_id(r)] for r in visible if r.open and _member_id(r) in view.issues]
+    # The members the case's facts are computed on (#6304): the open ones of an open case; every member
+    # of a closed case, whose rows the decision or the source closed, so its CVE facts still read.
+    counted = [r for r in rows if counts_for_facts(case.state, r)]
+    details = [
+        view.issues[_member_id(r)] for r in visible if counts_for_facts(case.state, r) and _member_id(r) in view.issues
+    ]
     agg = rules.aggregates(details)
     # One KEV CVE is counted once, from its product member, when a signal names it too (#2041).
     agg["kev_count"] = kev_count(details)
@@ -1556,7 +1571,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # product that does not answer now): the detail aggregates would count only part of the case,
     # so they are null with a reason, never a silent 0 a reader takes for "none". Signal members
     # carry no issue details for anyone and never restrict them.
-    without_details = sum(1 for r in rows if r.open and r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues)
+    without_details = sum(1 for r in counted if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues)
     if without_details:
         agg = {**agg, **{key: None for key in DETAIL_AGGREGATES}}
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
