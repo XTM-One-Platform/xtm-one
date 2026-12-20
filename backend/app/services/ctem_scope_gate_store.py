@@ -4515,6 +4515,55 @@ async def recheck_score_missing(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
+#: #6320: how long a ``score_missing`` hold waits before its scores are read again (OpenCTI scores a CVE later).
+SCORE_MISSING_RECHECK_AFTER = timedelta(hours=6)
+#: #6320: the ``score_missing`` rows one scheduled recheck call selects at most.
+SCORE_MISSING_RECHECK_BATCH = 200
+
+
+def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
+    """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` before *cutoff*."""
+    return (
+        CtemSignal.state == "watchlist",
+        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
+        CtemSignal.updated_at < cutoff,
+        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
+    )
+
+
+async def recheck_score_missing_due(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = SCORE_MISSING_RECHECK_BATCH,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """#6320: the vulnerability signals held ``score_missing`` for :data:`SCORE_MISSING_RECHECK_AFTER`, decided again.
+
+    ``missing_score`` ``hold`` keeps a signal on the watchlist until a score is read, but nothing else re-reads
+    it: :func:`recheck_held` takes the scope reasons only, and the OpenCTI update that scores a CVE sights the
+    vulnerability's own signal, never the relationship signal keyed on the CVE. Every organization's oldest
+    such rows are decided again with the same gate, each in its own savepoint, within *deadline*: a row now
+    scored is weighed on today's policy, one still unscored keeps ``score_missing`` and its moved
+    ``updated_at`` puts it back at the end of the queue. A signal the gate confirms waits for the case sweep.
+    The caller commits.
+    """
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    return await _decide_again(db, rows, now=now, isolate=True, deadline=deadline)
+
+
 async def recheck_source_unmatched(
     db: AsyncSession,
     *,

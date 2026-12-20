@@ -505,6 +505,15 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
                 if rechecked:
                     logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
+            if time.monotonic() < deadline:
+                # #6320: the watchlist rows held for a score read nowhere are read again once their hold is old
+                # enough, so a CVE OpenCTI scores later leaves "held for validation"; on the recheck's share only.
+                rescored = await ctem_scope_gate_store.recheck_score_missing_due(
+                    db, deadline=recheck_deadline(deadline)
+                )
+                await db.commit()
+                if rescored:
+                    logger.info("CTEM score_missing signals decided again: %s", rescored)
             pending = ctem_case_loop.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
