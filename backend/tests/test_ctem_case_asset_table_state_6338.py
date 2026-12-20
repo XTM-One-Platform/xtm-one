@@ -302,6 +302,101 @@ def test_a_finding_that_names_no_software_is_the_case_products() -> None:
     )
 
 
+EDGE_CHROME = [
+    ("Microsoft Edge (Chromium-based)", "149.0.3967.70"),
+    ("Google Chrome", "149.0.7848.97"),
+]
+
+
+def test_a_multi_product_case_compares_each_row_with_its_own_products_fix() -> None:
+    out = table.fold(
+        affected={
+            "assets": [
+                _asset("chrome-pc", versions=["Google Chrome 149.0.7848.97"], status="fixed"),
+                _asset("webview-pc", versions=["Microsoft Edge WebView2 Runtime 149.0.3967.70"], status="fixed"),
+                _asset("edge-pc", versions=["Microsoft Edge 149.0.3967.10"], status="below_fixed"),
+            ]
+        },
+        findings=[],
+        products=EDGE_CHROME,
+        case_fixed_version=None,
+        now=NOW,
+    )
+    # Each row names the fix of the product it runs, never the first map product's fix on every row.
+    assert _row(out, "chrome-pc")["fixed_version"] == "149.0.7848.97"
+    assert _row(out, "webview-pc")["fixed_version"] == "149.0.3967.70"
+    assert _row(out, "edge-pc")["fixed_version"] == "149.0.3967.70"
+    assert [_row(out, n)["state"] for n in ("chrome-pc", "webview-pc", "edge-pc")] == ["fixed", "fixed", "exposed"]
+    # The closing line names no single fix when the rows below it target several.
+    assert "at or above the fix" in out["closing"]["text"]
+
+
+def test_a_retest_of_one_product_is_compared_with_that_products_fix() -> None:
+    validations = [
+        {
+            "conclusive": True,
+            "evidence_type": "remediation",
+            "at": LATE,
+            "provider": "retest",
+            "assets": ["chrome-pc"],
+            "running_versions": [{"asset": "chrome-pc", "product": "Google Chrome", "version": "149.0.7848.97"}],
+        }
+    ]
+    fix_keys = table.product_fix_keys(EDGE_CHROME)
+    read = table._validated_by_asset(validations, [p for p, _ in EDGE_CHROME], None, fix_keys)
+    assert read["chrome-pc"]["status"] == "fixed"
+    assert table.fix_of_reading("Google Chrome 149.0.7848.97", fix_keys) == "149.0.7848.97"
+    assert table.fix_of_reading("Microsoft Edge WebView2 Runtime 149.0", fix_keys) == "149.0.3967.70"
+    assert table.fix_of_reading("Mozilla Firefox 140", fix_keys) is None
+
+
+def test_a_member_only_a_source_reads_is_compared_with_the_fix() -> None:
+    out = table.fold(
+        affected={"assets": [_asset("lapt-9", status="not_comparable")]},
+        findings=[_finding("lapt-9", software_product="node.js", software="Node.js", installed_version="24.16.0")],
+        products=NODE,
+        case_fixed_version="24.22.1",
+        now=NOW,
+    )
+    row = _row(out, "lapt-9")
+    assert row["version_status"] == "below_fixed" and row["state"] == "exposed"
+
+
+def test_an_accepted_risk_case_says_until_when_never_that_it_closes() -> None:
+    out = table.fold(
+        affected={"assets": [_asset("a", versions=["24.16.0"], status="below_fixed")]},
+        findings=[],
+        products=NODE,
+        case_fixed_version="24.22.1",
+        case_state="accepted_risk",
+        all_accepted=True,
+        accepted_until="2027-03-20T00:00:00+00:00",
+        now=NOW,
+    )
+    closing = out["closing"]
+    assert closing["accepted"] is True and closing["accepted_until"] == "2027-03-20"
+    assert "closes at its next check" not in closing["text"]
+    assert closing["text"].startswith("The risk is accepted until 2027-03-20")
+    assert closing["closable"] is False
+
+
+def test_joined_devices_are_counted_apart_from_the_members() -> None:
+    out = table.fold(
+        affected={
+            "assets": [
+                _asset("member", versions=["24.16.0"], status="below_fixed"),
+                _asset("joined", versions=["24.16.0"], status="below_fixed", joined_from="inventory"),
+            ]
+        },
+        findings=[],
+        products=NODE,
+        case_fixed_version="24.22.1",
+        now=NOW,
+    )
+    assert (out["member_count"], out["joined_count"]) == (1, 1)
+    assert _row(out, "joined")["joined"] is True
+
+
 def test_every_row_has_one_of_the_documented_states() -> None:
     out = table.fold(
         affected={"assets": [_asset("x"), {"name": "y", "asset_id": None, "in_inventory": False}]},
