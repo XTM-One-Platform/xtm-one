@@ -198,6 +198,8 @@ COVERAGE_CAUSES: dict[str, tuple[str, str]] = {
     # #6393: the sensor-coverage pass of the inventory evaluation (``ctem_sensor_coverage``).
     "no_sensor": ("no sensor reports", "device"),
     "sensor_silent": ("sensor silent", "device"),
+    # #6395: a device whose sensor reports under a possible match the inventory kept apart: one reconciliation case.
+    "merge_candidate": ("sensor on an unmerged duplicate asset", "device"),
 }
 #: The display name of a source in a coverage roll-up title.
 _COVERAGE_SOURCE_NAMES: dict[str, str] = {"opencrq": "OpenCRQ", "xtm_one": "EDR"}
@@ -2003,14 +2005,6 @@ async def open_from_signal(
         case = await _exposure_case(db, signal, vertical)
         if case is not None and fix.key not in (case.keys or []):
             case.keys = [*(case.keys or []), fix.key]
-    if case is None:
-        # #6400: a blind spot or control decay whose primary asset or asset group an open restore_control or
-        # restore_coverage case already works joins that case (no case opens, no Loop run). A key match came
-        # first (a per-cause roll-up already open included); a new cause roll-up opens only past this join.
-        from app.services.ctem_scoped_join import scoped_case, scoped_path
-
-        if scoped_path(signal):
-            case = await scoped_case(db, signal, await _open_cases(db, signal.organization_id, vertical))
     if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
