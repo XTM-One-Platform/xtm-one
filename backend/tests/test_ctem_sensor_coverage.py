@@ -183,6 +183,11 @@ async def test_each_blind_spot_is_recorded_once_on_path_12(monkeypatch: pytest.M
     monkeypatch.setattr(coverage, "_edr_present", _present)
     monkeypatch.setattr(coverage, "_read_devices", _devices)
     monkeypatch.setattr(coverage, "_sensor_seen", _seen)
+
+    async def _no_matches(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {}  # #6395: no possible match of the bare device holds a sensor
+
+    monkeypatch.setattr(coverage, "match_sensors", _no_matches)
     monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)

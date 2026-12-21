@@ -40,7 +40,7 @@ from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
-from app.services.time_after_write import times_after, write_note
+from app.services.time_after_write import planned_times_of, times_after, write_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -1279,8 +1279,34 @@ def _recorded_ticket(case: Any, integration: str, key: str) -> dict[str, Any] | 
     return None
 
 
-def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+async def run_timer_due_times(user_id: str, agent_id: str, run_id: str | None) -> list[datetime]:
+    """The due times of the timers *run_id* armed (#6390): a case note naming one writes a plan."""
+    if not run_id or not agent_id:
+        return []
+    from app.services import platform_timers
+
+    try:
+        timers = await platform_timers.list_timers(
+            user_id=user_id, agent_id=agent_id, run_id=run_id, state="all", limit=200
+        )
+    except Exception:
+        logger.info("CTEM case note: timers of run %s unreadable", run_id, exc_info=True)
+        return []
+    due: list[datetime] = []
+    for timer in timers:
+        when = _when(timer.get("due_at"))
+        if when is not None:
+            due.append(when)
+    return due
+
+
+def build_ctem_case_tools(
+    *, user_id: str, agent_id: str, run_id: str | None = None
+) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The four case tools, acting for *user_id*; every write is recorded with *agent_id* as actor.
+
+    *run_id* is the run the tools serve: a case note naming the due time of a timer it armed
+    is a plan, never a time after the write (#6390).
 
     A side finding becomes a signal recorded for *user_id* (#5723), the agent in ``recorded_by_agent_id``:
     the scope gate reads its scores with that person's OpenCTI and OpenCRQ access, never an agent id's.
@@ -2056,7 +2082,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # #6088: a time later than this write cannot have been observed: the text is kept,
                 # the times are named on the case history and in the answer, never refused.
                 written_at = datetime.now(UTC)
-                late_times = times_after("\n".join(t for t in (evidence, note, reason) if t), written_at)
+                # #6390: a time equal to a planned field of the case or to a timer this run armed is a plan.
+                planned = planned_times_of(case) + await run_timer_due_times(user_id, agent_id, run_id)
+                late_times = times_after(
+                    "\n".join(t for t in (evidence, note, reason) if t), written_at, planned=planned
+                )
                 late_note = write_note(late_times, written_at)
                 if late_note:
                     db.add(case_loop._event(case.id, rules.SYSTEM_ACTOR, "note", written_at, reason=late_note[:1000]))
