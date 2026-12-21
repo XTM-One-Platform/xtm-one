@@ -2594,7 +2594,8 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
     relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
     the qualifying rule, the decisive factor and the scorer; ``None`` without a record, its
-    ``factors`` ``None`` on a record written before they were. A read path: nothing is written.
+    ``factors`` ``None`` on a record written before they were. ``below_bar_settled`` is served when the
+    record carries it (#6415). A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
@@ -2608,7 +2609,11 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     headline = loop.scoping_headline(newest.reason, relevance)
     if not headline:
         return None
-    return {**headline, "at": at.isoformat(), "relevance": loop.relevance_explained(relevance)}
+    served = {**headline, "at": at.isoformat(), "relevance": loop.relevance_explained(relevance)}
+    if relevance is not None and isinstance(relevance.get("below_bar_settled"), bool):
+        # #6415: the scorer's flag, when recorded: false says a fact no source read could lift the score.
+        served["below_bar_settled"] = relevance["below_bar_settled"]
+    return served
 
 
 def pir_quality(pir: Any) -> dict[str, Any]:

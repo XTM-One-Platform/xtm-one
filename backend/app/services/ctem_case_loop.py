@@ -5436,7 +5436,9 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     ``scorer`` (``{agent_id, agent_name, run_id, at}``, the analyst run that scored it), ``pir_id``
     (the decisive PIR) and ``name_match_cves`` (``[{cve, confidence}]``, the CVEs a source linked to
     the threat by a name match alone), ``mapped_cves`` (``[{cve, basis, source}]``, the CVEs the case's
-    advisory id maps to, #6263). *relevance* is the Threat Relevance Analyst's answer for the
+    advisory id maps to, #6263), ``below_bar_settled`` (#6415: the finalize step's flag on a threat not
+    relevant, true when no unread fact can lift the score to the bar; the close guard of
+    ``ctem_cases.not_relevant_close_refusal`` reads it). *relevance* is the Threat Relevance Analyst's answer for the
     case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``
     required, ``relevant`` a boolean when given, the PIR figures when the analyst read a PIR.
     Raises :class:`ctem_cases.CaseRuleError`.
@@ -5450,6 +5452,11 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     if relevant is not None and not isinstance(relevant, bool):
         raise rules.CaseRuleError("relevance.relevant must be true or false")
     record["relevant"] = relevant
+    settled = relevance.get("below_bar_settled")
+    if settled is not None:
+        if not isinstance(settled, bool):
+            raise rules.CaseRuleError("relevance.below_bar_settled must be true or false")
+        record["below_bar_settled"] = settled
     if relevance.get("factors") is not None:
         record["factors"] = _factors(relevance["factors"])
     if relevance.get("rule") is not None:

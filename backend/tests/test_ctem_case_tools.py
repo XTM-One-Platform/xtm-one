@@ -69,6 +69,10 @@ class _Db:
         # No decision a person cancelled or answered (#4312): first() reads none.
         return SimpleNamespace(scalars=lambda: [], first=lambda: None)
 
+    async def scalars(self, _query: object) -> list:
+        # An agent's not_relevant close reads the case's scoping notes, relevance and gate events (#6415): none here.
+        return []
+
 
 @pytest.fixture
 def env(monkeypatch):
