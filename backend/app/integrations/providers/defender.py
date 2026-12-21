@@ -524,13 +524,6 @@ _IDENTIFIER_COLUMNS = {
     "initiatingprocesssha1": "InitiatingProcessSHA1",
     "initiatingprocesssha256": "InitiatingProcessSHA256",
 }
-# The file a file action targets, by identifier: the column naming that file in the query.
-_FILE_NAME_COLUMNS = {
-    "sha1": "FileName",
-    "sha256": "FileName",
-    "initiatingprocesssha1": "InitiatingProcessFileName",
-    "initiatingprocesssha256": "InitiatingProcessFileName",
-}
 # Signed operating-system binaries and interpreters: a file action on them (quarantine, block) is
 # never a remediation, it disables the system tool every hit runs through.
 _SYSTEM_BINARIES = frozenset(
@@ -615,27 +608,25 @@ def _detection_rule_problems(
                         problems.append(
                             f"the {list_name} entity maps {field} to column {column}, which the query does not project"
                         )
+    # ``actions`` are automated action items ({"action": kind, "<field>Column": column}, #6378).
     for action in actions or []:
-        kind = str((action or {}).get("@odata.type") or "").rsplit(".", 1)[-1]
-        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
-            problems.append(
-                f"{kind}: Defender custom detections have no process kill action; "
-                "use stopAndQuarantineFile on a file hash, isolateDevice, or keep the rule alert-only"
-            )
-            continue
-        identifiers = [i.strip() for i in str((action or {}).get("identifier") or "").split(",") if i.strip()]
-        for identifier in identifiers:
-            column = _IDENTIFIER_COLUMNS.get(identifier.lower(), identifier[:1].upper() + identifier[1:])
-            if columns is not None and column.lower() not in columns:
+        kind = str((action or {}).get("action") or "automated action")
+        for field, column in (action or {}).items():
+            if not str(field).endswith("Column") or not column:
+                continue
+            if columns is not None and str(column).lower() not in columns:
                 problems.append(
-                    f"{kind or 'response action'} needs the column {column} in the query output "
-                    f"(identifier {identifier}), which the query does not project"
+                    f"{kind} needs the column {column} in the query output ({field}), which the query does not project"
                 )
-            name_column = _FILE_NAME_COLUMNS.get(identifier.lower())
-            names = _file_names_matched(query, name_column) if name_column else None
+            if field not in ("sha1Column", "sha256Column"):
+                continue
+            name_column = (
+                "InitiatingProcessFileName" if str(column).lower().startswith("initiatingprocess") else "FileName"
+            )
+            names = _file_names_matched(query, name_column)
             if names and names <= _SYSTEM_BINARIES:
                 problems.append(
-                    f"{kind or 'response action'} would target only {', '.join(sorted(names))}, "
+                    f"{kind} would target only {', '.join(sorted(names))}, "
                     "a signed operating-system binary: a file action on it is never a remediation"
                 )
     return problems
@@ -695,12 +686,17 @@ def _strip_kql_strings(query: str) -> str:
 # The limits, as both rule tools state them to the model (#5649).
 _RULE_LIMITS = (
     "Defender refuses or cannot act on: more than 3 distinct {{Column}} dynamic properties across "
-    "alert_title and description; an entity (device, user, mailbox) or a response action identifier "
-    "(e.g. SHA1 for stopAndQuarantineFile) whose column the query does not project; a file action "
+    "alert_title and description; an entity (device, user, mailbox) or an automated action column "
+    "(e.g. sha1Column for stopAndQuarantineFiles) whose column the query does not project; a file action "
     "whose only target is a signed system binary (powershell.exe, cmd.exe); any process kill (none "
     "exists). Such a rule is refused, nothing written: pass validate true to check a change before "
     "its approval."
 )
+_RESPONSE_ACTIONS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "object"},
+    "description": 'Automated actions, e.g. {"action": "isolateDevices", "deviceIdColumn": "DeviceId"}',
+}
 _VALIDATE_PROPERTY: dict[str, Any] = {
     "type": "boolean",
     "default": False,
@@ -708,39 +704,76 @@ _VALIDATE_PROPERTY: dict[str, Any] = {
 }
 
 
-# The response action types a custom detection rule takes, by short type name, with the
-# identifiers each one accepts (Graph beta responseAction and its derived types, #5661).
+# The automated actions a custom detection rule takes (#6378): Graph beta ``detectionAction.automatedActions``,
+# an automatedActionSet holding one list per action kind, each item naming the query columns that locate
+# its target. ``detectionAction.responseActions`` was removed from the resource on 2026-10-01: it is never
+# sent, it is still read on a rule that carries it (shown as legacy), and its item shape (@odata.type plus
+# identifier, #5661) is accepted as input when it maps onto an automated action.
 _GRAPH_SECURITY_NS = "microsoft.graph.security."
+_DEVICE_ACTION = (("deviceIdColumn",), ())
+_FILE_ACTION = (("sha1Column", "sha256Column"), ("deviceGroupNames",))
+_EMAIL_ACTION = (("networkMessageIdColumn", "recipientColumn"), ())
+_AUTOMATED_ACTION_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    # kind: (the column fields it takes, at least one given; the other fields it takes)
+    "isolateDevices": (("deviceIdColumn",), ("isolationType",)),
+    "initiateInvestigations": _DEVICE_ACTION,
+    "collectInvestigationPackages": _DEVICE_ACTION,
+    "restrictAppExecutions": _DEVICE_ACTION,
+    "runAntivirusScans": _DEVICE_ACTION,
+    "stopAndQuarantineFiles": (("deviceIdColumn", "sha1Column"), ()),
+    "allowFiles": _FILE_ACTION,
+    "blockFiles": _FILE_ACTION,
+    "disableUsers": (("accountSidColumn",), ()),
+    "forceUserPasswordResets": (("accountSidColumn",), ()),
+    "markUsersAsCompromised": (("accountObjectIdColumn",), ()),
+    "hardDeleteEmails": _EMAIL_ACTION,
+    "softDeleteEmails": _EMAIL_ACTION,
+    "moveEmailsToInbox": _EMAIL_ACTION,
+    "moveEmailsToDeletedItems": _EMAIL_ACTION,
+    "moveEmailsToJunk": _EMAIL_ACTION,
+}
+_ISOLATION_TYPES = ("full", "selective")
+# The legacy response action types, with the identifiers each one accepted (#5661), and the
+# automated action kind each one maps to.
 _DEVICE_IDENTIFIERS = frozenset({"deviceid"})
 _FILE_IDENTIFIERS = frozenset({"sha1", "initiatingprocesssha1", "sha256", "initiatingprocesssha256"})
 _EMAIL_IDENTIFIERS = frozenset({"networkmessageid", "recipientemailaddress"})
 _SID_IDENTIFIERS = frozenset({"accountsid", "initiatingprocessaccountsid", "requestaccountsid", "onpremsid"})
-_RESPONSE_ACTION_IDENTIFIERS: dict[str, frozenset[str]] = {
-    "stopAndQuarantineFileResponseAction": frozenset({"deviceid", "sha1", "initiatingprocesssha1"}),
-    "allowFileResponseAction": _FILE_IDENTIFIERS,
-    "blockFileResponseAction": _FILE_IDENTIFIERS,
-    "isolateDeviceResponseAction": _DEVICE_IDENTIFIERS,
-    "restrictAppExecutionResponseAction": _DEVICE_IDENTIFIERS,
-    "runAntivirusScanResponseAction": _DEVICE_IDENTIFIERS,
-    "collectInvestigationPackageResponseAction": _DEVICE_IDENTIFIERS,
-    "initiateInvestigationResponseAction": _DEVICE_IDENTIFIERS,
-    "disableUserResponseAction": _SID_IDENTIFIERS,
-    "forceUserPasswordResetResponseAction": _SID_IDENTIFIERS,
-    "markUserAsCompromisedResponseAction": frozenset(
-        {"accountobjectid", "initiatingprocessaccountobjectid", "serviceprincipalid", "recipientobjectid"}
+_RESPONSE_ACTION_IDENTIFIERS: dict[str, tuple[str, frozenset[str]]] = {
+    "stopAndQuarantineFileResponseAction": (
+        "stopAndQuarantineFiles",
+        frozenset({"deviceid", "sha1", "initiatingprocesssha1"}),
     ),
-    "hardDeleteResponseAction": _EMAIL_IDENTIFIERS,
-    "softDeleteResponseAction": _EMAIL_IDENTIFIERS,
-    "moveToInboxResponseAction": _EMAIL_IDENTIFIERS,
-    "moveToDeletedItemsResponseAction": _EMAIL_IDENTIFIERS,
-    "moveToJunkResponseAction": _EMAIL_IDENTIFIERS,
+    "allowFileResponseAction": ("allowFiles", _FILE_IDENTIFIERS),
+    "blockFileResponseAction": ("blockFiles", _FILE_IDENTIFIERS),
+    "isolateDeviceResponseAction": ("isolateDevices", _DEVICE_IDENTIFIERS),
+    "restrictAppExecutionResponseAction": ("restrictAppExecutions", _DEVICE_IDENTIFIERS),
+    "runAntivirusScanResponseAction": ("runAntivirusScans", _DEVICE_IDENTIFIERS),
+    "collectInvestigationPackageResponseAction": ("collectInvestigationPackages", _DEVICE_IDENTIFIERS),
+    "initiateInvestigationResponseAction": ("initiateInvestigations", _DEVICE_IDENTIFIERS),
+    "disableUserResponseAction": ("disableUsers", _SID_IDENTIFIERS),
+    "forceUserPasswordResetResponseAction": ("forceUserPasswordResets", _SID_IDENTIFIERS),
+    "markUserAsCompromisedResponseAction": (
+        "markUsersAsCompromised",
+        frozenset({"accountobjectid", "initiatingprocessaccountobjectid", "serviceprincipalid", "recipientobjectid"}),
+    ),
+    "hardDeleteResponseAction": ("hardDeleteEmails", _EMAIL_IDENTIFIERS),
+    "softDeleteResponseAction": ("softDeleteEmails", _EMAIL_IDENTIFIERS),
+    "moveToInboxResponseAction": ("moveEmailsToInbox", _EMAIL_IDENTIFIERS),
+    "moveToDeletedItemsResponseAction": ("moveEmailsToDeletedItems", _EMAIL_IDENTIFIERS),
+    "moveToJunkResponseAction": ("moveEmailsToJunk", _EMAIL_IDENTIFIERS),
 }
-# Detail fields a response action may carry beside its identifier, shown on read.
+# Detail fields a legacy response action may carry beside its identifier, shown on read.
 _RESPONSE_ACTION_DETAILS = ("deviceGroupIds", "deviceGroupNames", "isolationType")
+_NO_KILL = (
+    "Defender custom detections have no process kill action; "
+    "use stopAndQuarantineFiles on a file hash, isolateDevices, or keep the rule alert-only"
+)
+_ACTION_EXAMPLE = '{"action": "isolateDevices", "deviceIdColumn": "DeviceId", "isolationType": "full"}'
 
 
 def _action_type(action: Any) -> str:
-    """The short type of a response action (restrictAppExecutionResponseAction), or ''."""
+    """The short type of a legacy response action (restrictAppExecutionResponseAction), or ''."""
     raw = str((action or {}).get("@odata.type") or "") if isinstance(action, dict) else ""
     return raw.lstrip("#").rsplit(".", 1)[-1]
 
@@ -750,54 +783,162 @@ def _action_identifiers(action: Any) -> list[str]:
     return [i.strip() for i in str(raw or "").split(",") if i.strip()]
 
 
-def _response_action_problems(actions: list[Any]) -> list[str]:
-    """Why these response action items cannot be sent as given (#5661); empty when each is well formed.
+def _identifier_field(identifier: str) -> str:
+    """The automated action column field a legacy identifier maps to (deviceId: deviceIdColumn)."""
+    key = identifier.lower()
+    if key == "deviceid":
+        return "deviceIdColumn"
+    if key in _SID_IDENTIFIERS:
+        return "accountSidColumn"
+    if key == "networkmessageid":
+        return "networkMessageIdColumn"
+    if key == "recipientemailaddress":
+        return "recipientColumn"
+    if key.endswith("sha256"):
+        return "sha256Column"
+    if key.endswith("sha1"):
+        return "sha1Column"
+    return "accountObjectIdColumn"
 
-    Each item needs a known ``#microsoft.graph.security.*ResponseAction`` @odata.type and an
-    identifier that type takes; Graph may accept anything else and store something different.
-    A process kill is left to the Defender limits, which name the alternatives.
-    """
-    problems: list[str] = []
+
+def _legacy_to_automated(position: int, action: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """A legacy responseAction item as an automated action item, or why it does not map."""
+    raw = str(action.get("@odata.type") or "").strip()
+    kind = _action_type(action)
+    if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
+        return None, f"{kind}: {_NO_KILL}"
     known = {name.lower(): name for name in _RESPONSE_ACTION_IDENTIFIERS}
+    name = known.get(kind.lower())
+    if not raw.lstrip("#").startswith(_GRAPH_SECURITY_NS) or name is None:
+        return None, (
+            f"response action {position} has the unknown type {raw}; give an automated action such as "
+            f"{_ACTION_EXAMPLE}, actions: {', '.join(_AUTOMATED_ACTION_FIELDS)}"
+        )
+    target, allowed = _RESPONSE_ACTION_IDENTIFIERS[name]
+    identifiers = _action_identifiers(action)
+    wrong = [i for i in identifiers if i.lower() not in allowed]
+    if not identifiers or wrong:
+        return None, (
+            f"{name} needs an identifier among {', '.join(sorted(allowed))}"
+            + (f", not {', '.join(wrong)}" if wrong else " (none given)")
+        )
+    item: dict[str, Any] = {"action": target}
+    for identifier in identifiers:
+        field = _identifier_field(identifier)
+        if field in item:
+            return None, f"{name} names two {field} identifiers; give one automated action per column"
+        item[field] = _IDENTIFIER_COLUMNS.get(identifier.lower(), identifier[:1].upper() + identifier[1:])
+    if action.get("isolationType") and target == "isolateDevices":
+        item["isolationType"] = action["isolationType"]
+    if action.get("deviceGroupNames") and "deviceGroupNames" in _AUTOMATED_ACTION_FIELDS[target][1]:
+        item["deviceGroupNames"] = list(action["deviceGroupNames"])
+    return item, None
+
+
+def _automated_item(position: int, action: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """An automated action item as given ({action, column fields}), checked, or why it cannot be sent."""
+    raw = str(action.get("action") or "").strip()
+    if re.search(r"kill|terminat", raw, flags=re.IGNORECASE):
+        return None, f"{raw}: {_NO_KILL}"
+    kind = {k.lower(): k for k in _AUTOMATED_ACTION_FIELDS}.get(raw.lower())
+    if kind is None:
+        return None, (
+            f"response action {position} has the unknown action {raw}; actions: {', '.join(_AUTOMATED_ACTION_FIELDS)}"
+        )
+    columns, others = _AUTOMATED_ACTION_FIELDS[kind]
+    fields = {k: v for k, v in action.items() if k not in ("action", "@odata.type")}
+    unknown = sorted(k for k in fields if k not in columns and k not in others)
+    if unknown:
+        return None, f"{kind} takes {', '.join([*columns, *others])}, not {', '.join(unknown)}"
+    if not any(isinstance(fields.get(c), str) and fields[c].strip() for c in columns):
+        return None, f"{kind} needs a query column in {' or '.join(columns)}"
+    isolation = fields.get("isolationType")
+    if isolation is not None and isolation not in _ISOLATION_TYPES:
+        return None, f"isolateDevices takes the isolationType {' or '.join(_ISOLATION_TYPES)}, not {isolation}"
+    return {"action": kind, **{k: v for k, v in fields.items() if v not in (None, "", [])}}, None
+
+
+def _automated_actions_from_input(actions: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The tool's response_actions as automated action items, and why any cannot be sent (#6378, #5661).
+
+    An item is either an automated action ({"action": "isolateDevices", "deviceIdColumn": "DeviceId"})
+    or a legacy responseAction (@odata.type and identifier) that maps onto one; Graph may accept
+    anything else and store something different, so it is refused before any call.
+    """
+    items: list[dict[str, Any]] = []
+    problems: list[str] = []
     for position, action in enumerate(actions or [], start=1):
         if not isinstance(action, dict):
             problems.append(f"response action {position} is not an object")
             continue
-        raw = str(action.get("@odata.type") or "").strip()
-        if not raw:
-            problems.append(
-                f"response action {position} has no @odata.type "
-                "(e.g. #microsoft.graph.security.isolateDeviceResponseAction)"
+        if str(action.get("action") or "").strip():
+            item, problem = _automated_item(position, action)
+        elif str(action.get("@odata.type") or "").strip():
+            item, problem = _legacy_to_automated(position, action)
+        else:
+            item, problem = (
+                None,
+                f"response action {position} has no @odata.type and no action (e.g. {_ACTION_EXAMPLE})",
             )
-            continue
-        kind = _action_type(action)
-        if re.search(r"kill|terminat", kind, flags=re.IGNORECASE):
-            continue
-        name = known.get(kind.lower())
-        if not raw.lstrip("#").startswith(_GRAPH_SECURITY_NS) or name is None:
-            problems.append(
-                f"response action {position} has the unknown type {raw}; known types: "
-                + ", ".join(sorted(_RESPONSE_ACTION_IDENTIFIERS))
-            )
-            continue
-        allowed = _RESPONSE_ACTION_IDENTIFIERS[name]
-        identifiers = _action_identifiers(action)
-        wrong = [i for i in identifiers if i.lower() not in allowed]
-        if not identifiers or wrong:
-            problems.append(
-                f"{name} needs an identifier among {', '.join(sorted(allowed))}"
-                + (f", not {', '.join(wrong)}" if wrong else " (none given)")
-            )
-    return problems
+        if problem:
+            problems.append(problem)
+        elif item:
+            items.append(item)
+    return items, problems
 
 
-def _action_key(action: Any) -> tuple[str, tuple[str, ...]]:
-    """What identifies a response action when sent and stored are compared: type and identifiers."""
-    return _action_type(action).lower(), tuple(sorted(i.lower() for i in _action_identifiers(action)))
+def _automated_action_set(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """The automatedActionSet to send: every kind present, its list empty unless an item names it."""
+    action_set: dict[str, list[dict[str, Any]]] = {kind: [] for kind in _AUTOMATED_ACTION_FIELDS}
+    for item in items:
+        action_set[str(item["action"])].append({k: v for k, v in item.items() if k != "action"})
+    return action_set
+
+
+def _stored_automated_actions(detection_action: dict[str, Any]) -> list[dict[str, Any]]:
+    """The automated actions a stored rule carries, as items ({action, fields})."""
+    action_set = detection_action.get("automatedActions") or {}
+    items: list[dict[str, Any]] = []
+    for kind, entries in action_set.items() if isinstance(action_set, dict) else []:
+        if str(kind).startswith("@") or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict):
+                fields = {k: v for k, v in entry.items() if not str(k).startswith("@") and v not in (None, "", [])}
+                items.append({"action": kind, **fields})
+    return items
+
+
+def _legacy_as_automated(actions: list[Any]) -> list[dict[str, Any]]:
+    """The legacy response actions that map onto automated action items (for the rule checks)."""
+    items: list[dict[str, Any]] = []
+    for position, action in enumerate(actions or [], start=1):
+        item, _ = _legacy_to_automated(position, action) if isinstance(action, dict) else (None, None)
+        if item:
+            items.append(item)
+    return items
+
+
+def _automated_key(item: dict[str, Any]) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """What identifies an automated action when sent and stored are compared: its kind and columns."""
+    columns = sorted((k, str(v).lower()) for k, v in item.items() if k.endswith("Column") and v)
+    return str(item.get("action") or "").lower(), tuple(columns)
+
+
+def _fmt_automated_action(item: dict[str, Any]) -> str:
+    """``isolateDevices (deviceIdColumn=DeviceId, isolationType=full)``."""
+    fields = [
+        f"{k}={','.join(map(str, v)) if isinstance(v, list) else v}" for k, v in item.items() if k != "action" and v
+    ]
+    return f"{item.get('action') or '?'} ({', '.join(fields)})"
+
+
+def _fmt_automated_actions(items: list[dict[str, Any]]) -> str:
+    return "; ".join(_fmt_automated_action(i) for i in items) if items else "none"
 
 
 def _fmt_response_action(action: Any) -> str:
-    """``restrictAppExecutionResponseAction (identifier=deviceId)``, with group ids or isolation when present."""
+    """A legacy action: ``restrictAppExecutionResponseAction (identifier=deviceId)``, with details."""
     if not isinstance(action, dict):
         return str(action)
     fields = [f"identifier={action.get('identifier') or '?'}"]
@@ -812,19 +953,51 @@ def _fmt_response_actions(actions: list[Any]) -> str:
     return "; ".join(_fmt_response_action(a) for a in actions) if actions else "none"
 
 
-def _response_actions_mismatch(sent: list[Any], stored: list[Any]) -> str | None:
-    """An error naming what was sent and what Defender stored, or None when they match (#5661)."""
-    if sorted(map(_action_key, sent or [])) == sorted(map(_action_key, stored or [])):
-        return None
-    stored_keys = [_action_key(a) for a in stored or []]
-    missing = [a for a in sent or [] if _action_key(a) not in stored_keys]
-    lines = f" Missing from the stored rule: {_fmt_response_actions(missing)}." if missing else ""
-    return (
-        "Error: Defender did not store the response actions as sent."
-        f" Sent: {_fmt_response_actions(list(sent or []))}."
-        f" Stored: {_fmt_response_actions(list(stored or []))}.{lines}"
-        " The change is not applied: check the action types and identifiers before writing again."
+# Where a person removes what Graph no longer changes (#6378).
+_LEGACY_PORTAL_STEP = (
+    "remove them in the Microsoft Defender portal (Investigation & response > Hunting > Custom detection "
+    "rules, open the rule, Edit, Automated actions step, then save)"
+)
+
+
+def _automated_actions_mismatch(
+    sent: list[dict[str, Any]], stored: list[dict[str, Any]], legacy: list[Any]
+) -> str | None:
+    """An error naming what was sent and what Defender stored, or None when the rule holds exactly what was sent.
+
+    Legacy response actions left on the rule are part of what it does, and Graph no longer changes them
+    (#6378): the change is then not complete, whatever the automated actions hold. A legacy entry that
+    is the same action as a stored automated one (Graph showing one action in both forms) is not a leftover.
+    """
+    stored_keys = {_automated_key(a) for a in stored}
+    leftover: list[Any] = []
+    for position, entry in enumerate(legacy or [], start=1):
+        mapped = _legacy_to_automated(position, entry)[0] if isinstance(entry, dict) else None
+        if mapped is None or _automated_key(mapped) not in stored_keys:
+            leftover.append(entry)
+    legacy = leftover
+    legacy_note = (
+        f" The rule also still carries the legacy response actions {_fmt_response_actions(legacy)}, which Graph "
+        f"no longer changes since 2026-10-01: {_LEGACY_PORTAL_STEP}."
+        if legacy
+        else ""
     )
+    if sorted(map(_automated_key, sent)) != sorted(map(_automated_key, stored)):
+        missing = [a for a in sent if _automated_key(a) not in stored_keys]
+        lines = f" Missing from the stored rule: {_fmt_automated_actions(missing)}." if missing else ""
+        return (
+            "Error: Defender did not store the response actions as sent."
+            f" Sent: {_fmt_automated_actions(sent)}."
+            f" Stored: {_fmt_automated_actions(stored)}.{lines}{legacy_note}"
+            " The change is not applied: check the action kinds and columns before writing again."
+        )
+    if legacy:
+        return (
+            "Error: the change is not complete. Defender stored the automated actions as sent "
+            f"({_fmt_automated_actions(sent)}), but the rule still carries the legacy response actions "
+            f"{_fmt_response_actions(legacy)}, which Graph no longer changes since 2026-10-01: {_LEGACY_PORTAL_STEP}."
+        )
+    return None
 
 
 def _not_applicable(problems: list[str]) -> str:
@@ -1111,16 +1284,21 @@ def _fmt_detection_rule(rule: dict[str, Any]) -> str:
         f"    Enabled: {rule.get('isEnabled', '?')} | Period: {schedule.get('period', '?')} | "
         f"Severity: {template.get('severity', '?')} | Category: {template.get('category', '?')}\n"
         f"    Alert title: {template.get('title', '?')} | MITRE: {techniques}\n"
-        f"    Response actions: {_fmt_action_count(action.get('responseActions') or [])}\n"
+        f"    Response actions: {_fmt_action_count(action)}\n"
         f"    Last run: {_dt(run.get('lastRunDateTime'))} {run.get('status') or ''}".rstrip()
     )
 
 
-def _fmt_action_count(actions: list[Any]) -> str:
-    """``2 (isolateDeviceResponseAction, restrictAppExecutionResponseAction)`` or ``0``."""
-    if not actions:
-        return "0"
-    return f"{len(actions)} ({', '.join(_action_type(a) or 'untyped' for a in actions)})"
+def _fmt_action_count(detection_action: dict[str, Any]) -> str:
+    """``2 automated (isolateDevices, restrictAppExecutions)``, ``1 legacy (...)``, both, or ``0``."""
+    automated = _stored_automated_actions(detection_action)
+    legacy = list(detection_action.get("responseActions") or [])
+    parts = []
+    if automated:
+        parts.append(f"{len(automated)} automated ({', '.join(str(a['action']) for a in automated)})")
+    if legacy:
+        parts.append(f"{len(legacy)} legacy ({', '.join(_action_type(a) or 'untyped' for a in legacy)})")
+    return "; ".join(parts) or "0"
 
 
 def _outcome_unknown(err: str) -> bool:
@@ -2927,14 +3105,24 @@ def build_tools(
         template = (rule.get("detectionAction") or {}).get("alertTemplate") or {}
         query = (rule.get("queryCondition") or {}).get("queryText", "")
         assets = _fmt_impacted_assets(template)
-        actions = (rule.get("detectionAction") or {}).get("responseActions") or []
+        detection_action = rule.get("detectionAction") or {}
+        automated = _stored_automated_actions(detection_action)
+        legacy = list(detection_action.get("responseActions") or [])
         lines = [
             _fmt_detection_rule(rule).strip(),
             f"Created by: {rule.get('createdBy', '?')} at {_dt(rule.get('createdDateTime'))}",
             f"Description: {_trunc(template.get('description'), 800) or 'none'}",
             f"Recommended actions: {_trunc(template.get('recommendedActions'), 800) or 'none'}",
             f"Impacted assets: {assets or 'none'}",
-            f"Response action details: {_fmt_response_actions(actions)}",
+            f"Automated actions: {_fmt_automated_actions(automated)}",
+            *(
+                [
+                    f"Legacy response actions (responseActions, no longer changed by Graph since 2026-10-01): "
+                    f"{_fmt_response_actions(legacy)}"
+                ]
+                if legacy
+                else []
+            ),
             f"Query:\n{query}",
         ]
         return "\n".join(lines)
@@ -3033,10 +3221,10 @@ def build_tools(
         impacted, problem = _impacted_assets(impacted_assets)
         if problem:
             return problem
-        malformed = _response_action_problems(list(response_actions or []))
+        items, malformed = _automated_actions_from_input(list(response_actions or []))
         if malformed:
             return _not_applicable(malformed)
-        problems = _detection_rule_problems(query, alert_title, description, impacted, list(response_actions or []))
+        problems = _detection_rule_problems(query, alert_title, description, impacted, items)
         problems += _non_tactic_problems(category, list(mitre_techniques or []))
         problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
         if period == "0":
@@ -3077,7 +3265,8 @@ def build_tools(
                     recommended_actions,
                     impacted,
                 ),
-                "responseActions": list(response_actions or []),
+                # Never responseActions: removed from the Graph resource on 2026-10-01 (#6378).
+                **({"automatedActions": _automated_action_set(items)} if items else {}),
             },
         }
         resp, err = await _detection_request(
@@ -3114,8 +3303,8 @@ def build_tools(
         if err or resp is None:
             return err or "Error: no response."
         created = resp.json()
-        if response_actions:
-            mismatch = await _read_back_response_actions(str(created.get("id") or ""), list(response_actions))
+        if items:
+            mismatch = await _read_back_automated_actions(str(created.get("id") or ""), items)
             if mismatch:
                 return f"{mismatch} The rule itself was created (id: {created.get('id', '?')}): {display_name}."
         return (
@@ -3150,7 +3339,7 @@ def build_tools(
         problem = _check_rule_values(period, severity)
         if problem:
             return problem
-        malformed = _response_action_problems(list(response_actions or []))
+        items, malformed = _automated_actions_from_input(list(response_actions or []))
         if malformed:
             return _not_applicable(malformed)
         url = f"{_DETECTION_RULES_URL}/{_url_encode(rule_id, safe='')}"
@@ -3225,15 +3414,20 @@ def build_tools(
             if category_now:
                 template["category"] = category_now
             action["alertTemplate"] = template
+            # Removed from the Graph resource on 2026-10-01 (#6378): never sent back; the stored
+            # legacy actions are still checked and reported by the read-back.
+            legacy_stored = list(action.pop("responseActions", None) or [])
             if response_actions is not None:
-                action["responseActions"] = list(response_actions)
+                action["automatedActions"] = _automated_action_set(items)
             if checked:
                 problems = _detection_rule_problems(
                     query if query is not None else (stored.get("queryCondition") or {}).get("queryText", ""),
                     str(template.get("title") or ""),
                     str(template.get("description") or ""),
                     template.get("entityMappings") or {},
-                    list(action.get("responseActions") or []),
+                    items
+                    if response_actions is not None
+                    else _stored_automated_actions(action) + _legacy_as_automated(legacy_stored),
                 )
                 if problems:
                     return _not_applicable(problems)
@@ -3289,21 +3483,22 @@ def build_tools(
         if dropped_note:
             changed = f"{changed}.{dropped_note.rstrip('.')}"
         if response_actions is not None:
-            mismatch = await _read_back_response_actions(rule_id, list(response_actions))
+            mismatch = await _read_back_automated_actions(rule_id, items)
             if mismatch:
                 return mismatch
-            changed = ", ".join(filter(None, [changed, "responseActions"]))
+            changed = ", ".join(filter(None, [changed, "automatedActions"]))
             return (
                 f"Custom detection rule {rule_id} updated: {changed}. "
-                f"Stored response actions: {_fmt_response_actions(list(response_actions))}."
+                f"Stored automated actions: {_fmt_automated_actions(items)}."
             )
         return f"Custom detection rule {rule_id} updated: {changed}."
 
-    async def _read_back_response_actions(rule_id: str, sent: list[dict[str, Any]]) -> str | None:
-        """Read the rule after a write and compare its stored response actions with ``sent`` (#5661).
+    async def _read_back_automated_actions(rule_id: str, sent: list[dict[str, Any]]) -> str | None:
+        """Read the rule after a write and compare its stored automated actions with ``sent`` (#5661, #6378).
 
-        Graph may answer the write with success and store fewer or other actions; the tools then
-        answer an error naming what was sent and what is stored, never success.
+        Graph may answer the write with success and store fewer or other actions, and it no longer
+        changes a legacy ``responseActions`` entry; the tools then answer an error naming what was
+        sent and what is stored (and the portal step for a legacy action), never success.
         """
         if not rule_id:
             return "Error: the write answered no rule id, so the stored response actions could not be read back."
@@ -3316,10 +3511,12 @@ def build_tools(
         if err or resp is None:
             return (
                 f"Error: the write was accepted but the rule could not be read back ({err or 'no response'}); "
-                f"the response actions are not confirmed. Sent: {_fmt_response_actions(sent)}."
+                f"the response actions are not confirmed. Sent: {_fmt_automated_actions(sent)}."
             )
-        stored = list(((resp.json() or {}).get("detectionAction") or {}).get("responseActions") or [])
-        return _response_actions_mismatch(sent, stored)
+        detection_action = (resp.json() or {}).get("detectionAction") or {}
+        return _automated_actions_mismatch(
+            sent, _stored_automated_actions(detection_action), list(detection_action.get("responseActions") or [])
+        )
 
     async def delete_defender_detection_rule(rule_id: str) -> str:
         """Delete a custom detection rule."""
@@ -5160,11 +5357,7 @@ def build_tools(
                         "description": "Entity mapping of the alert",
                     },
                     "recommended_actions": {"type": "string"},
-                    "response_actions": {
-                        "type": "array",
-                        "items": {"type": "object"},
-                        "description": "Graph responseAction objects, each with its @odata.type",
-                    },
+                    "response_actions": _RESPONSE_ACTIONS_PROPERTY,
                     "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["display_name", "query", "alert_title"],
@@ -5208,7 +5401,10 @@ def build_tools(
                         },
                     },
                     "recommended_actions": {"type": "string"},
-                    "response_actions": {"type": "array", "items": {"type": "object"}},
+                    "response_actions": {
+                        **_RESPONSE_ACTIONS_PROPERTY,
+                        "description": "Replaces the automated actions whole; [] clears them",
+                    },
                     "validate": _VALIDATE_PROPERTY,
                 },
                 "required": ["rule_id"],
