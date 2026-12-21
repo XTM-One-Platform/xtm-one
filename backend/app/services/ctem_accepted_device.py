@@ -27,8 +27,13 @@ finds it and every late signal of one of its member devices opened a twin case o
 the device read holds nothing, :func:`hold_on_accepted` also reads the valid accepted cases holding the
 signal's fix key (:func:`accepted_cases_of_key`) and holds the signal the same way when its subject is
 already a member and it brings no new fact (:func:`app.services.ctem_decided_hold.new_decision_fact`:
-KEV, PIR, proof of exploitation, a CVSS or EPSS rise, a fixed version no member recorded). A subject
-that is not a member, an expired acceptance or a new fact goes on as before.
+KEV, PIR, proof of exploitation, a CVSS or EPSS rise). A subject that is not a member, an expired
+acceptance or a new fact goes on as before.
+
+#6407: a fixed version is not a new fact for an acceptance. The risk was accepted with the fix known
+(its members say a fix is available), and sources differ: the EDR sync never records a fixed version,
+so any source that names one (OpenCTI) counted as new and opened a twin case on the accepted key. Only
+the #5961 hold of a case closed by decision still weighs a fixed version no member recorded.
 
 The caller commits.
 """
@@ -258,7 +263,7 @@ async def hold_on_member(db: AsyncSession, signal: Any, fix: Any, *, vertical: s
     key = str(getattr(fix, "key", "") or "")
     keys = (key, loop.canonical_key(key), *(getattr(fix, "aliases", ()) or ()))
     for case in await accepted_cases_of_key(db, signal.organization_id, vertical, keys, now):
-        why = new_decision_fact(signal, await decided_members(db, case))
+        why = new_decision_fact(signal, await decided_members(db, case), weigh_fixed_version=False)
         if why:
             logger.info("CTEM #5971: signal %s not held on accepted case %s (%s)", signal.id, case.id, why)
             continue

@@ -198,13 +198,66 @@ async def test_a_device_that_is_not_a_member_is_decided_as_today(opening: dict[s
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("evidence", [{"kev": True}, {"cvss": 7.8}, {"epss": 0.12}, {"fixed": "3.13.0"}])
-async def test_a_kev_a_score_rise_or_a_new_fixed_version_opens_a_case(
+@pytest.mark.parametrize(
+    "evidence",
+    [{"kev": True}, {"cvss": 7.8}, {"epss": 0.12}, {"pir": ["pir-1"]}, {"verdict": "proven"}],
+)
+async def test_a_kev_a_pir_a_proof_or_a_score_rise_opens_a_case(
     opening: dict[str, Any], evidence: dict[str, Any]
 ) -> None:
     signal = _signal(**evidence)
     await loop.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
+
+
+# ── #6407: a fixed version is not a new fact for an acceptance ─────────────
+
+
+def _edr_members() -> dict[str, Any]:
+    """EDR members record no fixed version; one other member (OpenCTI) recorded 6.23."""
+    return {**_members(), "fixed_versions": {"6.23"}}
+
+
+@pytest.mark.asyncio
+async def test_a_member_signal_naming_a_fixed_version_no_member_recorded_is_held(opening: dict[str, Any]) -> None:
+    opening["members"] = _edr_members()
+    case = opening["cases"][0]
+    session = _Session()
+    signal = _signal(fixed="7.13")
+    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert opening["taken"] == 0  # no twin case
+    assert signal.state == "watchlist" and signal.case_id is None
+    assert (signal.decision or {})["reason_code"] == accepted.ACCEPTED_RISK_CODE
+    events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
+    assert [(e.case_id, e.kind) for e in events] == [(case.id, "signal")]
+    assert [r for r in session.added if isinstance(r, (CtemCaseIssue, CtemCase))] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", [{"pir": ["pir-1"]}, {"verdict": "proven"}, {"cvss": 7.8}])
+async def test_a_new_fixed_version_with_a_new_fact_still_opens_a_case(
+    opening: dict[str, Any], evidence: dict[str, Any]
+) -> None:
+    opening["members"] = _edr_members()
+    signal = _signal(fixed="7.13", **evidence)
+    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    assert opening["taken"] == 1 and signal.state == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_a_new_fixed_version_after_the_acceptance_ends_opens_a_case(opening: dict[str, Any]) -> None:
+    opening["members"] = _edr_members()
+    opening["cases"] = [_accepted_case(until=NOW - timedelta(days=1))]
+    signal = _signal(fixed="7.13")
+    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    assert opening["taken"] == 1 and signal.state == "confirmed"
+
+
+def test_a_case_closed_by_decision_still_weighs_a_new_fixed_version() -> None:
+    """#5961 keeps its rule: the decided hold calls new_decision_fact with the fixed version weighed."""
+    signal = _signal(fixed="7.13")
+    assert decided.new_decision_fact(signal, _edr_members()) == "fixed version 7.13, none recorded on the decided case"
+    assert decided.new_decision_fact(signal, _edr_members(), weigh_fixed_version=False) == ""
 
 
 @pytest.mark.asyncio

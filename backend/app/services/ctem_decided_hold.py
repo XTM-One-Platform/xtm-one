@@ -64,10 +64,12 @@ def fixed_version_of(evidence: Any) -> str:
     return _plain(evidence.get("fixed_version")) if isinstance(evidence, dict) else ""
 
 
-def new_decision_fact(signal: Any, members: dict[str, Any]) -> str:
+def new_decision_fact(signal: Any, members: dict[str, Any], *, weigh_fixed_version: bool = True) -> str:
     """What *signal* brings that the decision did not weigh, ``""`` when nothing; pure.
 
     *members* is :func:`decided_members` of the decided case: ``{subjects, facts, fixed_versions}``.
+    *weigh_fixed_version* off (#6407, a risk accepted with the fix known) leaves the fixed version out:
+    only the subject and the relevance facts count.
     """
     from app.services.ctem_settled_relevance import new_relevance_fact
 
@@ -77,7 +79,7 @@ def new_decision_fact(signal: Any, members: dict[str, Any]) -> str:
     why = new_relevance_fact(signal, members.get("facts") or {})
     if why:
         return why
-    version = fixed_version_of(getattr(signal, "evidence", None))
+    version = fixed_version_of(getattr(signal, "evidence", None)) if weigh_fixed_version else ""
     if version and version not in members.get("fixed_versions", set()):
         return f"fixed version {version}, none recorded on the decided case"
     return ""
