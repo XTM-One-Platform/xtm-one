@@ -6584,8 +6584,11 @@ async def open_waiting(
 def duplicate_groups(cases: list[Any]) -> list[list[Any]]:
     """The open cases that hold one fix, grouped, oldest first, groups of two or more only (#2558, pure).
 
-    Two cases hold one fix when they share a key once each key is spelled canonically
-    (:func:`canonical_key`); sharing is transitive, so three cases joined two by two are one group.
+    Two cases hold one fix when, once each key is spelled canonically (:func:`canonical_key`), they
+    share their primary key (``keys[0]``), or share a key and the same ``remediation_kind``; sharing is
+    transitive, so three cases joined two by two are one group. #6408: a key one case holds only as a
+    secondary key (left by an earlier fold or join) never groups it with a case of another fix kind,
+    so a per-cause coverage case is never folded into a control case that merely carries its cause key.
     """
     parent: dict[int, int] = {i: i for i in range(len(cases))}
 
@@ -6595,14 +6598,21 @@ def duplicate_groups(cases: list[Any]) -> list[list[Any]]:
             i = parent[i]
         return i
 
-    owner: dict[str, int] = {}
+    owner: dict[tuple[str, str], int] = {}
+
+    def join(index: int, slot: tuple[str, str]) -> None:
+        if slot in owner:
+            parent[root(index)] = root(owner[slot])
+        else:
+            owner[slot] = index
+
     for index, case in enumerate(cases):
-        for key in case.keys or []:
-            canonical = canonical_key(key)
-            if canonical in owner:
-                parent[root(index)] = root(owner[canonical])
-            else:
-                owner[canonical] = index
+        keys = list(case.keys or [])
+        if keys:
+            join(index, ("primary", canonical_key(keys[0])))
+        kind = str(getattr(case, "remediation_kind", None) or "")
+        for key in keys:
+            join(index, (f"kind:{kind}", canonical_key(key)))
     groups: dict[int, list[Any]] = {}
     for index, case in enumerate(cases):
         groups.setdefault(root(index), []).append(case)
@@ -6612,6 +6622,17 @@ def duplicate_groups(cases: list[Any]) -> list[list[Any]]:
         return created, str(case.id)
 
     return [sorted(g, key=age) for g in groups.values() if len(g) > 1]
+
+
+def duplicate_refile_note(waiting: list[Any]) -> str:
+    """The survivor's note when a merged duplicate was waiting for a decision (#6408): which cases, and why."""
+    named = ", ".join(f"{c.id} ({(getattr(c, 'title', None) or '').strip()[:80]})" for c in waiting[:5])
+    more = f" and {len(waiting) - 5} more" if len(waiting) > 5 else ""
+    return (
+        f"{len(waiting)} merged duplicate case(s) were waiting for a remediation decision: {named}{more} (#6408). "
+        "Their open decision cards ended with the merge; one decision naming every member of this case is "
+        "filed again. Answers already given are kept."
+    )
 
 
 async def merge_open_duplicates(
@@ -6629,6 +6650,10 @@ async def merge_open_duplicates(
     (:func:`hold_key_lock`): ``ctem_cases_store.merge_cases`` moves the keys, members,
     history and signals to the survivor, which keeps its state, owner and SLA, and
     records a system ``merge`` event. The caller commits.
+
+    #6408: a merged duplicate that was waiting for a decision loses its card with the merge, so the
+    survivor's open remediation decisions are superseded and its loop asked again
+    (:func:`supersede_after_fold`), never a bare cancel.
 
     #5409: then an open per-device patch case (``patch:asset/...`` keys only) whose signals name exactly
     one CVE is folded into the open patch case of that CVE (or, with none, the per-device cases of one
@@ -6666,11 +6691,18 @@ async def merge_open_duplicates(
                 # #4094: the groups left wait for the next sweep.
                 return merged
             survivor, others = group[0], group[1:]
+            # #6408: read before the fold removes them: a merged case waiting for a decision has its card
+            # cancelled by the merge, so the survivor's loop is asked to decide again for the moved members.
+            waiting = [c for c in others if getattr(c, "state", None) == "waiting_decision"]
             if not await _fold_cases(db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now):
                 continue
             gone.update(c.id for c in others)
             merged += len(others)
             logger.info("CTEM case %s took %s duplicate open case(s) of its fix", survivor.id, len(others))
+            if waiting:
+                await supersede_after_fold(
+                    db, survivor, len(others), events, now, fold_counts, note=duplicate_refile_note(waiting)
+                )
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)
