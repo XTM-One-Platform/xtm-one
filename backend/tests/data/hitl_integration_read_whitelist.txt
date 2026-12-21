@@ -1265,6 +1265,8 @@ microsoft:list_microsoft_site_files
 microsoft:list_microsoft_task_lists
 microsoft:list_microsoft_tasks
 microsoft:list_microsoft_teams_and_channels
+microsoft:list_microsoft_workbook_sheets
+microsoft:read_microsoft_workbook_range
 microsoft:search_microsoft_emails
 microsoft:search_microsoft_files
 misp:check_misp_warninglists
