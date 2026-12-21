@@ -465,6 +465,11 @@ def test_between_tools_refusal_does_not_name_the_parameter_path():
     assert not _refuses_disabled_thinking(_status_error(400, _BETWEEN_TOOLS_REFUSAL_MESSAGE))
 
 
+# Matches only the generic Sonnet 5 rule. Not the next expected release: adding
+# that model's own rule would change what these tests exercise.
+_UNDECLARED_SONNET = "claude-sonnet-5-99"
+
+
 @pytest.mark.asyncio
 async def test_chat_retries_a_between_tools_refusal_once_with_between_tools():
     """A model no rule declares yet, refusing ``disabled`` with the wording
@@ -480,7 +485,7 @@ async def test_chat_retries_a_between_tools_refusal_once_with_between_tools():
     for _ in range(2):
         await provider.chat(
             messages=[ChatMessage(role="user", content="hi")],
-            model="claude-sonnet-5-6",
+            model=_UNDECLARED_SONNET,
             max_tokens=1500,
             disable_thinking=True,
             reasoning_effort="max",
@@ -491,7 +496,7 @@ async def test_chat_retries_a_between_tools_refusal_once_with_between_tools():
     assert second["thinking"] == third["thinking"] == {"type": "between_tools"}
     assert second["max_tokens"] == third["max_tokens"] == 1500
     assert second["output_config"] == third["output_config"] == {"effort": "high"}
-    assert set(_MODELS_TURNING_THINKING_OFF_BETWEEN_TOOLS) == {"claude-sonnet-5-6"}
+    assert set(_MODELS_TURNING_THINKING_OFF_BETWEEN_TOOLS) == {_UNDECLARED_SONNET}
     assert not _MODELS_REFUSING_DISABLED_THINKING
 
 
@@ -501,7 +506,7 @@ async def test_between_tools_retry_sends_no_empty_output_config():
 
     await provider.chat(
         messages=[ChatMessage(role="user", content="hi")],
-        model="claude-sonnet-5-6",
+        model=_UNDECLARED_SONNET,
         disable_thinking=True,
     )
 
