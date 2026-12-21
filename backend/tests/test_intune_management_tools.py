@@ -77,10 +77,10 @@ READ_TOOLS = {
     "intune_get_policy_device_status",
 }
 
-INSTALL_REPORT = "/beta/deviceManagement/reports/getDeviceInstallStatusReport"
+INSTALL_REPORT = "/v1.0/deviceManagement/reports/microsoft.graph.retrieveDeviceAppInstallationStatusReport"
 APP_OVERVIEW_REPORT = "/beta/deviceManagement/reports/getAppStatusOverviewReport"
 
-#: A getDeviceInstallStatusReport answer as Graph serves it (Schema + Values, enum
+#: A retrieveDeviceAppInstallationStatusReport answer as Graph serves it (Schema + Values, enum
 #: columns doubled by their ``_loc`` text), recorded shape, data invented.
 INSTALL_REPORT_ANSWER: dict[str, Any] = {
     "TotalRowCount": 3,
@@ -165,6 +165,7 @@ class FakeGraph:
         self.install_report: dict[str, Any] = INSTALL_REPORT_ANSWER
         self.overview_status = 200
         self.install_report_status = 200
+        self.install_report_message = ""
         self.detected: list[dict[str, Any]] = [
             {"id": "da-1", "displayName": "Google Chrome", "version": "130.0", "deviceCount": 2},
             {"id": "da-2", "displayName": "Google Chrome", "version": "129.0", "deviceCount": 1},
@@ -257,11 +258,19 @@ class FakeGraph:
                 },
             )
         if path == INSTALL_REPORT and method == "POST":
+            if self.install_report_status == 404:
+                return httpx.Response(
+                    400, json={"error": {"code": "BadRequest", "message": self.install_report_message}}
+                )
             if self.install_report_status != 200 or not re.fullmatch(
                 r"\(ApplicationId eq '[^']+'\)", (body or {}).get("filter", "")
             ):
                 return httpx.Response(400, json={"error": {"code": "BadRequest", "message": "Invalid filter clause"}})
             return httpx.Response(200, json=self.install_report)
+        if path.endswith("/deviceManagement/reports/getDeviceInstallStatusReport"):
+            # Retired: Graph answers every call this way since the segment left its metadata.
+            message = "Resource not found for the segment 'getDeviceInstallStatusReport'."
+            return httpx.Response(400, json={"error": {"code": "BadRequest", "message": message}})
         if path == APP_OVERVIEW_REPORT and method == "POST":
             if self.overview_status != 200:
                 return httpx.Response(self.overview_status, json={"error": {"message": "Report unavailable"}})
@@ -770,6 +779,8 @@ async def test_app_install_status_reads_the_reports_api(graph: FakeGraph) -> Non
     assert {"DeviceName", "UserPrincipalName", "Platform", "InstallState", "ErrorCode"} <= set(sent["select"])
     assert _sent(graph, "POST", APP_OVERVIEW_REPORT) == [{"filter": "(ApplicationId eq 'app-1')"}]
     assert not [r for r in graph.requests if r.url.path.endswith("/deviceStatuses")]
+    assert not [r for r in graph.requests if r.url.path.endswith("/getDeviceInstallStatusReport")]
+    assert graph.requests[0].url.host == "graph.microsoft.com"
     assert out.startswith("Summary: installed 1, failed 1, pending 0, not installed 1"), out
     assert "Device install status (devices 1-2 of 3):" in out
     assert "• LAPT-0001 (ID: d-1, macOS) — Installed, version 1.2, user a@example.com" in out
@@ -809,6 +820,13 @@ async def test_app_install_status_reports_graph_errors(graph: FakeGraph) -> None
     graph.forbidden.add(INSTALL_REPORT)
     out = await _call("intune_get_app_install_status", app_id="app-1")
     assert out.startswith("Error: Microsoft Intune admin consent required for scope DeviceManagementApps.Read.All"), out
+
+    graph.forbidden.discard(INSTALL_REPORT)
+    graph.install_report_status = 404
+    graph.install_report_message = "Resource not found for the segment 'retrieveDeviceAppInstallationStatusReport'."
+    out = await _call("intune_get_app_install_status", app_id="app-1")
+    assert "does not serve the report microsoft.graph.retrieveDeviceAppInstallationStatusReport" in out, out
+    assert "intune_list_detected_app_devices" in out and "Defender software inventory" in out, out
 
     graph.requests.clear()
     out = await _call("intune_get_app_install_status", app_id="it's")
