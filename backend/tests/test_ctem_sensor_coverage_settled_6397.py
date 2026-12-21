@@ -229,6 +229,7 @@ async def test_the_pass_counts_settled_and_offline_devices_and_records_the_live_
     monkeypatch.setattr(coverage, "_edr_present", _true)
     monkeypatch.setattr(coverage, "_read_devices", _devices)
     monkeypatch.setattr(coverage, "_sensor_seen", _empty)
+    monkeypatch.setattr(coverage, "match_sensors", _empty)
     monkeypatch.setattr(coverage, "_settled", _settled)
     monkeypatch.setattr(rescope, "refused_premises", _refused)
     monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
