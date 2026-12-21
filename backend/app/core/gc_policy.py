@@ -57,6 +57,12 @@ it.
    sees the whole heap, alive), with the process's own resident set: the worker
    container runs three interpreters, and a working set near the limit is then
    named by what holds it, in the logs, without a debugger on the pod.
+6. **Memory sample** (#6299). Every :data:`MEMORY_SAMPLE_INTERVAL_SECONDS` from
+   install, whatever the pressure, the process logs its resident set beside the
+   interpreter's allocated blocks and the frozen object count: no pause, no walk.
+   A short-lived pod still gives a trend: blocks that grow with the resident set
+   are live objects (a retainer); a resident set that grows over flat blocks is
+   the allocator.
 
 A process whose collections are fast is left alone but for its startup heap: it
 never freezes again and never thaws. The policy is process wide (the collector
@@ -104,7 +110,9 @@ _CGROUP_MEMORY = (
 #: #6299: the generation a full collection reports to ``gc.callbacks``.
 FULL_GENERATION = 2
 #: #6299: a memory thaw counts the live heap by type at most this often (the count walks it once more).
-HEAP_CENSUS_SPACING_SECONDS = 1800.0
+HEAP_CENSUS_SPACING_SECONDS = 900.0
+#: #6299: every this often from install, whatever the pressure, a memory sample line (resident, blocks, frozen).
+MEMORY_SAMPLE_INTERVAL_SECONDS = 600.0
 #: #6299: the types the census names, largest first.
 HEAP_CENSUS_TOP = 12
 _PROC_STATM = "/proc/self/statm"
@@ -215,6 +223,10 @@ class GcPolicy:
         self._census_at: float | None = None
         self.last_census: dict[str, Any] | None = None
         self._resident: Callable[[], int | None] = process_resident_bytes
+        #: #6299: when the policy was installed and when the last memory sample ran, and what it read.
+        self._installed_at: float | None = None
+        self._sampled_at: float | None = None
+        self.last_sample: dict[str, Any] | None = None
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -238,6 +250,8 @@ class GcPolicy:
         now = self._clock()
         self._last_thaw_at = now
         self._last_report_at = now
+        self._installed_at = now
+        self._sampled_at = now
         self._loop = loop
         if loop is not None:
             self._timer = loop.call_later(TICK_SECONDS, self._tick)
@@ -360,9 +374,45 @@ class GcPolicy:
         # #6119: the reading the collection hook decides on (freeze or not) stays fresh, at most one read every
         # MEMORY_READ_EVERY_SECONDS, whether or not a thaw is due.
         self._memory_reading(now)
+        self._sample(now)
         reason = self.thaw_reason(now)
         if reason:
             self.thaw(reason)
+
+    def _sample(self, now: float) -> None:
+        """#6299: log the process's memory every :data:`MEMORY_SAMPLE_INTERVAL_SECONDS`, under pressure or not.
+
+        Three cheap reads, no collection and no walk of the heap: the process's resident set, the blocks the
+        interpreter's allocator holds (``sys.getallocatedblocks``) and the objects frozen out of the collector.
+        Read side by side over a pod's life, they tell live growth (blocks follow the resident set) from
+        allocator growth (the resident set climbs over flat blocks), even on a pod replaced within the hour.
+        """
+        if self._sampled_at is not None and now - self._sampled_at < MEMORY_SAMPLE_INTERVAL_SECONDS:
+            return
+        self._sampled_at = now
+        get_freeze_count = getattr(self._gc, "get_freeze_count", None)
+        frozen = int(get_freeze_count()) if callable(get_freeze_count) else None
+        memory = self._memory_seen
+        uptime = now - (self._installed_at if self._installed_at is not None else now)
+        resident = self._resident()
+        blocks = sys.getallocatedblocks()
+        self.last_sample = {
+            "uptime": uptime,
+            "resident": resident,
+            "blocks": blocks,
+            "frozen": frozen,
+            "container": memory,
+        }
+        logger.info(
+            "Garbage collection policy '%s': memory sample %.0f min after install: process resident %s, "
+            "%d interpreter block(s) allocated, %s object(s) frozen, container %s",
+            self.name,
+            uptime / 60,
+            f"{resident / 1048576:.0f} MiB" if resident is not None else "unknown",
+            blocks,
+            frozen if frozen is not None else "unknown",
+            f"{memory[0] / 1048576:.0f} of {memory[1] / 1048576:.0f} MiB" if memory is not None else "unknown",
+        )
 
     def thaw_reason(self, now: float | None = None) -> str | None:
         """Why a whole-heap collection is due now (``interval`` or ``memory``), or ``None``."""

@@ -15,7 +15,12 @@ import os
 from typing import Any
 
 from app.core import gc_policy
-from app.core.gc_policy import HEAP_CENSUS_SPACING_SECONDS, GcPolicy, heap_census
+from app.core.gc_policy import (
+    HEAP_CENSUS_SPACING_SECONDS,
+    MEMORY_SAMPLE_INTERVAL_SECONDS,
+    GcPolicy,
+    heap_census,
+)
 
 
 class _Clock:
@@ -142,6 +147,58 @@ def test_a_collector_without_get_objects_thaws_as_before() -> None:
     assert policy.thaw("memory") == 0
     assert policy.last_census is None
     assert collector.calls[:3] == ["unfreeze", "collect", "freeze"]
+
+
+def test_a_memory_sample_is_logged_on_a_fixed_cadence_from_install_without_pressure(caplog: Any) -> None:
+    # The ctem.one worker pods were replaced about hourly (21 Dec 2026): a pressure-gated census gave one sample
+    # per pod, never a trend. The sample runs whatever the pressure, with no collection and no heap walk.
+    wall = _Clock()
+    collector = _Collector([_Row()])
+    collector.get_freeze_count = lambda: 1234  # type: ignore[attr-defined]
+    policy = GcPolicy(
+        "worker",
+        thaw_interval_seconds=0,
+        collector=collector,
+        clock=wall,
+        cpu_clock=_Clock(),
+        memory=lambda: (10 * 1048576, 100 * 1048576),
+    )
+    policy._resident = lambda: 512 * 1048576
+    policy.install()
+    with caplog.at_level("INFO", logger="app.gc_policy"):
+        policy.maintain()
+        assert policy.last_sample is None
+        wall.now += MEMORY_SAMPLE_INTERVAL_SECONDS
+        policy.maintain()
+        first = policy.last_sample
+        wall.now += MEMORY_SAMPLE_INTERVAL_SECONDS - 1
+        policy.maintain()
+        assert policy.last_sample is first
+        wall.now += 1
+        policy.maintain()
+    assert first is not None
+    assert first["resident"] == 512 * 1048576
+    assert first["frozen"] == 1234
+    assert first["uptime"] == MEMORY_SAMPLE_INTERVAL_SECONDS
+    lines = [r.getMessage() for r in caplog.records if "memory sample" in r.getMessage()]
+    assert len(lines) == 2
+    assert "10 min after install" in lines[0]
+    assert "process resident 512 MiB" in lines[0]
+    assert "1234 object(s) frozen" in lines[0]
+    assert "container 10 of 100 MiB" in lines[0]
+    assert "20 min after install" in lines[1]
+    # No collection, no walk: the sample never touches the collector.
+    assert collector.calls == []
+
+
+def test_a_collector_without_a_freeze_count_samples_as_unknown(caplog: Any) -> None:
+    policy, _, wall = _policy([_Row()])
+    wall.now += MEMORY_SAMPLE_INTERVAL_SECONDS
+    with caplog.at_level("INFO", logger="app.gc_policy"):
+        policy._sample(wall.now)
+    assert policy.last_sample is not None
+    assert policy.last_sample["frozen"] is None
+    assert any("unknown object(s) frozen" in r.getMessage() for r in caplog.records)
 
 
 def test_the_process_resident_set_is_read_from_statm(tmp_path: Any, monkeypatch: Any) -> None:
