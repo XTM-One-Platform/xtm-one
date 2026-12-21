@@ -22,11 +22,23 @@ _ISOLATE = {
 _RESTRICT = {"@odata.type": "#microsoft.graph.security.restrictAppExecutionResponseAction", "identifier": "deviceId"}
 
 
+# How Graph stores those two actions since 2026-10-01 (#6378): detectionAction.automatedActions.
+_STORED = {
+    id(_ISOLATE): ("isolateDevices", {"deviceIdColumn": "DeviceId", "isolationType": "full"}),
+    id(_RESTRICT): ("restrictAppExecutions", {"deviceIdColumn": "DeviceId"}),
+}
+
+
 def _rule(actions: list[dict[str, Any]]) -> dict[str, Any]:
+    automated: dict[str, list[dict[str, Any]]] = {}
+    for action in actions:
+        kind, item = _STORED[id(action)]
+        automated.setdefault(kind, []).append(item)
+    detection_action = {k: v for k, v in _STORED_RULE["detectionAction"].items() if k != "responseActions"}
     return {
         **_STORED_RULE,
         "queryCondition": {"queryText": _DEVICE_QUERY},
-        "detectionAction": {**_STORED_RULE["detectionAction"], "responseActions": actions},
+        "detectionAction": {**detection_action, "automatedActions": automated},
     }
 
 
@@ -41,7 +53,7 @@ async def test_a_patch_graph_accepts_but_does_not_store_answers_an_error(monkeyp
     )
 
     assert answer.startswith("Error: Defender did not store the response actions as sent")
-    assert "Missing from the stored rule: restrictAppExecutionResponseAction (identifier=deviceId)" in answer
+    assert "Missing from the stored rule: restrictAppExecutions (deviceIdColumn=DeviceId)" in answer
     assert "updated" not in answer
     assert [c["method"] for c in graph.calls] == ["get", "patch", "get"]
 
@@ -60,10 +72,10 @@ async def test_both_actions_stored_answers_updated_and_the_read_lists_each_type(
     got = await _call(executor, "get_defender_detection_rule", rule_id="72")
     listed = await _call(executor, "list_defender_detection_rules")
 
-    assert "updated" in answer and "responseActions" in answer
-    assert "isolateDeviceResponseAction (identifier=deviceId, isolationType=full)" in got
-    assert "restrictAppExecutionResponseAction (identifier=deviceId)" in got
-    assert "Response actions: 2 (isolateDeviceResponseAction, restrictAppExecutionResponseAction)" in listed
+    assert "updated" in answer and "automatedActions" in answer
+    assert "isolateDevices (deviceIdColumn=DeviceId, isolationType=full)" in got
+    assert "restrictAppExecutions (deviceIdColumn=DeviceId)" in got
+    assert "Response actions: 2 automated (isolateDevices, restrictAppExecutions)" in listed
 
 
 @pytest.mark.asyncio

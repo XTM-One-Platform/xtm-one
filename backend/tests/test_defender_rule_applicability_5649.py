@@ -147,7 +147,10 @@ async def test_an_applicable_rule_is_still_created_as_before(monkeypatch: pytest
     )
 
     assert "id: 80" in answer
-    assert graph.calls[0]["json"]["detectionAction"]["responseActions"] == [action]
+    # The legacy item shape maps onto the automated action set (#6378); responseActions is never sent.
+    sent = graph.calls[0]["json"]["detectionAction"]
+    assert "responseActions" not in sent
+    assert sent["automatedActions"]["stopAndQuarantineFiles"] == [{"sha1Column": "SHA1"}]
 
 
 def test_both_tool_schemas_state_the_limits_and_take_validate() -> None:
