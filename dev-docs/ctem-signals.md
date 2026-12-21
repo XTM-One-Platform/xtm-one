@@ -392,8 +392,11 @@ read as a blind spot.
 A person's decision and an offline device are never re-raised (#6397). A
 finding is not recorded when the device's record carries a lifecycle tag, or
 when (`no_sensor`) its EDR record was excluded from its sync by a person
-(counted `retired`); nor when the device's latest case on any trigger path was
-closed `not_relevant` and no record has seen the device since that close
+(counted `retired`: the record is gone and its own `external_id`, kept in the
+earlier signal's evidence, is in that source's `excluded_external_ids`; another
+id excluded on the source, or a signal without the id, proves nothing); nor
+when the device's latest case on any trigger path was closed `not_relevant`
+and no record has seen the device since that close
 (counted `closed_not_relevant`; a sighting after the close raises again). Every
 finding, `no_sensor` included, goes through the #4803 premise check: a
 `no_sensor` device whose dated device-reported sources (an identity provider's

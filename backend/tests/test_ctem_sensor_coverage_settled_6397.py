@@ -249,6 +249,42 @@ async def test_the_pass_counts_settled_and_offline_devices_and_records_the_live_
     assert out["recorded"] == 1
 
 
+class _Scripted:
+    """Answers each ``execute`` with the next scripted row list (signals, freshest, syncs, records)."""
+
+    def __init__(self, *answers: list[tuple[Any, ...]]) -> None:
+        self.answers = list(answers)
+
+    async def execute(self, *_a: Any, **_k: Any) -> Any:
+        rows = self.answers.pop(0)
+        return SimpleNamespace(all=lambda: rows)
+
+
+def _edr_signal_row(record_id: uuid.UUID, external_id: str | None) -> tuple[Any, ...]:
+    evidence: dict[str, Any] = {"source": "defender", "record_id": str(record_id)}
+    if external_id is not None:
+        evidence["external_id"] = external_id
+    return ("mac-1", evidence, None, None, None)
+
+
+async def test_an_edr_record_retires_the_device_only_when_its_own_id_was_excluded() -> None:
+    record = _record()
+    found: list[tuple[Any, str, dict[str, Any]]] = [(record, "no_sensor", {})]
+    gone = uuid.uuid4()
+    freshest = [(record.asset_id, _days(1))]
+    own = _Scripted([_edr_signal_row(gone, "dev-42")], freshest, [("defender", ["dev-42"])], [])
+    assert await coverage._settled(own, ORG, found) == {coverage.device_key(record): "retired"}  # type: ignore[arg-type]
+    # Another id excluded on the same source, this record removed upstream: still a coverage gap.
+    other = _Scripted([_edr_signal_row(gone, "dev-42")], freshest, [("defender", ["dev-7"])], [])
+    assert await coverage._settled(other, ORG, found) == {}  # type: ignore[arg-type]
+    # The same id excluded on another EDR source does not match either.
+    elsewhere = _Scripted([_edr_signal_row(gone, "dev-42")], freshest, [("crowdstrike", ["dev-42"])], [])
+    assert await coverage._settled(elsewhere, ORG, found) == {}  # type: ignore[arg-type]
+    # A signal written before the external id was kept cannot prove an exclusion.
+    legacy = _Scripted([_edr_signal_row(gone, None)], freshest)
+    assert await coverage._settled(legacy, ORG, found) == {}  # type: ignore[arg-type]
+
+
 async def test_an_unreadable_case_read_settles_nothing() -> None:
     class _Broken:
         async def execute(self, *_a: Any, **_k: Any) -> Any:

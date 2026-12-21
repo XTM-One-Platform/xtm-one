@@ -340,7 +340,7 @@ async def _settled(
     names = sorted({name_key(r.name) for r, _d, _e in found if r.name})
     try:
         latest: dict[str, tuple[datetime, bool]] = {}
-        edr_refs: dict[str, set[tuple[str, str]]] = {}
+        edr_refs: dict[str, set[tuple[str, str, str]]] = {}
         for start in range(0, len(names), _SETTLED_CHUNK):
             chunk = names[start : start + _SETTLED_CHUNK]
             rows = await db.execute(
@@ -362,8 +362,12 @@ async def _settled(
                 subject = name_key(ref)
                 facts = evidence if isinstance(evidence, dict) else {}
                 source = str(facts.get("source") or "").lower()
-                if source in EDR_SOURCES and facts.get("record_id"):
-                    edr_refs.setdefault(subject, set()).add((source, str(facts["record_id"])))
+                # The record's own source id (``external_id``) is what a person excludes from a sync: a
+                # signal written before it was kept in the evidence cannot prove an exclusion.
+                if source in EDR_SOURCES and facts.get("record_id") and facts.get("external_id"):
+                    edr_refs.setdefault(subject, set()).add(
+                        (source, str(facts["record_id"]), str(facts["external_id"]))
+                    )
                 at = _aware(since)
                 if state is None or at is None:
                     continue
@@ -382,14 +386,16 @@ async def _settled(
             )
             for asset_id, seen in rows.all():
                 freshest[f"asset:{asset_id}"] = seen
-        excluded_sources: set[str] = set()
+        excluded_ids: set[tuple[str, str]] = set()
         gone: set[str] = set()
-        wanted = {rid for refs in edr_refs.values() for _s, rid in refs}
+        wanted = {rid for refs in edr_refs.values() for _s, rid, _x in refs}
         if wanted:
             syncs = await db.execute(
                 select(OrganizationContextSync.source, OrganizationContextSync.excluded_external_ids)
             )
-            excluded_sources = {str(s or "").lower() for s, ids in syncs.all() if ids}
+            excluded_ids = {
+                (str(s or "").lower(), str(x)) for s, ids in syncs.all() if isinstance(ids, list) for x in ids if x
+            }
             ids = []
             for rid in wanted:
                 try:
@@ -408,7 +414,7 @@ async def _settled(
         key = device_key(record)
         subject = name_key(record.name)
         close = latest.get(subject)
-        excluded = any(src in excluded_sources and rid in gone for src, rid in edr_refs.get(subject, ()))
+        excluded = any(rid in gone and (src, ext) in excluded_ids for src, rid, ext in edr_refs.get(subject, ()))
         why = settled_reason(
             record,
             detail,
@@ -587,6 +593,7 @@ async def evaluate(
                         "event": "sensor_coverage_gap",
                         "detail": detail,
                         "record_id": str(record.id),
+                        "external_id": str(getattr(record, "external_id", None) or ""),
                         "source": str(record.source),
                         "assets": identity_keys(record),
                         ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:{KIND}",
