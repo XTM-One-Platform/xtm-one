@@ -13,8 +13,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DataError, IntegrityError, InterfaceError, OperationalError, ProgrammingError
 
 import app.services.work_item as wi_service
 from app.services.builtin_tools import build_work_item_tools
@@ -84,11 +85,48 @@ async def test_a_foreign_key_refusal_at_flush_is_rolled_back_and_permanent():
 
 
 @pytest.mark.asyncio
-async def test_a_transient_fault_at_flush_is_rolled_back_and_safe_to_retry():
-    session = _Session(OperationalError("INSERT", {}, _DriverError("connection reset by peer")))
+@pytest.mark.parametrize("error_class", [OperationalError, InterfaceError])
+async def test_a_connection_fault_at_flush_is_rolled_back_and_safe_to_retry(error_class):
+    session = _Session(error_class("INSERT", {}, _DriverError("connection reset by peer")))
     with pytest.raises(wi_service.WorkItemNotStoredError, match="nothing was created, a retry is safe"):
         await wi_service._flush_new_item(session, SimpleNamespace(owner_agent_id=None))
     assert session.rolled_back
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_class", [DataError, ProgrammingError])
+async def test_a_permanent_database_error_at_flush_is_never_called_retry_safe(error_class):
+    session = _Session(error_class("INSERT", {}, _DriverError("invalid byte sequence for encoding UTF8: 0x00")))
+    with pytest.raises(wi_service.WorkItemValueRefusedError) as raised:
+        await wi_service._flush_new_item(session, SimpleNamespace(owner_agent_id=None))
+    text = str(raised.value)
+    assert error_class.__name__ in text and "refused the same way" in text
+    assert "retry is safe" not in text and "INSERT" not in text
+    assert session.rolled_back
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (wi_service.WorkItemNotStoredError("nothing was created, a retry is safe"), 503),
+        (wi_service.WorkItemValueRefusedError("refused the same way"), 400),
+        (wi_service.WorkItemReferenceRefusedError("owner_agent_id x is not"), 400),
+    ],
+    ids=["transient", "value", "reference"],
+)
+async def test_the_rest_route_answers_a_transient_fault_as_retryable(monkeypatch, error, code):
+    from app.api.v1 import work_items as route
+
+    async def _fake_create(**_kwargs):
+        raise error
+
+    monkeypatch.setattr(route.work_item_service, "create_work_item", _fake_create)
+    with pytest.raises(HTTPException) as raised:
+        await route.create_work_item(
+            route.WorkItemCreate(title="Probe"), user=SimpleNamespace(id=uuid.uuid4(), is_admin=False)
+        )
+    assert raised.value.status_code == code
 
 
 async def _tool_answer(monkeypatch, error: Exception) -> str:

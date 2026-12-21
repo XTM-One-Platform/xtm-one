@@ -1304,7 +1304,11 @@ class WorkItemReferenceRefusedError(ValueError):
 
 
 class WorkItemNotStoredError(ValueError):
-    """The insert failed before its commit and was rolled back (#6419): a retry is safe."""
+    """A connection-level fault before the commit, rolled back (#6419): a retry is safe."""
+
+
+class WorkItemValueRefusedError(ValueError):
+    """The database refused a value of the insert (#6419): permanent, nothing stored."""
 
 
 _REFUSED_KEY = re.compile(r"Key \((\w+)\)=")
@@ -1356,12 +1360,15 @@ async def _flush_new_item(db: Any, item: WorkItem) -> None:
     """Write the new row before its commit, so a refusal is named (#6419).
 
     A foreign key or other constraint the row breaks is a permanent refusal
-    naming the column; any other database fault at this point leaves the
-    transaction uncommitted and rolled back, so the caller is told a retry is
-    safe. A fault of the commit itself is not caught here: whether it landed
-    is unknown.
+    naming the column. Only a connection-level fault (``OperationalError``,
+    ``InterfaceError``, an invalidated connection) is called transient: the
+    transaction is rolled back and the caller is told a retry is safe. Any
+    other database error (``DataError``: a NUL byte, a value out of range;
+    ``ProgrammingError``) is permanent for the same arguments and is named by
+    its type, never answered as retry-safe. A fault of the commit itself is
+    not caught here: whether it landed is unknown.
     """
-    from sqlalchemy.exc import DBAPIError, IntegrityError
+    from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
 
     try:
         await db.flush()
@@ -1370,8 +1377,13 @@ async def _flush_new_item(db: Any, item: WorkItem) -> None:
         raise _reference_refusal(refused_reference_column(exc), item) from exc
     except DBAPIError as exc:
         await db.rollback()
-        raise WorkItemNotStoredError(
-            "the work item could not be stored (transient backend error); nothing was created, a retry is safe"
+        if isinstance(exc, OperationalError | InterfaceError) or exc.connection_invalidated:
+            raise WorkItemNotStoredError(
+                "the work item could not be stored (transient backend error); nothing was created, a retry is safe"
+            ) from exc
+        raise WorkItemValueRefusedError(
+            f"the database refused a value of the work item ({type(exc).__name__}). Nothing was created; "
+            "a retry with the same arguments is refused the same way: check the text and payload values"
         ) from exc
 
 
