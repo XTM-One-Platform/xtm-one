@@ -36,11 +36,22 @@ at 08:31 UTC``), and "planned" or "scheduled" right after the time counts too
 later calendar day than the write is a plan unless an observation verb
 (observed, read, ran, ...) precedes it in its clause (#6265); an ISO timestamp
 is a machine value (a shared-state ``at``) and is always judged.
+
+A deadline noun (SLA, target, review date) before the time is a plan too,
+unless an observation verb stands between them (``target host read at 12:19
+UTC`` is judged); "by" counts only right before the time (``by 12:19 UTC``),
+so ``sent by X at 12:19 UTC`` is judged. A time inside a quoted span of its
+line ('...', "...", curly quotes) is a quotation, not the writer's observation,
+and is left out. A write tied to an object passes that object's planned times
+(``planned_times_of``: ``sla_due_at``, ``due_at``, ``accepted_until``,
+``next_check_at``) and the due times of the timers its run armed: a written
+time equal to one of them, to the minute and on the same date, is a plan (#6390).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 #: Slack between the write and a time it names: the prompt clock is minute precision.
@@ -55,9 +66,17 @@ _ISO = re.compile(
 _BARE = re.compile(r"(?<![\d:.T-])(\d{1,2}):(\d{2})(?::(\d{2}))?\s?(Z|UTC)\b")
 _FUTURE_WORDS = re.compile(
     r"\b(expir\w*|due|schedul\w*|next|deadline|valid\w*|planned|moved\s+to|follow-?ups?|reminders?"
-    r"|until|re-?checks?|check(?:ed|s)?\s+again|re-?read\w*|ends?)\b",
+    r"|until|re-?checks?|check(?:ed|s)?\s+again|re-?read\w*|ends?|slas?|targets?|review\s+date)\b",
     re.I,
 )
+#: Deadline nouns among the plan words: an observation verb between one and the time cancels it (#6390).
+_DEADLINE_NOUNS = frozenset({"sla", "slas", "target", "targets", "review date"})
+#: "by" right before the time, a date and "at" aside ("by 12:19 UTC", "by 21 Dec at 12:19 UTC").
+_BY_RIGHT_BEFORE = re.compile(r"\bby\s*(?:at\s*)?$", re.I)
+#: A quoted span on one line: double, curly, or single quotes not inside a word (an apostrophe is not one).
+_QUOTED = re.compile(r"\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u2019|(?<!\w)'[^'\n]*'(?!\w)")
+#: Fields of an object naming a time still to come (#6390): a written time equal to one is a plan.
+PLANNED_FIELDS: tuple[str, ...] = ("sla_due_at", "due_at", "accepted_until", "next_check_at")
 #: How far the plan word may end before the time, the dates between them left out.
 _PLAN_GAP = 24
 #: A plan word written right after the time, in the same clause ("11:19 UTC is a planned check").
@@ -123,8 +142,13 @@ def _planned(text: str, start: int, end: int) -> bool:
     window = _clause_before(text, start, 80)
     # "next check on Mon 21 Dec 2026 at 08:31 UTC": the written date is not distance (#6265).
     window = _WEEKDAY.sub("", _DATE.sub("", window))
+    if _BY_RIGHT_BEFORE.search(window):
+        return True
     for word in _FUTURE_WORDS.finditer(window):
         if len(window) - word.end() > _PLAN_GAP:
+            continue
+        if re.sub(r"\s+", " ", word.group(1).lower()) in _DEADLINE_NOUNS and _OBSERVED.search(window[word.end() :]):
+            # "target host read at 12:19 UTC": the noun names a thing, the time an observation.
             continue
         if word.group(1).lower() == "until":
             lead = window[: word.start()]
@@ -184,18 +208,47 @@ def _date_beside(text: str, start: int, end: int, at: datetime) -> datetime | No
     return _date_of(after, at) if after else None
 
 
-def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERANCE) -> list[str]:
-    """The explicit UTC times in *text* later than *at* plus *tolerance*, as written, in order."""
+def _utc(value: datetime) -> datetime:
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
+
+
+def _minute(value: datetime) -> datetime:
+    return _utc(value).replace(second=0, microsecond=0)
+
+
+def planned_times_of(obj: object) -> list[datetime]:
+    """The planned times an object carries (:data:`PLANNED_FIELDS`), the unset ones left out (#6390)."""
+    times: list[datetime] = []
+    for name in PLANNED_FIELDS:
+        value = getattr(obj, name, None)
+        if isinstance(value, datetime):
+            times.append(value)
+    return times
+
+
+def times_after(
+    text: str | None,
+    at: datetime,
+    *,
+    tolerance: timedelta = TOLERANCE,
+    planned: Iterable[datetime] = (),
+) -> list[str]:
+    """The explicit UTC times in *text* later than *at* plus *tolerance*, as written, in order.
+
+    A time equal to one of *planned* (the object's planned fields, a timer the run armed), to the
+    minute, is a plan and is left out (#6390).
+    """
     if not text:
         return []
-    at = at if at.tzinfo else at.replace(tzinfo=UTC)
-    at = at.astimezone(UTC)
+    at = _utc(at)
     limit = at + tolerance
+    plans = {_minute(when) for when in planned if isinstance(when, datetime)}
+    quoted = [match.span() for match in _QUOTED.finditer(text)]
     found: list[tuple[int, str]] = []
     taken: list[tuple[int, int]] = []
     for match in _ISO.finditer(text):
         taken.append(match.span())
-        if _planned(text, match.start(), match.end()):
+        if any(start <= match.start() < end for start, end in quoted) or _planned(text, match.start(), match.end()):
             continue
         year, month, day, hour, minute = (int(match.group(i)) for i in range(1, 6))
         second = int(match.group(6) or 0)
@@ -204,10 +257,12 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
         except ValueError:
             continue
         when = local - _offset(match.group(7))
-        if when > limit:
+        if when > limit and _minute(when) not in plans:
             found.append((match.start(), match.group(0)))
     for match in _BARE.finditer(text):
-        if any(start <= match.start() < end for start, end in taken) or _planned(text, match.start(), match.end()):
+        if any(start <= match.start() < end for start, end in taken + quoted) or _planned(
+            text, match.start(), match.end()
+        ):
             continue
         hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
         if hour > 23 or minute > 59 or second > 59:
@@ -221,7 +276,7 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
             when = at.replace(hour=hour, minute=minute, second=second, microsecond=0)
             if when - at > timedelta(hours=12):
                 when -= timedelta(days=1)
-        if when > limit:
+        if when > limit and _minute(when) not in plans:
             found.append((match.start(), match.group(0)))
     found.sort()
     named: list[str] = []
@@ -258,13 +313,20 @@ def _planned_key(key: str) -> bool:
     return any(part in _PLANNED_KEY_PARTS for part in parts)
 
 
-def value_times_after(value: object, at: datetime, *, tolerance: timedelta = TOLERANCE) -> list[str]:
+def value_times_after(
+    value: object,
+    at: datetime,
+    *,
+    tolerance: timedelta = TOLERANCE,
+    planned: Iterable[datetime] = (),
+) -> list[str]:
     """The explicit UTC times of a JSON value's text leaves later than *at* (#6160).
 
     A leaf under a key naming a planned time (``due_at``, ``next_check_at``) is left out:
     only times a writer says it observed (``last_at``, ``read_at``, ``as_of``) are judged.
     """
     named: list[str] = []
+    plans = list(planned)
 
     def _walk(node: object) -> None:
         if len(named) >= _MAX_NAMED:
@@ -277,7 +339,7 @@ def value_times_after(value: object, at: datetime, *, tolerance: timedelta = TOL
             for child in node:
                 _walk(child)
         elif isinstance(node, str):
-            for written in times_after(node, at, tolerance=tolerance):
+            for written in times_after(node, at, tolerance=tolerance, planned=plans):
                 if written not in named:
                     named.append(written)
 
