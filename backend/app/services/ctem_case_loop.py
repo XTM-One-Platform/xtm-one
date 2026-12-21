@@ -2006,6 +2006,14 @@ async def open_from_signal(
         if case is not None and fix.key not in (case.keys or []):
             case.keys = [*(case.keys or []), fix.key]
     if case is None:
+        # #6400: a blind spot or control decay whose primary asset or asset group an open restore_control or
+        # restore_coverage case already works joins that case (no case opens, no Loop run). A key match came
+        # first (a per-cause roll-up already open included); a new cause roll-up opens only past this join.
+        from app.services.ctem_scoped_join import scoped_case, scoped_path
+
+        if scoped_path(signal):
+            case = await scoped_case(db, signal, await _open_cases(db, signal.organization_id, vertical))
+    if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
         from app.services.ctem_resolved_sighting import hold_on_resolved
