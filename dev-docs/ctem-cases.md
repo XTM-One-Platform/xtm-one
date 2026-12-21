@@ -316,6 +316,14 @@ list shares (`ctem_version_match.shared_for_case`: kept per case version,
 `updated_at`, one read in flight per case on the worker, in a session of its
 own), never a second inventory read on the request's connection.
 
+The findings of a case's signals (the asset table, `GET /ctem-cases/{id}/findings`, the
+open-at-source read) are matched with `exposure_findings.of_signals`: the source ids are bound
+by themselves beside the `(lower(provider), id)` pairs, so `ix_exposure_findings_org_external`
+answers. On the pairs alone every open read each finding of the organization (3.5 to 14 s on
+ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timing` phases,
+`inventory-names`, `inventory-versions`, `inventory-affected` and `inventory-table` inside
+`details-inventory`), so a slow open names its phase in the logs.
+
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name (`inventory_scope` `case`), the other assets running the product
 are `same_product_elsewhere` (count, ids, names), never counted; when the
@@ -1571,7 +1579,9 @@ build (`_primary_asset_reach`) is read in a database session of its own while th
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
 second one. The scoped view of one case (`read_case_view`) takes the same shared index
 (`_case_primary_asset_reach`, #6303), never a read of every link on the request; the index reads
-the installed software of its assets by batches of `SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
+the installed software of its assets, then the running versions their open endpoint findings
+recorded (`_endpoint_finding_versions`, on the partial `ix_exposure_findings_open_versions`, its
+cap shared between the batches), by batches of `SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
 index that could not be read is an error log and `primary_assets_unread` on the case answer, as on
 the list. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and

@@ -50,6 +50,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -103,6 +104,17 @@ class ExposureFinding(Base):
             "integration_id",
             "state",
             "last_seen_at",
+        ),
+        # #6303: the findings of a case's signals, by their id at the source (``exposure_findings.of_signals``).
+        Index("ix_exposure_findings_org_external", "organization_id", "external_id"),
+        # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
+        # (``ctem_primary_assets._endpoint_finding_versions``).
+        Index(
+            "ix_exposure_findings_open_versions",
+            "organization_id",
+            "asset_id",
+            postgresql_include=["source_provider", "finding_key", "installed_version"],
+            postgresql_where=text("kind = 'vulnerability' AND state = 'open' AND installed_version IS NOT NULL"),
         ),
     )
 
