@@ -27,9 +27,15 @@ _NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
 def _applied(
-    *, technique: Any = None, asset: str = "", pushed: str = "rule", kind: str = "detection_rule", at: datetime = _NOW
+    *,
+    technique: Any = None,
+    asset: str = "",
+    pushed: str = "rule",
+    kind: str = "detection_rule",
+    at: datetime = _NOW,
+    ids: list[str] | None = None,
 ) -> Any:
-    detail: dict[str, Any] = {"ids": ["784"], "rollback": "delete rule 784"}
+    detail: dict[str, Any] = {"ids": ids or ["784"], "rollback": "delete rule 784"}
     if technique:
         detail["techniques"] = technique
     if asset:
@@ -78,15 +84,12 @@ def test_covering_changes_match_technique_and_scope() -> None:
 
 def test_overlap_sentence_names_a_duplicate_to_remove() -> None:
     first = _applied(technique=["T1221"], at=_NOW - timedelta(hours=2))
-    second = _applied(technique=["T1221"], at=_NOW)
+    second = _applied(technique=["T1221"], at=_NOW, ids=["912"])
 
     line = view_of.overlap_sentence([first, second])
 
-    # #6111: the changes are named and the removal is a pointer to its own decision.
-    assert line.startswith(
-        "Overlap: change 1 via defender and change 2 via defender on T1221 (tenant-wide): "
-        "change 2 via defender duplicates change 1 via defender"
-    )
+    # #6111: the changes are named and the removal is a pointer to its own decision; #6381: two distinct rules.
+    assert line.startswith("Overlap: rule 784 and rule 912 on T1221 (tenant-wide): rule 912 duplicates rule 784")
     assert "not new coverage to validate" in line
     assert view_of.overlap_sentence([first]) == ""
 
