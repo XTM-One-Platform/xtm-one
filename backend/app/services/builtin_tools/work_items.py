@@ -1022,7 +1022,8 @@ def build_work_item_tools(
         )
     else:
         _owner_help = (
-            " No peer roster: owner_agent_id is not validated; your own id keeps the item in your own backlog."
+            " No peer roster: owner_agent_id is any agent of this instance; "
+            "your own id keeps the item in your own backlog."
         )
     _owner_help += " With no owner and no needs_human, nobody takes it."
 
@@ -1173,8 +1174,13 @@ def build_work_item_tools(
             # set_shared_state.
             return f"Error: {exc}"
         except Exception as exc:
+            # The refusals and the rolled-back faults are ValueErrors above (#6419): here the
+            # write may have landed, so the answer never invites a blind retry.
             logger.error("create_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
-            return "Error: failed to create the work item. Please try again."
+            return (
+                f"Error: the work item could not be confirmed ({type(exc).__name__}): read "
+                "list_work_items (correlation_key or title) before calling again, it may have been stored."
+            )
         try:
             return await _created_answer(
                 item,

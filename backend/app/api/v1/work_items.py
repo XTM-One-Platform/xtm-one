@@ -803,6 +803,9 @@ async def create_work_item(
         raise _refused(exc) from exc
     except ScheduledWorkItemError as exc:
         raise _scheduled_refusal(exc) from exc
+    except work_item_service.WorkItemNotStoredError as exc:
+        # A connection-level fault, rolled back: retryable, never a client error (#6419).
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
