@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
@@ -195,9 +195,14 @@ PER_ASSET_COVERAGE_PREFIX = "restore_coverage:asset/"
 COVERAGE_CAUSES: dict[str, tuple[str, str]] = {
     "version_unknown": ("OS version unreadable", "device"),
     "no_source": ("no source reports", "asset"),
+    # #6393: the sensor-coverage pass of the inventory evaluation (``ctem_sensor_coverage``).
+    "no_sensor": ("no sensor reports", "device"),
+    "sensor_silent": ("sensor silent", "device"),
 }
 #: The display name of a source in a coverage roll-up title.
-_COVERAGE_SOURCE_NAMES: dict[str, str] = {"opencrq": "OpenCRQ"}
+_COVERAGE_SOURCE_NAMES: dict[str, str] = {"opencrq": "OpenCRQ", "xtm_one": "EDR"}
+#: #6393: the evidence event of a sensor-coverage finding, whose cause is its ``detail``, not a ``state``.
+SENSOR_COVERAGE_EVENT = "sensor_coverage_gap"
 #: Why the sweep folded a per-device coverage case into its cause's case (#5587).
 COVERAGE_MERGE_REASON = "blind spots rolled up per cause (#5587)"
 #: Most per-device coverage cases one sweep folds (#5587): the rest waits for the next sweep.
@@ -536,6 +541,9 @@ def coverage_cause(signal: Any) -> tuple[str, str] | None:
         return None
     evidence = getattr(signal, "evidence", None)
     state = str(evidence.get("state") or "") if isinstance(evidence, dict) else ""
+    if not state and isinstance(evidence, dict) and evidence.get("event") == SENSOR_COVERAGE_EVENT:
+        # #6393: a sensor-coverage finding names its cause (no_sensor, sensor_silent) as its detail.
+        state = str(evidence.get("detail") or "")
     provider = _norm(getattr(signal, "source_provider", None) or "")
     if state not in COVERAGE_CAUSES or not provider:
         return None
@@ -4972,7 +4980,11 @@ async def settle_waiting_coverage(
                     CtemSignal.organization_id == organization_id,
                     CtemSignal.source_provider == provider,
                     CtemSignal.trigger_path == "blind_spot",
-                    CtemSignal.dedupe_key.like(f"blind_spot:{provider}:asset:%:{state}:%"),
+                    or_(
+                        CtemSignal.dedupe_key.like(f"blind_spot:{provider}:asset:%:{state}:%"),
+                        # #6393: the sensor-coverage pass keys ``blind_spot:<provider>:<cause>:<device>``.
+                        CtemSignal.dedupe_key.like(f"blind_spot:{provider}:{state}:%"),
+                    ),
                     CtemSignal.case_id.is_(None),
                     CtemSignal.state.in_(WAITING_SIGNAL_STATES),
                 )

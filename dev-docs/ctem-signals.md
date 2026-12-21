@@ -389,6 +389,17 @@ in `evidence.assets`. Nothing is evaluated while no record of an EDR source
 exists (`skipped: no_edr_source`): without a sensor fleet every host would
 read as a blind spot.
 
+The sensor causes roll up per cause (#6393), as `version_unknown` and
+`no_source` do (#5587): `ctem_case_loop.coverage_cause` reads the cause of a
+`sensor_coverage_gap` finding from `evidence.detail`, so every `no_sensor`
+device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
+("Restore EDR coverage: no sensor reports on N devices") and every
+`sensor_silent` device one keyed `restore_coverage:cause/xtm_one/sensor_silent`,
+never one case per device. The coverage sweep (`merge_coverage_cases`) folds
+the per-device cases opened before the fix into the cause case (merged, their
+Loop work cancelled, no notification), and closing a cause case with no
+action sets its waiting blind spots aside under either key layout.
+
 Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
 `control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
 cites is kept as context (`decision.inputs.related_cves`): the gate never
