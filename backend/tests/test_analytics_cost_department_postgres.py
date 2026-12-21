@@ -33,7 +33,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.department import Department
 from app.models.fleet import Fleet, FleetMember
-from app.models.llm_trace import LLMTrace
+from app.models.llm_trace import LLMDailyStats, LLMTrace
 from app.models.user import User
 from app.services.tracing.attribution import BASIS_AGENT, BASIS_FLEET, BASIS_OWNER, BASIS_PERSON
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -280,6 +280,260 @@ async def test_a_reattribution_moves_the_window_since_its_day_and_says_so() -> N
         assert after["totals"]["trace_count"] == before["totals"]["trace_count"] == 3
         assert after["department_resolution"]["reattribution"] is None
         assert not any("re-attribution" in caveat for caveat in after["caveats"])
+
+
+async def _walk(tenant: Tenant, *, rewrite: bool = False) -> int:
+    """Walk the whole history, asked again first with *rewrite*; the rollup rows changed."""
+    from app.services.tracing.attribution_backfill import restart_walk, run_attribution_backfill
+
+    async with tenant.sessions() as session:
+        await restart_walk(session, rewrite=rewrite)
+        await session.commit()
+        changed = 0
+        for _ in range(10):
+            result = await run_attribution_backfill(session, budget_seconds=600)
+            changed += result.rollup_rows
+            if result.completed:
+                return changed
+    raise AssertionError("the walk did not complete")
+
+
+def _rollup_row(tenant: Tenant, day: date, **values: Any) -> LLMDailyStats:
+    """A rollup row of the Legal agent's assignment runs, their person its owner."""
+    return LLMDailyStats(
+        **{
+            "id": uuid.uuid4(),
+            "date": day,
+            "agent_id": tenant.agents["legal"],
+            "model": "m",
+            "source": "assignment",
+            "attributed_user_id": tenant.owner.id,
+            "attribution": "assignment",
+            "department_id": tenant.departments["Office"],
+            "department_basis": BASIS_OWNER,
+            **values,
+        }
+    )
+
+
+async def _rollup(tenant: Tenant, day: date) -> list[LLMDailyStats]:
+    async with tenant.sessions() as session:
+        rows = await session.execute(
+            select(LLMDailyStats).where(LLMDailyStats.date == day).order_by(LLMDailyStats.department_basis)
+        )
+        return list(rows.scalars())
+
+
+_PURGED_DAY = date(2026, 6, 1)
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["both rows move", "one row already holds the key"])
+async def test_the_rows_of_a_purged_day_reaching_one_key_are_folded(held: bool) -> None:
+    from app.services.tracing.latency_histogram import encode_histogram, percentile_from_histogram
+
+    async with _tenant() as tenant:
+        first = _rollup_row(
+            tenant,
+            _PURGED_DAY,
+            trace_count=2,
+            error_count=1,
+            total_input_tokens=10,
+            total_output_tokens=5,
+            total_cached_input_tokens=3,
+            total_cost=0.5,
+            avg_duration_ms=100.0,
+            p50_duration_ms=100.0,
+            p95_duration_ms=100.0,
+            duration_histogram=encode_histogram({20: 2}),
+            avg_feedback_score=1.0,
+        )
+        second = _rollup_row(
+            tenant,
+            _PURGED_DAY,
+            department_basis=BASIS_AGENT if held else BASIS_PERSON,
+            department_id=tenant.departments["Legal" if held else "Office"],
+            department_backfilled=held,
+            trace_count=6,
+            error_count=0,
+            total_input_tokens=30,
+            total_output_tokens=7,
+            total_cached_input_tokens=1,
+            total_cost=0.25,
+            avg_duration_ms=300.0,
+            p50_duration_ms=300.0,
+            p95_duration_ms=300.0,
+            duration_histogram=encode_histogram({20: 1, 30: 5}),
+        )
+        held_id = second.id
+        async with tenant.sessions() as session:
+            session.add_all([first, second])
+            await session.commit()
+
+        assert await _walk(tenant, rewrite=True) == (1 if held else 2)
+        [row] = await _rollup(tenant, _PURGED_DAY)
+        assert (row.department_id, row.department_basis) == (tenant.departments["Legal"], BASIS_AGENT)
+        assert row.department_backfilled
+        if held:
+            assert row.id == held_id
+        assert (row.trace_count, row.error_count) == (8, 1)
+        assert (row.total_input_tokens, row.total_output_tokens, row.total_cached_input_tokens) == (40, 12, 4)
+        assert float(row.total_cost or 0) == pytest.approx(0.75)
+        assert row.avg_duration_ms == pytest.approx(250.0)
+        assert row.duration_histogram == encode_histogram({20: 3, 30: 5})
+        assert row.p50_duration_ms == pytest.approx(percentile_from_histogram({20: 3, 30: 5}, 0.5))
+        assert row.p95_duration_ms == pytest.approx(percentile_from_histogram({20: 3, 30: 5}, 0.95))
+        # The row without a score does not dilute the one with it.
+        assert row.avg_feedback_score == pytest.approx(1.0)
+
+        # A second walk changes nothing.
+        assert await _walk(tenant, rewrite=True) == 0
+        [again] = await _rollup(tenant, _PURGED_DAY)
+        assert (again.id, again.trace_count, again.total_cost) == (row.id, row.trace_count, row.total_cost)
+
+
+async def test_a_fold_with_a_row_older_than_the_histogram_stores_none() -> None:
+    from app.services.tracing.latency_histogram import encode_histogram
+
+    async with _tenant() as tenant:
+        async with tenant.sessions() as session:
+            session.add_all(
+                [
+                    _rollup_row(
+                        tenant,
+                        _PURGED_DAY,
+                        trace_count=1,
+                        avg_duration_ms=100.0,
+                        p50_duration_ms=100.0,
+                        p95_duration_ms=100.0,
+                        duration_histogram=encode_histogram({20: 1}),
+                    ),
+                    _rollup_row(
+                        tenant,
+                        _PURGED_DAY,
+                        department_basis=BASIS_PERSON,
+                        trace_count=3,
+                        avg_duration_ms=300.0,
+                        p50_duration_ms=300.0,
+                        p95_duration_ms=500.0,
+                    ),
+                ]
+            )
+            await session.commit()
+        await _walk(tenant, rewrite=True)
+        [row] = await _rollup(tenant, _PURGED_DAY)
+        assert (row.avg_duration_ms, row.p50_duration_ms, row.p95_duration_ms) == (250.0, 250.0, 400.0)
+        async with tenant.sessions() as session:
+            missing = await session.execute(
+                select(LLMDailyStats.id).where(LLMDailyStats.duration_histogram.is_(None), LLMDailyStats.id == row.id)
+            )
+            assert missing.scalar_one_or_none() == row.id
+
+
+async def test_a_day_with_traces_keeps_its_split_through_a_reattribution() -> None:
+    from app.services.trace_storage import aggregate_daily_stats, rebuild_daily_stats
+
+    async with _tenant(cost_departments=False) as tenant:
+        started_at = datetime.now(UTC) - timedelta(days=5)
+        day = started_at.date()
+        legal = tenant.agents["legal"]
+        scheduled, by_hand = tenant.runs["legal"]
+        await _flush(
+            tenant,
+            _trace(started_at, agent_id=legal, assignment_run_id=scheduled),
+            _trace(started_at, agent_id=legal, assignment_run_id=by_hand),
+        )
+        async with tenant.sessions() as session:
+            assert await aggregate_daily_stats(session, target_date=day) == 2
+            # An older purged day in the same walk, whose rows collide.
+            session.add_all(
+                [
+                    _rollup_row(tenant, _PURGED_DAY, trace_count=1),
+                    _rollup_row(tenant, _PURGED_DAY, trace_count=1, department_basis=BASIS_PERSON),
+                ]
+            )
+            await session.execute(
+                update(Agent).where(Agent.id == legal).values(cost_department_id=tenant.departments["Legal"])
+            )
+            await session.commit()
+
+        await _walk(tenant, rewrite=True)
+        assert [row.trace_count for row in await _rollup(tenant, _PURGED_DAY)] == [2]
+        # Not folded while the day waits for its rebuild.
+        assert [row.department_basis for row in await _rollup(tenant, day)] == [BASIS_OWNER, BASIS_PERSON]
+        async with tenant.sessions() as session:
+            assert await rebuild_daily_stats(session, day) == 2
+        assert [(row.department_id, row.department_basis) for row in await _rollup(tenant, day)] == [
+            (tenant.departments["Legal"], BASIS_AGENT),
+            (tenant.departments["Office"], BASIS_PERSON),
+        ]
+
+
+async def test_a_failure_on_a_later_day_keeps_the_days_already_walked(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.tracing import attribution_backfill
+
+    now = datetime.now(UTC)
+    today = now.date()
+    failing = today - timedelta(days=4)
+    stamp_day_rollup = attribution_backfill._stamp_day_rollup
+    walked: list[date] = []
+
+    async def _step(session: Any) -> bool:
+        return (await attribution_backfill.run_attribution_backfill(session, budget_seconds=600, now=now)).completed
+
+    async def _fails_on_one_day(db: Any, day: date, *args: Any, **kwargs: Any) -> int:
+        if kwargs["walked"]:
+            if day == failing:
+                raise RuntimeError("synthetic failure")
+            walked.append(day)
+        return await stamp_day_rollup(db, day, *args, **kwargs)
+
+    async with _tenant() as tenant, tenant.sessions() as session:
+        session.add(_rollup_row(tenant, today - timedelta(days=6), trace_count=1))
+        await session.commit()
+        with monkeypatch.context() as patched:
+            patched.setattr(attribution_backfill, "_stamp_day_rollup", _fails_on_one_day)
+            assert not await _step(session)
+            state = await attribution_backfill.backfill_state(session)
+            assert state["cursor_date"] == (failing + timedelta(days=1)).isoformat()
+            assert state["completed_at"] is None
+
+            # The next run resumes at the day that failed.
+            walked.clear()
+            failing = date.min
+            assert await _step(session)
+        assert walked == [today - timedelta(days=offset) for offset in (4, 5, 6)]
+        assert (await attribution_backfill.backfill_state(session))["completed_at"] is not None
+
+
+async def test_a_restart_during_a_step_is_not_written_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.tracing import attribution_backfill
+
+    now = datetime.now(UTC)
+    today = now.date()
+    stamp_day_rollup = attribution_backfill._stamp_day_rollup
+
+    async def _step(session: Any) -> bool:
+        return (await attribution_backfill.run_attribution_backfill(session, budget_seconds=600, now=now)).completed
+
+    async with _tenant() as tenant, tenant.sessions() as session:
+        session.add(_rollup_row(tenant, today - timedelta(days=5), trace_count=1))
+        await session.commit()
+
+        async def _restarted_meanwhile(db: Any, day: date, *args: Any, **kwargs: Any) -> int:
+            changed = await stamp_day_rollup(db, day, *args, **kwargs)
+            if kwargs["walked"] and day == today - timedelta(days=3):
+                async with tenant.sessions() as other:
+                    await attribution_backfill.restart_walk(other, rewrite=True)
+                    await other.commit()
+            return changed
+
+        with monkeypatch.context() as patched:
+            patched.setattr(attribution_backfill, "_stamp_day_rollup", _restarted_meanwhile)
+            assert not await _step(session)
+        state = await attribution_backfill.backfill_state(session)
+        assert state["cursor_date"] is None
+        assert state["rewrite_requested_at"] is not None
+        assert await _step(session)
 
 
 async def _run_revision(engine: Any, step: Any) -> None:
