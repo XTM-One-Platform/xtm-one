@@ -31,18 +31,21 @@ Per day:
   answer alone - its user, else its agent's owner (it carries no run nor
   parent) - and their department, at once: a day whose traces the purge
   removed has nothing better, and a day with traces reads stamped until its
-  rebuild replaces them with the trace-level stamp.
+  rebuild replaces them with the trace-level stamp. Rows the stamp puts on the
+  same key are folded into one (:func:`_write_rollup_stamps`).
 
-Every stamp is a ``WHERE`` on what is still missing, so a second walk changes
-nothing (idempotent). The walk starts again when the first department is
+Every stamp is a condition on what is still missing, so a second walk changes
+nothing (idempotent), and the cursor is saved after each day, so a failure
+keeps the days before it. The walk starts again when the first department is
 created (the history is then resolved from that first mapping) and when an
 administrator asks to apply the mapping to history (``restart_walk`` with
 *rewrite*), from a first day on when they name one (#6349: after a cost
 department is set on an agent or a fleet, re-attribute the window since);
 otherwise a mapping change never rewrites history. A rewrite resolves the
 department of a stamped trace again by ``attribution.place_departments`` - its
-attribution stands - and a purged day's rollup rows by the rule a rollup row
-can answer alone (:func:`_rollup_departments`). The last
+attribution stands -, the rollup of a day with traces by its rebuild, and a
+purged day's rollup rows by the rule a rollup row can answer alone
+(:func:`_rollup_departments`). The last
 :data:`_RECHECK_DAYS` days are walked on every run: a replica still on the
 previous build writes unstamped traces during a rolling deploy.
 
@@ -55,11 +58,12 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, text, true, update
+from sqlalchemy import delete, func, null, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
@@ -74,6 +78,12 @@ from app.services.tracing.attribution import (
     TraceRefs,
     place_departments,
     stamp_traces,
+)
+from app.services.tracing.latency_histogram import (
+    encode_histogram,
+    merge_histograms,
+    normalize_histogram,
+    percentile_from_histogram,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,20 +109,16 @@ _STAMP_TRACE_SQL = text(
     """
 )
 
-#: The rule a rollup row can answer alone: it carries a user and an agent, no run nor parent.
 _STAMP_ROLLUP_SQL = text(
     """
-    UPDATE llm_daily_stats s SET
-        attributed_user_id = COALESCE(s.user_id, a.user_id),
-        attribution = CASE
-            WHEN s.user_id IS NOT NULL THEN 'user'
-            WHEN a.user_id IS NOT NULL THEN 'agent_owner'
-            WHEN s.agent_id IS NOT NULL THEN 'unknown'
-            ELSE 'system' END,
-        agent_name_snapshot = COALESCE(s.agent_name_snapshot, a.name)
-    FROM llm_daily_stats r
-    LEFT JOIN agents a ON a.id = r.agent_id
-    WHERE r.id = s.id AND s.date = :day AND s.attribution IS NULL
+    UPDATE llm_daily_stats SET
+        attributed_user_id = :attributed_user_id,
+        attribution = :attribution,
+        department_id = :department_id,
+        department_basis = :department_basis,
+        department_backfilled = :department_backfilled,
+        agent_name_snapshot = :agent_name_snapshot
+    WHERE id = :row_id
     """
 )
 
@@ -125,8 +131,11 @@ class BackfillResult:
     completed: bool = False
 
 
-async def _state(db: AsyncSession) -> TraceAttributionBackfill:
-    state = await db.get(TraceAttributionBackfill, _STATE_ID)
+async def _state(db: AsyncSession, *, lock: bool = False) -> TraceAttributionBackfill:
+    """The walk's row, created when missing; *lock* reads it as committed and holds it until the commit."""
+    state = await db.get(
+        TraceAttributionBackfill, _STATE_ID, populate_existing=lock, with_for_update=True if lock else None
+    )
     if state is None:
         state = TraceAttributionBackfill(id=_STATE_ID)
         db.add(state)
@@ -141,7 +150,7 @@ async def restart_walk(db: AsyncSession, *, rewrite: bool = False, since: date |
     there); None rewrites every day. A walk that never reached the oldest day
     is never bounded: the older days still wait for their first stamp.
     """
-    state = await _state(db)
+    state = await _state(db, lock=True)
     if state.completed_at is None:
         since = None
     state.cursor_date = None
@@ -301,35 +310,82 @@ async def _stamp_day_traces(
     return stamped
 
 
+async def _rebuild_covers(db: AsyncSession, day: date) -> bool:
+    """Whether the rebuild of *day* replaces its rollup: it still has every trace its rows count.
+
+    The opposite - no trace left, or a day the purge has begun to empty - is
+    what ``rebuild_daily_stats`` keeps the stored rows for.
+    """
+    start, end = _day_bounds(day)
+    traces = (
+        await db.execute(
+            select(func.count())
+            .select_from(LLMTrace)
+            .where(
+                LLMTrace.source.in_(LLM_TRACE_SOURCES),
+                LLMTrace.started_at >= start,
+                LLMTrace.started_at < end,
+            )
+        )
+    ).scalar_one()
+    stored = (
+        await db.execute(select(func.coalesce(func.sum(LLMDailyStats.trace_count), 0)).where(LLMDailyStats.date == day))
+    ).scalar_one()
+    return traces > 0 and traces >= stored
+
+
+@dataclass(frozen=True)
+class _RollupStamp:
+    """What this walk writes on a rollup row: its attribution and its department."""
+
+    attributed_user_id: uuid.UUID | None
+    attribution: str | None
+    department_id: uuid.UUID | None
+    department_basis: str | None
+    department_backfilled: bool
+    agent_name_snapshot: str | None
+
+    @classmethod
+    def of(cls, row: Any) -> _RollupStamp:
+        return cls(
+            row.attributed_user_id,
+            row.attribution,
+            row.department_id,
+            row.department_basis,
+            row.department_backfilled,
+            row.agent_name_snapshot,
+        )
+
+
 async def _stamp_day_rollup(db: AsyncSession, day: date, mapping: DepartmentMap, *, walked: bool, rewrite: bool) -> int:
     """Stamp the rollup rows of *day* the trace-level stamp has not reached; the rows changed.
 
     The department of a row is resolved when the row is attributed here, and,
     on a day of the walk (*walked*), when it was never resolved - every row on
-    a *rewrite*. A recent day re-checked on every run only gets the rows a
-    replica on the previous build wrote: a row resolved Unassigned stays so.
+    a *rewrite*, unless the day's rebuild replaces them: the traces tell apart
+    a run started by hand from a scheduled one, a rollup row cannot. A recent
+    day re-checked on every run only gets the rows a replica on the previous
+    build wrote: a row resolved Unassigned stays so.
     """
     from app.services.trace_storage import DAILY_STATS_LOCK_SQL
 
     await db.execute(text(DAILY_STATS_LOCK_SQL))
-    fresh = (
-        (
-            await db.execute(
-                select(LLMDailyStats.id).where(LLMDailyStats.date == day, LLMDailyStats.attribution.is_(None))
-            )
-        )
-        .scalars()
-        .all()
-    )
-    changed = (await db.execute(_STAMP_ROLLUP_SQL, {"day": day})).rowcount or 0
-    if mapping.configured:
-        needs = [LLMDailyStats.id.in_(fresh)] if fresh else []
-        if rewrite:
-            needs = [true()]
-        elif walked:
-            needs.append(and_(LLMDailyStats.department_id.is_(None), LLMDailyStats.department_backfilled.is_not(True)))
-        if needs:
-            changed += await _rollup_departments(db, day, mapping, or_(*needs))
+    rows = (await db.execute(select(*LLMDailyStats.__table__.columns).where(LLMDailyStats.date == day))).all()
+    if rows and rewrite:
+        rewrite = not await _rebuild_covers(db, day)
+    agents = await _rollup_agents(db, rows)
+    stamps = {row.id: _RollupStamp.of(row) for row in rows}
+    unresolved: list[Any] = []
+    for row in rows:
+        if row.attribution is None:
+            stamps[row.id] = _attribute(row, agents.get(row.agent_id))
+        elif not (rewrite or (walked and row.department_id is None and not row.department_backfilled)):
+            continue
+        if stamps[row.id].attributed_user_id is not None:
+            unresolved.append(row)
+    if mapping.configured and unresolved:
+        await _rollup_departments(db, unresolved, stamps, agents, mapping)
+    changed = await _write_rollup_stamps(db, rows, stamps)
     await db.commit()
     return changed
 
@@ -339,45 +395,56 @@ async def _stamp_day_rollup(db: AsyncSession, day: date, mapping: DepartmentMap,
 _UNATTENDED_SOURCES: tuple[str, ...] = ("assignment",)
 
 
-async def _rollup_departments(db: AsyncSession, day: date, mapping: DepartmentMap, needs: Any) -> int:
-    """Resolve the department of the rollup rows of *day* matching *needs*; the rows changed.
+async def _rollup_agents(db: AsyncSession, rows: Sequence[Any]) -> dict[uuid.UUID, Any]:
+    """The agents *rows* name that still exist: owner, name and cost department."""
+    from app.models.agent import Agent
+
+    agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None}, key=str)
+    if not agent_ids:
+        return {}
+    found = await db.execute(
+        select(Agent.id, Agent.user_id, Agent.name, Agent.cost_department_id).where(Agent.id.in_(agent_ids))
+    )
+    return {agent.id: agent for agent in found.all()}
+
+
+def _attribute(row: Any, agent: Any | None) -> _RollupStamp:
+    """The rule a rollup row can answer alone: it carries a user and an agent, no run nor parent."""
+    owner = agent.user_id if agent is not None else None
+    if row.user_id is not None:
+        attribution = "user"
+    elif owner is not None:
+        attribution = "agent_owner"
+    else:
+        attribution = "unknown" if row.agent_id is not None else "system"
+    return replace(
+        _RollupStamp.of(row),
+        attributed_user_id=row.user_id or owner,
+        attribution=attribution,
+        agent_name_snapshot=row.agent_name_snapshot or (agent.name if agent is not None else None),
+    )
+
+
+async def _rollup_departments(
+    db: AsyncSession,
+    rows: Sequence[Any],
+    stamps: dict[uuid.UUID, _RollupStamp],
+    agents: dict[uuid.UUID, Any],
+    mapping: DepartmentMap,
+) -> None:
+    """Resolve, in *stamps*, the department of the attributed rollup *rows*.
 
     By the rule a rollup row can answer alone: it names its agent, its source,
     its person and its attribution, not its run. A row attributed to its
     agent's owner, or an assignment row whose person is that owner, counts for
     the agent's cost department, else its home fleet's (#6349); every other
-    row for its person's department. A day with traces is rebuilt from the
-    trace-level stamp afterwards, so this only stands on a day the purge
-    emptied, where a run a person started by hand reads as unattended.
+    row for its person's department. On a day the purge emptied, a run a person
+    started by hand therefore reads as unattended.
     """
-    rows = (
-        await db.execute(
-            select(
-                LLMDailyStats.id,
-                LLMDailyStats.agent_id,
-                LLMDailyStats.source,
-                LLMDailyStats.attributed_user_id,
-                LLMDailyStats.attribution,
-            ).where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id.is_not(None), needs)
-        )
-    ).all()
-    if not rows:
-        return 0
-    from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 
-    agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None}, key=str)
-    agents: dict[uuid.UUID, tuple[uuid.UUID | None, uuid.UUID | None]] = {}
     fleets: dict[uuid.UUID, uuid.UUID] = {}
-    if agent_ids:
-        agents = {
-            row.id: (row.user_id, row.cost_department_id)
-            for row in (
-                await db.execute(
-                    select(Agent.id, Agent.user_id, Agent.cost_department_id).where(Agent.id.in_(agent_ids))
-                )
-            ).all()
-        }
+    if agents:
         fleets = {
             row.agent_id: row.cost_department_id
             for row in (
@@ -385,40 +452,172 @@ async def _rollup_departments(db: AsyncSession, day: date, mapping: DepartmentMa
                     select(FleetMember.agent_id, Fleet.cost_department_id)
                     .join(Fleet, Fleet.id == FleetMember.fleet_id)
                     .where(
-                        FleetMember.agent_id.in_(agent_ids),
+                        FleetMember.agent_id.in_(sorted(agents, key=str)),
                         FleetMember.role == FLEET_ROLE_MEMBER,
                         Fleet.cost_department_id.is_not(None),
                     )
                 )
             ).all()
         }
-    people = await resolve_user_departments(db, [row.attributed_user_id for row in rows], mapping)
-    placed: dict[tuple[uuid.UUID | None, str], list[uuid.UUID]] = {}
+    people = await resolve_user_departments(db, [stamps[row.id].attributed_user_id for row in rows], mapping)
     for row in rows:
-        department_id, basis = people.get(row.attributed_user_id), BASIS_PERSON
-        owner, own = agents.get(row.agent_id, (None, None)) if row.agent_id is not None else (None, None)
-        unattended = row.attribution == "agent_owner" or (
-            row.source in _UNATTENDED_SOURCES and owner is not None and row.attributed_user_id == owner
+        stamp = stamps[row.id]
+        department_id, basis = people.get(stamp.attributed_user_id), BASIS_PERSON
+        agent = agents.get(row.agent_id)
+        unattended = stamp.attribution == "agent_owner" or (
+            row.source in _UNATTENDED_SOURCES
+            and agent is not None
+            and agent.user_id is not None
+            and stamp.attributed_user_id == agent.user_id
         )
         if unattended:
-            if own is not None:
-                department_id, basis = own, BASIS_AGENT
+            if agent is not None and agent.cost_department_id is not None:
+                department_id, basis = agent.cost_department_id, BASIS_AGENT
             elif fleets.get(row.agent_id) is not None:
                 department_id, basis = fleets[row.agent_id], BASIS_FLEET
             else:
                 basis = BASIS_OWNER
-        placed.setdefault((department_id, basis), []).append(row.id)
+        stamps[row.id] = replace(stamp, department_id=department_id, department_basis=basis, department_backfilled=True)
+
+
+async def _write_rollup_stamps(db: AsyncSession, rows: Sequence[Any], stamps: dict[uuid.UUID, _RollupStamp]) -> int:
+    """Write the *stamps* of a day's *rows* (all of them); the rows changed, folded ones included.
+
+    The stamp is part of the rollup's unique key, so rows that differed only
+    by it can reach the same one: they are folded into one row, a row that
+    already held the key without changing included. The others are deleted
+    before any row moves. No move then meets a key still held: the department
+    follows from the rest of the key, so a row on the key another one reaches
+    either stays there or was folded with it.
+    """
+    groups: dict[tuple[Any, ...], list[Any]] = {}
+    for row in rows:
+        stamp = stamps[row.id]
+        key = (
+            row.agent_id,
+            row.user_id,
+            row.model,
+            row.source,
+            stamp.attributed_user_id,
+            stamp.attribution,
+            stamp.department_id,
+            stamp.department_basis,
+        )
+        groups.setdefault(key, []).append(row)
     changed = 0
-    for (department_id, basis), ids in placed.items():
-        result = await db.execute(
+    moves: list[dict[str, Any]] = []
+    folds: list[tuple[uuid.UUID, dict[str, Any]]] = []
+    folded: list[uuid.UUID] = []
+    for members in groups.values():
+        moved = {row.id for row in members if stamps[row.id] != _RollupStamp.of(row)}
+        if not moved:
+            continue
+        changed += len(moved)
+        kept = min(members, key=lambda row: (row.id in moved, str(row.id)))
+        stamp = stamps[kept.id]
+        if len(members) > 1:
+            folded.extend(row.id for row in members if row.id != kept.id)
+            folds.append((kept.id, fold_rollup_figures(members)))
+            names = [name for name in (stamps[row.id].agent_name_snapshot for row in members) if name]
+            stamp = replace(
+                stamp,
+                department_backfilled=any(stamps[row.id].department_backfilled for row in members),
+                agent_name_snapshot=max(names, default=None),
+            )
+        moves.append({"row_id": kept.id, **asdict(stamp)})
+    if folded:
+        await db.execute(
+            delete(LLMDailyStats).where(LLMDailyStats.id.in_(folded)).execution_options(synchronize_session=False)
+        )
+    if moves:
+        await db.execute(_STAMP_ROLLUP_SQL, moves)
+    for row_id, figures in folds:
+        await db.execute(
             update(LLMDailyStats)
-            .where(LLMDailyStats.id.in_(ids))
-            .values(department_id=department_id, department_basis=basis, department_backfilled=True)
+            .where(LLMDailyStats.id == row_id)
+            .values(**figures)
             .execution_options(synchronize_session=False)
         )
-        # An UPDATE answers a CursorResult; the base Result type has no rowcount.
-        changed += getattr(result, "rowcount", 0) or 0
     return changed
+
+
+def _weighted_mean(pairs: Iterable[tuple[float | None, int]]) -> float | None:
+    known = [(float(value), weight) for value, weight in pairs if value is not None and weight > 0]
+    total = sum(weight for _value, weight in known)
+    return sum(value * weight for value, weight in known) / total if total else None
+
+
+def fold_rollup_figures(rows: Sequence[Any]) -> dict[str, Any]:
+    """The figures of one ``llm_daily_stats`` row standing for *rows*.
+
+    Counters, tokens, cost and the duration histogram add. The average duration
+    is weighted by the timed traces (the histogram's count). Approximate, for
+    want of the traces: the percentiles, read from the merged histogram; and
+    the feedback, weighted by the traces of the rows holding a score (the
+    ratings are not counted), as the read path weighs it. A timed row written
+    before the histogram existed leaves none on the result - a partial one
+    would read as exact - and trace-weighted means instead.
+    """
+    histograms = [normalize_histogram(row.duration_histogram) for row in rows]
+    timed = [row.avg_duration_ms is not None for row in rows]
+    complete = all(histogram or not has for histogram, has in zip(histograms, timed, strict=True))
+    merged = merge_histograms(histogram for histogram in histograms if histogram) if complete else {}
+    weights = [
+        sum(histogram.values()) if histogram else row.trace_count
+        for row, histogram in zip(rows, histograms, strict=True)
+    ]
+    costs = [row.total_cost for row in rows if row.total_cost is not None]
+    figures: dict[str, Any] = {
+        column: sum(getattr(row, column) for row in rows)
+        for column in (
+            "trace_count",
+            "error_count",
+            "total_input_tokens",
+            "total_output_tokens",
+            "total_cached_input_tokens",
+        )
+    }
+    figures["total_cost"] = sum(costs) if costs else None
+    figures["avg_duration_ms"] = _weighted_mean(
+        (row.avg_duration_ms, weight) for row, weight in zip(rows, weights, strict=True)
+    )
+    for column, quantile in (("p50_duration_ms", 0.5), ("p95_duration_ms", 0.95)):
+        figures[column] = (
+            percentile_from_histogram(merged, quantile)
+            if merged
+            else _weighted_mean((getattr(row, column), weight) for row, weight in zip(rows, weights, strict=True))
+        )
+    # SQL NULL: a plain None is stored as the JSON null.
+    figures["duration_histogram"] = encode_histogram(merged) or null()
+    figures["avg_feedback_score"] = _weighted_mean((row.avg_feedback_score, row.trace_count) for row in rows)
+    return figures
+
+
+async def _advance(
+    db: AsyncSession,
+    *,
+    cursor: date | None,
+    rewrite_before: datetime | None,
+    walked_to: date | None,
+    completed_at: datetime | None = None,
+) -> bool:
+    """Commit where the walk stands; False, writing nothing, when it was restarted since *cursor* was read.
+
+    A restart (:func:`restart_walk`) committed while a step runs moves the
+    cursor back or the rewrite forward: this step must not write over it.
+    """
+    state = await _state(db, lock=True)
+    if (state.cursor_date, state.department_rewrite_before) != (cursor, rewrite_before):
+        await db.rollback()
+        return False
+    state.cursor_date = walked_to
+    if completed_at is not None:
+        state.completed_at = completed_at
+        # Every department resolved before it was resolved again on the way.
+        state.department_rewrite_before = None
+        state.department_rewrite_from = None
+    await db.commit()
+    return True
 
 
 async def run_attribution_backfill(
@@ -429,7 +628,8 @@ async def run_attribution_backfill(
     now: datetime | None = None,
 ) -> BackfillResult:
     """One step of the walk: the recent days, then older ones - up to *max_days*, while
-    *budget_seconds* last (one day at least). Commits; never raises."""
+    *budget_seconds* last (one day at least). Commits, the cursor after each walked
+    day: a failure keeps the days before it. Never raises."""
     result = BackfillResult()
     now = now or datetime.now(UTC)
     today = now.date()
@@ -454,26 +654,27 @@ async def run_attribution_backfill(
             result.traces += await _stamp_day_traces(db, day, mapping, rewrite_before)
             result.rollup_rows += await _stamp_day_rollup(db, day, mapping, walked=False, rewrite=False)
             result.days += 1
-        walked: list[date] = []
-        for day in candidates:
-            if walked and time.monotonic() - started > budget_seconds:
+        current = True
+        for index, day in enumerate(candidates):
+            if index and time.monotonic() - started > budget_seconds:
                 break
             result.traces += await _stamp_day_traces(db, day, mapping, rewrite_before)
             result.rollup_rows += await _stamp_day_rollup(
                 db, day, mapping, walked=True, rewrite=rewrite_before is not None
             )
             result.days += 1
-            walked.append(day)
-        state = await _state(db)
-        if walked:
-            state.cursor_date = walked[-1]
-        if completed is None and (oldest is None or not candidates or walked[-1] <= oldest):
-            state.completed_at = now
-            # Every department resolved before it was resolved again on the way.
-            state.department_rewrite_before = None
-            state.department_rewrite_from = None
-            result.completed = True
-        await db.commit()
+            current = await _advance(db, cursor=cursor, rewrite_before=rewrite_before, walked_to=day)
+            if not current:
+                break
+            cursor = day
+        if (
+            current
+            and completed is None
+            and (oldest is None or not candidates or (cursor is not None and cursor <= oldest))
+        ):
+            result.completed = await _advance(
+                db, cursor=cursor, rewrite_before=rewrite_before, walked_to=cursor, completed_at=now
+            )
     except Exception as exc:
         await db.rollback()
         logger.error("Trace attribution backfill failed: %s", format_exception_message(exc), exc_info=True)
