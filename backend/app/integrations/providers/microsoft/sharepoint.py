@@ -6,9 +6,11 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -18,6 +20,7 @@ from ._common import (
     _MICROSOFT_CONCURRENCY,
     _PROVIDER,
     MicrosoftContext,
+    _parse_graph_timestamp,
 )
 from ._drive import (
     _SHARING_LINK_PATH_RE,
@@ -180,27 +183,135 @@ def parse_field_values(fields: object) -> tuple[dict[str, object] | None, str | 
     return {k.strip(): v for k, v in value.items()}, None
 
 
-def _same_value(written: object, stored: object) -> bool:
+_BARE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+_GRAPH_BETA = "https://graph.microsoft.com/beta"
+_UTC_OFFSET_RE = re.compile(r"^\(?(?:UTC|GMT)?\s*(?:([+-])(\d{1,2})(?::?(\d{2}))?)?\)?(?:\s|$)")
+# Without the site's zone, a date-only value is local midnight of an unknown
+# zone: every UTC offset lies within 14 hours of the date's UTC midnight.
+_DATE_ONLY_SLACK = timedelta(hours=14)
+# A fixed offset ignores daylight saving: allow the hour it moves.
+_DST_SLACK = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class SiteZone:
+    """The regional time zone of a SharePoint site: an IANA zone, else a fixed UTC offset."""
+
+    label: str
+    zone: tzinfo | None = None
+    offset: timedelta | None = None
+
+    def local_date(self, moment: datetime) -> date:
+        if self.zone is not None:
+            return moment.astimezone(self.zone).date()
+        return (moment.astimezone(UTC) + (self.offset or timedelta())).date()
+
+    def holds_date(self, day: date, moment: datetime) -> bool:
+        """Whether *moment* is the instant SharePoint stores for the date-only value *day*."""
+        if self.zone is not None:
+            return self.local_date(moment) == day
+        midnight = datetime.combine(day, time(), UTC) - (self.offset or timedelta())
+        return abs(moment - midnight) <= _DST_SLACK
+
+
+def parse_site_zone(text: object) -> SiteZone | None:
+    """The zone of a site's ``timeZone`` setting: an IANA name or a UTC offset text
+    such as ``(UTC+01:00) Brussels, Paris``; None when it names neither."""
+    label = str(text or "").strip()
+    if not label:
+        return None
+    if "/" in label or label in ("UTC", "Etc/UTC"):
+        try:
+            return SiteZone(label=label, zone=ZoneInfo(label))
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    match = _UTC_OFFSET_RE.match(label)
+    if not match or not re.match(r"^\(?(?:UTC|GMT|[+-])", label):
+        return None
+    sign, hours, minutes = match.groups()
+    if not sign:
+        return SiteZone(label=label, offset=timedelta())
+    offset = timedelta(hours=int(hours), minutes=int(minutes or 0))
+    return SiteZone(label=label, offset=-offset if sign == "-" else offset)
+
+
+def _bare_date(value: object) -> date | None:
+    if not isinstance(value, str) or not _BARE_DATE_RE.fullmatch(value.strip()):
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
+
+
+def _holds_date(day: date, moment: datetime, zone: SiteZone | None) -> bool:
+    if zone is not None:
+        return zone.holds_date(day, moment)
+    return abs(moment - datetime.combine(day, time(), UTC)) <= _DATE_ONLY_SLACK
+
+
+def _same_value(written: object, stored: object, zone: SiteZone | None = None) -> bool:
     if written is None:
         return stored in (None, "", [])
     if isinstance(written, bool) or isinstance(stored, bool):
         return bool(written) == bool(stored) and type(written) is type(stored)
     if isinstance(written, (int, float)) and isinstance(stored, (int, float)):
         return float(written) == float(stored)
-    if isinstance(written, str) and isinstance(stored, str) and len(written) >= 10 and written[4:5] == "-":
-        # A date is stored in UTC with seconds: compare its leading date-time part.
-        return stored.startswith(written.rstrip("Z")[:10])
+    if isinstance(written, str) and isinstance(stored, str):
+        # SharePoint stores a date as an instant in UTC: a date-only column holds
+        # local midnight of the site's zone, so compare instants, never the text.
+        moment = _parse_graph_timestamp(stored.strip()) if _DATE_TIME_RE.match(stored.strip()) else None
+        day = _bare_date(written)
+        if day is not None and moment is not None:
+            return _holds_date(day, moment, zone)
+        if moment is not None and _DATE_TIME_RE.match(written.strip()):
+            sent = _parse_graph_timestamp(written.strip())
+            if sent is not None:
+                return sent.replace(microsecond=0) == moment.replace(microsecond=0)
     return _field_text(written).strip() == _field_text(stored).strip()
 
 
-def unwritten_fields(values: dict[str, object], stored: dict[str, object]) -> list[str]:
+def writes_a_date(values: dict[str, object]) -> bool:
+    """Whether a write sends a date-only value, whose read-back needs the site's zone."""
+    return any(_bare_date(v) is not None for v in values.values())
+
+
+def unwritten_fields(values: dict[str, object], stored: dict[str, object], zone: SiteZone | None = None) -> list[str]:
     """The written columns whose read-back value differs from what was sent."""
     out = []
     for column, written in values.items():
         key = _column_key(stored, column)
-        if not _same_value(written, stored.get(key) if key else None):
+        if not _same_value(written, stored.get(key) if key else None, zone):
             out.append(column)
     return out
+
+
+def _read_back_lines(
+    stored: dict[str, object], values: dict[str, object], zone: SiteZone | None, indent: str
+) -> list[str]:
+    """The ``name: value`` lines of the written columns; a date-only value read back
+    in UTC carries the site's local date beside it."""
+    lines = []
+    for column, written in values.items():
+        key = _column_key(stored, column)
+        if key is None:
+            lines.append(f"{indent}{column}: (not set on this item)")
+            continue
+        value = stored[key]
+        line = f"{indent}{key}: {_field_text(value)}"
+        moment = (
+            _parse_graph_timestamp(value.strip())
+            if isinstance(value, str) and _DATE_TIME_RE.match(value.strip())
+            else None
+        )
+        if _bare_date(written) is not None and moment is not None:
+            if zone is not None:
+                line += f" (UTC; the date {zone.local_date(moment).isoformat()} in the site's zone {zone.label})"
+            else:
+                line += " (UTC; the site's time zone was not read, so the local date is not shown)"
+        lines.append(line)
+    return lines
 
 
 def _field_text(value: object) -> str:
@@ -319,6 +430,27 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     """Register the sharepoint tools on *executor* and return their definitions."""
     _client = ctx.client
     _throttled_request = ctx.request
+
+    async def _site_zone(client: AutoRefreshClient, item: dict[str, object]) -> SiteZone | None:
+        """The regional time zone of the site holding *item* (Graph beta site settings),
+        or None when it cannot be read: the date-only compare then takes the 14-hour band."""
+        parent = item.get("parentReference")
+        site = str(parent.get("siteId") or "").strip() if isinstance(parent, dict) else ""
+        if not site:
+            return None
+        resp, err = await _throttled_request(
+            client,
+            "get",
+            f"{_GRAPH_BETA}/sites/{_url_encode(site, safe=',')}/settings",
+            _PROVIDER,
+            "read the site's time zone",
+            expected_statuses={400, 401, 403, 404},
+        )
+        if err or resp is None:
+            return None
+        body = resp.json() or {}
+        settings = body.get("value") if isinstance(body.get("value"), dict) else body
+        return parse_site_zone(settings.get("timeZone")) if isinstance(settings, dict) else None
 
     # ── SharePoint Sites Tools ─────────────────────────────────────────
 
@@ -733,19 +865,20 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"{base}/listItem",
                 _PROVIDER,
                 "read back list item fields",
-                params={"$expand": "fields", "$select": "id,webUrl,fields"},
+                params={"$expand": "fields", "$select": "id,webUrl,parentReference,fields"},
             )
             if err or back is None:
                 return f"Error: the write was accepted but {what} were not read back ({err})."
-        item = back.json() or {}
+            item = back.json() or {}
+            zone = await _site_zone(client, item) if writes_a_date(values) else None
         stored = item.get("fields") or {}
-        mismatched = unwritten_fields(values, stored)
+        mismatched = unwritten_fields(values, stored, zone)
         lines = [
             f"{stored.get('FileLeafRef') or path or link}",
             f"  List item ID: {item.get('id', '')}",
             f"  URL: {item.get('webUrl', '')}",
             "  Fields read back:",
-            *_format_fields(stored, list(values), indent="    "),
+            *_read_back_lines(stored, values, zone, indent="    "),
         ]
         if mismatched:
             return (
@@ -1100,7 +1233,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "Write the SharePoint list item fields (custom metadata columns) of a file in a "
                 "document library and read them back. fields maps internal column name to value: "
                 "text, choice, number, date (ISO 8601), a person as NameLookupId with the user's "
-                "site lookup id, null clears. Needs Sites.ReadWrite.All."
+                "site lookup id, null clears. A date-only column takes a bare YYYY-MM-DD; dates read "
+                "back in UTC, the site's local date shown beside. Needs Sites.ReadWrite.All."
             ),
             input_schema={
                 "type": "object",
