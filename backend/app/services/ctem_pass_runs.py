@@ -53,6 +53,8 @@ PASS_NAMES: tuple[str, ...] = (
     "inventory_staleness",
     "lookup_retry",
     "new_signal_recheck",
+    # #6320: the signals held for a score read nowhere, their scores read again.
+    "score_recheck",
     "signal_inbox",
 )
 #: What started a pass.
@@ -305,7 +307,7 @@ async def history(
 
 
 #: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
-DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry")
+DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry", "score_recheck")
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
@@ -397,6 +399,19 @@ def lookup_retry_settings() -> dict[str, Any]:
     }
 
 
+def score_recheck_settings() -> dict[str, Any]:
+    """#6320: what the score recheck runs with."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_scope_gate_store as store
+
+    return {
+        "batch": store.SCORE_MISSING_RECHECK_BATCH,
+        "recheck_after_hours": int(store.SCORE_MISSING_RECHECK_AFTER.total_seconds() // 3600),
+        "rest_seconds": int(store.SCORE_RECHECK_REST_SECONDS),
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+    }
+
+
 def new_signal_recheck_settings() -> dict[str, Any]:
     from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
@@ -464,6 +479,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return lookup_retry_settings()
     if name == "new_signal_recheck":
         return new_signal_recheck_settings()
+    if name == "score_recheck":
+        return score_recheck_settings()
     if name == "signal_inbox":
         return signal_inbox_settings()
     if name == "case_sweep":

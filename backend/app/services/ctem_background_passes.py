@@ -506,15 +506,6 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
                 if rechecked:
                     logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
-            if time.monotonic() < deadline:
-                # #6320: the watchlist rows held for a score read nowhere are read again once their hold is old
-                # enough, so a CVE OpenCTI scores later leaves "held for validation"; on the recheck's share only.
-                rescored = await ctem_scope_gate_store.recheck_score_missing_due(
-                    db, deadline=recheck_deadline(deadline)
-                )
-                await db.commit()
-                if rescored:
-                    logger.info("CTEM score_missing signals decided again: %s", rescored)
             pending = ctem_case_loop.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
@@ -560,6 +551,30 @@ async def _case_sweep(deadline: float) -> None:
         # so the next cycle (LOOP_SECONDS later) runs it again instead of one cadence later.
         await ctem_case_loop.release_sweep_slot()
         raise
+
+
+async def _score_recheck(deadline: float) -> None:
+    """#6320: the signals held ``score_missing`` whose hold is a day old, their scores read again.
+
+    A pass of its own: inside the case sweep it had half of the sweep's budget and no kept gate reads, so it
+    decided 0 or 1 row a run, and the seconds it took got the sweep itself cancelled past its budget.
+    """
+    from app.services import ctem_scope_gate_store
+
+    if await _paused() or not ctem_scope_gate_store.score_recheck_due():
+        return
+
+    async def _work() -> dict[str, Any]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
+
+        async def _recheck(db: Any) -> dict[str, int]:
+            return await ctem_scope_gate_store.recheck_score_missing_due(db, deadline=deadline, progress=progress)
+
+        return await _decide_within("score recheck", deadline, progress, _recheck)
+
+    rescored = await ctem_pass_runs.track("score_recheck", ctem_pass_runs.score_recheck_settings(), _work())
+    if rescored:
+        logger.info("CTEM score_missing signals read again: %s", rescored)
 
 
 #: #4063: the detached scheduled recompute; one at a time per process.
@@ -873,6 +888,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("signal inbox", _signal_inbox),
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
+    ("score recheck", _score_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),

@@ -83,12 +83,6 @@ def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
     monkeypatch.setattr(coordination_retention, "effective_coordination_retention", retention)
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", greedy_recheck)
-
-    async def no_rescore(_db: Any, **_kw: Any) -> dict[str, int]:
-        return {}
-
-    # #6320: the score_missing recheck after it is guarded by the same deadline; stubbed here.
-    monkeypatch.setattr(ctem_scope_gate_store, "recheck_score_missing_due", no_rescore)
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     _steps(monkeypatch, state["ran"])
     state["recheck_seconds"] = 0.06

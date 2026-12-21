@@ -234,7 +234,12 @@ _access_memo: dict[str, tuple[float, tuple[str, Any]]] = {}
 _OCTI_VULNS_BULK = """
 query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
-    edges { node { id name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+    edges {
+      node {
+        id name x_opencti_cvss_v4_base_score x_opencti_cvss_base_score x_opencti_cvss_v2_base_score
+        x_opencti_epss_score x_opencti_cisa_kev
+      }
+    }
   }
 }
 """
@@ -508,6 +513,81 @@ async def cves_bulk(
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
     _add("bulk_cves_answered", len(out) - cached)
     return out, (LOOKUP_READ if out else LOOKUP_FAILED)
+
+
+async def read_scores_bulk(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> dict[str, list[dict[str, Any]]] | None:
+    """#6320: per CVE (upper case) the score nodes OpenCTI holds on many *cves*, in one round trip, no software read.
+
+    Every CVE asked is answered (empty when OpenCTI does not hold it); ``None`` when OpenCTI fails.
+    """
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULN_SCORES,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk scores unavailable: %s", err)
+        return None
+    out: dict[str, list[dict[str, Any]]] = {str(c).strip().upper(): [] for c in cves}
+    for edge in ((data or {}).get("vulnerabilities") or {}).get("edges") or []:
+        node = (edge or {}).get("node") or {}
+        name = str(node.get("name") or "").strip().upper()
+        if name in out:
+            out[name].append(node)
+    return out
+
+
+async def scores_bulk(
+    db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
+) -> tuple[dict[str, list[dict[str, Any]]], str, bool]:
+    """#6320: :func:`read_scores_bulk` of *cves* with *reader*'s own OpenCTI access, :data:`BULK_CVES` a round trip.
+
+    Answers the CVEs of the round trips that answered, how the read went, and whether the read deadline cut
+    it (what is missing was then never answered for lack of time, not refused by OpenCTI).
+    """
+    if reader is None or not cves:
+        return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ, False
+    if read_timeout() is None:
+        return {}, LOOKUP_NOT_READ, True
+    from app.integrations.providers.opencti.capabilities import attach_probe
+
+    try:
+        cred = await opencti_access(db, reader, release=release)
+    except Exception as exc:  # unreadable credentials: nothing is guessed
+        logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
+        return {}, LOOKUP_NO_ACCESS, False
+    if cred is None:
+        return {}, LOOKUP_NO_ACCESS, False
+    timeout = read_timeout()
+    if timeout is None:
+        return {}, LOOKUP_NOT_READ, True
+    base_url, headers = cred
+    probe = attach_probe(headers, base_url)
+    slots = asyncio.Semaphore(BULK_CONCURRENCY)
+    out: dict[str, list[dict[str, Any]]] = {}
+    cut = False
+
+    async def one(client: httpx.AsyncClient, chunk: list[str]) -> None:
+        async with slots:
+            out.update(await read_scores_bulk(client, base_url, probe, chunk) or {})
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            chunks = [cves[i : i + BULK_CVES] for i in range(0, len(cves), BULK_CVES)]
+            await asyncio.wait_for(asyncio.gather(*(one(client, chunk) for chunk in chunks)), timeout=timeout)
+    except TimeoutError:
+        cut = True
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk scores timed out after %.1fs", timeout)
+    except Exception as exc:
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk scores failed: %s", format_exception_message(exc))
+    return out, (LOOKUP_READ if out else LOOKUP_FAILED), cut
 
 
 def _cached_cves(reader: str, cves: list[str]) -> dict[str, tuple[list[str] | None, list[dict[str, Any]]]]:
