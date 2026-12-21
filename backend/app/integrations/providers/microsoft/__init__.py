@@ -25,6 +25,8 @@ SharePoint and To Do for the signed-in user. Split by domain (mirrors the
                        Teams file sends.
 * ``drive_ops``      - drive file upkeep: rename, move, delete (recycle bin),
                        export to PDF.
+* ``drive_sharing``  - share a drive item with people, list its permissions,
+                       revoke one (external recipients refused by default).
 * ``workbook``       - Excel workbooks edited in place (Graph workbook API):
                        sheets, ranges, tables, while the file is open in Excel.
 * ``sharepoint``     - sites and their files.
@@ -51,6 +53,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from . import (
     calendar,
     drive_ops,
+    drive_sharing,
     files,
     mail,
     meetings,
@@ -89,6 +92,7 @@ _DOMAINS = (
     calendar,
     files,
     drive_ops,
+    drive_sharing,
     workbook,
     sharepoint,
     tasks,
