@@ -892,6 +892,99 @@ def test_a_combined_product_searched_by_every_part_still_settles() -> None:
     assert unsearched_parts(read, calls) == []
 
 
+def _inventory_calls(*specs: tuple[str, dict[str, Any], str]) -> list[Any]:
+    from app.services.builtin_tools.ctem_relevance import CallRows
+    from app.tools.base import FinalizeTurnCall
+
+    return [CallRows.of(FinalizeTurnCall(name, args, result)) for name, args, result in specs]
+
+
+_ZERO = "Software: 0 matching"
+
+
+@pytest.mark.parametrize(
+    "vendor_product",
+    [{"product": "PAN-OS", "vendor": "Palo Alto Networks"}, {"product": "pan-os", "vendor": "paloaltonetworks"}],
+)
+def test_a_vendor_and_product_given_apart_search_a_label_that_writes_them_together(
+    vendor_product: dict[str, str],
+) -> None:
+    from app.services.builtin_tools.ctem_relevance import unsearched_parts
+
+    read = {"product": "Palo Alto PAN-OS / GlobalProtect (CVE-2026-0257)", "source": "inventory", "result": "none"}
+    calls = _inventory_calls(
+        ("find_assets_running", vendor_product, _ZERO),
+        ("search_software", {"query": "GlobalProtect"}, _ZERO),
+    )
+    assert unsearched_parts(read, calls) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"product": "Veeam Backup & Replication"},
+        {"product": "Veeam Backup and Replication", "vendor": "Veeam"},
+        {"query": "Veeam"},
+    ],
+)
+@pytest.mark.parametrize("label", ["Veeam Backup & Replication (CVE-2023-27532)", "Veeam Backup & Replication"])
+def test_an_ampersand_and_a_cve_note_never_split_one_product(label: str, args: dict[str, str]) -> None:
+    from app.services.builtin_tools.ctem_relevance import unsearched_parts
+
+    tool = "search_software" if "query" in args else "find_assets_running"
+    read = {"product": label, "source": "inventory", "result": "none"}
+    assert unsearched_parts(read, _inventory_calls((tool, args, _ZERO))) == []
+
+
+def test_a_label_note_never_hides_the_part_left_unsearched() -> None:
+    from app.services.builtin_tools.ctem_relevance import unsearched_parts
+
+    read = {"product": "IIS/.NET Framework (CVE-2026-1234)", "source": "inventory", "result": "none"}
+    calls = _inventory_calls(("search_software", {"query": "IIS"}, _ZERO))
+    assert unsearched_parts(read, calls) == [".NET Framework"]
+
+
+def test_the_exact_label_searched_keeps_the_read_none_on_every_rerun() -> None:
+    """#6426: the false not_run reopened the read and the loop re-delegated the same threat."""
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.tools.base import FinalizeTurnCall
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [{"product": "Veeam Backup & Replication", "source": "inventory", "result": "none", "pointer": None}]
+    threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+    results = [
+        FinalizeTurnCall(
+            "find_assets_running",
+            {"product": "Veeam Backup & Replication", "vendor": "Veeam"},
+            _rows_result("Assets running it", []),
+        )
+    ]
+    content = json.dumps({"threats": [threat]})
+    for _ in range(2):
+        content = correct_relevance_answer(content, 50, calls=[r.name for r in results], results=results)
+        out = json.loads(content)["threats"][0]
+        assert [r["result"] for r in out["exposure_reads"]] == ["none"]
+        assert "Platform correction" not in out["reason"]
+
+
+def test_a_matching_call_with_an_uncovered_category_makes_the_read_unreadable_not_not_run() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.tools.base import FinalizeTurnCall
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [{"product": "IIS/.NET Framework", "source": "inventory", "result": "none", "pointer": None}]
+    threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+    coverage = {"uncovered": [{"category": "network_device", "sources_that_would": ["x"]}], "note": "0 means not"}
+    zero = "Assets running it: 0 matching; end of the results.\n" + json.dumps({"items": [], "coverage": coverage})
+    results = [FinalizeTurnCall("find_assets_running", {"product": "IIS"}, zero)]
+    content = json.dumps({"threats": [threat]})
+    out = json.loads(correct_relevance_answer(content, 50, calls=["find_assets_running"], results=results))
+    threat_out = out["threats"][0]
+    assert threat_out["exposure_reads"][0]["result"] == "unreadable"
+    assert "set from none to unreadable" in threat_out["reason"] and "network_device" in threat_out["reason"]
+    assert "not_run" not in threat_out["reason"]
+
+
 def test_a_call_no_word_ties_to_the_read_contradicts_nothing() -> None:
     from app.services.builtin_tools.ctem_relevance import CallRows, rows_behind_clean_read
     from app.tools.base import FinalizeTurnCall

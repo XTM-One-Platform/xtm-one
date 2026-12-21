@@ -435,13 +435,35 @@ def exposure_contradiction(threat: dict[str, Any]) -> str | None:
 _ROWS_HEAD = re.compile(r"^[^\n:]{1,80}: (\d+) matching")
 _ROW_ID = re.compile(r'"(?:id|asset_id)": "([0-9a-fA-F-]{8,36})"')
 _ROW_NAME = re.compile(r'"(?:name|asset_name)": "([^"\\]{3,120})"')
-#: How a combined product names its parts: ``IIS/.NET Framework``, ``Exchange and Outlook``.
-_PRODUCT_PARTS = re.compile(r"\s*(?:/|,|\+|&|\band\b)\s*", re.IGNORECASE)
+#: How a combined label names its products: ``IIS/.NET Framework``, ``PAN-OS / GlobalProtect``. Never ``&``
+#: nor ``and``, which join the words of one product: ``Veeam Backup & Replication`` is one product (#6426).
+_PRODUCT_PARTS = re.compile(r"\s*(?:/|,|\+)\s*")
+#: The words a searched value may tie to (#6164): every separator, ``Exchange and Outlook`` included.
+_PRODUCT_WORDS = re.compile(r"\s*(?:/|,|\+|&|\band\b)\s*", re.IGNORECASE)
+#: A trailing parenthesised note of a label (a CVE id, a version), never part of the product (#6426).
+_LABEL_NOTE = re.compile(r"\s*\([^()]*\)\s*$")
+#: A joining word that tells no product apart: ``Backup & Replication`` is ``Backup and Replication`` (#6426).
+_JOINERS = frozenset({"and"})
+#: The categories an inventory result says no connected source reads (``"uncovered": [...]``, #4605).
+_UNCOVERED = re.compile(r'"uncovered":\s*\[([^\]]*)\]')
+_CATEGORY = re.compile(r'"category":\s*"([^"]{1,60})"')
 
 
 def _normalized(text: str) -> str:
-    """*text* lower-cased, every run of non-alphanumeric characters one space: ``.NET  Framework`` is ``net framework``."""
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    """*text* lower-cased, every run of non-alphanumeric characters one space, joiners dropped.
+
+    ``.NET  Framework`` is ``net framework``; ``Backup & Replication`` and ``Backup and Replication``
+    are both ``backup replication`` (#6426).
+    """
+    return " ".join(word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in _JOINERS)
+
+
+def _label(product: str) -> str:
+    """*product* without its trailing parenthesised notes: ``Veeam (CVE-2023-27532)`` is ``Veeam`` (#6426)."""
+    label = product
+    while (stripped := _LABEL_NOTE.sub("", label)) != label and stripped.strip():
+        label = stripped
+    return label.strip()
 
 
 def _argument_values(value: Any) -> list[str]:
@@ -456,8 +478,10 @@ def _argument_values(value: Any) -> list[str]:
 
 
 def _product_parts(product: str) -> list[str]:
-    """The normalized parts of a product: ``IIS/.NET Framework`` is ``["iis", "net framework"]``."""
-    return [part for part in (_normalized(p) for p in _PRODUCT_PARTS.split(product)) if part]
+    """The normalized words a call may tie to: ``IIS/.NET Framework`` is ``["iis", "net framework"]``."""
+    label = _label(product)
+    words = (_normalized(p) for p in [label, *_PRODUCT_WORDS.split(label)])
+    return list(dict.fromkeys(part for part in words if part))
 
 
 def _same_product(part: str, value: str) -> bool:
@@ -473,6 +497,33 @@ def _searches(part: str, values: Sequence[str]) -> bool:
     return any(_same_product(part, value) for value in values)
 
 
+def _covers(part: str, values: Sequence[str]) -> bool:
+    """Whether the values of ONE call together name every word of *part* (#6426).
+
+    A vendor and a product given apart cover a label that writes them together: ``palo alto networks``
+    with ``pan os`` covers ``palo alto pan os``, and so do the CPE forms ``paloaltonetworks`` with
+    ``pan os``. A run of words ties to a word of a value, to a whole value written without spaces, or,
+    from two words on, to the start of one (``palo alto`` opens ``paloaltonetworks``).
+    """
+    words = part.split()
+    whole = {value.replace(" ", "") for value in values} | {word for value in values for word in value.split()}
+    start = 0
+    while start < len(words):
+        for end in range(len(words), start, -1):
+            run = "".join(words[start:end])
+            if run in whole or (end - start > 1 and any(w.startswith(run) for w in whole)):
+                start = end
+                break
+        else:
+            return False
+    return bool(words)
+
+
+def _searched(part: str, calls: Sequence[CallRows]) -> bool:
+    """Whether a call names the normalized *part*: one of its values (#6164), or its values together (#6426)."""
+    return any(_searches(part, call.values) or _covers(part, call.values) for call in calls)
+
+
 @dataclass(frozen=True)
 class CallRows:
     """What one read tool call of the turn searched and returned (#6164).
@@ -485,6 +536,8 @@ class CallRows:
     rows: int | None
     ids: tuple[str, ...] = ()
     names: tuple[str, ...] = ()
+    #: The categories the result says no connected source inventories (#6426): a zero there is unreadable.
+    uncovered: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, call: FinalizeTurnCall) -> CallRows:
@@ -496,6 +549,7 @@ class CallRows:
             rows=int(head.group(1)) if head else None,
             ids=tuple(dict.fromkeys(_ROW_ID.findall(result))),
             names=tuple(dict.fromkeys(_ROW_NAME.findall(result))),
+            uncovered=tuple(dict.fromkeys(c for block in _UNCOVERED.findall(result) for c in _CATEGORY.findall(block))),
         )
 
 
@@ -518,7 +572,11 @@ def _matched_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[Call
     its rows may all be other products, so they contradict nothing.
     """
     parts = _product_parts(str(read.get("product") or ""))
-    return [call for call in _kind_calls(read, calls) if any(_searches(part, call.values) for part in parts)]
+    return [
+        call
+        for call in _kind_calls(read, calls)
+        if any(_searches(part, call.values) for part in parts) or (parts and _covers(parts[0], call.values))
+    ]
 
 
 def unsearched_parts(read: dict[str, Any], calls: Sequence[CallRows]) -> list[str]:
@@ -526,14 +584,20 @@ def unsearched_parts(read: dict[str, Any], calls: Sequence[CallRows]) -> list[st
 
     ``IIS/.NET Framework`` read ``none`` after a search for IIS alone answers ``[".NET Framework"]``.
     Empty for a single product, a read of another source, or when no part was searched at all.
+
+    #6426: a trailing note of the label (``(CVE-2023-27532)``) is no part, ``&`` and ``and`` join one
+    product (``Veeam Backup & Replication``), a call that names the whole label searched every part,
+    and a part is searched when one call's values together name its words (vendor and product apart).
     """
     if read.get("source") != READ_INVENTORY or read.get("result") != READ_CLEAN:
         return []
-    parts = [p.strip() for p in _PRODUCT_PARTS.split(str(read.get("product") or "")) if _normalized(p)]
-    if len(parts) < 2:
+    label = _label(str(read.get("product") or ""))
+    parts = [p.strip() for p in _PRODUCT_PARTS.split(label) if _normalized(p)]
+    kind = _kind_calls(read, calls)
+    whole = _normalized(label)
+    if len(parts) < 2 or any(whole in call.values or _covers(whole, call.values) for call in kind):
         return []
-    searched = [value for call in _kind_calls(read, calls) for value in call.values]
-    missing = [part for part in parts if not _searches(_normalized(part), searched)]
+    missing = [part for part in parts if not _searched(_normalized(part), kind)]
     return missing if len(missing) < len(parts) else []
 
 
@@ -584,6 +648,14 @@ def _unsearched_why(read: dict[str, Any], missing: Sequence[str]) -> str:
     )
 
 
+def _uncovered_why(read: dict[str, Any], gaps: Sequence[CallRows]) -> str:
+    categories = ", ".join(dict.fromkeys(c for call in gaps for c in call.uncovered))
+    return (
+        f"exposure read {read.get('product')!r} (inventory) set from none to unreadable: {gaps[0].name} answered "
+        f"that no connected source inventories {categories}, so its 0 is not proof of absence."
+    )
+
+
 def _check_read_results(threat: dict[str, Any], calls: Sequence[CallRows], changes: dict[str, tuple[Any, Any]]) -> None:
     """Downgrade the ``none`` reads of *threat* that what the calls returned contradicts (#6164), into *changes*."""
     reads = threat.get("exposure_reads")
@@ -592,6 +664,11 @@ def _check_read_results(threat: dict[str, Any], calls: Sequence[CallRows], chang
         if not isinstance(read, dict):
             continue
         missing = unsearched_parts(read, calls)
+        gaps = [call for call in _matched_calls(read, calls) if call.uncovered] if missing else []
+        if gaps:
+            read["result"] = READ_UNREADABLE
+            sentences.append(_uncovered_why(read, gaps))
+            continue
         if missing:
             read["result"] = READ_NOT_RUN
             sentences.append(_unsearched_why(read, missing))
