@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import re
 import uuid
 from dataclasses import dataclass, field, replace
@@ -432,6 +433,9 @@ class SignalInput:
     observed_at: datetime | None = None
     evidence: dict[str, Any] = field(default_factory=dict)
     dedupe_key: str | None = None
+    #: #6416: the key this sighting had before the finding discriminator (``None`` when the same): a signal
+    #: recorded under it for the same finding is met there, never doubled.
+    legacy_dedupe_key: str | None = None
 
 
 def _clean(value: object, limit: int) -> str:
@@ -456,6 +460,50 @@ def evidence_cves(evidence: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+#: #6416: an ATT&CK technique id (``T1555``, ``T1555.001``) in a finding's evidence.
+_TECHNIQUE_IN_TEXT = re.compile(r"\bT1\d{3}(?:\.\d{3})?\b", re.IGNORECASE)
+#: #6416: the evidence keys a finding names its ATT&CK techniques under.
+TECHNIQUE_EVIDENCE_KEYS: tuple[str, ...] = (
+    "technique",
+    "techniques",
+    "technique_id",
+    "technique_ids",
+    "attack_technique",
+    "attack_techniques",
+    "mitre_technique",
+    "mitre_techniques",
+)
+#: #6416: the evidence keys that say what was found (a title, never the whole summary).
+FINDING_TITLE_KEYS: tuple[str, ...] = ("title", "what", "finding")
+#: #6416: the evidence key of a finding's prose summary (technique ids are read from it too).
+SUMMARY_EVIDENCE = "summary"
+
+
+def finding_discriminator(evidence: Any) -> str:
+    """#6416: what a sighting found, as a short key part; ``""`` when it says nothing that identifies it. Pure.
+
+    The ATT&CK technique ids the evidence names (under :data:`TECHNIQUE_EVIDENCE_KEYS`, its title or its
+    summary), sorted, ``+`` joined, lower case; else ``f`` and the first 12 hex digits of the SHA-256 of
+    its normalised title (:data:`FINDING_TITLE_KEYS`). Never the whole summary: a reworded summary of
+    the same finding keeps its key.
+    """
+    if not isinstance(evidence, dict):
+        return ""
+    values: list[object] = []
+    for name in (*TECHNIQUE_EVIDENCE_KEYS, *FINDING_TITLE_KEYS, SUMMARY_EVIDENCE):
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    ids = sorted({m.group(0).upper() for v in values if isinstance(v, str) for m in _TECHNIQUE_IN_TEXT.finditer(v)})
+    if ids:
+        return "+".join(ids).lower()
+    for name in FINDING_TITLE_KEYS:
+        raw = evidence.get(name)
+        title = " ".join(raw.lower().split()) if isinstance(raw, str) else ""
+        if title:
+            return "f" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:12]
+    return ""
+
+
 def default_dedupe_key(
     trigger_path: str,
     provider: str,
@@ -463,17 +511,24 @@ def default_dedupe_key(
     kind: str,
     ref: str,
     cves: list[str] | tuple[str, ...] = (),
+    finding: str = "",
 ) -> str:
     """The same change seen again: one path, one source object (else one subject, and its CVEs).
 
     #5572: a subject key (no source object id) ends with the CVEs the sighting names that its
     reference does not already hold (sorted, ``+`` joined), so one device seen for CVE X then CVE Y
     is two signals; a sighting naming no CVE keeps the key it always had.
+
+    #6416: a subject key naming no CVE ends with *finding* (:func:`finding_discriminator`) when the
+    sighting carries one, so a credential dump and a blocked destination on one asset are two signals;
+    a sighting that carries none keeps the key it always had.
     """
     tail = f"{provider}:{external_id}" if external_id else f"{kind}:{ref.lower()}"
     extra = sorted({c.upper() for c in cves if c and c.upper() not in ref.upper()}) if not external_id else []
     if extra:
         tail = f"{tail}:{'+'.join(extra).lower()}"
+    elif finding and not external_id:
+        tail = f"{tail}:{finding.lower()}"
     key = f"{trigger_path}:{tail}"
     if len(key) <= 200:
         return key
@@ -570,9 +625,16 @@ def normalize(inp: SignalInput) -> SignalInput:
     observed = inp.observed_at
     if observed is not None and observed.tzinfo is None:
         observed = observed.replace(tzinfo=UTC)
-    key = _clean(inp.dedupe_key, 200) or default_dedupe_key(
-        inp.trigger_path, written, external_id, inp.subject_kind, ref, evidence_cves(evidence)
+    cves = evidence_cves(evidence)
+    default = default_dedupe_key(
+        inp.trigger_path, written, external_id, inp.subject_kind, ref, cves, finding_discriminator(evidence)
     )
+    key = _clean(inp.dedupe_key, 200) or default
+    # #6416: the key of the same sighting before the finding discriminator, when it differs.
+    legacy = _clean(inp.legacy_dedupe_key, 200) or None
+    if legacy is None and key == default:
+        before = default_dedupe_key(inp.trigger_path, written, external_id, inp.subject_kind, ref, cves)
+        legacy = before if before != key else None
     return SignalInput(
         trigger_path=inp.trigger_path,
         source_provider=provider,
@@ -584,6 +646,7 @@ def normalize(inp: SignalInput) -> SignalInput:
         observed_at=observed,
         evidence=evidence,
         dedupe_key=key,
+        legacy_dedupe_key=legacy if legacy != key else None,
     )
 
 
@@ -728,8 +791,57 @@ def gate_fields_changed(stored: dict[str, Any] | None, incoming: dict[str, Any])
     return any(key in incoming and incoming[key] != before.get(key) for key in GATE_EVIDENCE_KEYS)
 
 
-def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
+#: #6416: the later summaries of a claimed finding, after the first one ``summary`` keeps.
+LATER_SUMMARIES_EVIDENCE = "later_summaries"
+#: #6416: how many later summaries the evidence keeps (the newest), and the length of each.
+LATER_SUMMARIES_KEPT = 5
+LATER_SUMMARY_CHARS = 500
+
+
+def _same_text(value: object) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
+def new_summary(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> str | None:
+    """#6416: the summary a sighting brings that the stored evidence never held, else ``None``. Pure.
+
+    Compared without case or spacing against the stored ``summary`` and its :data:`LATER_SUMMARIES_EVIDENCE`;
+    ``None`` when either side has no summary (a first summary is no change of evidence).
+    """
+    before = stored or {}
+    first = before.get(SUMMARY_EVIDENCE)
+    fresh = incoming.get(SUMMARY_EVIDENCE)
+    if not isinstance(first, str) or not first.strip() or not isinstance(fresh, str) or not fresh.strip():
+        return None
+    later = before.get(LATER_SUMMARIES_EVIDENCE)
+    seen = {_same_text(first), *(_same_text(s) for s in (later if isinstance(later, list) else []))}
+    return None if _same_text(fresh) in seen else fresh
+
+
+def _keep_first_summary(before: dict[str, Any], incoming: dict[str, Any], merged: dict[str, Any]) -> None:
+    """#6416: *merged* keeps the stored first ``summary``; a new one goes to the later summaries (bounded)."""
+    first = before.get(SUMMARY_EVIDENCE)
+    if not isinstance(first, str) or not first.strip():
+        return
+    stored_later = before.get(LATER_SUMMARIES_EVIDENCE)
+    later = [s for s in (stored_later if isinstance(stored_later, list) else []) if isinstance(s, str)]
+    fresh = new_summary(before, incoming)
+    if fresh is not None:
+        later = [*later, fresh[:LATER_SUMMARY_CHARS]][-LATER_SUMMARIES_KEPT:]
+    merged[SUMMARY_EVIDENCE] = first
+    if later:
+        merged[LATER_SUMMARIES_EVIDENCE] = later
+
+
+def merge_evidence(
+    stored: dict[str, Any] | None, incoming: dict[str, Any], *, keep_first_summary: bool = False
+) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
+
+    #6416: with *keep_first_summary* (a finding an agent or a person claimed, under a subject key) the
+    first sighting's ``summary`` stays and a different later one is appended to
+    :data:`LATER_SUMMARIES_EVIDENCE` (the newest :data:`LATER_SUMMARIES_KEPT`), so the first finding's
+    evidence is never overwritten by another's.
 
     The latest sighting's facts win, except what a sighting without PIR data must
     not erase: the PIR matches are merged by PIR id (highest score kept), the
@@ -775,6 +887,8 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         seen = list(dict.fromkeys([*earlier, *evidence_cves(incoming)]))
         if seen != evidence_cves(incoming):
             merged["cves"] = seen
+    if keep_first_summary:
+        _keep_first_summary(before, incoming, merged)
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
@@ -785,6 +899,8 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True
             )
+        if keep_first_summary and isinstance(before.get(SUMMARY_EVIDENCE), str):
+            merged[SUMMARY_EVIDENCE] = before[SUMMARY_EVIDENCE]
     return merged
 
 
@@ -861,6 +977,12 @@ async def record_signal(
         raise SignalIntakePausedError(kept=kept)
     at = now or datetime.now(UTC)
     observed = clean.observed_at or at
+    recorder = _clean(recorded_by, 64) or SYSTEM_ACTOR
+    # #6416: a finding recorded before its discriminator joined the key is met under its old key.
+    clean = await _same_finding_key(db, organization_id, recorder, clean)
+    # #6416: an agent's or a person's claim under a subject key keeps its first summary, and a changed one
+    # on a signal in a case is written on that case (back to the gate when the case is closed).
+    claimed = (check_premise or recorded_via in ("tool", "api")) and not clean.source_external_id
     values = {
         "id": uuid.uuid4(),
         "organization_id": organization_id,
@@ -879,7 +1001,7 @@ async def record_signal(
         "dedupe_key": clean.dedupe_key,
         "state": "new",
         "recorded_via": recorded_via,
-        "recorded_by": _clean(recorded_by, 64) or SYSTEM_ACTOR,
+        "recorded_by": recorder,
         "recorded_by_agent_id": _clean(recorded_by_agent_id, 64) or None,
         "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
@@ -900,6 +1022,8 @@ async def record_signal(
     )
     found: Any = None
     changed = False
+    fresh: str | None = None
+    earlier = ""
     for _attempt in range(2):
         # #2543: the stored evidence is read under a row lock and merged, never replaced.
         stored = (await db.execute(known)).first()
@@ -915,7 +1039,10 @@ async def record_signal(
             if found is not None:
                 break
             continue
-        merged = merge_evidence(stored[0], clean.evidence)
+        merged = merge_evidence(stored[0], clean.evidence, keep_first_summary=claimed)
+        if claimed:
+            fresh = new_summary(stored[0], clean.evidence)
+            earlier = str((stored[0] or {}).get(SUMMARY_EVIDENCE) or "")
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = gate_fields_changed(stored[0], merged)
         statement = insert.on_conflict_do_update(
@@ -937,9 +1064,108 @@ async def record_signal(
     stored = await db.get(CtemSignal, signal_id, populate_existing=True)
     if stored is None:  # the row was just written in this transaction
         raise RuntimeError(f"CTEM signal {signal_id} not readable after its upsert")
+    back_to_gate = False
+    if fresh is not None and seen != 1 and stored.case_id is not None:
+        back_to_gate = await _note_changed_evidence(db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at)
     # #4282: transient, read by evaluate_after_record; never a column.
-    setattr(stored, "gate_fields_changed", changed and seen != 1)  # noqa: B010
+    setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
     return stored, seen == 1
+
+
+async def _same_finding_key(
+    db: AsyncSession, organization_id: uuid.UUID, recorder: str, clean: SignalInput
+) -> SignalInput:
+    """#6416: *clean* under its legacy key when a signal holds that key for the same finding, else as is.
+
+    No migration rekeys a stored signal: a sighting whose new key is unknown and whose legacy key holds
+    a signal of the same :func:`finding_discriminator` (that finding, recorded before #6416) is that
+    signal; a legacy signal of another finding (or of none) stays apart.
+    """
+    legacy = clean.legacy_dedupe_key
+    if not legacy or legacy == clean.dedupe_key:
+        return clean
+    rows = (
+        await db.execute(
+            select(CtemSignal.dedupe_key, CtemSignal.evidence).where(
+                CtemSignal.organization_id == organization_id,
+                CtemSignal.recorded_by == recorder,
+                CtemSignal.dedupe_key.in_((clean.dedupe_key, legacy)),
+            )
+        )
+    ).all()
+    stored = {key: evidence for key, evidence in rows}
+    if clean.dedupe_key in stored or legacy not in stored:
+        return clean
+    if finding_discriminator(stored[legacy]) != finding_discriminator(clean.evidence):
+        return clean
+    return replace(clean, dedupe_key=legacy)
+
+
+#: #6416: the reasons of the ``signal`` case event a claimed finding re-seen with another summary writes.
+CHANGED_EVIDENCE_REASON = "signal re-seen with changed evidence: check whether a different finding joined this case"
+CHANGED_EVIDENCE_CLOSED_REASON = (
+    "signal re-seen with changed evidence after the case closed: the signal goes back to the scope gate"
+)
+
+
+def changed_evidence_event(
+    case_id: uuid.UUID,
+    signal_id: uuid.UUID,
+    *,
+    actor: str,
+    at: datetime,
+    earlier: str,
+    fresh: str,
+    case_state: str,
+) -> Any:
+    """#6416: the case history event of a signal re-seen with a summary its case never recorded. Pure.
+
+    ``from_value`` the earlier summary, ``to_value`` the new one (300 characters each), ``issue`` the
+    signal, ``evidence`` both summaries whole and the case state as JSON.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCaseEvent
+
+    closed = case_state not in OPEN_STATES
+    return CtemCaseEvent(
+        case_id=case_id,
+        actor=(actor or SYSTEM_ACTOR)[:64],
+        kind="signal",
+        at=at,
+        issue=f"signal:{signal_id}"[:220],
+        from_value=_clean(earlier, 300) or None,
+        to_value=_clean(fresh, 300),
+        reason=CHANGED_EVIDENCE_CLOSED_REASON if closed else CHANGED_EVIDENCE_REASON,
+        evidence=json.dumps({"earlier_summary": earlier, "new_summary": fresh, "case_state": case_state}),
+    )
+
+
+async def _note_changed_evidence(
+    db: AsyncSession, row: Any, *, earlier: str, fresh: str, actor: str, at: datetime
+) -> bool:
+    """#6416: write the re-sighting on the signal's case; ``True`` when the case is closed and the signal
+    goes back to the gate (state ``new``, no case), which then opens a case or holds it under the rules
+    of a resolved or accepted key (#5618, #5902, #5935, #5961).
+
+    The row answered carries ``joined_case`` (not stored): the case, its state, ``back_to_gate``.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    case_row = await db.get(CtemCase, row.case_id)
+    if case_row is None:
+        return False
+    closed = case_row.state not in OPEN_STATES
+    db.add(
+        changed_evidence_event(
+            case_row.id, row.id, actor=actor, at=at, earlier=earlier, fresh=fresh, case_state=case_row.state
+        )
+    )
+    setattr(  # noqa: B010
+        row, "joined_case", {"case_id": str(case_row.id), "case_state": case_row.state, "back_to_gate": closed}
+    )
+    if closed:
+        row.state = "new"
+        row.case_id = None
+    return closed
 
 
 _CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
