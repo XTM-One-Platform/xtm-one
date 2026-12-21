@@ -2364,7 +2364,9 @@ async def _endpoint_finding_versions(
     """#5700: ``(asset_id, cve, installed_version)`` of the open endpoint CVE findings on *asset_ids*.
 
     #6303: read by batches of :data:`SOFTWARE_ASSET_BATCH` assets with no ``DISTINCT``
-    (:func:`_add_finding_versions` folds the rows), each a range of ``ix_exposure_findings_open_versions``.
+    (:func:`_add_finding_versions` folds the rows). The batch and its share of the cap bound each statement;
+    ``ix_exposure_findings_open_versions`` answers it, from the index alone where VACUUM has passed since the
+    last sync (a sync rewrites every open row, whose versions are then read in the table).
     One ``DISTINCT`` over about 2,470 assets read every finding of the fleet's devices and hit the
     statement timeout on ctem.one. The cap is shared out: a batch takes at most an equal part of what
     is left, so a capped read holds some versions of every batch, never all of the first assets' alone.

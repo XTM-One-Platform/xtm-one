@@ -11,6 +11,7 @@ seeded store, each statement as the code writes it:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -56,6 +57,24 @@ async def _plan(session: Any, statement: Any) -> str:
     return "\n".join(row[0] for row in (await conn.exec_driver_sql(f"EXPLAIN {compiled}", values)).all())
 
 
+async def _vacuum_until_all_visible(scratch: ScratchDatabase) -> None:
+    """VACUUM the store until every page is all-visible, the state an index-only scan is costed on.
+
+    A snapshot open elsewhere in the database while VACUUM runs (an autovacuum worker's ANALYZE) keeps pages
+    out of the visibility map, and the planner then prefers ``ix_exposure_findings_org_asset`` on this store.
+    """
+    pages = text("SELECT relpages, relallvisible FROM pg_class WHERE oid = 'exposure_findings'::regclass")
+    async with scratch.engine.connect() as conn:
+        autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        for _ in range(60):
+            await autocommit.execute(text("VACUUM ANALYZE exposure_findings"))
+            total, visible = (await autocommit.execute(pages)).one()
+            if total and visible == total:
+                return
+            await asyncio.sleep(0.5)
+    pytest.fail(f"VACUUM left {total - visible} of {total} pages not all-visible: a snapshot stays open")
+
+
 @pytest.fixture
 async def db() -> AsyncIterator[ScratchDatabase]:
     tables = [Base.metadata.tables[t] for t in ("exposure_findings", "organization_assets")]
@@ -81,9 +100,7 @@ async def db() -> AsyncIterator[ScratchDatabase]:
                 {"org": ORG, "now": NOW, "devices": DEVICES, "per_device": PER_DEVICE},
             )
             await conn.execute(text("UPDATE exposure_findings SET finding_key = replace(finding_key, 'open-', '')"))
-        async with scratch.engine.connect() as conn:
-            autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
-            await autocommit.execute(text("VACUUM ANALYZE exposure_findings"))
+        await _vacuum_until_all_visible(scratch)
         yield scratch
 
 

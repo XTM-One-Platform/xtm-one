@@ -16,7 +16,7 @@ never concurrently under the migration lock (``test_no_new_migration_builds_an_i
 Idempotent (``IF NOT EXISTS``) and reversible.
 
 Revision ID: e6303extidx01
-Revises: h3604hubmail01
+Revises: s6320scorei1
 Create Date: 2026-12-21
 """
 
@@ -32,7 +32,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "e6303extidx01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "h3604hubmail01"
+down_revision: str | None = "s6320scorei1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

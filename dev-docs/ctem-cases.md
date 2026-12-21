@@ -1581,7 +1581,9 @@ second one. The scoped view of one case (`read_case_view`) takes the same shared
 (`_case_primary_asset_reach`, #6303), never a read of every link on the request; the index reads
 the installed software of its assets, then the running versions their open endpoint findings
 recorded (`_endpoint_finding_versions`, on the partial `ix_exposure_findings_open_versions`, its
-cap shared between the batches), by batches of `SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
+cap shared between the batches; a sync rewrites every open row, so until VACUUM passes that index
+still reads the table and the batches are what bound the read), by batches of
+`SOFTWARE_ASSET_BATCH` (no `DISTINCT`), and an
 index that could not be read is an error log and `primary_assets_unread` on the case answer, as on
 the list. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
