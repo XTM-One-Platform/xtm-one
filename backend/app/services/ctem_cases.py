@@ -30,7 +30,7 @@ return (``ctem_cases_store``).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -758,6 +758,42 @@ def ends_validation_plan(validation_plan: bool, target: str, resolution_kind: st
     return bool(validation_plan) and target == "resolved" and resolution_kind == NOT_RELEVANT
 
 
+#: The scoping verdict that proves the case's threat applies (``ctem_case_loop.SCOPING_AFFECTED``).
+SCOPING_PROVEN_AFFECTED = "proven affected"
+#: What an agent does instead of a refused ``not_relevant`` close (#6415).
+NOT_RELEVANT_INSTEAD = (
+    "Keep the case in analysis with an evidence request for each fact no source could read, or file a scoping "
+    "decision for a person (ctem.scoping.not_relevant pinned to wait, or a decision offering accept risk, close "
+    "or keep open). Nothing was written."
+)
+
+
+def not_relevant_close_refusal(scoping: Mapping[str, Any] | None) -> str | None:
+    """Why an agent's ``resolved`` / ``not_relevant`` close is refused by the newest scoping (#6415), else ``None``.
+
+    *scoping* is ``{verdict, score, bar, below_bar_settled}`` of the case's newest ``Verdict scoping:`` note
+    and its relevance record. Refused when the verdict is ``proven affected``, or when the relevance
+    record says the score is not settled below the bar (``below_bar_settled`` false: a fact no source read
+    could lift it to the bar). No scoping, or a record without the flag, refuses nothing. Pure.
+    """
+    if not scoping:
+        return None
+    if scoping.get("verdict") == SCOPING_PROVEN_AFFECTED:
+        return (
+            "the newest scoping verdict on this case is proven affected: an agent does not close it as not "
+            f"relevant. {NOT_RELEVANT_INSTEAD}"
+        )
+    if scoping.get("below_bar_settled") is False:
+        figures = ""
+        if scoping.get("score") is not None and scoping.get("bar") is not None:
+            figures = f" (score {scoping['score']} against a bar of {scoping['bar']})"
+        return (
+            f"the newest scoping is below the relevance bar but not settled{figures}: a fact no source read "
+            f"could lift it to the bar, so an agent does not close it as not relevant. {NOT_RELEVANT_INSTEAD}"
+        )
+    return None
+
+
 def check_transition(
     *,
     current: str,
@@ -776,6 +812,8 @@ def check_transition(
     dismissal_answered: bool = False,
     trigger_path: str | None = None,
     acceptance_answered: bool = False,
+    scoping: Mapping[str, Any] | None = None,
+    gate_answered: bool = False,
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
 
@@ -801,7 +839,10 @@ def check_transition(
     with the close (:func:`ends_validation_plan`).
     ``accepted_risk`` is a person's decision (#6001): a person's own move, or an agent applying a gate
     decision of the case a person answered with an accept (*acceptance_answered*), never an agent on its
-    own initiative. The same answered accept edits the reason and the review date of a case already in
+    own initiative. An agent's ``not_relevant`` close is refused while the newest *scoping*
+    (:func:`not_relevant_close_refusal`) is proven affected or not settled below the bar (#6415), unless a
+    person answered a gate of the case (*gate_answered*); a person's own close stays allowed.
+    The same answered accept edits the reason and the review date of a case already in
     ``accepted_risk`` (``accepted_risk`` to ``accepted_risk``, #5966); any other move to the current state
     is refused.
     """
@@ -830,8 +871,18 @@ def check_transition(
         raise CaseRuleError("resolving a case needs evidence (a ticket, a change or a validation run)")
     proven = passing(latest_validation(validations))
     decided = actor_kind == "user" or close_without_retest_answered
-    scoping = target == "resolved" and resolution_kind == NOT_RELEVANT
-    if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided and not scoping:
+    scoping_close = target == "resolved" and resolution_kind == NOT_RELEVANT
+    if scoping_close and actor_kind == "agent" and not gate_answered:
+        refusal = not_relevant_close_refusal(scoping)
+        if refusal:
+            raise CaseRuleError(refusal)
+    if (
+        target in ("resolved", "mitigated_watching")
+        and validation_plan
+        and not proven
+        and not decided
+        and not scoping_close
+    ):
         raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
     if (
         target == "resolved"

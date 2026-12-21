@@ -712,6 +712,84 @@ async def close_without_retest_answered(db: AsyncSession, case_id: uuid.UUID) ->
     )
 
 
+def _settled_flag(records: list[dict[str, Any]], record: dict[str, Any] | None) -> bool | None:
+    """The ``below_bar_settled`` of *record*, else of the newest of *records* with the same score and bar."""
+    if record is not None and isinstance(record.get("below_bar_settled"), bool):
+        return bool(record["below_bar_settled"])
+    for older in reversed(records):
+        if not isinstance(older.get("below_bar_settled"), bool):
+            continue
+        if record is None or (older.get("score"), older.get("bar")) == (record.get("score"), record.get("bar")):
+            return bool(older["below_bar_settled"])
+    return None
+
+
+async def not_relevant_close_context(
+    db: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    note: str | None = None,
+    relevance: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, bool]:
+    """``(scoping, gate_answered)`` for an agent's ``not_relevant`` close (#6415, ``rules.not_relevant_close_refusal``).
+
+    *scoping* is ``{verdict, score, bar, below_bar_settled}`` of the newest scoping verdict: the one *note*
+    states in this same write (with its *relevance* record), else the newest stored ``Verdict scoping:``
+    note and the ``relevance`` event written at its instant. A record without the flag takes it from the
+    newest earlier record with the same score and bar (the same scoring, restated); a verdict with no record
+    takes the newest stored record's flag, except ``proven not affected`` (an exposure proof settles it).
+    *gate_answered*: a person answered a ``ctem.`` gate of the case (a ``gate`` event ``answered``).
+    """
+    from app.services import ctem_case_loop as loop
+
+    rows = list(
+        await db.scalars(
+            select(CtemCaseEvent).where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind.in_(("note", loop.RELEVANCE_KIND, "gate")),
+            )
+        )
+    )
+    floor = datetime.min.replace(tzinfo=UTC)
+    rows.sort(key=lambda row: rules.as_utc(getattr(row, "at", None)) or floor)
+    gate_answered = any(
+        getattr(row, "kind", None) == "gate"
+        and getattr(row, "to_value", None) == "answered"
+        and str(getattr(row, "from_value", None) or "").startswith("ctem.")
+        for row in rows
+    )
+    stored: list[tuple[Any, dict[str, Any]]] = []
+    for row in rows:
+        if getattr(row, "kind", None) == loop.RELEVANCE_KIND:
+            read = loop.relevance_of(getattr(row, "evidence", None))
+            if read:
+                stored.append((rules.as_utc(getattr(row, "at", None)), read))
+    records = [record for _, record in stored]
+    verdict = loop.scoping_verdict(note)
+    record: dict[str, Any] | None = relevance if verdict is not None else None
+    if verdict is None:
+        notes = [
+            row
+            for row in rows
+            if getattr(row, "kind", None) == "note" and loop.scoping_verdict(getattr(row, "reason", None))
+        ]
+        if not notes:
+            return None, gate_answered
+        newest = notes[-1]
+        verdict = loop.scoping_verdict(newest.reason)
+        at = rules.as_utc(getattr(newest, "at", None))
+        record = next((r for when, r in reversed(stored) if when is not None and when == at), None)
+    settled = None if record is None and verdict == loop.SCOPING_NOT_AFFECTED else _settled_flag(records, record)
+    figures = record or {}
+    scoping = {
+        "verdict": verdict,
+        "score": figures.get("score"),
+        "bar": figures.get("bar"),
+        "below_bar_settled": settled,
+    }
+    return scoping, gate_answered
+
+
 async def dismissal_answer(db: AsyncSession, case_id: uuid.UUID) -> CtemCaseEvent | None:
     """The newest gate of the case a person answered with the close option (#2252), ``None`` when none.
 
@@ -799,6 +877,7 @@ async def update_case(
     due_at = rules.as_utc(due_at)
     accepted_until = rules.as_utc(accepted_until)
     relevance_evidence: str | None = None
+    new_relevance: dict[str, Any] | None = None
     if relevance is not None:
         from app.services import ctem_case_loop as scoping
 
@@ -806,7 +885,8 @@ async def update_case(
             raise rules.CaseRuleError(
                 "relevance goes with the note that states the scoping verdict (Verdict scoping: ...)"
             )
-        relevance_evidence = json.dumps(scoping.relevance_record(relevance), sort_keys=True)
+        new_relevance = scoping.relevance_record(relevance)
+        relevance_evidence = json.dumps(new_relevance, sort_keys=True)
     exposure_evidence: str | None = None
     if exposure_read is not None:
         from app.services import ctem_case_loop as scoping
@@ -847,6 +927,14 @@ async def update_case(
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = bool(decided_in_words_by) or await close_without_retest_answered(db, case.id)
+        newest_scoping: dict[str, Any] | None = None
+        gate_answered = False
+        if state == "resolved" and resolution_kind == rules.NOT_RELEVANT and actor_kind == "agent":
+            # #6415: the newest scoping verdict (this write's note first) holds an agent's not_relevant close.
+            newest_scoping, gate_answered = await not_relevant_close_context(
+                db, case.id, note=note, relevance=new_relevance
+            )
+            gate_answered = gate_answered or bool(decided_in_words_by)
         rules.check_transition(
             current=case.state,
             target=state,
@@ -863,6 +951,8 @@ async def update_case(
             dismissal_answered=dismissal is not None or bool(decided_in_words_by),
             trigger_path=trigger_path,
             acceptance_answered=acceptance_answered,
+            scoping=newest_scoping,
+            gate_answered=gate_answered,
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
             from app.services import ctem_case_side_findings as side
