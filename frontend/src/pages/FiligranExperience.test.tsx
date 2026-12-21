@@ -5,8 +5,8 @@
 
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -35,13 +35,15 @@ const hub = vi.hoisted(() => ({
     hub_organization_name: null as string | null,
     register_params: { platform_id: "platform-1", platform_version: "1.0.0", platform_identifier: "xtmone" },
   },
+  check: { isPending: false, isFetching: false, error: null as Error | null },
+  hubReachable: true,
 }));
 vi.mock("@/hooks/api/useXtmHubApi", () => ({
   useXtmHubRegistration: () => ({ data: hub.registration }),
-  useXtmHubRegistrationStatus: () => ({ data: { hub_reachable: true }, isFetching: false, isError: false, refetch: vi.fn() }),
+  useXtmHubRegistrationStatus: () => ({ data: { hub_reachable: hub.hubReachable }, isFetching: false, isError: false, refetch: vi.fn() }),
   useRegisterXtmHub: () => ({ mutate: vi.fn(), isPending: false }),
   useForgetXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
-  useXtmHubCheckOnLoad: () => ({ isPending: false, isFetching: false, error: null }),
+  useXtmHubCheckOnLoad: () => ({ ...hub.check }),
 }));
 vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => "reachable" }));
 // The Enterprise Edition card reads the edition, the license and the stored-license facts (its own tests cover its flow).
@@ -66,25 +68,39 @@ vi.mock("@/hooks/api/useAiAdoptionApi", () => ({
 import { FeatureFlagGate } from "../App";
 import FiligranExperience from "./FiligranExperience";
 
+function resetPlatform() {
+  hub.registration = {
+    ...hub.registration,
+    status: "unregistered",
+    hub_url: null,
+    registered_at: null,
+    connected_by_name: null,
+    hub_organization_name: null,
+  };
+  hub.check = { isPending: false, isFetching: false, error: null };
+  hub.hubReachable = true;
+  platform.edition = "community";
+  platform.license = null;
+  platform.agenticSource = "none";
+  platform.settings = { has_db_license: false, has_env_license: false };
+}
+
+function Where() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="where">{`${pathname}${search}${hash}`}</output>;
+}
+const pageTree = (route: string) => (
+  <MemoryRouter initialEntries={[route]}>
+    <Where />
+    <FiligranExperience />
+  </MemoryRouter>
+);
 function renderPage(options: Parameters<typeof renderWithProviders>[1] = {}, route = "/filigran-experience") {
-  return renderWithProviders(<MemoryRouter initialEntries={[route]}><FiligranExperience /></MemoryRouter>, options);
+  return renderWithProviders(pageTree(route), options);
 }
 
 describe("FiligranExperience", () => {
-  beforeEach(() => {
-    hub.registration = {
-      ...hub.registration,
-      status: "unregistered",
-      hub_url: null,
-      registered_at: null,
-      connected_by_name: null,
-      hub_organization_name: null,
-    };
-    platform.edition = "community";
-    platform.license = null;
-    platform.agenticSource = "none";
-    platform.settings = { has_db_license: false, has_env_license: false };
-  });
+  beforeEach(resetPlatform);
 
   it("shows the heading, the Enterprise Edition card and the XTM Hub section", () => {
     renderPage();
@@ -184,6 +200,99 @@ describe("FiligranExperience", () => {
       const { unmount } = renderPage({ locale });
       expect(within(screen.getByTestId("filigran-experience.enterprise-edition")).getByRole("heading", { level: 2, name: title })).toBeInTheDocument();
       expect(screen.getByRole("link", { name: hubLink })).toBeInTheDocument();
+      unmount();
+    }
+  });
+});
+
+// The Hub's Connect link lands here with `?connect=xtm-hub` (#3605): the XTM Hub card opens its
+// Authorize dialog once, and the parameter goes, the hash staying.
+describe("FiligranExperience landing from the Hub's Connect link", () => {
+  const LANDING = "/filigran-experience?connect=xtm-hub#xtm-hub";
+  const where = () => screen.getByTestId("where").textContent;
+  const dialog = () => screen.getByRole("dialog", { name: "Authorize connection" });
+
+  beforeEach(resetPlatform);
+
+  it("opens the Authorize dialog naming the configured Hub, and removes the parameter, keeping the hash", () => {
+    hub.registration = { ...hub.registration, hub_url: "https://hub.registered.example.com" };
+    renderPage({}, LANDING);
+    expect(within(dialog()).getByText(/XTM One opens https:\/\/hub\.registered\.example\.com in a new tab/)).toBeInTheDocument();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+  });
+
+  it("never shows the Hub's `from`: the configured Hub only", () => {
+    renderPage({}, "/filigran-experience?connect=xtm-hub&from=https%3A%2F%2Fexample.org#xtm-hub");
+    expect(dialog()).not.toHaveTextContent("example.org");
+    expect(within(dialog()).getByText(/https:\/\/hub\.example\.com/)).toBeInTheDocument();
+    // Only the parameter it consumes goes.
+    expect(where()).toBe("/filigran-experience?from=https%3A%2F%2Fexample.org#xtm-hub");
+  });
+
+  it("opens once: closed, it stays closed, and a refresh (the URL without the parameter) opens nothing", () => {
+    const { unmount } = renderPage({}, LANDING);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+    unmount();
+
+    renderPage({}, "/filigran-experience#xtm-hub");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens nothing when already Connected, and still removes the parameter", () => {
+    hub.registration = { ...hub.registration, status: "registered", hub_url: "https://hub.registered.example.com" };
+    renderPage({}, LANDING);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+  });
+
+  it("opens nothing on a trial platform, and still removes the parameter", () => {
+    platform.license = { valid: true, license_type: "trial" };
+    renderPage({}, LANDING);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect to XTM Hub" })).toBeNull();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+  });
+
+  it("asks for nothing with another value of the parameter, and leaves it alone", () => {
+    renderPage({}, "/filigran-experience?connect=other#xtm-hub");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(where()).toBe("/filigran-experience?connect=other#xtm-hub");
+  });
+
+  it("shows the loading state while the Hub check is pending, then the dialog once it answered", () => {
+    hub.check = { isPending: true, isFetching: true, error: null };
+    const { rerender } = renderPage({}, LANDING);
+    expect(screen.getByText("Checking the XTM Hub connection...")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Kept until the card knows what it can offer.
+    expect(where()).toBe(LANDING);
+
+    hub.check = { isPending: false, isFetching: false, error: null };
+    rerender(pageTree(LANDING));
+    expect(dialog()).toBeInTheDocument();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+  });
+
+  it("still opens when the Hub check failed or the Hub cannot be reached: Confirm locked, the reason shown", () => {
+    hub.check = { isPending: false, isFetching: false, error: new Error("The XTM Hub check failed") };
+    hub.hubReachable = false;
+    renderPage({}, LANDING);
+    const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
+    expect(confirm).toBeDisabled();
+    expect(within(dialog()).getByText("XTM One cannot reach the XTM Hub.")).toBeInTheDocument();
+    expect(where()).toBe("/filigran-experience#xtm-hub");
+  });
+
+  it("is translated in every catalog", () => {
+    for (const [locale, title] of [
+      ["fr", "Autoriser la connexion"],
+      ["es", "Autorizar la conexión"],
+      ["ja", "接続を承認"],
+    ]) {
+      const { unmount } = renderPage({ locale }, LANDING);
+      expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
       unmount();
     }
   });

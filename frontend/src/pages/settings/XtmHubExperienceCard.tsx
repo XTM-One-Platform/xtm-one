@@ -23,6 +23,13 @@
  *   platform, which is the XTM Hub trial's own. Only one of the two flows runs
  *   at a time (the buttons are locked while either waits). The platform-token
  *   paste fallback and Forget locally are on Settings > Platform only.
+ * - Landing from the Hub's Connect link (#3605): the page passes `landing`; once
+ *   the registration is loaded and the check has settled (answered or failed), the
+ *   card consumes the request and, when Connect is offered (not on a trial platform,
+ *   not while Connected), opens an Authorize dialog naming the Hub. Its confirm
+ *   click is the user gesture that opens the Hub tab, like Disconnect's. The
+ *   dialog opens even when the Hub cannot be reached: Confirm is then locked,
+ *   with the reason shown.
  * - Rows: the workspace row keeps its place with an empty value until the Hub
  *   has named it (never a placeholder), and is not drawn when Not connected.
  */
@@ -74,7 +81,12 @@ function ValueChip({ children }: { children: string }) {
   );
 }
 
-export function XtmHubExperienceCard() {
+export function XtmHubExperienceCard({
+  landing,
+}: {
+  /** The page asked for the Authorize dialog (`useXtmHubConnectLanding`); absent where the card has no such landing. */
+  landing?: { requested: boolean; consume: () => void };
+}) {
   const { t_i18n } = useFormatter();
   const { toast: showToast } = useToast();
   const trial = isTrialLicense(useXTMLicense());
@@ -92,6 +104,7 @@ export function XtmHubExperienceCard() {
   const disconnectFlow = useXtmHubDisconnect({ registration, hubUrl: targetHubUrl });
   const waiting = connectFlow.waiting || disconnectFlow.waiting;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [authorizeOpen, setAuthorizeOpen] = useState(false);
   // The waiting notice replaces the button the click came from: its Cancel takes the focus, or the dialog's
   // focus return would land on a removed node.
   const cancelWaitingRef = useRef<HTMLButtonElement>(null);
@@ -130,6 +143,24 @@ export function XtmHubExperienceCard() {
   const hubLink = registration
     ? safeExternalUrl(xtmHubUrl({ base_url: registration.hub_url }, registration.default_hub_url))
     : undefined;
+  const canConnect = actions.connect !== null;
+
+  // The Hub's Connect link: act on the request once the card knows what it can offer, then drop it.
+  const landingRequested = landing?.requested ?? false;
+  const consumeLanding = landing?.consume;
+  const landingHandled = useRef(false);
+  const landingReady = !!registration && !checking;
+  useEffect(() => {
+    if (!landingRequested) {
+      landingHandled.current = false;
+      return;
+    }
+    if (!landingReady || landingHandled.current) return;
+    landingHandled.current = true;
+    consumeLanding?.();
+    if (canConnect) setAuthorizeOpen(true);
+  }, [landingRequested, landingReady, canConnect, consumeLanding]);
+
   const busy = connectFlow.register.isPending || disconnectFlow.forget.isPending || waiting;
   const describedBy = reasons.length > 0 ? REASONS_ID : undefined;
 
@@ -189,6 +220,38 @@ export function XtmHubExperienceCard() {
         </>
       )}
       {state !== "not_connected" && openLink}
+      <ConfirmDialog
+        open={authorizeOpen}
+        onOpenChange={setAuthorizeOpen}
+        title={t_i18n("Authorize connection")}
+        description={t_i18n(
+          "XTM One opens {hub} in a new tab so that you can connect this platform to it. Nothing is connected until you confirm there.",
+          { hub: hubOrigin ?? t_i18n("XTM Hub") },
+        )}
+        confirmLabel={t_i18n("Connect to XTM Hub")}
+        cancelLabel={t_i18n("Cancel")}
+        variant="default"
+        confirmDisabled={!actions.connect || actions.connect.disabled || busy || hubOrigin === null}
+        // The Hub tab opens from this very click: a tab opened after an await is blocked by the browser.
+        onConfirm={connectFlow.connect}
+      >
+        {reasons.length > 0 && (
+          <Alert
+            severity="warning"
+            title={t_i18n("Connecting is unavailable until the XTM Hub can be reached.")}
+            description={reasonText}
+          />
+        )}
+        {hubOrigin === null && (
+          <Alert
+            severity="warning"
+            title={t_i18n("The XTM Hub address on record cannot be used for a connection.")}
+            description={t_i18n(
+              "Use Forget locally on Settings > Platform to remove the registration, then connect again.",
+            )}
+          />
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}

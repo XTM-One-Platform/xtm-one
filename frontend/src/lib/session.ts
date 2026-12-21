@@ -14,9 +14,11 @@
  * its own counts. The warning before the idle deadline is timed on the
  * server's clock.
  *
- * No imports on purpose: `yarn test:unit` runs this module under plain
+ * No `@/` import on purpose: `yarn test:unit` runs this module under plain
  * `node --test`, which resolves no `@/` alias.
  */
+
+import { XTM_HUB_CONNECT_PATH } from "./xtm-hub.ts";
 
 /** `pin`: the companion's PIN was entered wrong too many times (`lib/app-lock.ts`). */
 export type SessionEndReason = "idle" | "lifetime" | "pin";
@@ -78,6 +80,16 @@ export function safeReturnPath(raw: string | null | undefined): string | null {
   const path = raw.split(/[?#]/, 1)[0];
   if (path === "/login" || path.startsWith("/login/")) return null;
   return raw;
+}
+
+/**
+ * Whether a page opened with no session is where the sign-in lands again,
+ * whatever route it is. The exact path of each deep link from outside the app,
+ * never a prefix: a route added later under the same prefix does not inherit it
+ * silently. Today: the XTM Hub's Connect product modal (#3605).
+ */
+export function remembersReturnPath(pathname: string): boolean {
+  return pathname === XTM_HUB_CONNECT_PATH;
 }
 
 /**

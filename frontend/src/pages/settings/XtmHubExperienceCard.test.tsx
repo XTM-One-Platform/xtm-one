@@ -105,9 +105,9 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-function renderCard(registration: XtmHubRegistration | undefined) {
+function renderCard(registration: XtmHubRegistration | undefined, landing?: { requested: boolean; consume: () => void }) {
   hub.registration = registration;
-  return render(<XtmHubExperienceCard />, { wrapper: Providers });
+  return render(<XtmHubExperienceCard landing={landing} />, { wrapper: Providers });
 }
 const labels = () => screen.queryAllByRole("term").map((el) => el.textContent);
 const valueOf = (label: string) => {
@@ -660,5 +660,170 @@ describe("XtmHubExperienceCard Disconnect runs the Hub tab handshake behind a co
     expect(open.mock.calls[0]).toHaveLength(2);
     expect(screen.queryByText("Forget locally")).toBeNull();
     expect(forgetMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("XtmHubExperienceCard Authorize dialog, landing from the Hub's Connect link (#3605)", () => {
+  const STORED = "https://hub.stored.example.com";
+  const dialog = () => screen.getByRole("dialog", { name: "Authorize connection" });
+  const landing = () => ({ requested: true, consume: vi.fn() });
+  function openTab() {
+    const tab = { closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    return { tab, open };
+  }
+
+  it.each([
+    ["Not connected", base],
+    ["Connectivity lost", lost],
+  ])("opens once the card is loaded (%s), naming the configured Hub, and drops the request once", (_name, registration) => {
+    const request = landing();
+    renderCard({ ...registration, hub_url: STORED }, request);
+
+    expect(within(dialog()).getByText(`XTM One opens ${STORED} in a new tab so that you can connect this platform to it. Nothing is connected until you confirm there.`)).toBeInTheDocument();
+    expect(within(dialog()).getByRole("button", { name: "Connect to XTM Hub" })).toBeEnabled();
+    expect(request.consume).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the default Hub when none is stored, and asks nothing twice across renders", () => {
+    const request = landing();
+    const { rerender } = renderCard(base, request);
+    expect(within(dialog()).getByText(/XTM One opens https:\/\/hub\.example\.com in a new tab/)).toBeInTheDocument();
+
+    rerender(<XtmHubExperienceCard landing={request} />);
+    rerender(<XtmHubExperienceCard landing={request} />);
+    expect(request.consume).toHaveBeenCalledTimes(1);
+  });
+
+  it("Confirm opens the Hub's register page in the named tab from that very click, and the handshake runs", () => {
+    const { open } = openTab();
+    renderCard({ ...base, hub_url: STORED }, landing());
+    expect(open).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Connect to XTM Hub" }));
+    // Checked with nothing awaited since the click: the tab opened inside the click, so the browser lets it.
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(expect.any(String), "xtm-hub-registration");
+    const url = new URL(String(open.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe(`${STORED}/redirect/register-xtmone`);
+    expect(url.searchParams.get("platform_id")).toBe("platform-1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Waiting for the XTM Hub window...")).toBeInTheDocument();
+  });
+
+  it("Cancel opens nothing and connects nothing", () => {
+    const { open } = openTab();
+    renderCard(base, landing());
+
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(registerMutate).not.toHaveBeenCalled();
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+  });
+
+  it("opens no dialog without a request, nor for a request the page did not make", () => {
+    const { open } = openTab();
+    renderCard(base);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+
+    const request = { requested: false, consume: vi.fn() };
+    renderCard(base, request);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(request.consume).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("opens no dialog while Connected, but still drops the request", () => {
+    const request = landing();
+    renderCard(connected, request);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(request.consume).toHaveBeenCalledTimes(1);
+    expect(button("Disconnect from XTM Hub")).toBeEnabled();
+  });
+
+  it("opens no dialog on a trial platform, which gets no Connect, but still drops the request", () => {
+    hub.xtmLicense = { valid: true, license_type: "trial" };
+    const request = landing();
+    renderCard(base, request);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button("Connect to XTM Hub")).toBeNull();
+    expect(request.consume).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the check before it decides: no dialog and the request kept, then the dialog once it answered", () => {
+    hub.check = { isPending: true, isFetching: true, error: null };
+    const request = landing();
+    const { rerender } = renderCard(base, request);
+    expect(screen.getByText("Checking the XTM Hub connection...")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(request.consume).not.toHaveBeenCalled();
+
+    hub.check = { isPending: false, isFetching: false, error: null };
+    rerender(<XtmHubExperienceCard landing={request} />);
+    expect(dialog()).toBeInTheDocument();
+    expect(request.consume).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the registration too", () => {
+    const request = landing();
+    const { rerender } = renderCard(undefined, request);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(request.consume).not.toHaveBeenCalled();
+
+    hub.registration = base;
+    rerender(<XtmHubExperienceCard landing={request} />);
+    expect(dialog()).toBeInTheDocument();
+  });
+
+  it("opens even when the check failed, Confirm locked with the reason, and opens no tab", () => {
+    hub.check = { isPending: false, isFetching: false, error: new Error("The XTM Hub check failed") };
+    hub.hubReachable = false;
+    const { open } = openTab();
+    renderCard(base, landing());
+
+    const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
+    expect(confirm).toBeDisabled();
+    expect(within(dialog()).getByText("Connecting is unavailable until the XTM Hub can be reached.")).toBeInTheDocument();
+    expect(within(dialog()).getByText("XTM One cannot reach the XTM Hub.")).toBeInTheDocument();
+    fireEvent.click(confirm);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["backend", { hubReachable: false, browser: "reachable" as const }, "XTM One cannot reach the XTM Hub."],
+    ["browser", { hubReachable: true, browser: "unreachable" as const }, "Your browser cannot reach the XTM Hub."],
+  ])("locks Confirm with the reason when the %s cannot reach the Hub", (_side, state, reason) => {
+    hub.hubReachable = state.hubReachable;
+    hub.browser = state.browser;
+    const { open } = openTab();
+    renderCard(base, landing());
+
+    const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
+    expect(confirm).toBeDisabled();
+    expect(within(dialog()).getByText(reason)).toBeInTheDocument();
+    fireEvent.click(confirm);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("locks Confirm for a stored address the registration rule refuses", () => {
+    const { open } = openTab();
+    renderCard({ ...base, hub_url: "http://hub.example.com" }, landing());
+
+    const confirm = within(dialog()).getByRole("button", { name: "Connect to XTM Hub" });
+    expect(confirm).toBeDisabled();
+    // The reason is shown, and where to remove the registration.
+    expect(within(dialog()).getByText("The XTM Hub address on record cannot be used for a connection.")).toBeInTheDocument();
+    expect(
+      within(dialog()).getByText("Use Forget locally on Settings > Platform to remove the registration, then connect again."),
+    ).toBeInTheDocument();
+    fireEvent.click(confirm);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("shows no address reason when the address is fine", () => {
+    renderCard({ ...base, hub_url: STORED }, landing());
+    expect(within(dialog()).queryByText("The XTM Hub address on record cannot be used for a connection.")).toBeNull();
   });
 });

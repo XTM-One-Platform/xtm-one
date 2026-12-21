@@ -28,6 +28,9 @@ export const XTM_HUB_PROVIDER = "xtm_hub";
 /** The anchor of the registration card, on Settings > Platform and on the Filigran Experience page. */
 export const XTM_HUB_ANCHOR = "xtm-hub";
 
+/** The Administration > Filigran Experience page (#3594). */
+const FILIGRAN_EXPERIENCE_PATH = "/filigran-experience";
+
 /**
  * Where an administrator registers this platform with the XTM Hub: the
  * Filigran Experience page while its flag is on (#3596), Settings > Platform
@@ -43,7 +46,49 @@ export function xtmHubRegistrationPath({
   filigranExperience: boolean;
 }): string | null {
   if (!xtmOne) return null;
-  return `${filigranExperience ? "/filigran-experience" : "/settings/platform"}#${XTM_HUB_ANCHOR}`;
+  return `${filigranExperience ? FILIGRAN_EXPERIENCE_PATH : "/settings/platform"}#${XTM_HUB_ANCHOR}`;
+}
+
+// ---------------------------------------------------------------------------
+// Connect from the Hub (deep link, #3605)
+// ---------------------------------------------------------------------------
+
+/** The page the Hub's Connect product modal opens: inbound only, nothing in XTM One links to it. */
+export const XTM_HUB_CONNECT_PATH = "/redirect/connect-xtm-hub";
+
+/** The query parameter that asks the Filigran Experience page to open the Authorize dialog, read once and removed. */
+export const XTM_HUB_CONNECT_PARAM = "connect";
+
+/** The value of `XTM_HUB_CONNECT_PARAM` that asks for the Authorize dialog. */
+export const XTM_HUB_CONNECT_VALUE = "xtm-hub";
+
+/**
+ * The XTM Hub section of the Filigran Experience page: with `connect`, opened
+ * with the Authorize dialog requested. Built from constants only: the Hub's own
+ * `from` parameter is never carried, the dialog always shows the configured Hub.
+ */
+export function xtmHubLandingPath({ connect }: { connect: boolean }): string {
+  const query = connect ? `?${XTM_HUB_CONNECT_PARAM}=${XTM_HUB_CONNECT_VALUE}` : "";
+  return `${FILIGRAN_EXPERIENCE_PATH}${query}#${XTM_HUB_ANCHOR}`;
+}
+
+/** What the deep link does for a visitor already signed in. */
+export type XtmHubDeepLinkTarget =
+  | { action: "land"; path: string }
+  | { action: "home" }
+  | { action: "contact-admin" };
+
+/**
+ * Where `/redirect/connect-xtm-hub` leads. An administrator lands on the XTM
+ * Hub section of the Filigran Experience page, with the Authorize dialog
+ * requested unless the platform is a trial (it is neither connected nor
+ * disconnected from here: the section is shown, with no Connect). Anyone else is
+ * told to ask an administrator, except on a trial platform, where nobody can
+ * connect and that message would mislead: they go home.
+ */
+export function xtmHubDeepLinkTarget({ isAdmin, trial }: { isAdmin: boolean; trial: boolean }): XtmHubDeepLinkTarget {
+  if (isAdmin) return { action: "land", path: xtmHubLandingPath({ connect: !trial }) };
+  return trial ? { action: "home" } : { action: "contact-admin" };
 }
 
 /** Whether a licence is a valid XTM Platform trial: the platform is the XTM Hub trial's own. */
