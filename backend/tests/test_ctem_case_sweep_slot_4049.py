@@ -142,7 +142,6 @@ def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, 
     monkeypatch.setattr(coordination_retention, "effective_coordination_retention", retention)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck_parked)
-    monkeypatch.setattr(ctem_scope_gate_store, "recheck_score_missing_due", lambda _db, **_kw: _empty())
     monkeypatch.setattr(ctem_case_loop, "sweep", sweep)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
@@ -151,10 +150,6 @@ def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, 
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", zero)
     monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", zero)
     return world
-
-
-async def _empty() -> dict[str, int]:
-    return {}
 
 
 async def test_a_cancelled_sweep_has_caught_up_and_gives_its_slot_back(

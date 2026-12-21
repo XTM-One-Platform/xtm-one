@@ -36,10 +36,10 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select, text, union_all
+from sqlalchemy import func, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import CtemSignal
+from app.models.ctem_signal import SCORE_MISSING_WHERE, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -4746,19 +4746,31 @@ async def recheck_score_missing(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
-#: #6320: how long a ``score_missing`` hold waits before its scores are read again (OpenCTI scores a CVE later).
-SCORE_MISSING_RECHECK_AFTER = timedelta(hours=6)
+#: #6320: how long a ``score_missing`` hold waits before its scores are read again: EPSS is published once a day.
+SCORE_MISSING_RECHECK_AFTER = timedelta(hours=24)
 #: #6320: the ``score_missing`` rows one scheduled recheck call selects at most.
-SCORE_MISSING_RECHECK_BATCH = 200
+SCORE_MISSING_RECHECK_BATCH = 500
+#: #6320: how long the score recheck rests once it found less than a batch due, or while the ``new`` backlog is high.
+SCORE_RECHECK_REST_SECONDS = 600.0
+#: #6320: the CVEs of one signal whose scores are read (``ctem_cve_software.MAX_CVES``), and of one OpenCRQ read.
+MAX_SCORED_CVES = 20
+#: #6320: the least time the OpenCRQ score reads get, so each run asks OpenCRQ at least once.
+SCORE_RECHECK_OPENCRQ_SECONDS = 2.0
+#: #6320: the ``time.monotonic()`` value before which this process does not run the score recheck again.
+_score_recheck_rest: list[float] = [0.0]
+
+
+def score_recheck_due() -> bool:
+    """#6320: whether the score recheck runs this cycle: on a backlog every cycle, else after its rest."""
+    return time.monotonic() >= _score_recheck_rest[0]
 
 
 def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
     """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` before *cutoff*."""
     return (
-        CtemSignal.state == "watchlist",
+        text(SCORE_MISSING_WHERE),
         CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
         CtemSignal.updated_at < cutoff,
-        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
     )
 
 
@@ -4768,31 +4780,179 @@ async def recheck_score_missing_due(
     now: datetime | None = None,
     batch: int = SCORE_MISSING_RECHECK_BATCH,
     deadline: float | None = None,
+    progress: LookupRetryProgress | None = None,
 ) -> dict[str, int]:
-    """#6320: the vulnerability signals held ``score_missing`` for :data:`SCORE_MISSING_RECHECK_AFTER`, decided again.
+    """#6320: the vulnerability signals held ``score_missing`` for :data:`SCORE_MISSING_RECHECK_AFTER`, read again.
 
     ``missing_score`` ``hold`` keeps a signal on the watchlist until a score is read, but nothing else re-reads
     it: :func:`recheck_held` takes the scope reasons only, and the OpenCTI update that scores a CVE sights the
-    vulnerability's own signal, never the relationship signal keyed on the CVE. Every organization's oldest
-    such rows are decided again with the same gate, each in its own savepoint, within *deadline*: a row now
-    scored is weighed on today's policy, one still unscored keeps ``score_missing`` and its moved
-    ``updated_at`` puts it back at the end of the queue. A signal the gate confirms waits for the case sweep.
-    The caller commits.
+    vulnerability's own signal, never the relationship signal keyed on the CVE.
+
+    #6320 reopen: the scores of the whole batch are read first, in bulk (:func:`_screen_scores`). A row still
+    unscored keeps its decision and goes to the back of the queue in one write (``unscored``); only a row whose
+    hold ends goes through the gate, in its own savepoint. Taking every row through the gate prepared 0 or 1 of
+    200 rows a run on ctem.one, and the same oldest rows came back each time: 106 rows decided in 24 h of 471
+    runs while 56,000 waited. A row not read in time keeps its place (``deferred``). Every step is committed as
+    it ends and counted in *progress*. A signal the gate confirms waits for the case sweep.
     """
     at = now or datetime.now(UTC)
+    size = max(1, int(batch))
+    progress = progress if progress is not None else LookupRetryProgress()
+    selecting = time.monotonic()
     rows = list(
         (
             await db.execute(
                 select(CtemSignal)
                 .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
                 .order_by(CtemSignal.updated_at)
-                .limit(max(1, int(batch)))
+                .limit(size)
             )
         ).scalars()
     )
+    progress.selected = len(rows)
+    progress.phases["select"] = round(time.monotonic() - selecting, 3)
+    rests = len(rows) < size or new_backlog_high()
+    _score_recheck_rest[0] = time.monotonic() + SCORE_RECHECK_REST_SECONDS if rests else 0.0
     if not rows:
         return {}
-    return await _decide_again(db, rows, now=now, isolate=True, deadline=deadline)
+    counts: dict[str, int] = {}
+    scored, unscored = await _screen_scores(db, rows, deadline=deadline, phases=progress.phases)
+    progress.phases["rows_scored"] = len(scored)
+    if unscored:
+        await db.execute(
+            update(CtemSignal)
+            .where(CtemSignal.id.in_([row.id for row in unscored]), CtemSignal.state == "watchlist")
+            .values(updated_at=at, gate_attempted_at=at)
+            .execution_options(synchronize_session=False)
+        )
+        counts["unscored"] = len(unscored)
+    await db.commit()
+    progress.committed = dict(counts)
+    waiting = len(rows) - len(scored) - len(unscored)
+    for start in range(0, len(scored), LOOKUP_RETRY_CHUNK):
+        if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
+            waiting += len(scored) - start
+            break
+        cut: list[tuple[Any, Any]] = []
+        done = await _decide_again(
+            db,
+            scored[start : start + LOOKUP_RETRY_CHUNK],
+            now=at,
+            isolate=True,
+            deadline=deadline,
+            phases=progress.phases,
+            row_seconds=LOOKUP_RETRY_ROW_SECONDS,
+            cut=cut,
+        )
+        for row, _previous in cut:
+            # A row slower than its own limit goes to the back, never the head of every run.
+            mark_gate_attempt(row, at)
+        for state, count in done.items():
+            counts[state] = counts.get(state, 0) + count
+        await db.commit()
+        progress.committed = dict(counts)
+    if waiting:
+        counts["deferred"] = counts.get("deferred", 0) + waiting
+    return counts
+
+
+async def _screen_scores(
+    db: AsyncSession, rows: list[CtemSignal], *, deadline: float | None, phases: dict[str, float]
+) -> tuple[list[CtemSignal], list[CtemSignal]]:
+    """#6320: *rows* split on their scores as they read now: those whose hold ends, those still unscored.
+
+    OpenCTI first, every CVE of a reader's rows in a few round trips and no software read, then OpenCRQ for what
+    it left empty, as the gate reads them (:func:`_with_cve_scores`). A row in neither list was not read in time.
+    A reader with no OpenCTI access, or a CVE OpenCTI refused while it answered the others, counts as unscored:
+    kept at the head, such rows would fill every batch. The answers stay in the session cache for the gate.
+    """
+    from app.services import ctem_cve_software
+
+    fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db))
+    profiles: dict[uuid.UUID, Any] = {}
+    by_reader: dict[uuid.UUID | None, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
+    for row in rows:
+        org = row.organization_id
+        if org not in profiles:
+            profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
+        facts = facts_of(row)
+        cves = _needs_scores(profiles[org], facts)
+        by_reader.setdefault(scenario_reader(row, fallback), []).append((row, facts, cves))
+    scored: list[CtemSignal] = []
+    unscored: list[CtemSignal] = []
+    asked: dict[uuid.UUID, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
+    started = time.monotonic()
+    for index, (reader, group) in enumerate(by_reader.items()):
+        now = time.monotonic()
+        if index and deadline is not None and now >= deadline:
+            break
+        wanted = list(dict.fromkeys(c.strip().upper() for _r, _f, cves in group for c in cves[:MAX_SCORED_CVES]))
+        share = None if deadline is None else max(BULK_READ_SECONDS_FLOOR, (deadline - now) * BULK_READ_SHARE)
+        with ctem_cve_software.read_deadline(None if share is None else now + share):
+            nodes, how, late = await ctem_cve_software.scores_bulk(db, reader, wanted, release=not _in_savepoint(db))
+        waits = late or how == ctem_cve_software.LOOKUP_FAILED
+        for row, facts, cves in group:
+            policy = getattr(profiles[row.organization_id], "prioritization_policy", None)
+            parts = [nodes.get(c.strip().upper()) for c in cves[:MAX_SCORED_CVES]]
+            if any(part is None for part in parts):
+                if waits:
+                    continue
+            elif cves:
+                held = [node for part in parts for node in part or ()]
+                found = (*ctem_cve_software.highest_scores(held), ctem_cve_software.highest_cvss_of(held).version)
+                _session_put(db, ("cve_scores", reader, tuple(cves)), (found, gate.LOOKUP_READ))
+            facts = await _with_cve_scores(db, row, facts, profiles[row.organization_id], remote=False)
+            if not gate.held_for_missing_score(policy, facts):
+                scored.append(row)
+            elif cves and reader is not None:
+                asked.setdefault(reader, []).append((row, facts, cves))
+            else:
+                unscored.append(row)
+    phases["scores"] = round(time.monotonic() - started, 3)
+    started = time.monotonic()
+    for reader, left in asked.items():
+        until = None
+        if deadline is not None:
+            # The rows OpenCTI already scored keep the time to be decided.
+            reserve = 2 * DECIDE_RESERVE_SECONDS if scored else 1.0
+            until = max(deadline - reserve, time.monotonic() + SCORE_RECHECK_OPENCRQ_SECONDS)
+        wanted = list(dict.fromkeys(c for _r, _f, cves in left for c in cves[:MAX_SCORED_CVES]))
+        settled = await _read_opencrq_scores_of(db, reader, wanted, until)
+        for row, facts, cves in left:
+            if not settled.issuperset(cves[:MAX_SCORED_CVES]):
+                continue
+            known = [hit for c in cves if isinstance(hit := _session_hit(db, ("opencrq_cve", reader, c)), dict)]
+            found_crq = (_highest([k.get("cvss") for k in known]), _highest([k.get("epss") for k in known]))
+            facts = with_opencrq_scores(facts, found_crq, gate.LOOKUP_READ)
+            policy = getattr(profiles[row.organization_id], "prioritization_policy", None)
+            (unscored if gate.held_for_missing_score(policy, facts) else scored).append(row)
+    phases["scores_opencrq"] = round(time.monotonic() - started, 3)
+    return scored, unscored
+
+
+async def _read_opencrq_scores_of(
+    db: AsyncSession, reader: uuid.UUID, cves: list[str], until: float | None
+) -> set[str]:
+    """#6320: OpenCRQ's scores on *cves* read into the session cache, a few at once, up to *until*; the CVEs settled.
+
+    A CVE left out was not asked in time. No OpenCRQ connection settles them all: there is nothing to wait for.
+    A group whose read failed is settled as the gate settles it, so an OpenCRQ that is down holds no row back.
+    """
+    from app.services.ctem_cve_software import read_deadline
+
+    settled: set[str] = set()
+    for start in range(0, len(cves), MAX_SCORED_CVES):
+        if start and until is not None and time.monotonic() >= until:
+            break
+        chunk = cves[start : start + MAX_SCORED_CVES]
+        with read_deadline(until):
+            _found, how = await read_opencrq_scores(db, user_id=reader, cves=chunk)
+        if how not in (gate.LOOKUP_READ, OPENCRQ_SCORES_FAILED):
+            return set(cves)
+        if start and how == OPENCRQ_SCORES_FAILED and until is not None and time.monotonic() >= until:
+            break
+        settled.update(chunk)
+    return settled
 
 
 async def recheck_source_unmatched(

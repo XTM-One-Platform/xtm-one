@@ -559,6 +559,28 @@ def dependency_scope(evidence: dict[str, Any]) -> str:
     return str(evidence.get("scope") or evidence.get("dependency_scope") or "").strip().lower()
 
 
+def held_for_missing_score(policy: Any, facts: SignalFacts) -> bool:
+    """#6320: whether the score thresholds of :func:`decide` still hold *facts* ``score_missing`` (pure).
+
+    The same order as :func:`decide`: KEV first, then the CVSS and the EPSS minimum. A score under its minimum
+    ends the hold too (the signal is then ``score_below_policy``), so only a missing score met before any
+    other answer keeps it.
+    """
+    if policy is None or policy.missing_score != "hold":
+        return False
+    scores = signal_scores(facts)
+    if scores["kev"] and policy.kev_always_in:
+        return False
+    for name, minimum in (("cvss", policy.cvss_min), ("epss", policy.epss_min)):
+        if minimum is None:
+            continue
+        if scores[name] is None:
+            return True
+        if scores[name] < minimum:
+            return False
+    return False
+
+
 def score_cve_ids(facts: SignalFacts) -> list[str]:
     """#4125: the CVEs whose scores the gate weighs: :func:`signal_cve_ids`, plus the advisory CVE a
     listener records as ``cve_id`` (Dependabot, repository advisories), which names no software."""

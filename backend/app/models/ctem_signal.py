@@ -62,6 +62,11 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
 
+#: #6320: the rows of ``ix_ctem_signals_score_missing``. The score recheck selects with this very text: a bound
+#: parameter in its place would keep the planner from proving the index's predicate.
+SCORE_MISSING_WHERE = "state = 'watchlist' AND (decision ->> 'reason_code') = 'score_missing'"
+
+
 class CtemSignal(Base):
     __tablename__ = "ctem_signals"
     __table_args__ = (
@@ -85,6 +90,9 @@ class CtemSignal(Base):
         # #6010 reopen: the lookup retry's selection (``to_validate`` rows, oldest ``updated_at`` first, a LIMIT)
         # walks this index instead of sorting every to_validate row's decision (migration s6010retryidx1).
         Index("ix_ctem_signals_state_updated", "state", "updated_at"),
+        # #6320: the score recheck's selection, oldest first, without reading the decision of every other watchlist
+        # row (129,500 of 189,000 on ctem.one are ``score_below_policy``, never moved by it) (migration s6320scorei1).
+        Index("ix_ctem_signals_score_missing", "updated_at", postgresql_where=text(SCORE_MISSING_WHERE)),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
