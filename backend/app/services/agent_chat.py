@@ -332,6 +332,22 @@ _SESSION_VARS_PREFIX = "agent:session_vars:"
 _SESSION_VARS_TTL = 7200  # 2h — long enough to span an approval pause
 
 
+# An assignment run keeps its own store under its run id (#6383): the same
+# tools and the same TTL, so a run resumed after an interruption still holds
+# what it collected.
+_RUN_SESSION_VARS_SCOPE = "run:"
+
+
+async def load_run_session_vars(run_id: str) -> dict[str, Any]:
+    """Load the persisted ``$collected`` session store of an assignment run."""
+    return await _load_session_vars(f"{_RUN_SESSION_VARS_SCOPE}{run_id}" if run_id else None)
+
+
+async def save_run_session_vars(run_id: str, session_vars: dict[str, Any]) -> None:
+    """Persist (or clear) the ``$collected`` session store of an assignment run."""
+    await _save_session_vars(f"{_RUN_SESSION_VARS_SCOPE}{run_id}" if run_id else None, session_vars)
+
+
 async def _load_session_vars(conversation_id: str | None) -> dict:
     """Load the persisted ``$collected`` session store for a conversation, its markers restored."""
     if not conversation_id:
