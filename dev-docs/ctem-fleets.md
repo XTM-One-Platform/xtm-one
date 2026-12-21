@@ -1912,6 +1912,23 @@ orchestrator files between two steps (`needs_human`, its ask card), and the
 Gate answered run reads the answer and sets the case's next state itself. The
 analyst review still offers `apply_opencti_draft` with Live writes off, by its
 key (`builtin_fleet_docs.GATE_OFFERED_TOOLS`), never paused.
+
+An item released by a dependency (#6433): a loop item keyed `ctem:` that waits
+on another item only (a hold, a decision another fleet member filed, a gate
+later cancelled) goes back to open when that item ends, done or cancelled,
+with no `answered` mark, so Gate answered never hears it and the fleet has no
+inbox for those keys. Each CTEM orchestrator carries a second listener,
+**Work item released** (`gate_answered.released_item_assignment`, built by
+`_released_item_assignment`): `work_item.status_changed` blocked -> open on
+its own `ctem:` items with `answered` not true, the fleet's re-test prefix left
+to its re-test inbox, its own writes ignored (`ignore_self_triggered_events`),
+ordered by `ctem_case_id` (the case the item names, carried by every
+`work_item.*` event since #6433), so two items of one case run one at a time.
+Its run claims the item, runs the step it carries (a launch checks the case's
+validations first, never twice) or completes it with why it no longer
+applies. A person's answer still runs Gate answered alone. Seeded with the
+case listener's switch and run-as (`inherit_switch_from`), so a fleet already
+on gets it at the next boot.
 Decisions the loop raises itself (#1828, prompts of `_case_assignment` and
 `_gate_answered_assignment`, no code enforcement): a re-plan answer on the
 review gate is followed, once the new draft is attached, by the same

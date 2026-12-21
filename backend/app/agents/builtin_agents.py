@@ -35,7 +35,9 @@ from app.agents.gate_answered import (
     GATE_ANSWERED,
     GATE_REMINDER_PREFIX,
     INHERIT_SWITCH_FROM_KEY,
+    RELEASED_ITEM,
     gate_answered_assignment,
+    released_item_assignment,
 )
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
@@ -4179,6 +4181,50 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
     )
 
 
+#: The payload field of a ``work_item.*`` event naming the CTEM case of the item
+#: (``platform_events.work_item_data``): the released items of one case run one at a time.
+CTEM_RELEASED_ORDERING_KEY = "ctem_case_id"
+CTEM_RELEASED_ITEM = RELEASED_ITEM
+
+
+def _released_item_assignment(common: dict[str, Any], *, fleet_key: str) -> dict[str, Any]:
+    """The listener that works a loop item a dependency release set back to open (#6433).
+
+    A case item or a launch held behind another member's decision, a hold or a
+    gate is released by the dependency sweep with no answer: the Gate answered
+    listener does not hear it and the fleet has no inbox for those keys, so the
+    step stalled while the case stayed active. The re-test items keep their own
+    inbox (``{fleet_key}:retest:``), which already dispatches them.
+    """
+    return released_item_assignment(
+        common,
+        prefixes=(CTEM_KEY_PREFIX,),
+        inbox_prefixes=(f"{fleet_key}:retest:",),
+        inherit_switch_from=CTEM_CASE_ASSIGNMENT_NAME,
+        ordering_key=CTEM_RELEASED_ORDERING_KEY,
+        max_concurrent_runs=CTEM_CASE_LISTENER_CONCURRENCY,
+        description=(
+            "Works a CTEM item of this fleet once what it waited on ended (a hold, another member's "
+            "decision, a cancelled gate): runs the step it carries, or completes it with why it no longer applies."
+        ),
+        work=(
+            "Read its case with get_ctem_case (ctem_case_id, else the case its key, payload or text names, "
+            "found with list_ctem_cases) and the case's last notes and validations. When the step the item "
+            "carries is still due (a validation to launch once its hold is lifted, a remediation or ticket "
+            "follow-up, the case loop's next step), run it now as the case listener would, under the case's "
+            "gates and the fleet's level: a launch first checks the case's validations and the scenario's "
+            "last run so it never launches twice. Write every result on the case with update_ctem_case, set "
+            f"the next state, and continue the loop from that step. The case's own item keyed `{fleet_key}:case:` "
+            "followed by the case id is the record of the loop: add a note naming what released it and the "
+            "step run, and complete it only when the case is closed. Any other item: complete it with the "
+            "outcome once its step ran, or, when it no longer applies (the case is closed or moved past that "
+            "step, or another run already did it), complete it with why. A step that cannot finish yet keeps "
+            "the item, blocked with the reason and what releases it, never open with nobody on it. End with "
+            "the case id, the item, the step run or why none, and the state you set."
+        ),
+    )
+
+
 CTEM_F2_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
     _CTEM_F2_COMMON,
     fleet_key=CTEM_F2_CASE_KEY,
@@ -4189,6 +4235,9 @@ BUILTIN_ASSIGNMENTS.append(CTEM_F2_CASE_ASSIGNMENT)
 CTEM_F2_GATE_ASSIGNMENT: dict[str, Any] = _gate_answered_assignment(_CTEM_F2_COMMON, fleet_key=CTEM_F2_CASE_KEY)
 CTEM_F2_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
 BUILTIN_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
+CTEM_F2_RELEASED_ASSIGNMENT: dict[str, Any] = _released_item_assignment(_CTEM_F2_COMMON, fleet_key=CTEM_F2_CASE_KEY)
+CTEM_F2_ASSIGNMENTS.append(CTEM_F2_RELEASED_ASSIGNMENT)
+BUILTIN_ASSIGNMENTS.append(CTEM_F2_RELEASED_ASSIGNMENT)
 
 # ── OpenAEV events into the CTEM loop (CTEM-15, #918) ──
 # Provisions the OpenAEV triggers whose deliveries move the loop with no model
@@ -4502,6 +4551,7 @@ CTEM_F1_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
 )
 CTEM_F1_ASSIGNMENTS.append(CTEM_F1_CASE_ASSIGNMENT)
 CTEM_F1_ASSIGNMENTS.append(_gate_answered_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
+CTEM_F1_ASSIGNMENTS.append(_released_item_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
 
 #: The one timer prefix the loop arms (#1574): its reminders reach its own listener, never another agent's.
 CTEM_LOOP_REMINDER_PREFIX = "ctem-loop-reminder:"

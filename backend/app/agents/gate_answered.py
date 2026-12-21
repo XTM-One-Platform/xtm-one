@@ -44,6 +44,9 @@ GATE_ANSWERED_ORDERING_KEY = "correlation_key"
 GATE_REMINDER_PREFIX = "ctem:f1:reminder:"
 GATE_REMINDER = "Gate reminder"
 
+#: The listener that works an own item a dependency release set back to open (#6433).
+RELEASED_ITEM = "Work item released"
+
 _CLAIM_FIRST = (
     "Claim it first with claim_work_item; when the claim is refused another run already "
     "applies this answer: stop there. Read it with get_work_item: payload.answer holds the "
@@ -94,6 +97,65 @@ def gate_answered_assignment(
             "A person answered a decision this fleet waits on: the work item in the trigger below "
             "went from blocked to open. " + _CLAIM_FIRST + apply + " Complete the decision item with "
             "the outcome. A rejection or a deferral runs nothing the decision covered."
+        ),
+    }
+
+
+def released_item_assignment(
+    common: dict[str, Any],
+    *,
+    prefixes: tuple[str, ...],
+    inbox_prefixes: tuple[str, ...],
+    inherit_switch_from: str,
+    ordering_key: str,
+    max_concurrent_runs: int,
+    description: str,
+    work: str,
+) -> dict[str, Any]:
+    """The "Work item released" listener: an own item under *prefixes* freed by what it waited on (#6433).
+
+    The dependency sweep sets an item blocked on other items back to open once
+    they end, done or cancelled, with no ``answered`` mark: the "Gate answered"
+    listener (``answered_only``) never hears it, and an agent with no work-item
+    inbox for that key never picks it up, so the step it carries never ran.
+    This listener hears exactly that release: the same transition, not
+    answered (a person's answer stays the Gate answered run's alone, never
+    two runs), minus *inbox_prefixes*, which an inbox of the same agent
+    already dispatches. Its own writes wake nothing (``ignore_self_triggered_events``):
+    a run that reopens its own item is working it.
+    """
+    match: dict[str, Any] = {
+        "previous_status": "blocked",
+        "status": "open",
+        "correlation_key": {"starts_with": list(prefixes)},
+        "answered": {"ne": True},
+    }
+    event_filter: dict[str, Any] = (
+        {"all": [match, {"not": {"correlation_key": {"starts_with": list(inbox_prefixes)}}}]}
+        if inbox_prefixes
+        else match
+    )
+    return {
+        **common,
+        "name": RELEASED_ITEM,
+        "description": description,
+        "trigger_type": "platform_event",
+        "trigger_config": {
+            "event": "work_item.status_changed",
+            "filter": event_filter,
+            "scope": "own",
+            "max_concurrent_runs": max_concurrent_runs,
+            "ordering_key": ordering_key,
+        },
+        "ignore_self_triggered_events": True,
+        INHERIT_SWITCH_FROM_KEY: inherit_switch_from,
+        "prompt": (
+            "A work item you own went from blocked back to open because what it waited on ended (a hold "
+            "or another member's decision done, a gate or a blocker cancelled): the trigger below names it "
+            "(work_item_id, correlation_key, ctem_case_id, and the note saying what released it). No other "
+            "run picks it up: this run owns it, never leave it to whichever run goes first. Claim it first "
+            "with claim_work_item; when the claim is refused another run already works it: stop there. Read "
+            "it with get_work_item. " + work
         ),
     }
 

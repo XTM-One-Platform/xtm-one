@@ -83,6 +83,8 @@ def test_the_assignments_are_on_the_orchestrator() -> None:
         "Analyst review mark",
         "Case opened or reopened",
         "Gate answered",
+        # A case item released by a dependency is worked by its own run (#6433).
+        "Work item released",
     }
     assert {a["agent_slug"] for a in CTEM_F2_ASSIGNMENTS} == {_ORCH}
     assert croniter.is_valid(by_name["Daily backlog pass"]["trigger_config"]["cron"])
