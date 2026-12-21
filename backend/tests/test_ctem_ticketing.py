@@ -1436,17 +1436,20 @@ async def test_without_commit_each_the_caller_commits_and_no_cursor_is_read(monk
 
 
 def test_a_ticket_not_pulled_for_several_cadences_reads_out_of_date():
-    """#5415: an open case never says in sync on a status the pass has not read for three cadences."""
+    """#5415: with a lap of one pass, an open case never says in sync on a status unread for three cadences."""
     case = _ticketed(uuid.uuid4(), "ITS-1")
-    fresh = tk.with_staleness(case, now=NOW + tk.stale_after() - timedelta(seconds=1))
-    assert fresh[0]["sync"]["state"] == "in_sync" and "stale" not in fresh[0]["sync"]
-    stale = tk.with_staleness(case, now=NOW + tk.stale_after() + timedelta(seconds=1))
-    assert stale[0]["sync"]["state"] == "out_of_date" and stale[0]["sync"]["stale"] is True
-    assert stale[0]["sync"]["since"] == NOW.isoformat()
+    limit = tk.read_overdue_after(None, NOW)
+    fresh = tk.with_read_age(case, now=NOW + limit - timedelta(seconds=1), lap=None)
+    assert fresh[0]["sync"]["state"] == "in_sync" and "read_overdue" not in fresh[0]["sync"]
+    late = tk.with_read_age(case, now=NOW + limit + timedelta(seconds=1), lap=None)
+    assert late[0]["sync"]["state"] == "out_of_date" and late[0]["sync"]["read_overdue"] is True
+    # #6227: read age is never called stale (that word is ticket_follow_up's).
+    assert "stale" not in late[0]["sync"]
+    assert late[0]["sync"]["since"] == NOW.isoformat()
     # The stored record is never changed by the read.
     assert case.tickets[0]["sync"]["state"] == "in_sync"
     case.state = "resolved"
-    assert tk.with_staleness(case, now=NOW + timedelta(days=3))[0]["sync"]["state"] == "in_sync"
+    assert tk.with_read_age(case, now=NOW + timedelta(days=3), lap=None)[0]["sync"]["state"] == "in_sync"
 
 
 @pytest.mark.asyncio

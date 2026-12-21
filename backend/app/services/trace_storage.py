@@ -782,12 +782,13 @@ async def _clickhouse_earliest_trace(client: Any) -> datetime | None:
     return earliest if earliest.year > 1970 else None
 
 
-_HistogramKey = tuple[object, object, str, str, object, object, object]
+_HistogramKey = tuple[object, object, str, str, object, object, object, object]
 
 #: The rollup's grain past the day (``uq_llm_daily_stats_date_agent_model_source_user``),
 #: as the day's trace scans group by it.
 _GRAIN_SQL = (
-    "t.agent_id, t.user_id, COALESCE(t.model, ''), t.source, t.attributed_user_id, t.attribution, t.department_id"
+    "t.agent_id, t.user_id, COALESCE(t.model, ''), t.source, t.attributed_user_id, t.attribution, t.department_id, "
+    "t.department_basis"
 )
 
 
@@ -800,6 +801,7 @@ def _grain_key(row: Any) -> _HistogramKey:
         row["attributed_user_id"],
         row["attribution"],
         row["department_id"],
+        row["department_basis"],
     )
 
 
@@ -828,6 +830,7 @@ async def _duration_histograms_for_day(
                     t.attributed_user_id,
                     t.attribution,
                     t.department_id,
+                    t.department_basis,
                     {bucket_expr} AS bucket,
                     COUNT(*) AS bucket_count
                 FROM llm_traces t
@@ -884,6 +887,7 @@ async def _day_rollup_rows(db: AsyncSession, target: date) -> list[dict[str, Any
                     t.attributed_user_id,
                     t.attribution,
                     t.department_id,
+                    t.department_basis,
                     COUNT(*) AS trace_count,
                     COUNT(*) FILTER (WHERE t.status = 'error') AS error_count,
                     COALESCE(SUM(t.input_tokens), 0) AS total_input_tokens,
@@ -927,6 +931,7 @@ async def _day_rollup_rows(db: AsyncSession, target: date) -> list[dict[str, Any
             "attributed_user_id": row["attributed_user_id"],
             "attribution": row["attribution"],
             "department_id": row["department_id"],
+            "department_basis": row["department_basis"],
             "department_backfilled": bool(row["department_backfilled"]),
             "agent_name_snapshot": row["agent_name_snapshot"],
             "trace_count": int(row["trace_count"] or 0),
@@ -1257,6 +1262,7 @@ async def refresh_daily_feedback(db: AsyncSession, target: date) -> int:
                     t.attributed_user_id,
                     t.attribution,
                     t.department_id,
+                    t.department_basis,
                     AVG(fb.feedback_value) AS avg_feedback_score
                 FROM llm_traces t
                 LEFT JOIN ({FEEDBACK_PER_TRACE_SQL_POSTGRES_ONE_DAY}) fb ON fb.trace_id = t.id
@@ -1273,6 +1279,7 @@ async def refresh_daily_feedback(db: AsyncSession, target: date) -> int:
               AND d.attributed_user_id IS NOT DISTINCT FROM f.attributed_user_id
               AND d.attribution IS NOT DISTINCT FROM f.attribution
               AND d.department_id IS NOT DISTINCT FROM f.department_id
+              AND d.department_basis IS NOT DISTINCT FROM f.department_basis
               AND d.avg_feedback_score IS DISTINCT FROM f.avg_feedback_score
             """  # noqa: S608 - the feedback rule and the grain are module constants, not input
         ),

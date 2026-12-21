@@ -198,7 +198,14 @@ from app.services.builtin_tool_groups import schema_chars
 #: gap fixed by an endpoint prevention control is one production change; total 514,598 on 17 Dec 2026).
 #: Raised to 515_300 for ``request_integration_sign_in`` and ``cancel_integration_sign_in`` (#6106: one
 #: person signs an integration in with a sign-in-only access; total 515,257 on 17 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 515_300
+#: Raised to 515_400 for the relink wording of ``sync_ctem_case_ticket`` (#6225: a relink_key keeps a live
+#: ticket followed, recreate replaces it; total 515,368 on 19 Dec 2026).
+#: Raised to 516_050 for the cost department of an agent and a fleet (#6349: cost_department on
+#: create_agent, update_agent and update_fleet, plus reattribute_llm_usage, admin only; total 516,011
+#: on 20 Dec 2026).
+#: Raised to 516_100 for ``replaces`` on ``update_ctem_case`` applied_change (#6381: the rule ids a change
+#: replaced on its platform stop counting as deployed coverage; total under it on 21 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 516_100
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -224,8 +231,9 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # 148,100 with search_config_text, one read for a text across skills and configuration (#1759: about 147,980);
     # 150,900 with the four GitHub dataset import tools (#3420: +2,896, 150,779 on 2 Dec 2026);
     # 154,300 with the nine Training planning board tools (#3906: +3,447, 154,226 on 5 Dec 2026);
-    # 154,700 with the two sign-in handoff tools (#6106: 154,628 on 17 Dec 2026).
-    "platform": 154_700,
+    # 154,700 with the two sign-in handoff tools (#6106: 154,628 on 17 Dec 2026);
+    # 155,000 with cost_department on create_agent, update_agent and update_fleet (#6349: 154,946 on 20 Dec 2026).
+    "platform": 155_000,
     # 35,700 with list_programs and get_program_status (#10833: 35,547 on
     # 10 Nov 2026); 36,200 with the verdict release of blocked_on (#11214: 36,186 on
     # 11 Nov 2026); 36,600 with the shared state lifecycle arguments (#11696:

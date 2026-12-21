@@ -25,6 +25,7 @@ from urllib.parse import quote
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.connectivity import ProbeContext, dispatch_connectivity
+from app.integrations.providers.anthropic_admin import ANTHROPIC_ADMIN_API, build_anthropic_admin_headers
 from app.integrations.providers.anyrun import ANYRUN_API, build_anyrun_headers
 from app.integrations.providers.feedly import FEEDLY_API, build_feedly_headers
 from app.integrations.providers.github import GITHUB_API
@@ -223,6 +224,11 @@ async def test_provider_connectivity(
         "anthropic": (
             "https://api.anthropic.com/v1/models?limit=1",
             {"x-api-key": token.strip(), "anthropic-version": "2023-06-01"},
+        ),
+        # An Admin API key cannot list models: the organization it reads is the check.
+        "anthropic_admin": (
+            f"{ANTHROPIC_ADMIN_API}/me",
+            build_anthropic_admin_headers(token),
         ),
         "openai": (
             "https://api.openai.com/v1/models",

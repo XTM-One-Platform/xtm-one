@@ -35,7 +35,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
@@ -1570,7 +1570,8 @@ def ticket_follow_up(case: CtemCase, behaviors: Any, now: datetime) -> dict[str,
     from app.services.ctem_case_status import TICKET_ACTIVE
 
     rows: list[dict[str, Any]] = []
-    for ticket in managed_tickets(case):
+    # #6225: a ticket a relink kept followed is waited on as a managed one.
+    for ticket in [*managed_tickets(case), *followed_tickets(case)]:
         if str(ticket.get("status") or "open") not in TICKET_ACTIVE:
             continue
         target = behaviors.by_id(ticket_target(ticket)) if behaviors is not None else None
@@ -1605,6 +1606,210 @@ def every_ticket_done(case: CtemCase) -> bool:
     """Whether every ticket the sync manages on *case* is done (#5153): the case's re-test waits for the last one."""
     tickets = managed_tickets(case)
     return bool(tickets) and all(t.get("status") == "done" for t in tickets)
+
+
+# --- Followed tickets (#6225): a live ticket a relink kept beside the new one ---------------
+
+#: #6225: the reason prefix :func:`relink_ticket` wrote on the ticket it retired before the fix.
+RELINK_RETIRED_PREFIX = "relinked to "
+#: #6225: the ticket statuses a followed ticket is still read in.
+_FOLLOWED_ACTIVE = ("open", "in_progress")
+
+
+def ticket_is_gone(ticket: dict[str, Any]) -> bool:
+    """Whether a managed ticket no longer tracks work (#6225): deleted or unreadable as a ticket, or cancelled.
+
+    Only such a ticket is retired by a relink with a key; a live one stays followed (:func:`followed_tickets`).
+    """
+    sync = ticket.get("sync") or {}
+    return (
+        sync.get("fix_code") == "relink_case"
+        or ticket.get("status") == "cancelled"
+        or closed_by_owner(ticket)
+        or is_detached(ticket)
+    )
+
+
+def _legacy_relink_retired(ticket: dict[str, Any]) -> bool:
+    """A ticket a relink retired before #6225 while it was still in flight: read again, status-only."""
+    sync = ticket.get("sync") or {}
+    return (
+        is_retired(ticket)
+        and str(sync.get("retired_reason") or "").startswith(RELINK_RETIRED_PREFIX)
+        and ticket.get("status") in _FOLLOWED_ACTIVE
+        and sync.get("fix_code") != "relink_case"
+        and not sync.get("relink_retired")
+    )
+
+
+def _mark_relink_retired(case: CtemCase, key: str) -> None:
+    """Stamp the ticket a relink just retired (#6225: gone or replaced on purpose), so it is never read again."""
+    case.tickets = [
+        {**t, "sync": {**(t.get("sync") or {}), "relink_retired": True}}
+        if isinstance(t, dict) and str(t.get("key") or "") == key and is_retired(t)
+        else t
+        for t in (case.tickets or [])
+    ]
+
+
+def followed_tickets(case: CtemCase) -> list[dict[str, Any]]:
+    """The tickets *case* follows status-only beside its managed ones (#6225), oldest first (pure).
+
+    A ticket a relink with a key kept live (``sync.followed``), and a ticket a relink retired before
+    #6225 whose last pulled status was still open or in progress. A managed, detached or pending one is not.
+    """
+    managed = {id(t) for t in managed_tickets(case)}
+    found: list[dict[str, Any]] = []
+    for ticket in case.tickets or []:
+        if not isinstance(ticket, dict) or id(ticket) in managed or not ticket.get("sync"):
+            continue
+        if is_pending_creation(ticket) or is_detached(ticket) or not str(ticket.get("key") or "").strip():
+            continue
+        sync = ticket.get("sync") or {}
+        if (sync.get("followed") and not is_retired(ticket)) or _legacy_relink_retired(ticket):
+            found.append(ticket)
+    return found
+
+
+def _follow(case: CtemCase, ticket: dict[str, Any]) -> dict[str, Any]:
+    """Mark *ticket* followed status-only (#6225), in place in ``case.tickets``; the marked entry. The caller commits."""
+    sync = {k: v for k, v in (ticket.get("sync") or {}).items() if k not in ("retired_at", "retired_reason")}
+    marked = {**ticket, "sync": {**sync, "followed": True}}
+    case.tickets = [marked if t is ticket else t for t in (case.tickets or [])]
+    return marked
+
+
+async def pull_followed_tickets(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: TicketingAdapter,
+    sync: Any,
+    *,
+    events: case_loop.PendingEvents | None = None,
+    now: datetime | None = None,
+    keys: Collection[str] | None = None,
+) -> list[str]:
+    """Read the status of every ticket *case* follows (#6225); the notes of what moved. The caller commits.
+
+    Status-only: nothing is pushed to a followed ticket (another case may own it) and the case state is not
+    moved by it. A status change writes a ``ticket`` event. A ticket that reaches ``done`` on an open case asks
+    the re-test of the assets it covers (``done_starts_retest``); one closed by its owner is detached (#4935).
+    A read that fails keeps the ticket as it was, for the next pass, and says so in the notes.
+    *keys* (the routed sync) reads only those followed tickets, the ones *adapter* reaches.
+    """
+    now = now or datetime.now(UTC)
+    notes: list[str] = []
+    for ticket in followed_tickets(case):
+        key = str(ticket.get("key"))
+        if keys is not None and key not in keys:
+            continue
+        try:
+            remote = await adapter.read_status(key)
+        except TicketingError as exc:
+            logger.info("CTEM followed ticket %s not read: %s", key, exc)
+            # The failed read is kept on the ticket's own record, so the case shows it (no silent skip); written in
+            # place, the other followed entries keep their identity for this loop.
+            failed = {
+                **ticket,
+                "sync": {
+                    **(ticket.get("sync") or {}),
+                    "state": "out_of_date",
+                    "error": str(exc)[:300],
+                    "fix": (exc.fix or "")[:200],
+                    "fix_code": exc.fix_code,
+                },
+            }
+            case.tickets = [failed if t is ticket else t for t in (case.tickets or [])]
+            notes.append(f"the followed ticket {key} could not be read, kept as it was for the next pass: {exc}")
+            continue
+        before = ticket.get("status")
+        if _legacy_relink_retired(ticket):
+            ticket = _follow(case, ticket)
+        moved = before != remote.status
+        updated = {
+            **ticket,
+            "status": remote.status,
+            "url": remote.url or ticket.get("url"),
+            "at": now.isoformat() if moved else ticket.get("at", now.isoformat()),
+            "sync": {
+                **{k: v for k, v in (ticket.get("sync") or {}).items() if k not in ("error", "fix", "fix_code")},
+                "state": "in_sync",
+                "since": now.isoformat(),
+                "external_status": remote.external_status,
+            },
+        }
+        case.tickets = [updated if t is ticket else t for t in (case.tickets or [])]
+        if not moved:
+            continue
+        evidence = f"{ticket.get('integration')}:{key}"
+        db.add(
+            CtemCaseEvent(
+                case_id=case.id,
+                actor="system",
+                kind="ticket",
+                at=now,
+                from_value=before,
+                to_value=remote.status,
+                evidence=evidence,
+            )
+        )
+        if closed_by_owner(updated):
+            detach_ticket(db, case, updated, now, reason=owner_closure_reason(updated))
+            notes.append(f"the followed ticket {key} was closed by its owner without the work done: detached")
+        elif remote.status == "done" and case.state in OPEN_STATES and getattr(sync, "done_starts_retest", True):
+            _raise_retest(events, case, now, db=db, ticket=updated)
+            notes.append(f"the followed ticket {key} is done: the re-test of the assets it covers is asked")
+        else:
+            notes.append(f"the followed ticket {key} is {remote.status}")
+    return notes
+
+
+def _followed_repository(key: str) -> str:
+    """The ``owner/name`` a GitHub issue key (``owner/name#N``) names, ``""`` for any other key."""
+    head, sep, _ = key.partition("#")
+    return head if sep and "/" in head else ""
+
+
+async def pull_followed_tickets_routed(
+    db: AsyncSession,
+    case: CtemCase,
+    behaviors: Any,
+    *,
+    adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
+    events: case_loop.PendingEvents | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    """#6225 on a team-routed organization: read the followed tickets of *case*, each with its own behaviour.
+
+    Each followed ticket is read status-only (:func:`pull_followed_tickets`) with the adapter of the
+    behaviour it belongs to (:func:`ticket_target`, the Default for a ticket naming none). A ticket whose
+    behaviour is gone or reaches no adapter is not read, and a note says why. The caller commits.
+    """
+    groups: dict[tuple[str, str], set[str]] = {}
+    for ticket in followed_tickets(case):
+        key = str(ticket.get("key"))
+        groups.setdefault((ticket_target(ticket), _followed_repository(key)), set()).add(key)
+    notes: list[str] = []
+    for (target_id, repository), keys in groups.items():
+        behavior = behaviors.by_id(target_id)
+        if behavior is None or not behavior.configured:
+            notes.extend(
+                f"the followed ticket {key} was not read: its ticket behavior {target_id!r} no longer opens tickets"
+                for key in sorted(keys)
+            )
+            continue
+        cache_key = (behavior.id, repository)
+        if adapters is not None and cache_key in adapters:
+            adapter = adapters[cache_key]
+        else:
+            adapter = await adapter_for(db, target=behavior, repository=repository)
+            if adapters is not None:
+                adapters[cache_key] = adapter
+        if isinstance(adapter, str):
+            notes.extend(f"the followed ticket {key} was not read: {adapter}" for key in sorted(keys))
+            continue
+        notes.extend(await pull_followed_tickets(db, case, adapter, behavior.sync, events=events, now=now, keys=keys))
+    return notes
 
 
 def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **extra: Any) -> dict[str, Any]:
@@ -2207,6 +2412,7 @@ async def pull_ticket_status(
     remote: RemoteTicket | None = None,
     now: datetime | None = None,
     target: str = "",
+    read_after: datetime | None = None,
 ) -> SyncOutcome:
     """Read the ticket's status (or take the one an inbound event carried) onto the case.
 
@@ -2214,11 +2420,19 @@ async def pull_ticket_status(
     re-test (``retest_requested``) when ``done_starts_retest``: the case closes
     on the re-test, never on the ticket. With *target* (#5153) the ticket of that
     named target, and the re-test waits until every ticket of the case is done.
+
+    #6271: the read of a shared ticket (#5937) is written to every other open case following it
+    (:func:`share_read`), a failed read too. With *read_after* (the scheduled pass: the start of its
+    running lap), a ticket already read in sync after it (a shared read made for another case by a
+    later pass of the lap) is not read again: one read per ticket per lap.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
     ticket = managed_ticket(case, target)
     if ticket is None:
+        return outcome
+    if remote is None and read_after is not None and read_this_lap(ticket, read_after):
+        outcome.notes.append("the shared ticket was read for another case in this lap: not read again")
         return outcome
     if closed_by_owner(ticket):
         # #4935: a ticket set ``cancelled`` (by hand, or by a pull that could not detach it) is detached, never
@@ -2245,6 +2459,7 @@ async def pull_ticket_status(
             fix_code=exc.fix_code,
             keep_since=True,
         )
+        await share_read(db, case, ticket, adapter, now, failure=exc)
         outcome.error = str(exc)
         return outcome
     before = ticket.get("status")
@@ -2290,6 +2505,8 @@ async def pull_ticket_status(
                 f"the ticket was shared: {len(others)} other case(s) are detached from it at their next sync: {titles}"
             )
         return outcome
+    if refreshed is not None:
+        await share_read(db, case, refreshed, adapter, now, remote=remote)
     if (
         outcome.updated
         and remote.status == "done"
@@ -2299,6 +2516,91 @@ async def pull_ticket_status(
     ):
         outcome.retest_requested = True
     return outcome
+
+
+def read_this_lap(ticket: dict[str, Any], read_after: datetime) -> bool:
+    """#6271: whether *ticket* was read in sync after *read_after*, the start of the running lap (pure).
+
+    Strictly after: the first pass of a lap starts at the lap's start and stamps its reads with it, so a
+    read stamped at the start belongs to the previous lap's last pass as much as to this one, and is read again.
+    """
+    sync = ticket.get("sync") or {}
+    if sync.get("state") != "in_sync":
+        return False
+    since = _when(sync.get("since"))
+    return since is not None and since > read_after
+
+
+#: #6271: the keys of a failed read a shared successful read clears on the member cases.
+_FAILED_READ_KEYS = ("error", "fix", "fix_code", "read_overdue")
+
+
+async def share_read(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    now: datetime,
+    *,
+    remote: RemoteTicket | None = None,
+    failure: TicketingError | None = None,
+) -> int:
+    """#6271: write one read of a shared ticket (#5937) to the other open cases following it.
+
+    A successful read (*remote*) writes ``in_sync`` with its since, external status and priority on
+    every member whose recorded status is the one read, each member keeping its own correlation, pins
+    and ``body_format``; a member whose status differs is left to its own read, which moves it and asks
+    its re-test. A failed read (*failure*) is written as :func:`_mark` writes it, the since of a running
+    out-of-date kept. Only a ticket stamped ``shared_signature`` is looked up. Answers the members written.
+    """
+    if not (ticket.get("sync") or {}).get("shared_signature"):
+        return 0
+    integration = str(ticket.get("integration") or "")
+    key = str(ticket.get("key") or "")
+    written = 0
+    for member in await linked_cases(db, case, ticket):
+        own = _linked_ticket(member, integration, key)
+        if own is None:
+            continue
+        if failure is not None:
+            _mark(
+                db,
+                member,
+                own,
+                adapter,
+                "out_of_date",
+                now,
+                error=str(failure),
+                fix=failure.fix,
+                fix_code=failure.fix_code,
+                keep_since=True,
+            )
+            written += 1
+            continue
+        if remote is None or str(own.get("status") or "") != remote.status:
+            continue
+        previous = own.get("sync") or {}
+        record = {k: v for k, v in previous.items() if k not in _FAILED_READ_KEYS}
+        record.update(
+            state="in_sync",
+            since=now.isoformat(),
+            provider=getattr(adapter, "provider", previous.get("provider", "")),
+            correlation=previous.get("correlation") or correlation_of(member),
+            external_status=remote.external_status,
+            priority=remote.priority or str(previous.get("priority") or ""),
+        )
+        case_loop.record_ticket(
+            db,
+            member,
+            integration=integration,
+            key=key,
+            url=remote.url or own.get("url"),
+            status=remote.status,
+            now=now,
+            sync=record,
+        )
+        written += 1
+    return written
 
 
 def _mark(
@@ -3011,8 +3313,18 @@ SYNC_COMMIT_MARGIN = 2.0
 #: #5415: the Redis key of the scheduled pass's cursor: the id of the last case it committed.
 SYNC_CURSOR_KEY = "ctem:ticketing:sync:cursor"
 
-#: #5415: a managed ticket of an open case not pulled for this many cadences reads stale (``out_of_date``).
-STALE_CADENCES = 3
+#: #5415: the floor of the read-overdue threshold, in cadences: an open case's managed ticket is never
+#: read overdue sooner (one pass making the whole lap keeps the #5415 behaviour).
+READ_OVERDUE_CADENCES = 3
+
+#: #6227: the margin over the last complete lap, in cadences, before a ticket not read reads overdue.
+LAP_MARGIN_CADENCES = 2
+
+#: #6227: the Redis key of the scheduled pass's lap: when the running lap started, how long the last one took.
+SYNC_LAP_KEY = "ctem:ticketing:sync:lap"
+
+#: #6227: how long a process keeps the lap it read before reading it again (the case views read it).
+LAP_CACHE_SECONDS = 30.0
 
 
 #: The cadence of the ticketing pass when ``CTEM_TICKETING_SYNC_SECONDS`` is not set.
@@ -3075,6 +3387,93 @@ async def write_sync_cursor(case_id: uuid.UUID | None) -> None:
             await client.set(SYNC_CURSOR_KEY, str(case_id))
     except Exception:  # no Redis: the next pass starts from the first case
         logger.debug("CTEM ticketing sync cursor not written", exc_info=True)
+
+
+@dataclass(frozen=True)
+class SyncLap:
+    """#6227: the lap of the scheduled pass: one walk over every ticketed case, one or several passes long."""
+
+    #: When the running lap started (the start of the pass that began it), None before the first pass.
+    started_at: datetime | None = None
+    #: How long the last complete lap took, None until one completed.
+    last_seconds: float | None = None
+
+
+async def read_sync_lap() -> SyncLap | None:
+    """#6227: the lap the scheduled pass recorded, None without Redis or before its first pass."""
+    import json
+
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        value = await client.get(SYNC_LAP_KEY)
+    except Exception:  # no Redis: the read-overdue threshold falls back to its floor
+        return None
+    if not value:
+        return None
+    try:
+        data = json.loads(value.decode() if isinstance(value, bytes) else str(value))
+        last = data.get("last_seconds")
+        return SyncLap(
+            started_at=_when(data["started_at"]) if data.get("started_at") else None,
+            last_seconds=float(last) if last is not None else None,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+async def write_sync_lap(lap: SyncLap) -> None:
+    """#6227: record the lap of the scheduled pass for the case views of every process."""
+    import json
+
+    payload = {
+        "started_at": lap.started_at.isoformat() if lap.started_at else None,
+        "last_seconds": lap.last_seconds,
+    }
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(SYNC_LAP_KEY, json.dumps(payload))
+    except Exception:  # no Redis: the views keep the floor threshold
+        logger.debug("CTEM ticketing sync lap not written", exc_info=True)
+
+
+def next_lap(lap: SyncLap | None, now: datetime, *, ended: bool) -> SyncLap | None:
+    """#6227: the lap after a pass started at *now* (pure); None when nothing changes.
+
+    The first pass starts a lap; a pass that ended a lap (one pass walked every ticketed case, or the walk
+    wrapped to the first cases) records how long the lap took and starts the next one at *now*.
+    """
+    if lap is None or lap.started_at is None:
+        return SyncLap(started_at=now, last_seconds=None)
+    if not ended:
+        return None
+    return SyncLap(started_at=now, last_seconds=max(0.0, (now - lap.started_at).total_seconds()))
+
+
+@dataclass
+class _LapCache:
+    read_at: float = 0.0
+    lap: SyncLap | None = None
+
+
+_lap_cache = _LapCache()
+
+
+async def refresh_sync_lap() -> SyncLap | None:
+    """#6227: the pass's lap for this process's case views, read from Redis at most every :data:`LAP_CACHE_SECONDS`."""
+    if _lap_cache.read_at and time.monotonic() - _lap_cache.read_at < LAP_CACHE_SECONDS:
+        return _lap_cache.lap
+    _lap_cache.lap = await read_sync_lap()
+    _lap_cache.read_at = time.monotonic()
+    return _lap_cache.lap
+
+
+def cached_sync_lap() -> SyncLap | None:
+    """#6227: the lap :func:`refresh_sync_lap` last read in this process, None when it never did."""
+    return _lap_cache.lap
 
 
 async def _sync_batch(db: AsyncSession, organization_id: Any, after: uuid.UUID | None) -> list[CtemCase]:
@@ -3173,12 +3572,20 @@ async def sync_cases(
     if default is not None:
         adapters[(default.id, "")] = adapter
     counts.update(walked=0, skipped_no_ticket=0)
-    cases = await _sync_batch(db, row.organization_id, await read_sync_cursor() if commit_each else None)
+    cursor = await read_sync_cursor() if commit_each else None
+    # #6227: the lap this pass belongs to; a walk that reaches a case at or before the cursor wrapped: a lap ended.
+    lap = await read_sync_lap() if commit_each else None
+    # #6271: a shared ticket already read in this lap for another of its cases is not read again.
+    read_after = lap.started_at if lap is not None else None
+    wrapped = False
+    cases = await _sync_batch(db, row.organization_id, cursor)
     for index, case in enumerate(cases):
         if deadline is not None and _monotonic() >= deadline:
             counts["deferred"] = len(cases) - index
             break
         counts["walked"] += 1
+        if cursor is not None and case.id <= cursor:
+            wrapped = True
         if not has_sync_work(case, now, adopt=not routed):
             # #5456: a retired or detached ticket only, or a creation retry not due yet: no routing, no adapter.
             counts["skipped_no_ticket"] += 1
@@ -3188,7 +3595,14 @@ async def sync_cases(
         if routed:
             # #5153: one ticket per (case, target) across the named targets.
             outcome = await sync_case_routed(
-                db, case, behaviors, base_url=base_url, events=events, now=now, adapters=adapters
+                db,
+                case,
+                behaviors,
+                base_url=base_url,
+                events=events,
+                now=now,
+                adapters=adapters,
+                read_after=read_after,
             )
         else:
             outcome = await sync_case(
@@ -3200,6 +3614,7 @@ async def sync_cases(
                 base_url=base_url,
                 events=events,
                 now=now,
+                read_after=read_after,
             )
         if outcome.action == "created":
             counts["created"] += int(outcome.created)
@@ -3215,7 +3630,11 @@ async def sync_cases(
             await case_loop.publish_pending(events)
             await write_sync_cursor(case.id)
     # #5456: a batch shorter than SYNC_BATCH walked to its end holds every ticketed case: one pass made the lap.
-    counts["lap_complete"] = int(len(cases) < SYNC_BATCH and not counts["deferred"])
+    counts["lap_complete"] = int((len(cases) < SYNC_BATCH and not counts["deferred"]) or wrapped)
+    if commit_each:
+        advanced = next_lap(lap, now, ended=bool(counts["lap_complete"]))
+        if advanced is not None:
+            await write_sync_lap(advanced)
     counts["pass_ms"] = int((time.monotonic() - started) * 1000)
     return counts
 
@@ -3228,7 +3647,7 @@ def has_sync_work(case: CtemCase, now: datetime, *, adopt: bool = False) -> bool
     sync, #3112) a ticket recorded by hand that the sync may link. Anything else (no ticket, a
     retired or detached ticket only, a retry still in its back-off) needs no routing read and no adapter.
     """
-    if managed_tickets(case):
+    if managed_tickets(case) or followed_tickets(case):
         return True
     for ticket in case.tickets or []:
         if not isinstance(ticket, dict):
@@ -3241,26 +3660,72 @@ def has_sync_work(case: CtemCase, now: datetime, *, adopt: bool = False) -> bool
     return False
 
 
-def stale_after() -> timedelta:
-    """#5415: how old the last pull of an open case's ticket may be before it reads stale."""
-    return timedelta(seconds=STALE_CADENCES * sync_seconds())
+def read_overdue_after(lap: SyncLap | None, now: datetime) -> timedelta:
+    """#6227: how old the last read of an open case's ticket may be before it reads overdue.
+
+    The pass reads each ticketed case once per lap, and a lap may last many passes: the threshold is the last
+    complete lap plus :data:`LAP_MARGIN_CADENCES` cadences, never under :data:`READ_OVERDUE_CADENCES` cadences
+    (a lap of one pass keeps the #5415 threshold). Before a lap completed, the running lap stands for it.
+    #6271: a running lap already longer than the last one stands for it, so a slower lap never shrinks the room.
+    """
+    floor = timedelta(seconds=READ_OVERDUE_CADENCES * sync_seconds())
+    margin = timedelta(seconds=LAP_MARGIN_CADENCES * sync_seconds())
+    if lap is None:
+        return floor
+    if lap.last_seconds is not None:
+        running = (now - lap.started_at) if lap.started_at is not None else timedelta(0)
+        return max(floor, max(timedelta(seconds=lap.last_seconds), running) + margin)
+    if lap.started_at is not None:
+        return max(floor, (now - lap.started_at) + margin)
+    return floor
 
 
-def with_staleness(case: CtemCase, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The tickets of *case* as a reader sees them (#5415): a managed ticket ``in_sync`` on an open case whose
-    last pull (``sync.since``) is older than :func:`stale_after` reads ``out_of_date`` with ``stale``, its since
-    kept, so the case never says in sync on a status the pass has not read for several cadences."""
+#: #6227: :func:`with_read_age` reads the lap this process cached when no lap is given.
+_CACHED_LAP = SyncLap()
+
+
+def lap_floor(lap: SyncLap | None) -> datetime | None:
+    """#6271: the earliest read that is never overdue: the start of the previous complete lap (pure).
+
+    Every lap reads every ticketed case, so a ticket read in the previous lap or the running one was read
+    within the last two laps whatever their lengths. Before a lap completed, the running lap's start.
+    """
+    if lap is None or lap.started_at is None:
+        return None
+    if lap.last_seconds is None:
+        return lap.started_at
+    return lap.started_at - timedelta(seconds=lap.last_seconds)
+
+
+def with_read_age(
+    case: CtemCase, now: datetime | None = None, lap: SyncLap | None = _CACHED_LAP
+) -> list[dict[str, Any]]:
+    """The tickets of *case* as a reader sees them (#5415, #6227).
+
+    A managed ticket ``in_sync`` on an open case that the pass did not read in its running lap nor in the
+    previous one (#6271, :func:`lap_floor`) and whose last read (``sync.since``) is older than
+    :func:`read_overdue_after` reads ``out_of_date`` with ``read_overdue`` true, its since kept: a full lap
+    passed without reading it. A ticket read within the last two laps stays ``in_sync``.
+    A read that failed is stored ``out_of_date`` with its ``error`` and ``fix_code`` and never carries
+    ``read_overdue``, so a late read and a failed read stay apart. *lap* defaults to the one this process
+    last read (:func:`refresh_sync_lap`); None reads the floor threshold. The stored record is never changed.
+    """
     tickets = [dict(t) if isinstance(t, dict) else t for t in (case.tickets or [])]
     if case.state not in OPEN_STATES:
         return tickets
-    limit = (now or datetime.now(UTC)) - stale_after()
+    now = now or datetime.now(UTC)
+    lap = cached_sync_lap() if lap is _CACHED_LAP else lap
+    limit = now - read_overdue_after(lap, now)
+    floor = lap_floor(lap)
     for ticket in tickets:
         if not isinstance(ticket, dict) or is_retired(ticket) or is_detached(ticket):
             continue
         sync = ticket.get("sync") or {}
         pulled = _when(sync.get("since")) if sync.get("state") == "in_sync" else None
-        if pulled is not None and pulled < limit:
-            ticket["sync"] = {**sync, "state": "out_of_date", "stale": True}
+        if pulled is None or (floor is not None and pulled >= floor):
+            continue
+        if pulled < limit:
+            ticket["sync"] = {**sync, "state": "out_of_date", "read_overdue": True}
     return tickets
 
 
@@ -3279,6 +3744,7 @@ async def sync_case(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     shown_priority: str = "",
+    read_after: datetime | None = None,
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
@@ -3365,14 +3831,18 @@ async def sync_case(
     if (wanted and ticket.get("status") != wanted) or needs_reopen(case, ticket):
         outcome = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now)
         outcome.action = "pushed"
+        # #6225: a followed ticket is read on every pass, a push of the managed one included.
+        outcome.notes.extend(await pull_followed_tickets(db, case, adapter, sync, events=events, now=now))
         ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
     await rewrite_body_once(db, case, adapter, sync, base_url=base_url, now=now)
-    outcome = await pull_ticket_status(db, case, adapter, sync, now=now)
+    outcome = await pull_ticket_status(db, case, adapter, sync, now=now, read_after=read_after)
     outcome.action = "pulled"
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
+    # #6225: the tickets a relink kept beside the managed one are read status-only on the same pass.
+    outcome.notes.extend(await pull_followed_tickets(db, case, adapter, sync, events=events, now=now))
     ask_loop_after_detach(db, events, case, outcome, now)
     _frame_if_moved(events, case, outcome, now)
     return outcome
@@ -3392,12 +3862,15 @@ async def relink_ticket(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     shown_priority: str = "",
+    replace: bool = False,
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
     With *key*: that ticket of the declared integration is read first (a key the
-    system does not know changes nothing), then the managed ticket is retired to
-    the history and *key* becomes the managed ticket, its status pulled. Without:
+    system does not know changes nothing), then *key* becomes the managed ticket, its
+    status pulled. #6225: the previous managed ticket is retired to the history only when
+    it is gone (:func:`ticket_is_gone`) or *replace* is asked; otherwise it stays followed
+    status-only (:func:`followed_tickets`), so its Done still asks the re-test. Without:
     the managed ticket is retired and :func:`ensure_ticket` opens a new one, its
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
@@ -3411,7 +3884,9 @@ async def relink_ticket(
     current = managed_ticket(case)
     wanted = (key or "").strip()
     if wanted:
-        if current is not None and str(current.get("key")) == wanted:
+        if (current is not None and str(current.get("key")) == wanted) or any(
+            str(t.get("key")) == wanted for t in followed_tickets(case)
+        ):
             return SyncOutcome(notes=[f"the case is already linked to {wanted}"], code="already_linked")
         try:
             remote = await adapter.read_status(wanted)
@@ -3420,8 +3895,13 @@ async def relink_ticket(
                 error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
             )
         correlation = ((current or {}).get("sync") or {}).get("correlation") or correlation_of(case)
-        if current is not None:
+        # #6225: a live ticket tracks its own remediation: it stays followed unless it is gone or replaced.
+        retires = current is not None and (replace or ticket_is_gone(current))
+        if retires and current is not None:
             retire_ticket(case, current, now, reason=f"relinked to {remote.key}")
+            _mark_relink_retired(case, str(current.get("key") or ""))
+        elif current is not None:
+            _follow(case, current)
         _drop_pending_creation(case)
         case_loop.record_ticket(
             db,
@@ -3438,10 +3918,17 @@ async def relink_ticket(
                 correlation,
                 external_status=remote.external_status,
                 priority=remote.priority,
-                relinked_from=str((current or {}).get("key") or "") or None,
+                relinked_from=(str((current or {}).get("key") or "") or None) if retires else None,
             ),
         )
-        return SyncOutcome(updated=True, action="relinked", notes=[f"the case is linked to {remote.key}"])
+        notes = [f"the case is linked to {remote.key}"]
+        if current is not None:
+            notes.append(
+                f"{current.get('key')} is retired: it was gone or replaced"
+                if retires
+                else f"{current.get('key')} stays followed: its status still reaches the case"
+            )
+        return SyncOutcome(updated=True, action="relinked", notes=notes)
     if current is None:
         # The first ticket is opened by sync_case with create: the Mobilize gate for an agent, the case page's
         # open for a person (#5149, ``POST /ctem/cases/{id}/ticket/open``); a recreate only replaces one.
@@ -3548,6 +4035,7 @@ async def sync_one(
     adopt_url: str = "",
     shown_priority: str = "",
     rewrite_with: Sequence[str] = (),
+    replace: bool = False,
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -3662,6 +4150,7 @@ async def sync_one(
             preconditions=preconditions,
             steps=steps,
             shown_priority=shown_priority,
+            replace=replace,
         )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
@@ -3805,6 +4294,7 @@ async def sync_case_routed(
     steps: Sequence[str] = (),
     adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
     shown_priority: str = "",
+    read_after: datetime | None = None,
 ) -> SyncOutcome:
     """One sync step on *case* across its ticket behaviours (#5153, #5258). The caller commits.
 
@@ -3826,9 +4316,17 @@ async def sync_case_routed(
 
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
+    # #6225: the tickets a relink kept beside the managed ones are read status-only on every pass, each with
+    # its own behaviour's adapter, before routing (a case may hold only followed tickets).
+    if followed_tickets(case):
+        outcome.notes.extend(
+            await pull_followed_tickets_routed(db, case, behaviors, adapters=adapters, events=events, now=now)
+        )
     # #5620: a ticket recorded by hand never takes the early "no ticket" answer: routing runs, and the
     # behaviour whose integration it names adopts it below, as the single-target sync does (#3112).
     if not create and not managed_tickets(case) and pending_creation(case) is None and not hand_recorded_tickets(case):
+        if followed_tickets(case):
+            return outcome
         outcome.notes.append(
             "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
             if case.state in OPEN_STATES
@@ -3941,7 +4439,9 @@ async def sync_case_routed(
                     target=target.id,
                     asset_lines=tt.assets_block(part.assets, base_url=base_url)[0],
                 )
-                step = await pull_ticket_status(db, case, adapter, sync, now=now, target=target.id)
+                step = await pull_ticket_status(
+                    db, case, adapter, sync, now=now, target=target.id, read_after=read_after
+                )
                 step.action = "pulled"
             new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
         if outcome.action == "none" or step.action == "created":
@@ -4408,14 +4908,20 @@ async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]
 
 
 def _raise_retest(
-    events: case_loop.PendingEvents | None, case: CtemCase, now: datetime, *, db: AsyncSession | None = None
+    events: case_loop.PendingEvents | None,
+    case: CtemCase,
+    now: datetime,
+    *,
+    db: AsyncSession | None = None,
+    ticket: dict[str, Any] | None = None,
 ) -> None:
     """Queue ``ctem_case.retest_requested`` once per ticket change (dedupe key: case and ticket time).
 
     With *db*, the case history also records it (``retest_requested``, CTEM-19-UI #1032), so the
-    case page says the re-test started because the ticket reached done.
+    case page says the re-test started because the ticket reached done. *ticket* (#6225): the
+    followed ticket that reached done, else the managed one.
     """
-    ticket = managed_ticket(case) or {}
+    ticket = ticket or managed_ticket(case) or {}
     if db is not None:
         db.add(
             CtemCaseEvent(

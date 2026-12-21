@@ -87,7 +87,7 @@ from app.services.platform_insights.scope import (
     resolve_groups,
     resolve_users,
 )
-from app.services.tracing.attribution import RESIDUAL_NOTES
+from app.services.tracing.attribution import DEPARTMENT_BASIS_NOTES, RESIDUAL_NOTES
 from app.services.tracing.breakdown import ATTRIBUTION_MODES, UNSTAMPED, BreakdownRow, Selection, Sums, breakdown
 
 METRICS: tuple[str, ...] = (
@@ -107,7 +107,7 @@ METRICS: tuple[str, ...] = (
     "cost_per_trace",
     "cost_per_1k_tokens",
 )
-DIMENSIONS: tuple[str, ...] = ("department", "group", "user", "agent", "model", "source")
+DIMENSIONS: tuple[str, ...] = ("department", "group", "user", "agent", "model", "source", "attribution_basis")
 TIME_BUCKETS: tuple[str, ...] = ("day", "week", "month", "release")
 GROUP_BYS: tuple[str, ...] = (*DIMENSIONS, *TIME_BUCKETS)
 #: ``latency`` is the median of the latency histograms: computed as a total and by these only.
@@ -157,6 +157,13 @@ MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
 MAX_EXPORT_ROWS = 100_000
 MAX_HORIZON_MONTHS = 36
+
+#: How an ``attribution_basis`` row reads (#6349): the rule that placed its department.
+BASIS_LABELS: dict[str, str] = {
+    **{basis: f"{basis}: {note}" for basis, note in DEPARTMENT_BASIS_NOTES.items()},
+    UNATTRIBUTED_KEY: f"{UNATTRIBUTED_KEY}: attributed to nobody",
+    UNSTAMPED: f"{UNSTAMPED}: not stamped yet",
+}
 
 NO_AGENT_LABEL = "(no agent: General Assistant, proxy, platform calls)"
 NO_MODEL_LABEL = "(no model)"
@@ -553,6 +560,7 @@ _SQL_KEY = {
     "agent": "agent",
     "model": "model",
     "source": "source",
+    "attribution_basis": "attribution_basis",
 }
 
 
@@ -773,6 +781,8 @@ async def _labels(db: AsyncSession, dim: str, values: list[Any], memberships: _M
         return {value: memberships.names.get(value, value) for value in values}
     if dim == "model":
         return {value: value or NO_MODEL_LABEL for value in values}
+    if dim == "attribution_basis":
+        return {value: BASIS_LABELS.get(value, value) for value in values}
     return {value: value for value in values}
 
 
@@ -1076,11 +1086,19 @@ async def _null_cost_models(db: AsyncSession, scope: InsightScope, request: _Req
 async def _department_resolution(db: AsyncSession) -> dict[str, Any]:
     mapping = await load_department_map(db, fresh=True)
     state = await db.get(TraceAttributionBackfill, 1)
+    reattribution: dict[str, Any] | None = None
+    if state is not None and state.department_rewrite_before is not None and state.completed_at is None:
+        reattribution = {
+            "requested_at": state.department_rewrite_before.isoformat(),
+            "since": state.department_rewrite_from.isoformat() if state.department_rewrite_from else None,
+            "walked_back_to": state.cursor_date.isoformat() if state.cursor_date else None,
+        }
     return {
         "configured": mapping.configured,
         "departments": len(mapping.names),
         "sources": list(mapping.settings.sources),
         "history_stamped_at": state.completed_at.isoformat() if state and state.completed_at else None,
+        "reattribution": reattribution,
     }
 
 
@@ -1173,12 +1191,25 @@ async def query_platform_analytics(
         result["release_history"] = [window.payload() for window in windows]
         caveats.append(history_note(windows, request.start))
         caveats.append("Analytics are day-grained: a day on which a new build was first seen counts for that build.")
-    if "department" in request.dims or request.echo["departments"] or request.echo["exclude_departments"]:
+    if (
+        "department" in request.dims
+        or "attribution_basis" in request.dims
+        or request.echo["departments"]
+        or request.echo["exclude_departments"]
+    ):
         resolution = await _department_resolution(db)
         extras["department_resolution"] = resolution
         if not resolution["configured"]:
             caveats.append(
                 "No department is defined yet (Settings > Organization > Departments): everyone reads as Unassigned."
+            )
+        rewrite = resolution["reattribution"]
+        if rewrite is not None:
+            caveats.append(
+                "A re-attribution of the departments is running (requested "
+                f"{rewrite['requested_at']}, from {rewrite['since'] or 'the oldest day'}; walked back to "
+                f"{rewrite['walked_back_to'] or 'today'}): the department rows of the days not reached yet still "
+                "read as they were stamped. Totals are unchanged."
             )
     if totals_sums.unstamped_count:
         caveats.append(

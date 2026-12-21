@@ -180,4 +180,5 @@ def test_the_subject_index_is_declared_on_the_model() -> None:
     from app.models.ctem_signal import CtemSignal
 
     names = {index.name for index in CtemSignal.__table__.indexes}
-    assert "ix_ctem_signals_org_subject" in names
+    # #6359: the subject index ends in ``id``, so the batch's per-subject ``ORDER BY id LIMIT`` stops early.
+    assert "ix_ctem_signals_org_subject_id" in names

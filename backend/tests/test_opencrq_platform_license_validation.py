@@ -120,9 +120,10 @@ def test_no_trust_anchor_is_registered_under_a_former_identifier():
     assert "openbas" not in PRODUCT_CA_CERTS
 
 
-def test_the_opencrq_entry_accepts_only_its_own_product_oid():
-    _, expected_products = PRODUCT_CA_CERTS["opencrq"]
-    assert expected_products == ("opencrq",)
+def test_licence_format_compat_the_product_entries_accept_their_pre_rename_product_oid():
+    """Licence-format compatibility, not a registration alias: a still-valid licence keeps its product value."""
+    assert PRODUCT_CA_CERTS["opencrq"][1] == ("opencrq", "opengrc")
+    assert PRODUCT_CA_CERTS["openaev"][1] == ("openaev", "openbas")
 
 
 def test_a_licence_validated_under_a_former_identifier_is_refused():
@@ -130,10 +131,16 @@ def test_a_licence_validated_under_a_former_identifier_is_refused():
     assert not validate_platform_license("opengrc", pem).license_validated
 
 
-def test_a_pre_rename_licence_no_longer_grants_opencrq(monkeypatch):
+def test_licence_format_compat_a_pre_rename_licence_still_grants_opencrq(monkeypatch):
     pem, signer_public_key_pem = _make_signed_license(product="opengrc")
-    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (signer_public_key_pem, ("opencrq",)))
-    assert not validate_platform_license("opencrq", pem).license_validated
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "opencrq", (signer_public_key_pem, ("opencrq", "opengrc")))
+    assert validate_platform_license("opencrq", pem).license_validated
+
+
+def test_licence_format_compat_a_pre_rename_licence_still_grants_openaev(monkeypatch):
+    pem, signer_public_key_pem = _make_signed_license(product="openbas")
+    monkeypatch.setitem(plv.PRODUCT_CA_CERTS, "openaev", (signer_public_key_pem, ("openaev", "openbas")))
+    assert validate_platform_license("openaev", pem).license_validated
 
 
 def test_a_former_identifier_resolves_no_sublicensed_ids():

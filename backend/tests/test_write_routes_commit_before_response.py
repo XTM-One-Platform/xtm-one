@@ -158,10 +158,30 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
         "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
-    r"depth limit at (find_assets_by_identifier|identifier_index|inventory_names|_identifier_assets|_case_assets"
+    r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
+    r"|_identifier_assets|_case_assets"
     r"|_affected_hosts|host_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924); the case routes commit after the merge before answering"
+    ),
+    r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
+        "inventory reads only (select on the asset software and asset tables); since #6247 the list "
+        "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
+        "request's, and a write route reaching it writes nothing there"
+    ),
+    r"depth limit at stored_keys_of in app\.services\.ctem_case_versions\._read_(asset_rows|platforms|rows)"
+    r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
+        "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
+        "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
+    ),
+    r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
+        "#6328: the upgrade-case join check reads which assets run the case's product "
+        "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "
+        "keys are one SELECT DISTINCT, a read only, nothing written through the session"
+    ),
+    r"depth limit at _read_related in app\.services\.ctem_scope_gate_store\._read_related_bounded": (
+        "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
+        "transaction-local statement timeout given back after the read; a read only, nothing written"
     ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
@@ -200,6 +220,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
     ),
     r"session captured by _PriceMemo\(\) in app\.services\.tracing\.repricing\.reprice_null_costs": (
         "a memo of model prices: it only reads"
+    ),
+    r"session captured by _PriceMemo\(\) in app\.services\.tracing\.repricing\._count_null_costs": (
+        "a memo of model prices: it only reads (the dry run's grouped count, which ends in a rollback)"
     ),
     r"session captured by DeepInvestigationOrchestrator\(\) in "
     r"app\.services\.deep_investigation_chat\.run_deep_investigation_chat": (

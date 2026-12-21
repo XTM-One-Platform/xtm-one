@@ -33,10 +33,10 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, delete, false, func, or_, select, true, update
+from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, or_, select, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.software_names import display_software
@@ -698,26 +698,119 @@ def on_an_asset() -> Any:
     return or_(F.asset_id.is_not(None), ~func.upper(F.asset_key).like("CVE-%"))
 
 
+def _midnight_after(at: datetime) -> datetime:
+    """The UTC midnight that ends *at*'s day (*at* itself when it is a midnight)."""
+    at = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
+    start = at.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start if start == at else start + timedelta(days=1)
+
+
+class IntakeCountsUnavailableError(RuntimeError):
+    """#6303: the intake counts could not be read (a statement timeout): the caller answers an error, never zeros."""
+
+    code = "intake_counts_unavailable"
+
+
 async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
     """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab).
 
+    #6303: a statement timeout raises :class:`IntakeCountsUnavailableError` (the API answers 503 with its code), so
+    a cancelled read is never shown as sources with no finding.
+    """
+    from app.core.utils import is_statement_timeout
+
+    try:
+        return await _intake_counts(db, organization_id, days=days)
+    except Exception as exc:
+        if not is_statement_timeout(exc):
+            raise
+        logger.warning("Exposure intake counts unread: statement timeout (organization %s)", organization_id)
+        raise IntakeCountsUnavailableError("The intake counts could not be read in time") from exc
+
+
+async def _intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int) -> dict[str, dict[str, Any]]:
+    """The read of :func:`intake_counts`.
+
     #5820: a row with its CVE as asset (:func:`on_an_asset`) is not counted.
+
+    #6248: read from the counts kept on write (``exposure_finding_counts``, metric ``open_seen``) for the whole days
+    of the window, plus the findings themselves for its first, partial day only (bounded by
+    ``ix_exposure_findings_org_last_seen``): the same count whatever the number of findings. The last sighting is
+    read from the findings, never from the counts (a same-day sighting does not touch them): per integration, its
+    newest open finding on an asset from the start of its latest counted day, one row read backwards on
+    ``ix_exposure_findings_org_integration_seen`` (#6303: on ``ix_exposure_findings_org_last_seen`` the walk passed
+    every other integration's sightings of the day and hit the statement timeout at production size). Three
+    statements whatever the number of findings.
     """
     from app.models.exposure_finding import ExposureFinding as F
+    from app.models.exposure_finding import ExposureFindingCount as C
+    from app.services.exposure_finding_counts import METRIC_OPEN_SEEN
 
     since = _now() - timedelta(days=days)
-    rows = (
+    whole_from = _midnight_after(since)
+    counted = (
+        await db.execute(
+            select(C.integration_id, func.sum(C.findings), func.max(C.day))
+            .where(
+                C.organization_id == organization_id,
+                C.metric == METRIC_OPEN_SEEN,
+                C.day >= whole_from.date(),
+                C.findings > 0,
+            )
+            .group_by(C.integration_id)
+        )
+    ).all()
+    edge = (
         await db.execute(
             select(F.integration_id, func.count(), func.max(F.last_seen_at))
-            .where(F.organization_id == organization_id, F.state == "open", F.last_seen_at >= since, on_an_asset())
+            .where(
+                F.organization_id == organization_id,
+                F.state == "open",
+                F.last_seen_at >= since,
+                F.last_seen_at < whole_from,
+                on_an_asset(),
+            )
             .group_by(F.integration_id)
         )
     ).all()
-    return {
-        str(iid).lower(): {"findings_30d": int(n or 0), "last_seen_at": at.isoformat() if at else None}
-        for iid, n, at in rows
-        if iid
-    }
+    latest: list[Any] = []
+    if counted:
+        newest = [
+            select(
+                literal(iid, String).label("integration_id"),
+                select(F.last_seen_at)
+                .where(
+                    F.organization_id == organization_id,
+                    F.integration_id == iid,
+                    F.state == "open",
+                    F.last_seen_at >= datetime.combine(day, time.min, UTC),
+                    on_an_asset(),
+                )
+                .order_by(F.last_seen_at.desc())
+                .limit(1)
+                .scalar_subquery()
+                .label("last_seen_at"),
+            )
+            for iid, _n, day in counted
+            if iid and day is not None
+        ]
+        if newest:
+            latest = [*(await db.execute(union_all(*newest))).all()]
+    merged: dict[str, list[Any]] = {}
+    for iid, n, _day in counted:
+        if iid:
+            merged.setdefault(str(iid).lower(), [0, None])[0] += int(n or 0)
+    for iid, n, at in edge:
+        if iid:
+            entry = merged.setdefault(str(iid).lower(), [0, None])
+            entry[0] += int(n or 0)
+            if at is not None and (entry[1] is None or at > entry[1]):
+                entry[1] = at
+    for iid, at in latest:
+        known = merged.get(str(iid).lower())
+        if known is not None and at is not None and (known[1] is None or at > known[1]):
+            known[1] = at
+    return {iid: {"findings_30d": n, "last_seen_at": at.isoformat() if at else None} for iid, (n, at) in merged.items()}
 
 
 async def findings_by_day(db: AsyncSession, organization_id: uuid.UUID, *, since: datetime) -> list[dict[str, Any]]:
@@ -726,35 +819,54 @@ async def findings_by_day(db: AsyncSession, organization_id: uuid.UUID, *, since
     One aggregate, no finding row: rows ``{day, kind, provider, count, closed}``, ``day`` the ISO UTC midnight. Every
     state counts in ``count`` (a finding first seen then fixed was still new that day); ``closed`` counts those of
     them no longer open (#5698), so the Overview's findings tile reconciles the findings first seen with its open
-    value (:func:`intake_counts`) instead of drawing their count as a delta of it. Read through
-    ``ix_exposure_findings_org_last_seen``: a finding first seen since *since* was last seen since then too.
+    value (:func:`intake_counts`) instead of drawing their count as a delta of it.
+
+    #6248: read from the counts kept on write (``exposure_finding_counts``, metric ``first_seen``), one statement
+    whatever the number of findings; a *since* that is not a UTC midnight reads its partial first day from the
+    findings themselves, bounded by ``ix_exposure_findings_org_last_seen``.
     """
     from app.models.exposure_finding import ExposureFinding as F
+    from app.models.exposure_finding import ExposureFindingCount as C
+    from app.services.exposure_finding_counts import METRIC_FIRST_SEEN
 
-    day = func.date_trunc("day", func.timezone("UTC", F.first_seen_at))
-    closed = func.count().filter(F.state != "open")
-    rows = (
+    whole_from = _midnight_after(since)
+    totals: dict[tuple[datetime, str, str], list[int]] = {}
+    counted = (
         await db.execute(
-            select(day, F.kind, F.source_provider, func.count(), closed)
-            .where(F.organization_id == organization_id, F.last_seen_at >= since, F.first_seen_at >= since)
-            .group_by(day, F.kind, F.source_provider)
+            select(C.day, C.kind, C.source_provider, func.sum(C.findings), func.sum(C.closed))
+            .where(C.organization_id == organization_id, C.metric == METRIC_FIRST_SEEN, C.day >= whole_from.date())
+            .group_by(C.day, C.kind, C.source_provider)
         )
     ).all()
-    out = []
-    for at, kind, provider, number, gone in rows:
-        if at is None:
+    for day, kind, provider, number, gone in counted:
+        if day is None or not int(number or 0):
             continue
-        stamp = at.replace(tzinfo=UTC) if at.tzinfo is None else at
-        out.append(
-            {
-                "day": stamp.isoformat(),
-                "kind": kind,
-                "provider": provider,
-                "count": int(number or 0),
-                "closed": int(gone or 0),
-            }
-        )
-    return out
+        at = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        entry = totals.setdefault((at, kind, provider), [0, 0])
+        entry[0] += int(number or 0)
+        entry[1] += int(gone or 0)
+    if whole_from > (since.astimezone(UTC) if since.tzinfo else since.replace(tzinfo=UTC)):
+        first_day = whole_from - timedelta(days=1)
+        edge = (
+            await db.execute(
+                select(F.kind, F.source_provider, func.count(), func.count().filter(F.state != "open"))
+                .where(
+                    F.organization_id == organization_id,
+                    F.last_seen_at >= since,
+                    F.first_seen_at >= since,
+                    F.first_seen_at < whole_from,
+                )
+                .group_by(F.kind, F.source_provider)
+            )
+        ).all()
+        for kind, provider, number, gone in edge:
+            entry = totals.setdefault((first_day, kind, provider), [0, 0])
+            entry[0] += int(number or 0)
+            entry[1] += int(gone or 0)
+    return [
+        {"day": at.isoformat(), "kind": kind, "provider": provider, "count": number, "closed": gone}
+        for (at, kind, provider), (number, gone) in sorted(totals.items(), key=lambda item: item[0])
+    ]
 
 
 # ── demand ────────────────────────────────────────────────────────────────

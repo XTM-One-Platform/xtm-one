@@ -24,14 +24,23 @@ _NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 _FOUR = ["T1070.004", "T1110.004", "T1133", "T1486"]
 
 
-def _applied(techniques: list[str], ids: list[str], at: datetime, rollback: str = "delete it") -> Any:
+def _applied(
+    techniques: list[str],
+    ids: list[str],
+    at: datetime,
+    rollback: str = "delete it",
+    replaces: list[str] | None = None,
+) -> Any:
+    detail: dict[str, Any] = {"ids": ids, "rollback": rollback, "techniques": techniques}
+    if replaces:
+        detail["replaces"] = replaces
     return SimpleNamespace(
         id=uuid.uuid4(),
         kind="applied_change",
         to_value="detection_rule",
         from_value="defender",
         reason="rule pushed",
-        evidence=json.dumps({"ids": ids, "rollback": rollback, "techniques": techniques}),
+        evidence=json.dumps(detail),
         at=at,
     )
 
@@ -157,16 +166,126 @@ def test_the_removal_decision_is_keyed_on_the_newer_rule_with_its_rollback() -> 
     assert "delete rule 912" in description and "rule 912" in title
 
 
-def test_a_duplicate_with_the_same_ids_is_keyed_on_its_event() -> None:
+def test_the_same_rule_recorded_twice_is_one_deployment_never_a_duplicate() -> None:
+    # #6381: two records of rule 784 are the same deployment; removing either would remove the rule.
     events = [
         _applied(["T1221"], ["784"], _NOW - timedelta(hours=1)),
         _applied(["T1221"], ["784"], _NOW),
     ]
     changes = view_of.applied_detection_changes_of(events)
-    duplicate = view_of.overlap_duplicates(changes)[0]
 
-    assert removal.removal_rule(duplicate) == str(events[1].id)
-    assert "change 2 via defender duplicates change 1 via defender" in view_of.overlap_sentence(events)
+    assert view_of.overlap_duplicates(changes) == []
+    assert view_of.overlap_sentence(events) == ""
+
+
+_A, _B, _C = ("T1555.003", ["744"]), ("T1003.001", ["745"]), ("T1059.001", ["746"])
+
+
+def _combined_then_per_rule() -> list[Any]:
+    """#6381: one deployment of rules 744, 745, 746 recorded combined, then once per rule."""
+    return [
+        _applied([_A[0], _B[0], _C[0]], [*_A[1], *_B[1], *_C[1]], _NOW - timedelta(hours=3)),
+        _applied([_A[0]], _A[1], _NOW - timedelta(hours=2)),
+        _applied([_B[0]], _B[1], _NOW - timedelta(hours=2)),
+        _applied([_C[0]], _C[1], _NOW - timedelta(hours=2)),
+    ]
+
+
+def test_a_combined_record_and_its_per_rule_records_give_no_duplicate() -> None:
+    events = _combined_then_per_rule()
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert view_of.overlap_duplicates(changes) == []
+    assert view_of.overlap_groups(changes) == []
+    assert view_of.overlap_sentence(events) == ""
+    assert [c["ids"] for c in view_of.deployed_rules(changes)] == [["744"], ["745"], ["746"]]
+
+
+def test_a_combined_record_alone_stays_one_deployment() -> None:
+    events = [*_combined_then_per_rule()[:2]]
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert [c["ids"] for c in view_of.deployed_rules(changes)] == [["744", "745", "746"]]
+    assert view_of.overlap_duplicates(changes) == []
+
+
+@pytest.mark.asyncio
+async def test_a_replacement_rule_is_never_asked_for_removal_nor_the_rule_it_replaced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import work_item as work_item_mod
+
+    created: list[Any] = []
+
+    async def _create(**kwargs: Any) -> dict[str, Any]:
+        created.append(kwargs)
+        return {"id": "x"}
+
+    async def _never(_key: str, _event: object) -> bool:
+        return False
+
+    monkeypatch.setattr(work_item_mod, "create_work_item", _create)
+    monkeypatch.setattr(removal, "_decided_before", _never)
+    events = [*_combined_then_per_rule(), _applied([_A[0]], ["875"], _NOW, replaces=_A[1])]
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert view_of.overlap_duplicates(changes) == []
+    case = SimpleNamespace(id=uuid.uuid4(), title="Case")
+    assert await removal.file_overlap_removals(case, events, user_id=uuid.uuid4(), agent_id=None) == []
+    assert created == []
+    # The replaced rule no longer covers its technique; the replacement does.
+    assert [c["ids"] for c in view_of.covering_changes(changes, _A[0])] == [["875"]]
+
+
+def test_an_older_change_with_a_replaced_rule_is_not_counted_as_cover() -> None:
+    # Combined 744+745 on T1555.003 and T1003.001, 744 replaced by 875 (T1555.003), then 900 on T1555.003.
+    events = [
+        _applied([_A[0], _B[0]], [*_A[1], *_B[1]], _NOW - timedelta(hours=3)),
+        _applied([_A[0]], ["875"], _NOW - timedelta(hours=2), replaces=_A[1]),
+        _applied([_A[0], _B[0]], ["900"], _NOW),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicates = view_of.overlap_duplicates(changes)
+
+    # The combined record lost rule 744: neither cover nor a duplicate; 900 repeats 875 on T1555.003 only.
+    assert [(d["first"]["ids"], d["newer"]["ids"]) for d in duplicates] == [(["875"], ["900"])]
+    later = duplicates[0]
+    assert later["uncovered"] == [_B[0]]
+    ask, _title, _description = removal.removal_ask(later, changes, "Case")
+    assert ask["recommendation"] == removal.KEEP_BOTH and "drops the detection" in ask["context"]
+
+
+def test_record_applied_change_writes_the_replaced_ids() -> None:
+    import contextlib
+
+    from app.services import ctem_case_loop as loop
+
+    added: list[Any] = []
+    db: Any = SimpleNamespace(add=added.append)
+    case: Any = SimpleNamespace(id=uuid.uuid4(), state="remediating", status=None)
+    change = {
+        "integration": "defender",
+        "kind": "detection_rule",
+        "pushed": "Credentials from the Windows credential manager (T1555.003)",
+        "ids": ["875"],
+        "replaces": ["744", " ", "875"],
+        "rollback": "delete rule 875",
+    }
+    with contextlib.suppress(Exception):
+        loop.record_applied_change(db, case, change, actor="agent", now=_NOW)
+    event = next(e for e in added if getattr(e, "kind", "") == "applied_change")
+
+    assert json.loads(event.evidence)["replaces"] == ["744"]
+
+
+def test_two_distinct_live_rules_on_one_technique_still_give_one_removal_decision() -> None:
+    events = [*_combined_then_per_rule(), _applied([_A[0]], ["912"], _NOW)]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicates = view_of.overlap_duplicates(changes)
+
+    assert [(d["first"]["ids"], d["newer"]["ids"]) for d in duplicates] == [(["744"], ["912"])]
+    assert duplicates[0]["uncovered"] == []
+    assert removal.removal_key(duplicates[0]) == "ctem:production-change:rule:912"
 
 
 @pytest.mark.asyncio

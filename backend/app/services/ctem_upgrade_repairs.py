@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301, #6306, #6328, #6334) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -41,7 +41,9 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_aikido_bare_name_repair import run_upgrade_repair as aikido_bare_name
+    from app.services.ctem_case_device_id_repair import run_upgrade_repair as case_device_id
     from app.services.ctem_case_gate_route_repair import run_upgrade_repair as case_gate_route
+    from app.services.ctem_case_issue_fold import run_upgrade_repair as case_issue_fold
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import (
         run_merged_work_cleanup,
@@ -55,19 +57,34 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_device_case_fold_repair import run_upgrade_repair as device_case_fold
     from app.services.ctem_drift_validation_reopen import run_upgrade_repair as drift_validation_reopen
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
+    from app.services.ctem_has_cve_key_repair import run_upgrade_repair as has_cve_key
+    from app.services.ctem_has_lens_repair import run_upgrade_repair as has_lens
+    from app.services.ctem_lookup_wait_repair import run_upgrade_repair as lookup_wait
+    from app.services.ctem_mapped_cve_repair import run_upgrade_repair as mapped_cve
     from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
     from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
     from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
     from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
+    from app.services.ctem_signal_source_repair import run_upgrade_repair as signal_source
     from app.services.ctem_threat_reach_backfill import run_upgrade_repair as threat_reach_backfill
+    from app.services.ctem_unaffected_close_repair import run_upgrade_repair as unaffected_close
+    from app.services.ctem_upgrade_member_repair import run_upgrade_repair as upgrade_member
     from app.services.inventory.opencrq_detail_repair import run_upgrade_repair as opencrq_detail
     from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
     return [
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
+        # #6301: the (CVE, family) has-signals folded into one signal per CVE, held ones kept, after the family fix.
+        ("ctem-has-cve-key-repair", has_cve_key),
+        # #6334: the OpenCTI has-signals whose software resolved to nothing, world lens; the resolved ones inside.
+        ("ctem-has-lens-repair", has_lens),
+        # #6301: one case issue per CVE x asset: the duplicate members and their join history rows folded.
+        ("ctem-case-issue-fold", case_issue_fold),
+        # #6328: the upgrade-case members whose asset does not run the product, moved out and decided again.
+        ("ctem-upgrade-member-repair", upgrade_member),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
         ("ctem-past-due-repair", past_due),
@@ -99,6 +116,16 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("inventory-opencrq-detail-repair", opencrq_detail),
         # #6136: the Aikido signals parked on a bare repository name, decided again with its owner/name.
         ("ctem-aikido-bare-name-repair", aikido_bare_name),
+        # #6238: the free-text sources agents wrote, moved to the integration key they read (else xtm_one).
+        ("ctem-signal-source-repair", signal_source),
+        # #6237: the signals given up on ("retries stopped") or parked Unmatched without their OpenCTI read, back to New.
+        ("ctem-lookup-wait-repair", lookup_wait),
+        # #6263: the CVE the relevance analyst mapped an open case's advisory id to, recorded on the case.
+        ("ctem-mapped-cve-repair", mapped_cve),
+        # #6302: the patch cases the unaffected-close pass resolved while a member is exposed, reopened.
+        ("ctem-unaffected-close-repair", unaffected_close),
+        # #6306: device directory ids off the stored "not in inventory" hosts; cases closed over an open question noted.
+        ("ctem-case-device-id-repair", case_device_id),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
         # #6008: the open threat cases opened on a reach with no verified version close as not relevant.

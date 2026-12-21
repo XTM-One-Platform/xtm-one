@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { sourceText, waitingDecisionView, WaitingForYou } from "@/components/decisions/WaitingForYou";
 import type { WaitingDecision } from "@/hooks/api/useDecisionApi";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { renderWithProviders as renderBare } from "@/testing/providers";
 
 const renderWithProviders = (ui: React.ReactElement) => renderBare(<MemoryRouter>{ui}</MemoryRouter>);
@@ -180,6 +180,32 @@ describe("WaitingForYou", () => {
     const { container } = renderWithProviders(<WaitingForYou />);
     await waitFor(() => expect(get).toHaveBeenCalled());
     await waitFor(() => expect(container.querySelector('[data-testid="waiting-for-you"]')).toBeNull());
+  });
+
+  it("lists a past-due item the notice counts and opens the item itself, with no decision dialog", async () => {
+    const pastDue = row("past_due", "past_due:item9", {
+      question: "Seeded by the lab: past due",
+      ask: {},
+      origin: null,
+      agent: null,
+      can_answer: false,
+      link: "/tasks/work-items/item9",
+    });
+    get.mockResolvedValue({ enabled: true, reason: null, items: [...FOUR, pastDue] });
+    renderWithProviders(
+      <Routes>
+        <Route path="/" element={<WaitingForYou />} />
+        <Route path="/tasks/work-items/:id" element={<p>The item page</p>} />
+      </Routes>,
+    );
+    const rows = await screen.findAllByTestId("waiting-for-you-row");
+    expect(rows).toHaveLength(5);
+    // The title is said once in the row: From reads the kind alone.
+    expect(within(rows[4]).getByText("Past due")).toBeTruthy();
+    expect(within(rows[4]).getAllByText(/Seeded by the lab: past due/)).toHaveLength(1);
+    fireEvent.click(within(rows[4]).getByText("Seeded by the lab: past due"));
+    expect(await screen.findByText("The item page")).toBeTruthy();
+    expect(screen.queryByTestId("waiting-for-you-panel")).toBeNull();
   });
 
   it("keeps a failed read on its surface with a retry", async () => {

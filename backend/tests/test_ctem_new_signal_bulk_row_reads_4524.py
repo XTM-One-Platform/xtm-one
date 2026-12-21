@@ -164,8 +164,8 @@ async def test_the_rows_threats_and_fixes_are_read_in_bulk_and_seeded(
     assert seeded == 3 + 4
     assert sorted(threats) == [f"intrusion-set--{n:04d}" for n in range(3)]
     assert len(fixes) == 4
-    # One credential lookup per read stage (threats, then fixes), never one per row.
-    assert access["creds"] == 2
+    # One credential lookup for the whole pass (#6221 slice 5: the reader's access is kept), never one per row.
+    assert access["creds"] == 1
     assert store._session_hit(db, ("threat_software", "reader", "intrusion-set--0001")) == (
         ("soft-intrusion-set--0001",),
         gate.LOOKUP_READ,

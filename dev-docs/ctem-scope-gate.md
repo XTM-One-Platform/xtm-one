@@ -54,7 +54,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   rechecks even when it writes nothing (`source_recheck_due` reads
   `rows_written` and `added` of this run and of `last_result`): only a run whose
   inventory gained an asset makes the recheck due, so a run that only updates
-  assets (every GitHub run moves `last_seen`) never re-decides the backlog. The
+  assets (every GitHub run moves `last_seen`) never re-decides the backlog.
+  An endpoint run (Defender, Intune) whose software changed also decides again
+  the `to_validate` signals of every source whose recorded software references
+  name a product it wrote (#5700, #6335): `version_not_verified` ones on the
+  products it read with a running version, `subject_unresolved` ones on every
+  product it wrote (its own source left out when the own-source recheck above
+  ran), in one `VersionRecheckMatcher` scan per run, same scan cap, match
+  budget, bulk CPU lane and savepoints (`recheck_version_unverified`). The
   recheck (source and held) is the signal side of the run: it is tracked as the
   pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
   `signal_recheck` on the result, never as the inventory's `warning`: a recheck
@@ -83,6 +90,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
   matches the row another source holds (Intune); a row matched that way is
   never listed as a host not in the inventory. IPs are never an identity key.
+- Device identifiers (#6306): an evidence value equal to an inventory row's
+  `device_id` (the Entra device id Intune and Defender share) or `serial` names
+  that row, as the inventory matcher answers (#5614). A device-scoped finding
+  (`event` in `DEVICE_SCOPED_EVENTS`: Defender's `defender_device_vulnerability`,
+  whose `assets` are one device's name, machine id and identity keys) that
+  matched an inventory asset records no `unmatched_assets`: its other
+  identifiers are that device's. An opaque identifier (a UUID, a 32 or 40 hex
+  digit machine id, `is_opaque_identifier`) is never recorded as a host, and a
+  stored decision's list is read without one, so older cases need no backfill.
+  At the case read, an identifier the inventory matcher answers ambiguous (two
+  unreconciled records of one device hold it) folds as the alias of the one
+  candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
+  with none, or several, it stays unresolved, never guessed.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or
@@ -147,6 +167,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   then v2); a signal still unscored keeps `score_missing`, one the gate confirms
   waits for the case sweep. Then the open cases are re-decided as above. The
   totals add `score_missing_decided`.
+  #6320: the same rows are also decided again on schedule. The hourly case
+  sweep, after `recheck_parked` and on its budget share, runs
+  `recheck_score_missing_due`: the `score_missing` vulnerability watchlist
+  signals of every organization last decided more than 6 h ago
+  (`SCORE_MISSING_RECHECK_AFTER`), 200 oldest first, each in its own savepoint.
+  The OpenCTI update that scores a CVE sights the vulnerability's own signal,
+  never the `has` relationship signal keyed on the CVE, so without this pass a
+  hold "until a score is read" never ended. A row still unscored keeps
+  `score_missing` and goes to the back of the queue; the rules are unchanged.
   #5723: a signal its own agent recorded (`recorded_by` equal to
   `recorded_by_agent_id`, a side finding written by `update_ctem_case` before
   #5723) is read with the evaluator, else the fallback reader, like a `system`
@@ -241,7 +270,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    (`read`, `no reader`, `no OpenCTI access`, `OpenCTI did not answer`;
    since #2542 never `null`: `not needed` when the evidence resolved the
    subject, `not applicable` when the signal names no CVE, `not read` when
-   needed but not taken by that pass). The case recompute, which holds signal row
+   needed but not taken by that pass). A relationship signal (`stix_type`
+   `relationship:*`) whose evidence names its own software (`software`,
+   `products`, `cpe`) never takes this read (#6301): a `has` relationship
+   speaks for the product it starts from alone, so it is decided on that
+   product (un-inventoried: unresolved, no case member) and `cve_lookup` is
+   `not applicable`; the CVE's other software is other relationships' work.
+   The case recompute, which holds signal row
    locks (#1953), decides without this read; the bulk re-decide passes
    (`evaluate_open`, `recheck_parked`, `recheck_held`, `triage`) take it up
    front with `prepare_cve_reads`, before any row is written, and decide with
@@ -329,10 +364,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `5986`) closes the open cases built only from such signals, as for #4876.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
-   `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
-   decisions taken while it kept failing) and `lookup_retry` (`scheduled`, or
-   `exhausted` after 6 attempts); the Signals page reads "OpenCTI software not
-   read, will retry" instead of a final Unmatched. A failed read is never cached
+   `not applicable` is not a decision (#6237): the signal stays (or goes back
+   to) `new` with a pending record (`incomplete: true`, `waiting_for: opencti`,
+   `lookup_attempts`, `retry_at`) and the new-signal recheck reads it again on a
+   capped backoff (`lookup_backoff`: 5, 10, 20, 40, 80 min, then 80 min,
+   `LOOKUP_BACKOFF_STEPS`) until a read answers. Retries never stop: there is no
+   attempt cap and no `exhausted` state, and one counted attempt per backoff
+   window whatever the sighting rate (a re-sighting decided on cached reads,
+   `remote_reads=False`, never undoes a verdict taken with its reads and never
+   counts). The Signals page shows the row as New and says once, at the top,
+   that OpenCTI is not answering and how many signals wait for it. A PIR desk
+   hunt is complete without its threat read (its case opens on the threat id,
+   reach unproven by design). The boot repair `ctem_lookup_wait_repair` moved
+   the rows a build before #6237 left `exhausted` or incomplete back to `new`
+   (count logged). A failed read is never cached
    as an answer (`_session_cached` keeps only `read` answers), so one miss does
    not decide the other signals of the same threat or CVE list for good. Within
    one bulk prefetch (`prepare_cve_reads`) a failure is met once per key: the
@@ -368,6 +413,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    (`recheck_clock`), moved only by a decision attempt (`mark_gate_attempt`):
    a re-sighting moves `updated_at`, so a signal seen again more often than
    the grace never aged into the recheck and stayed `new` while it was seen.
+   #6207: a row the new-signal recheck rotates counts its rotations on its
+   pending decision (`rotate_new`: `recheck_attempts`, `recheck_rotated_at`).
+   A row recorded `RECHECK_NEW_MAX_AGE` (2 h) past the grace takes, on a high
+   backlog, one of the `RECHECK_NEW_AGED_ROWS` (5) first places of each batch,
+   oldest by record time first (`_aged_new_rows`). #6237: it is still decided
+   with its reads, never on what the session holds, and a read it needed and
+   missed keeps it `new` waiting for OpenCTI. The CVE software and
+   scores the bulk read left unanswered are read for the whole batch on one
+   client, `BULK_READ_CONCURRENCY` at a time (`_prefetch_row_cves`, phases
+   `row_cves_read`, `row_cves_seeded`), before the one-by-one loop, which then
+   reads the cache.
    #4409 second reopen: on a production profile one row's decision took seconds
    (the resolve ran up to four times per row, and the threads a deadline cut kept
    the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`
@@ -390,7 +446,26 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    outcome's `phases` also carry `rows_prepared` (the rows the decision step
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
-   `decide`, `inventory`).
+   `decide`, `inventory`, `join`: the open-case joins of a held signal or PIR
+   desk hits).
+   #6221: the slowest row alone did not say where a slow pass went (40-76 rows
+   in a ~40 s prefetch while the bulk reads took ~4 s). The phases now also
+   carry the sums: `prepare_<step>` for the sequential prepare loop
+   (`inventory_records`, `cve_software`, `threat_software`, `cve_fixes`,
+   `cve_scores`, `resolve`) with `prepare_rows` the rows it reached, and
+   `decide_<step>` for every decided row by step of `evaluate`. Measurement
+   only: no read, bound or decision changes.
+   #6359: the batch's related-signals read (`prepare_related`) runs before any
+   row is decided, as the phase `related_read`, never lazily inside the first
+   row's decision (where a per-row cut cannot end a running statement: one
+   ranked query held the connection 17-21 s and no row was decided). It reads
+   `RELATED_READ_CHUNK` subjects a statement, one `ORDER BY id LIMIT` per
+   subject on `ix_ctem_signals_org_subject_id`, each statement in a savepoint
+   under a server `statement_timeout` ending at `related_read_until` (half the
+   decision window, at most `RELATED_READ_SECONDS`). With a deadline, a row
+   whose subject was not read in time is `deferred` (never failed, no attempt);
+   a read that failed for another reason leaves its rows to their own read.
+   The signals each row sees, and the decision rules, are unchanged.
    #4409 sixth reopen: with the bulk read answering in about a second, the
    prefetch still held its whole window on one row: a CVE that OpenCTI relates
    to hundreds of Software names made each `gate.resolve` scan every pair of
@@ -413,11 +488,21 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    cancelled at the hard limit. #5949: one row's decision is cut past
    `LOOKUP_RETRY_ROW_SECONDS` (4 s) or the decision bound, its savepoint rolled
    back, and the row is rotated with its attempt counted (`mark_lookup_cut`:
-   `lookup_attempts` + 1, `lookup_cut_at`, exhausted at the cap), like the rows
+   `lookup_attempts` + 1, `lookup_cut_at`, spacing it on the capped backoff,
+   never given up), like the rows
    the prefetch stopped at: one slow head row no longer holds the selection run
    after run (0 decided, 500 deferred, `ctem_pass_stalled`), and the rows behind
    it are decided in the same run. A bulk CVE read that answered nothing says
-   why in the phases (`bulk_unanswered_no_access`, `_no_reader`, `_failed`).
+   why in the phases (`bulk_unanswered_no_access`, `_no_reader`, `_failed`,
+   and #6221 `_not_read_deadline` when it never reached OpenCTI). #6221: the
+   bulk read has its own budget (`bulk_read_cap` of its lane, or its share of a
+   longer window), never only what is left of the pass; a read stopped before
+   it reached OpenCTI counts `bulk_not_read_deadline`, apart from
+   `bulk_timeouts` (OpenCTI did not answer in time). A full relations page is
+   read on by cursor (`BULK_PAGE_RELATIONS` a page, up to
+   `BULK_PAGED_RELATIONS_MAX`) before any per CVE re-read, and an answered CVE
+   serves every later bulk read of the process for `CVE_CACHE_SECONDS`
+   (`bulk_cves_cached`), so one OpenCTI read serves every signal of that CVE.
    On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
@@ -501,7 +586,7 @@ All pass: outcome `case`, state `confirmed`, with a severity.
 
 #2679 (reopened after the 28 Nov 2026 reset retest): `gateway` is a generic product word, and a one-word reference that only closes a longer reference of the same CVE (`Gateway` beside `Panabit Smart Application Gateway`, `tail_refs`) reaches nothing on its own: `JetBrains Gateway`, a `Gateway` app and `@apollo/server-gateway-interface` stay out.
 
-Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default: `policy` only when the policy sets a value other than the default, since a stored profile is dumped with its defaults and every reloaded policy marks the field as set.
+Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. One sync's held recheck confirms (or joins to a case) at most `CTEM_RECHECK_HELD_OPEN_CAP` signals (default 50; 0 or less: no cap): it decides its rows in chunks no larger than the confirmations left, stops at the cap with the rest still held, and answers `open_cap`, `truncated` and `remaining`, so `held_recheck_pending` keeps the next sync draining at the same pace. A signal a provider-added rollback retracted (`evidence.rolled_back`) is never selected by a sync recheck (held, source unmatched, version unverified with its `subject_unresolved` widening, parked): only a new sighting, whose evidence replaces the tombstone, decides it again. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default: `policy` only when the policy sets a value other than the default, since a stored profile is dumped with its defaults and every reloaded policy marks the field as set.
 
 OpenCRQ Dependency Rule links come through `assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId` (field `source: rule`, `ruleId`) and are stored with source `rule`; an OpenCRQ supporting asset is matched to an inventory record by its OpenCRQ id, then by name or device hostname.
 

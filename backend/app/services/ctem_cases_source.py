@@ -570,9 +570,42 @@ _MATCHER_STACK_LOCKS: dict[str, asyncio.Lock] = {}
 _MATCHER_STACK_REFRESHES: dict[str, asyncio.Task[None]] = {}
 
 
-def _matcher_stack_key(organization_id: uuid.UUID, profile_version: int) -> str:
+def _matcher_stack_key(organization_id: uuid.UUID, store_generation: int) -> str:
     # v2: the entries carry their language package view apart (#2375).
-    return f"ctem:cases:matcher-stack:v2:{organization_id}:{profile_version}"
+    # v3: keyed on the software store generation, never on the organization profile revision (#6276).
+    return f"ctem:cases:matcher-stack:v3:{organization_id}:{store_generation}"
+
+
+async def _matcher_stack_identity(db: AsyncSession, client: Any | None) -> tuple[uuid.UUID, int] | None:
+    """``(organization_id, software store generation)``: what the stack is built from (#6276).
+
+    The stack is the organization's software store and device inventory, never its profile: the
+    id is read from the organizations table and the key moves with every committed write of the
+    store (``software_store.store_generation``), the inventory rebuild's software sync included.
+    A profile edit no longer drops the cached stack. ``None`` before a primary organization exists.
+    """
+    from app.services.inventory import software_store
+    from app.services.organizations import primary_organization_id
+
+    organization_id = await primary_organization_id(db)
+    if organization_id is None:
+        return None
+    generation = 0
+    if client is not None:
+        try:
+            generation = await software_store.store_generation(client, organization_id)
+        except Exception:  # an unread generation keeps the first one: the TTL still bounds the stack
+            logger.info("CTEM cases: software store generation unread", exc_info=True)
+    return organization_id, generation
+
+
+async def _release(db: AsyncSession, release: bool) -> None:
+    """Hand *db*'s connection back to the pool between two reads of a session this module owns (#6276).
+
+    A background stack build held one connection for 72 s on ctem.one across its reads and merges.
+    """
+    if release:
+        await db.rollback()
 
 
 async def _stack_redis() -> Any | None:
@@ -742,7 +775,7 @@ def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
             return  # another pod computes it: its answer replaces the stale one
         try:
             async with _open_session() as db:
-                stack = await _compute_matcher_stack(db)
+                stack = await _compute_matcher_stack(db, release=True)
             await _store_stack(client, key, stack)
         except Exception:
             logger.info("CTEM cases: matcher stack refresh failed", exc_info=True)
@@ -766,20 +799,18 @@ async def warm_matcher_stack() -> bool:
     refresh of :func:`_refresh_stack_later` whenever the stack is not fresh, so a build always
     finds one. A fresh stack costs one marker read. Answers whether a refresh was started.
     """
-    from app.services.organization import profile as org_context
-
-    try:
-        async with _open_session() as db:
-            version = await org_context.current_version_key(db)
-    except Exception:
-        logger.info("CTEM cases: matcher stack warm-up skipped, no profile read", exc_info=True)
-        return False
-    if version is None:
-        return False
     client = await _stack_redis()
     if client is None:
         return False
-    key = _matcher_stack_key(*version)
+    try:
+        async with _open_session() as db:
+            identity = await _matcher_stack_identity(db, client)
+    except Exception:
+        logger.info("CTEM cases: matcher stack warm-up skipped, no organization read", exc_info=True)
+        return False
+    if identity is None:
+        return False
+    key = _matcher_stack_key(*identity)
     try:
         if await client.get(f"{key}:fresh") is not None:
             return False
@@ -806,29 +837,27 @@ async def _refreshes_stack_here() -> bool:
 
 async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     """The organization's matcher stack (:func:`_compute_matcher_stack`), computed once per
-    organization and profile version and shared across viewers and pods through Redis (#2232).
+    organization and software store generation and shared across viewers and pods through Redis
+    (#2232, #6276).
     Past its fresh window the last stack still answers and the next one is computed in the
     background (#4152), so only a cold cache (first read, or none for an hour) computes it inline.
 
     A view build after a case-opening drain read it once per viewer and per pod (150 s each on
     ctem.one). A build that finds another pod computing it (``SET NX`` lock) waits for its answer
     up to :data:`MATCHER_STACK_WAIT_SECONDS`, then computes its own. Without Redis, or with no
-    organization profile, it is computed as before.
+    primary organization, it is computed as before.
     """
-    from app.services.organization import profile as org_context
-
     started = time.perf_counter()
+    client = await _stack_redis()
     try:
-        # The version number alone (#4671): the profile JSONB was loaded and decoded on the loop here,
-        # 62 to 414 ms of every view's stack step on ctem.one.
-        version = await org_context.current_version_key(db)
+        # The organization id and the store generation alone (#4671, #6276): no profile read.
+        identity = await _matcher_stack_identity(db, client)
     except Exception:
-        version = None
-    profile_ms = (time.perf_counter() - started) * 1000
-    client = await _stack_redis() if version is not None else None
-    if version is None or client is None:
+        identity = None
+    key_ms = (time.perf_counter() - started) * 1000
+    if identity is None or client is None:
         return await _compute_matcher_stack(db)
-    key = _matcher_stack_key(*version)
+    key = _matcher_stack_key(*identity)
     lap = time.perf_counter()
     cached = await _cached_stack(client, key)
     cached_ms = (time.perf_counter() - lap) * 1000
@@ -839,9 +868,9 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
         if total_ms >= _STACK_SPLIT_LOG_MS:
             # Where a cached stack read spends its time (#4152): 1.0 to 3.3 s on ctem.one 74215c3.
             logger.info(
-                "CTEM cases: cached matcher stack read in %.0f ms: profile %.0f ms, cache %.0f ms",
+                "CTEM cases: cached matcher stack read in %.0f ms: key %.0f ms, cache %.0f ms",
                 total_ms,
-                profile_ms,
+                key_ms,
                 cached_ms,
             )
         return cached
@@ -875,30 +904,40 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
             _MATCHER_STACK_LOCKS.pop(key, None)
 
 
-async def _compute_matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
+async def _compute_matcher_stack(db: AsyncSession, *, release: bool = False) -> list[dict[str, Any]]:
     """The software the OpenCTI issues are read for, each with every version the device inventory
     reports (#2038): the same versions the case's ``running_versions`` shows, so each gets its
-    own outcome. The inventory failing keeps the software's own versions."""
+    own outcome. The inventory failing keeps the software's own versions.
+
+    No organization profile is read (#6276): the id comes from the organizations table. With
+    *release* (a session the caller owns for this build alone) the connection goes back to the
+    pool after each read, never held across the whole build.
+    """
+    from app.services.organizations import primary_organization_id
+
     started = time.perf_counter()
     stack = await _organization_software(db)
+    await _release(db, release)
     software_ms = (time.perf_counter() - started) * 1000
     if not stack:
         return stack
     from app.services import ctem_case_versions as case_versions
-    from app.services.organization import profile as org_context
 
     try:
-        row = await org_context.current_version(db)
-        if row is None:
+        organization_id = await primary_organization_id(db)
+        if organization_id is None:
             return stack
         labels = [e["label"] for e in stack if e.get("label")]
         lap = time.perf_counter()
-        inventory = await case_versions.inventory_versions(db, row.organization_id, labels)
+        inventory = await case_versions.inventory_versions(db, organization_id, labels)
+        await _release(db, release)
         # The same read, cached: the answer a language package entry reads (#2375).
-        packages = await case_versions.inventory_versions(db, row.organization_id, labels, language_packages=True)
+        packages = await case_versions.inventory_versions(db, organization_id, labels, language_packages=True)
+        await _release(db, release)
         versions_ms = (time.perf_counter() - lap) * 1000
         lap = time.perf_counter()
-        platforms = await case_versions.inventory_platforms(db, row.organization_id, labels)
+        platforms = await case_versions.inventory_platforms(db, organization_id, labels)
+        await _release(db, release)
         platforms_ms = (time.perf_counter() - lap) * 1000
     except Exception as exc:  # the inventory never breaks the issues read
         logger.info("CTEM cases: inventory versions unavailable: %s", format_exception_message(exc))
@@ -2389,6 +2428,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
             await _cancel_side_reads(signals, identities)
             raise
         closed, opened = reached[: len(closed)], reached[len(closed) :]
+        view.primary_assets_unread = _reach_unread(reach)
     lap("primary assets")
     for issue in closed:
         view.issues[issue.member_id] = issue
@@ -2451,8 +2491,12 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     view.openaev = await _reads_openaev(db, user_id)
     closed, opened = [*out.closed, *out.looked_up], list(out.issues)
     # #2563: the same primary assets as the list row the viewer's view gives this case.
-    reached = await _reach_primary_assets(db, None, [*closed, *opened])
+    # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
+    # request; an index that could not be read is named on the view, so the case page says so.
+    reach = asyncio.create_task(_case_primary_asset_reach(db))
+    reached = await _reach_primary_assets(db, None, [*closed, *opened], reach=reach)
     closed, opened = reached[: len(closed)], reached[len(closed) :]
+    view.primary_assets_unread = _reach_unread(reach)
     for issue in closed:
         view.issues[issue.member_id] = issue
     for issue in opened:
@@ -2489,6 +2533,51 @@ async def fold_asset_identities(
         await ctem_case_assets.fold_issues(db, organization_id, issues, **({} if index is None else {"index": index}))
     except Exception:
         logger.info("CTEM cases: asset identities not folded", exc_info=True)
+
+
+async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str, list[str]]:
+    """``{signal id: CVE ids}`` the cases of *signal_ids* record as their advisory's mapping (#6263).
+
+    One read of the ``cve_record`` events that carry a mapping (``update_ctem_case`` ``cves``, the
+    analyst's ``relevance.mapped_cves``, the #6263 repair); a duplicate-sweep re-key record maps
+    nothing. No signal: nothing is read. A failed read is logged and leaves the facts unknown, as an
+    unread OpenCTI does.
+    """
+    if not signal_ids:
+        return {}
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
+    from app.services import ctem_case_loop as loop
+
+    wanted = set(signal_ids)
+    try:
+        # The mapping records are few (one per mapped case): read them all and keep the wanted signals,
+        # never an IN list of every advisory-only signal of a view build.
+        rows = (
+            await db.execute(
+                select(CtemCaseIssue.external_id, CtemCaseEvent.evidence)
+                .join(CtemCaseEvent, CtemCaseEvent.case_id == CtemCaseIssue.case_id)
+                .where(
+                    CtemCaseIssue.source == "signal",
+                    CtemCaseEvent.kind == loop.CVE_RECORD_KIND,
+                    CtemCaseEvent.evidence.contains('"mapped"'),
+                )
+                .order_by(CtemCaseEvent.at)
+            )
+        ).all()
+    except Exception as exc:
+        logger.warning("CTEM cases: mapped advisory CVEs not read: %s", format_exception_message(exc))
+        return {}
+    found: dict[str, list[str]] = {}
+    for external_id, evidence in rows:
+        if str(external_id) not in wanted:
+            continue
+        for cve in loop.mapped_cves(evidence):
+            held = found.setdefault(str(external_id), [])
+            if cve not in held:
+                held.append(cve)
+    return found
 
 
 async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
@@ -2569,23 +2658,46 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
             index = await pa.load_index(db, organization_id)
             row = await org_context.current_version(db, organization_id)
         profile = org_context.cached_profile(row) if row else org_context.parse_profile({})
-    except Exception as exc:  # the case list never fails on the inventory links
-        logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
-        return pa.PrimaryAssetIndex(), {}
+    except Exception as exc:  # the case list never fails on the inventory links, it says it could not read them
+        return _unread_reach(exc), {}
     return index, {pa.primary_asset_key(j.name): j.name for j in profile.primary_assets}
+
+
+async def _case_primary_asset_reach(db: AsyncSession) -> tuple[Any, dict[str, str]]:
+    """#6303: the primary organization's index for one case read, from :func:`_primary_asset_reach_apart`
+    (memo, one shared read per organization). An organization that cannot be read answers an unread index."""
+    from app.services import ctem_primary_assets as pa
+    from app.services.organizations import get_primary
+
+    try:
+        primary = await get_primary(db)
+    except Exception as exc:  # the case read never fails on the inventory links, it says it could not read them
+        return _unread_reach(exc), {}
+    if primary is None:
+        return pa.PrimaryAssetIndex(), {}
+    return await _primary_asset_reach_apart(primary.id)
+
+
+def _unread_reach(exc: BaseException) -> Any:
+    """#6247: the index an unreadable read answers: it reaches nothing, is never held (so the next view
+    build or the keep-warm turn reads it again) and names why, so the case list and the case page say
+    their primary assets are unread instead of showing none. #6303: an error, never a warning the read
+    carries on past."""
+    from app.services import ctem_primary_assets as pa
+
+    reason = format_exception_message(exc)
+    logger.error("CTEM cases: primary asset links unread: %s", reason)
+    return pa.PrimaryAssetIndex(unread=reason or type(exc).__name__)
 
 
 async def _read_primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_primary_asset_reach` in a database session of its own, so it runs beside the product
     reads of a view build (#4152). A session that fails to open reaches nothing, as an unread index."""
-    from app.services import ctem_primary_assets as pa
-
     try:
         async with _open_session() as own:
             return await _primary_asset_reach(own, organization_id)
     except Exception as exc:  # the case list never fails on the inventory links
-        logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
-        return pa.PrimaryAssetIndex(), {}
+        return _unread_reach(exc), {}
 
 
 #: How long an organization's primary asset index answers the next view builds of this worker (#4152).
@@ -2628,9 +2740,19 @@ def _refresh_reach_later(organization_id: uuid.UUID) -> asyncio.Task[None]:
     return task
 
 
+#: #6247: the read of each organization's index on the request path, shared by the view builds that
+#: find it cold at the same time: one database read per organization and worker, never one per request.
+_REACH_READS: dict[str, asyncio.Task[tuple[Any, dict[str, str]]]] = {}
+#: The callers waiting on each shared read of :data:`_REACH_READS`: the last one cancelled cancels the
+#: read too (#4152), so a view build that failed never leaves a database read behind it.
+_REACH_WAITERS: dict[str, int] = {}
+
+
 async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_read_primary_asset_reach_apart`, reused for :data:`_REACH_MEMO_SECONDS`, then served up
-    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152)."""
+    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152). A cold index is read
+    once for every concurrent caller (#6247); a caller cancelled while others wait leaves the read running
+    for them, and the last caller cancelled cancels it (#4152)."""
     key = str(organization_id)
     now = time.monotonic()
     held = _reach_memo.get(key)
@@ -2640,9 +2762,31 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
             if age >= _REACH_MEMO_SECONDS:
                 _refresh_reach_later(organization_id)
             return held[1]
-    reach = await _read_primary_asset_reach_apart(organization_id)
-    _hold_reach(key, now, reach)
-    return reach
+    running = _REACH_READS.get(key)
+    if running is None:
+
+        async def read() -> tuple[Any, dict[str, str]]:
+            reach = await _read_primary_asset_reach_apart(organization_id)
+            _hold_reach(key, now, reach)
+            return reach
+
+        running = asyncio.create_task(read(), name="ctem-primary-asset-reach-read")
+        _REACH_READS[key] = running
+        running.add_done_callback(lambda _t: _REACH_READS.pop(key, None))
+    _REACH_WAITERS[key] = _REACH_WAITERS.get(key, 0) + 1
+    try:
+        return await asyncio.shield(running)
+    except asyncio.CancelledError:
+        if _REACH_WAITERS.get(key, 0) <= 1 and not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+        raise
+    finally:
+        left = _REACH_WAITERS.get(key, 0) - 1
+        if left > 0:
+            _REACH_WAITERS[key] = left
+        else:
+            _REACH_WAITERS.pop(key, None)
 
 
 #: Seconds between two background reads of the held primary asset index by :func:`keep_primary_asset_reach_warm`
@@ -2683,6 +2827,10 @@ async def keep_primary_asset_reach_warm() -> None:
     await warm_primary_asset_reach()
     while True:
         await asyncio.sleep(REACH_KEEP_WARM_SECONDS)
+        if not _reach_memo:
+            # #6247: an index that could not be read is never held: the turn reads it again.
+            await warm_primary_asset_reach()
+            continue
         for key in list(_reach_memo):
             try:
                 await _refresh_reach_later(uuid.UUID(key))
@@ -2723,6 +2871,13 @@ async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> lis
     product reads (#4152). An error fails the view build as the read in the request's session did."""
     async with _open_session() as own:
         return await _signal_members(own, organization_id=organization_id, user_id=user_id)
+
+
+def _reach_unread(reach: asyncio.Task[tuple[Any, dict[str, str]]] | None) -> str | None:
+    """#6247: why the index a view build read could not be read, else None (read, or not needed)."""
+    if reach is None or not reach.done() or reach.cancelled() or reach.exception() is not None:
+        return None
+    return getattr(reach.result()[0], "unread", None)
 
 
 async def _reach_primary_assets(
@@ -2939,34 +3094,20 @@ async def _signal_members(
     a signal the viewer may not read stays absent, as a source issue they cannot
     see does.
     """
-    from sqlalchemy import String, cast, select
-
-    from app.models.ctem_case import CtemCaseIssue
-    from app.models.ctem_signal import CtemSignal
     from app.models.user import User
 
     try:
         viewer = await db.get(User, uuid.UUID(str(user_id)))
     except (ValueError, TypeError):
         viewer = None
-    statement = (
-        select(CtemSignal)
-        .join(
-            CtemCaseIssue,
-            (CtemCaseIssue.source == "signal") & (CtemCaseIssue.external_id == cast(CtemSignal.id, String)),
-        )
-        .where(CtemSignal.organization_id == organization_id)
-    )
     from app.services import ctem_access
 
     whole = bool(getattr(viewer, "is_admin", False)) or (
         viewer is not None and await ctem_access.group_right(db, user_id) is not None
     )
-    if not whole:
-        statement = statement.where(CtemSignal.recorded_by == str(user_id))
-    if ids is not None:  # one case's signals (#1986)
-        statement = statement.where(cast(CtemSignal.id, String).in_(ids))
-    rows = (await db.execute(statement)).scalars().all()
+    rows = await _case_signal_rows(
+        db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
+    )
     from app.services.ctem_primary_assets import (
         decision_assets,
         decision_primary_assets,
@@ -2992,6 +3133,11 @@ async def _signal_members(
         if s.trigger_path not in COVERAGE_PATHS
         and (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
     }
+    # #6263: a signal naming its finding by a vendor advisory id (GHSA-..., AIKIDO-...) names no CVE; the
+    # CVEs recorded on its case as that advisory's mapping are its CVEs, enriched from OpenCTI the same way.
+    advisory_only = [str(s.id) for s in rows if s.trigger_path not in COVERAGE_PATHS and f"signal:{s.id}" not in cves]
+    for signal_id, mapped in (await _mapped_case_cves(db, advisory_only)).items():
+        cves[f"signal:{signal_id}"] = mapped
     issues = [
         rules.SourceIssue(
             source="signal",
@@ -3027,6 +3173,74 @@ async def _signal_members(
         for s in rows
     ]
     return await _enrich_signals(db, user_id, issues, cves) if cves else issues
+
+
+#: #6283: signal ids per statement of the case signal read: each statement probes the ``ctem_signals``
+#: primary key for at most this many ids, so it stays far under the statement timeout whatever the table size.
+SIGNAL_MEMBER_BATCH = 2000
+
+#: #6283: the ``CtemSignal`` columns :func:`_signal_members` reads, never the whole row (``observed_at``,
+#: ``dedupe_key``, ``recorded_by_*`` and the timestamps are not read by the member builder).
+_SIGNAL_MEMBER_COLUMNS = (
+    "id",
+    "trigger_path",
+    "subject_kind",
+    "subject_ref",
+    "subject_label",
+    "first_seen_at",
+    "evidence",
+    "decision",
+)
+
+
+async def _case_signal_rows(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, ids: list[str] | None
+) -> list[Any]:
+    """The ``ctem_signals`` rows a case holds as ``signal`` members, in bounded statements (#6283).
+
+    First the member ids, read from ``ctem_case_issues`` (the case count, never the signal table), on
+    ``ix_ctem_case_issues_source_external``, with *ids* only those signals. Then the signals by primary
+    key, ``id = ANY(:uuid[])`` over sorted batches of :data:`SIGNAL_MEMBER_BATCH`: the join no longer
+    casts ``ctem_signals.id`` to text, which kept the planner from probing the primary key and made
+    one statement scan and hash every signal of the organization (statement timeout on ctem.one, about
+    270,000 signals). A member id that is not a UUID names no signal and is skipped. Only the columns
+    the member builder reads are selected. *recorded_by* keeps the signals recorded for that user.
+    """
+    from sqlalchemy import any_, bindparam, select
+    from sqlalchemy.dialects.postgresql import ARRAY, UUID
+
+    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+
+    if ids is not None and not ids:
+        return []
+    # The organization is the signal's own (``ctem_signals.organization_id``), checked in the batch read.
+    members = select(CtemCaseIssue.external_id).where(CtemCaseIssue.source == "signal").distinct()
+    if ids is not None:  # one case's signals (#1986)
+        wanted_ids = sorted({str(i) for i in ids})
+        members = members.where(
+            CtemCaseIssue.external_id
+            == any_(bindparam("member_ids", wanted_ids, type_=ARRAY(CtemCaseIssue.external_id.type)))
+        )
+    wanted: set[uuid.UUID] = set()
+    for external_id in (await db.execute(members)).scalars():
+        try:
+            wanted.add(uuid.UUID(str(external_id)))
+        except (ValueError, TypeError):
+            continue
+    ordered = sorted(wanted)
+    columns = [getattr(CtemSignal, name) for name in _SIGNAL_MEMBER_COLUMNS]
+    rows: list[Any] = []
+    for start in range(0, len(ordered), SIGNAL_MEMBER_BATCH):
+        batch = ordered[start : start + SIGNAL_MEMBER_BATCH]
+        statement = select(*columns).where(
+            CtemSignal.id == any_(bindparam("signal_ids", batch, type_=ARRAY(UUID(as_uuid=True)))),
+            CtemSignal.organization_id == organization_id,
+        )
+        if recorded_by is not None:
+            statement = statement.where(CtemSignal.recorded_by == recorded_by)
+        rows.extend((await db.execute(statement)).all())
+    return rows
 
 
 #: #4362: the advisory severity words a signal's evidence may carry, as the case reads them.

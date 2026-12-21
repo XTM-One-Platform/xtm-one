@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, for review (#3287). Nothing here is implemented. |
+| Status | In delivery (#3287). Done: the single override accessor (#4613); the `evaluation_variants` table, the run columns, the catalog's checks and the variant routes (#4614, first part); the reference's reads and the re-run refusals (#4614, second part: until launches write variant runs, trigger-from-runs refuses any run of a variant launch, and takes a whole launch with the third part). |
 | Area | Evaluations (`dev-docs/reference/evaluations.md`, `dev-docs/agent-placebo-evaluation.md`, `dev-docs/health-evaluation.md`) |
 | Depends on | #3286 (runs grouped by launch); #3275, #3277 (the reuse fingerprint carries the agent's state) for reuse, not for a first delivery |
 
@@ -92,8 +92,8 @@ The dataset, metrics, judge and judge instructions, execution mode, prompt guard
 
 `evaluation_variants`, one row per variant, owned by the evaluation:
 
-- `agent_id` set: the variant is that agent's (it may target its Prompts, skills, tools).
-- `agent_id` NULL: shared by every agent of the evaluation; only `set` on `temperature`, `reasoning_effort`, `max_iterations`, `persona` and `guardrails` is allowed, since they target no element (`set skill:<id>` names a skill another agent may not have). A shared variant applies to each agent of the launch.
+- `agent_id`: the variant is that agent's (it may target its Prompts, skills, tools). The first delivery builds per-agent variants only, so the column is NOT NULL (open question 1).
+- Not built yet, `agent_id` NULL: shared by every agent of the evaluation; only `set` on `temperature`, `reasoning_effort`, `max_iterations`, `persona` and `guardrails` is allowed, since they target no element (`set skill:<id>` names a skill another agent may not have). A shared variant applies to each agent of the launch.
 - `enabled`: whether a launch runs it by default; the trigger may name variants explicitly.
 
 Editing a variant bumps its `revision`. Runs never read the row: each stores the resolved variant (D7), so an edit, or deleting the variant, changes no past run.
@@ -108,7 +108,7 @@ A variant run is an `EvaluationRun` like any other, scored, rescored, resumed an
 - **Run detail and run compare** show the variant's changes, with the run-state display of #3289 (one component for "what this run ran").
 - **Compare and the leaderboard** key a configuration by subject x model x variant (`configKey` gains the variant, `setup_of` hashes the resolved variant), so a variant is a row of its own and never pools with the reference.
 - **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference's first trial only: `variant_id IS NULL AND trial_index = 0`, **next to** today's `placebo_comparison_id IS NULL` (`exclude_comparisons`), which stays, since stored comparisons are not migrated (D13) and their real-arm runs also have no variant. They rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
-- **Every other read that leaves placebo runs out today** gets the same filter, beside its placebo condition: the run list's `exclude_comparisons` and the score chart (`list_runs`, `get_chart_data`), the performance basis (`_recompute_performance_headlines`), the base a persona rewrite starts from (`persona_improvement.latest_baseline_run`, so a `set persona` variant is never taken for the agent as configured), and the cross-evaluation compare (`cross_comparison`, which reads `arm == "real"`, the default a variant run also carries; it keeps a stored comparison's real-arm runs, which are the agent as configured, and the methodology text that says comparisons are left out is corrected in phase 1). The export bundle is not one of them: it carries variants and their runs (section 5). A tripwire test lists the reads that **exclude** runs on `placebo_comparison_id IS NULL` or `arm == "real"` and fails on one without the variant filter; the guards that refuse a placebo run (`_refuse_comparison_runs`, the `placebo_comparison_run` rescore error) are out of its scope.
+- **Every other read that leaves placebo runs out today** gets the same filter, beside its placebo condition: the run list's `exclude_comparisons` and the score chart (`list_runs`, `get_chart_data`), the performance basis (`_recompute_performance_headlines`), the base a persona rewrite starts from (`persona_improvement.latest_baseline_run`, so a `set persona` variant is never taken for the agent as configured), and the cross-evaluation compare (`cross_comparison`, which reads `arm == "real"`, the default a variant run also carries; it keeps a stored comparison's real-arm runs, which are the agent as configured, and the methodology text that says comparisons are left out is corrected in phase 1). The export bundle is not one of them once it carries variants and their runs (section 5); until then it keeps the reference's runs only (`reference_run()`), since a variant run exported without its variant would be imported as the reference. A tripwire test lists the reads that **exclude** runs on `placebo_comparison_id IS NULL` or `arm == "real"` and fails on one without the variant filter; the guards that refuse a placebo run (`_refuse_comparison_runs`, the `placebo_comparison_run` rescore error) are out of its scope.
 - **Rescore** of a variant run is allowed, as of any run; the launch's statistics are computed again once it completes (section 6.5).
 - **Resume** (`resume-runs`) puts a failed variant run back to `pending` in its own launch, so its cell keeps its reference. **Trigger-from-runs** takes a variant run only with every run of its launch, and re-runs them as a new launch (422 otherwise, as `_refuse_comparison_runs` refuses a placebo run alone): a lone copy would start a launch with no reference to be compared with. **Replay** (`POST /runs/{run_id}/replay`) takes one run, so it refuses every run of a variant launch, its reference runs included, with a 422 naming trigger-from-runs, as `_refuse_comparison_runs` refuses a placebo comparison's real arm too: a reference copied alone leaves its variants and trials behind, so its run is not the one the launch's statistics paired. A run of an ordinary launch replays as today.
 
@@ -159,7 +159,7 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 
 - Every variant key is read only under `evaluation_mode`, in the module that reads `evaluation_overrides` today.
 - `evaluation_overrides` is not handed to consult, transfer or delegation turns (unchanged): a variant changes the evaluated agent, not its peers. `remove handover:<id>` removes the peer from the evaluated agent's choices; the peer itself runs as configured.
-- Keys are read through aliases and helpers as well as through `evaluation_overrides` itself: `_eval_overrides` (`skill_ids_removed`, `skill_substitutes`, `agent_chat.py`), LLM Only's `overrides` (`persona`, `evaluation_engine.py`), `configured_max_iterations` (`max_iterations`, `models/general_assistant_config.py`), and `run_agent_chat`'s `_override_persona`, read outside the evaluation-mode branch and used only when `_has_persona_override` (which checks `evaluation_mode`) holds. A tripwire that matches the name would pass on a new key read through a new alias. So phase 1 routes every read of a key through one accessor, empty outside evaluation mode, these sites included, and the tripwire pins two things: no module reads a key from `evaluation_overrides`, or from a mapping taken from it, except through the accessor, and every key the op catalog produces is read through it. Evaluation runs get their integration tools prebuilt by `_build_evaluation_integration_tools` (`evaluation_engine.py`, passed as `prebuilt_integration_tools`), so phase 3's `removed_integration_providers` is applied there, not where `run_agent_chat` assembles integrations.
+- Keys are read through aliases and helpers as well as through `evaluation_overrides` itself: `_eval_overrides` (`skill_ids_removed`, `skill_substitutes`, `agent_chat.py`), LLM Only's `overrides` (`persona`, `evaluation_engine.py`), `configured_max_iterations` (`max_iterations`, `models/general_assistant_config.py`), and `run_agent_chat`'s `_override_persona`, read outside the evaluation-mode branch and used only when `_has_persona_override` (which checks `evaluation_mode`) holds. A tripwire that matches the name would pass on a new key read through a new alias. So phase 1 routes every read of a key through one accessor, empty outside evaluation mode, these sites included (done in #4613: `EvaluationOverrides`, `services/evaluation/overrides.py`; tripwire `tests/test_evaluation_overrides_accessor.py`), and the tripwire pins two things: no module reads a key from `evaluation_overrides`, or from a mapping taken from it, except through the accessor, and every key the op catalog produces is read through it. Evaluation runs get their integration tools prebuilt by `_build_evaluation_integration_tools` (`evaluation_engine.py`, passed as `prebuilt_integration_tools`), so phase 3's `removed_integration_providers` is applied there, not where `run_agent_chat` assembles integrations.
 - A side-by-side test runs one turn as chat and as an evaluated reference with empty variant overrides, and compares the system prompt and the tool list, modulo the known evaluation differences (#3282).
 
 ### D12. Cost and caps (Q9)
@@ -192,8 +192,8 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 evaluation_variants
   id UUID PK
   evaluation_id UUID FK evaluations ON DELETE CASCADE, index
-  agent_id UUID NULL FK agents ON DELETE CASCADE   -- NULL: shared, set ops only
-  name String(100), unique NULLS NOT DISTINCT (evaluation_id, agent_id, name)
+  agent_id UUID FK agents ON DELETE CASCADE, index -- per-agent only for now (open question 1)
+  name String(100), unique (evaluation_id, agent_id, name)
   changes JSONB                                    -- [{op, target, value?}]
   enabled Boolean default true
   position Integer
@@ -205,11 +205,11 @@ evaluation_runs (new columns)
   variant_snapshot JSONB NULL                      -- name, revision, resolved changes
 ```
 
-`NULLS NOT DISTINCT` makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell. It also refuses the reference's label, `As configured` (case-insensitive, trimmed), so no variant reads like the reference in Activity or on the card.
+The name is unique per agent; the validator compares it case-insensitively, under a lock on the evaluation's row. Shared variants, if they come, make `agent_id` nullable and the constraint `NULLS NOT DISTINCT`, which makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell. It also refuses the reference's label, `As configured` (case-insensitive, trimmed), so no variant reads like the reference in Activity or on the card.
 
 Two migrations, lock-safe recipe (`migrations-safety.md` rules 2, 4, 5, 6); `variant_id` gets no index: a run's variant is read with the run, statistics select by `launch_id` within one evaluation. The variant table is an evaluation's child, not a shareable entity: it follows the evaluation's visibility and route gates (section 6.1).
 
-Export and import: the evaluation package carries its variants, each with its agent's `agent_index` (NULL for a shared one), and the variant runs with `variant_index` and `variant_snapshot`; placebo comparison runs stay out, as today. Import recreates the agents under new ids (`create_agent_from_bundle`), so a variant's `agent_id` and a run's `variant_id` are remapped through the package's agent and variant indexes. A change that targets an element by id (`prompt:<id>`, `skill:<id>`, a tool, a peer) is dropped on import with a note, as a placebo `skill` target is dropped today; `set` changes travel. An imported run keeps its `variant_snapshot` as it keeps its version snapshots: readable, not replayed.
+Export and import (a later part; until it ships, the package leaves variant runs and repeated trials out, D6): the evaluation package carries its variants, each with its agent's `agent_index` (NULL for a shared one), and the variant runs with `variant_index` and `variant_snapshot`; placebo comparison runs stay out, as today. Import recreates the agents under new ids (`create_agent_from_bundle`), so a variant's `agent_id` and a run's `variant_id` are remapped through the package's agent and variant indexes. A change that targets an element by id (`prompt:<id>`, `skill:<id>`, a tool, a peer) is dropped on import with a note, as a placebo `skill` target is dropped today; `set` changes travel. An imported run keeps its `variant_snapshot` as it keeps its version snapshots: readable, not replayed.
 
 ## 6. How it works
 
@@ -300,7 +300,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 
 ## 9. Open questions for review
 
-1. Shared variants (`set` ops on every agent): in the first delivery, or per-agent variants only?
+1. Shared variants (`set` ops on every agent): in the first delivery, or per-agent variants only? Built so far: per-agent only (#4966, `agent_id` NOT NULL). Shared variants would add a nullable `agent_id` without changing the per-agent ones; awaiting product confirmation.
 2. Default trials with variants: 3 (proposed) or the placebo's 5?
 3. Should a scheduled evaluation be allowed to run variants, or stay a reference-only regression check?
 4. Phase 5 (Platform Health) before or after phase 4 (placebo)?

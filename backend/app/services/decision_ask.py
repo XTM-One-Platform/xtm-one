@@ -344,14 +344,19 @@ _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 
 
 def _sentences(text: str) -> list[tuple[str, str]]:
-    """*text* as ``(sentence, separator after it)`` pairs, split at sentence and line ends (pure)."""
+    """*text* as ``(sentence, separator after it)`` pairs, split at sentence and line ends (pure).
+
+    A sentence followed by a line break keeps ``"\n"`` as its separator, whether the break ends its piece or
+    follows its full stop (#6211): a platform line is never joined to the agent's next line.
+    """
     parts: list[tuple[str, str]] = []
     start = 0
     for found in _SENTENCE_END.finditer(text):
         piece = text[start : found.end()]
         start = found.end()
         if piece.strip():
-            parts.append((piece.strip(), "\n" if piece.endswith("\n") else " "))
+            gap = text[start : len(text) - len(text[start:].lstrip())]
+            parts.append((piece.strip(), "\n" if piece.endswith("\n") or "\n" in gap else " "))
     tail = text[start:].strip()
     if tail:
         parts.append((tail, " "))

@@ -98,8 +98,12 @@ asset group pages draw them, with the open cases of the asset or group from
 newest sighting first, keyset cursor `<last_seen_at>|<id>`, the total of the
 filter. `GET /intake` lists each finding-source integration with its switch,
 its status, the finding kinds and trigger paths its provider feeds, its open
-findings seen in 30 days and its last sighting (`intake_counts`, one grouped
-query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
+findings seen in 30 days and its last sighting (`intake_counts`: the counts
+kept on write in `exposure_finding_counts`, #6248, and the newest sighting of
+each integration on `ix_exposure_findings_org_integration_seen`, #6303). A
+statement timeout of that read answers 503 `intake_counts_unavailable` here and
+on `GET /ctem-signals/added-sources`, never every source at zero findings. `PUT /intake/{integration_id}`
+`{"enabled": bool}` switches it. The
 filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
 preview and push use.
 
@@ -221,7 +225,11 @@ with its asset upserted by its identity only (`sourceAssetId`, name,
 `categoryId` and `subcategoryId`, which `upsertPushedAssets` requires, and the
 identity `properties`; #5082), as OpenCRQ evidence
 (`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
-200, run as the sync's owner (its OpenCRQ token writes). Selection: open findings on a stable asset key with a
+200, run as the sync's owner (its OpenCRQ token writes). A transport failure
+(no response, an incomplete chunked read, a gateway 502/503/504) is tried again
+in the run after 2, 10 and 30 seconds; one that stays stops the run at its page,
+which becomes the resume cursor, counts what OpenCRQ took as pushed and nothing
+as rejected (`error_kind` `connection`), and the sync retries within the hour. Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
 otherwise (never `secret`), plus `finding_providers` (the Sources of the
 Enable dialog, #5007; lower-case provider keys, none = every source),

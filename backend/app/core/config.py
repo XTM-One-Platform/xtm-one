@@ -907,6 +907,11 @@ class Settings(BaseSettings):
     # the web processes run them only while no live worker holds them. False keeps
     # them in the web processes.
     background_work_in_worker: bool = True
+    # #6221: where the worker runs that background work: ``auto`` in a child process of its own when the
+    # container's CPU quota grants 2 CPUs or more and its memory limit has room for two children (#6297; the
+    # jobs and the passes then no longer share one interpreter lock), in the SAQ process otherwise (no CPU limit
+    # included); ``on`` always a child, ``off`` always the SAQ process.
+    background_work_process: str = "auto"
 
     # --- Async thread pool (default executor) ---
     # asyncpg resolves DNS for every new DB connection on asyncio's default

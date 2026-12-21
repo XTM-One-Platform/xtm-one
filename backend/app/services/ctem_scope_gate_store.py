@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
@@ -71,8 +71,15 @@ _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fix
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
 #: #4280: and the merged inventory identifier index (#4233), rebuilt per delivery session before.
+#: #6221 slice 5: the OpenCRQ connection, tenant and per-CVE answers of :func:`read_opencrq_scores` too: kept per
+#: session only, every pass of the new-signal recheck (a session each) resolved the connection, listed the tenants and
+#: read each CVE again (``prepare_opencrq_cves`` 5-13 s a pass on ctem.one). Only an answered read is put
+#: (``keep``), so a failure is never shared.
+_SHAREABLE_OPENCRQ_READS = frozenset({"opencrq_connection", "opencrq_tenant", "opencrq_cve"})
 _SHAREABLE_READS = (
-    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"}) | _SHAREABLE_REMOTE_READS
+    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"})
+    | _SHAREABLE_REMOTE_READS
+    | _SHAREABLE_OPENCRQ_READS
 )
 #: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
@@ -207,18 +214,308 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
     )
 
 
+#: #6221 slice 2: the related signals a decision keeps per subject (the per-row read's limit).
+RELATED_READ_LIMIT = 100
+#: #6359: the subjects one statement of the batch's related-signals read names at most.
+RELATED_READ_CHUNK = 50
+#: #6359: the seconds the batch's related-signals read may take at most, and its share of the decision window.
+RELATED_READ_SECONDS = 4.0
+RELATED_READ_SHARE = 0.5
+#: #6359: a chunk of the read is started only with this much of its time left.
+RELATED_READ_MIN_SECONDS = 0.2
+
+
+class RelatedReadUnfinishedError(Exception):
+    """#6359: the batch's related-signals read did not reach this row's subject in its time: the row is deferred."""
+
+
+@dataclass
+class _DecidePass:
+    """#6221 slice 2: the reads one decision batch of :func:`_decide_again` shares, never kept past it.
+
+    *subjects* names each row of the batch (by ``id(row)``) with its subject key, read before any row is decided,
+    so a savepoint a row rolled back never expires what the batch reads. *readers* holds each recorder's answer
+    of :func:`recorder_reads_all`; *related* the signals on each subject, read in bulk at the first row that needs
+    them, as plain values (never ORM rows a rollback could expire).
+    """
+
+    subjects: dict[int, tuple[Any, str, str, str, bool]] = field(default_factory=dict)
+    readers: dict[str, bool] = field(default_factory=dict)
+    related: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None = None
+    own: dict[int, bool] = field(default_factory=dict)
+    #: #6359: the rows whose subject the bounded read did not reach in its time; with *defer_unread* they are
+    #: deferred, else each reads its own related signals as before.
+    unread: set[int] = field(default_factory=set)
+    #: #6359: the rows whose subject's read failed for another reason: each reads its own, as before #6221.
+    fallback: set[int] = field(default_factory=set)
+    defer_unread: bool = False
+    #: #6359: when the read must end (a share of the decision window, :func:`related_read_until`).
+    read_until: float | None = None
+    #: #6359: the seconds the read took, for the pass phases (``related_read``).
+    read_seconds: float = 0.0
+
+
+_DECIDE_PASS: ContextVar[_DecidePass | None] = ContextVar("ctem_gate_decide_pass", default=None)
+
+
+@contextmanager
+def decide_reads_per_pass(
+    rows: list[Any], *, read_until: float | None = None, defer_unread: bool = False
+) -> Iterator[_DecidePass]:
+    """#6221 slice 2: inside it, the decisions of *rows* read the related signals in bulk, each recorder once and
+    the case-opening switch once (:func:`ctem_case_opening.paused_verticals_per_pass`).
+
+    Before it each row ran its own related query, its recorder's ``User`` read and a ``PlatformSettings`` read:
+    0.15-0.25 s a row on ctem.one (``decide_related``). A read that does not answer fails its row as before: the
+    row stays ``new`` and is read again by the next pass.
+
+    #6359: *read_until* bounds the related-signals read (:func:`_bulk_related`); with *defer_unread* a row whose
+    subject it did not reach is deferred (:class:`RelatedReadUnfinishedError`) instead of reading its own.
+    """
+    from app.services import ctem_case_opening
+
+    held = _DecidePass(read_until=read_until, defer_unread=defer_unread)
+    for row in rows:
+        ref = getattr(row, "subject_ref", None)
+        kind = getattr(row, "subject_kind", None)
+        if isinstance(ref, str) and isinstance(kind, str):
+            recorder = str(getattr(row, "recorded_by", "") or "")
+            held.subjects[id(row)] = (row.organization_id, kind, ref.lower(), recorder, recorded_by_its_agent(row))
+    token = _DECIDE_PASS.set(held)
+    try:
+        with ctem_case_opening.paused_verticals_per_pass():
+            yield held
+    finally:
+        _DECIDE_PASS.reset(token)
+
+
+def _settings_fresh_after(
+    checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None,
+) -> Callable[[dict[str, int]], Awaitable[None]] | None:
+    """#6221 slice 2: *checkpoint*, after which the case-opening switch is read again (a pause committed since holds)."""
+    if checkpoint is None:
+        return None
+    from app.services import ctem_case_opening
+
+    async def _commit(counts: dict[str, int]) -> None:
+        await checkpoint(counts)
+        ctem_case_opening.forget_pass_paused()
+
+    return _commit
+
+
 async def recorder_reads_all(db: AsyncSession, recorded_by: str | None) -> bool:
-    """Whether the recorder of a signal reads every signal: ``system`` (read by administrators) or an administrator."""
+    """Whether the recorder of a signal reads every signal: ``system`` (read by administrators) or an administrator.
+
+    #6221 slice 2: inside :func:`decide_reads_per_pass` each recorder is read once for the batch.
+    """
     from app.models.user import User
     from app.services.ctem_signals import SYSTEM_ACTOR
 
     if not recorded_by or recorded_by == SYSTEM_ACTOR:
         return True
+    held = _DECIDE_PASS.get()
+    key = str(recorded_by)
+    if held is not None and key in held.readers:
+        return held.readers[key]
     try:
-        user = await db.get(User, uuid.UUID(str(recorded_by)))
+        user = await db.get(User, uuid.UUID(key))
     except (ValueError, TypeError):
-        return False
-    return bool(getattr(user, "is_admin", False))
+        answer = False
+    else:
+        answer = bool(getattr(user, "is_admin", False))
+    if held is not None:
+        held.readers[key] = answer
+    return answer
+
+
+async def _pass_related(db: AsyncSession, held: _DecidePass, row: Any) -> list[gate.RelatedSignal] | None:
+    """#6221 slice 2: *row*'s related signals from the batch's bulk read; ``None`` for a row the batch did not name."""
+    subject = held.subjects.get(id(row))
+    if subject is None:
+        return None
+    if held.related is None:
+        # #6359: read lazily only when the caller did not prepare it (:func:`prepare_related`); bounded the same way.
+        await prepare_related(db, held)
+    if id(row) in held.fallback or (id(row) in held.unread and not held.defer_unread):
+        return None
+    if id(row) in held.unread:
+        raise RelatedReadUnfinishedError(str(getattr(row, "id", "?")))
+    if held.related is None:
+        return None
+    org, kind, ref, recorder, _by_agent = subject
+    own = held.own[id(row)]
+    group = held.related.get((org, kind, ref, recorder) if own else (org, kind, ref), [])
+    me = str(row.id)
+    # The bulk read is ranked by subject; a non-administrator's group is checked against its recorder again here.
+    kept = [r for sid, by, r in group if sid != me and (not own or by == recorder)]
+    return kept[:RELATED_READ_LIMIT]
+
+
+def related_read_until(decide_by: float | None, now: float | None = None) -> float:
+    """#6359: when the batch's related-signals read must end: a share of the decision window, never past
+    :data:`RELATED_READ_SECONDS`, so the rows always keep time to be decided."""
+    moment = time.monotonic() if now is None else now
+    if decide_by is None:
+        return moment + RELATED_READ_SECONDS
+    return moment + min(RELATED_READ_SECONDS, max(0.0, (decide_by - moment) * RELATED_READ_SHARE))
+
+
+async def prepare_related(db: AsyncSession, held: _DecidePass) -> None:
+    """#6359: the related signals of the batch's subjects, read before any row is decided (:func:`_bulk_related`).
+
+    Timed apart (``held.read_seconds``, the pass phase ``related_read``). Never raises but for a lost session: a
+    subject the read did not reach in its time is ``unread`` (its rows deferred or read one by one, see
+    :class:`_DecidePass`), and a read that failed for another reason leaves its rows to their own read.
+    """
+    if held.related is not None:
+        return
+    started = time.monotonic()
+    try:
+        held.related = await _bulk_related(db, held)
+    except Exception as exc:
+        if session_unusable(exc):
+            raise
+        logger.warning("CTEM scope gate: related signals of the batch not read", exc_info=True)
+        held.related = {}
+        held.fallback.update(held.subjects)
+    finally:
+        held.read_seconds += time.monotonic() - started
+
+
+async def _bulk_related(
+    db: AsyncSession, held: _DecidePass
+) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
+    """#6221 slice 2: the signals on every subject of the batch, read in bulk per reading rule.
+
+    The rule of :func:`related_signals`: a recorder who reads every signal (``system``, an administrator, a row its
+    own agent recorded) gets every signal of the subject, anyone else only their own. Each subject keeps the per-row
+    limit plus the batch's rows on it, so a row still gets :data:`RELATED_READ_LIMIT` others once itself is left out.
+
+    #6359: the subjects are read in the batch's order, :data:`RELATED_READ_CHUNK` a statement, each statement one
+    ``LIMIT`` descent per subject (``ix_ctem_signals_org_subject_id``) under a server statement timeout ending at
+    the read's bound (``held.read_until``). One ranked query over every
+    signal of the batch's subjects held the pass's connection 17-21 s on ctem.one and no row was decided. The
+    subjects of a chunk cut by the bound, and those after it, are ``unread``.
+    """
+    every: dict[tuple[Any, ...], list[int]] = {}
+    mine: dict[tuple[Any, ...], list[int]] = {}
+    for marker, (org, kind, ref, recorder, by_agent) in held.subjects.items():
+        own = not by_agent and not await recorder_reads_all(db, recorder or None)
+        held.own[marker] = own
+        target = mine if own else every
+        key = (org, kind, ref, recorder) if own else (org, kind, ref)
+        target.setdefault(key, []).append(marker)
+    found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
+    chunks = [
+        (dict(list(groups.items())[start : start + RELATED_READ_CHUNK]), own)
+        for groups, own in ((every, False), (mine, True))
+        for start in range(0, len(groups), RELATED_READ_CHUNK)
+    ]
+    restore: str | None = None
+    for index, (chunk, own) in enumerate(chunks):
+        left = RELATED_READ_SECONDS if held.read_until is None else held.read_until - time.monotonic()
+        read: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None = None
+        timed_out = True
+        if left >= RELATED_READ_MIN_SECONDS:
+            read, previous, timed_out = await _read_related_bounded(
+                db, {key: len(markers) for key, markers in chunk.items()}, own=own, seconds=left
+            )
+            restore = restore if restore is not None else previous
+        if read is None:
+            left_out = held.unread if timed_out else held.fallback
+            for _chunk, _own in chunks[index:]:
+                for markers in _chunk.values():
+                    left_out.update(markers)
+            logger.info(
+                "CTEM scope gate: related signals of %d subject(s) not read in time, their rows wait",
+                sum(len(c) for c, _o in chunks[index:]),
+            )
+            break
+        found.update(read)
+    if restore is not None:
+        # #6359: the timeout each chunk set for the transaction is given back to what it was.
+        await db.execute(text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": restore})
+    return found
+
+
+async def _read_related_bounded(
+    db: AsyncSession, groups: dict[tuple[Any, ...], int], *, own: bool, seconds: float
+) -> tuple[dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None, str | None, bool]:
+    """#6359: :func:`_read_related` in a savepoint under a server statement timeout of *seconds*.
+
+    Answers the signals read (``None`` when the statement ran past its time or failed), the statement timeout the
+    transaction held before, and whether a ``None`` was the timeout. A cancelled statement rolls its savepoint back,
+    the setting with it, so the pass's transaction goes on. A lost session is raised (:func:`session_unusable`).
+    """
+    from app.core.utils import is_statement_timeout
+
+    previous: str | None = None
+    try:
+        async with db.begin_nested():
+            setting = (
+                await db.execute(
+                    text("SELECT current_setting('statement_timeout'), set_config('statement_timeout', :ms, true)"),
+                    {"ms": str(max(1, int(seconds * 1000)))},
+                )
+            ).first()
+            previous = str(setting[0]) if setting is not None else None
+            return await _read_related(db, groups, own=own), previous, False
+    except Exception as exc:
+        timed_out = is_statement_timeout(exc)
+        if session_unusable(exc) and not timed_out:
+            raise
+        if not timed_out:
+            logger.warning("CTEM scope gate: related signals of the batch not read", exc_info=True)
+        # The savepoint rolled back with the setting it made: nothing to give back.
+        return None, None, timed_out
+
+
+async def _read_related(
+    db: AsyncSession, groups: dict[tuple[Any, ...], int], *, own: bool
+) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
+    """#6221 slice 2: one statement for *groups* (subject keys, with the recorder when *own*).
+
+    #6359: one ``ORDER BY id LIMIT`` per subject (the per-row limit plus the batch's rows on it), joined by
+    ``UNION ALL``: each is one descent of ``ix_ctem_signals_org_subject_id`` that stops at its limit, where the
+    ranked window read and sorted every signal of every subject first. The same signals, in the same order.
+    """
+    subject = func.lower(CtemSignal.subject_ref)
+    parts = []
+    for key, rows_on_it in groups.items():
+        org, kind, ref = key[0], key[1], key[2]
+        part = select(
+            CtemSignal.id,
+            CtemSignal.organization_id,
+            CtemSignal.subject_kind,
+            subject.label("subject"),
+            CtemSignal.recorded_by,
+            CtemSignal.lens,
+            CtemSignal.source_provider,
+            CtemSignal.evidence["verdict"].as_string().label("verdict"),
+        ).where(CtemSignal.organization_id == org, CtemSignal.subject_kind == kind, subject == ref)
+        if own:
+            part = part.where(CtemSignal.recorded_by == key[3])
+        parts.append(part.order_by(CtemSignal.id).limit(RELATED_READ_LIMIT + rows_on_it))
+    statement = parts[0] if len(parts) == 1 else union_all(*parts)
+    found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
+    for item in (await db.execute(statement)).all():
+        key: tuple[Any, ...] = (item.organization_id, item.subject_kind, item.subject)
+        if own:
+            key = (*key, item.recorded_by)
+        found.setdefault(key, []).append(
+            (
+                str(item.id),
+                str(item.recorded_by or ""),
+                gate.RelatedSignal(
+                    id=str(item.id),
+                    lens=item.lens,
+                    source_provider=item.source_provider,
+                    verdict=str(item.verdict or "").strip().lower(),
+                ),
+            )
+        )
+    return found
 
 
 async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.RelatedSignal]:
@@ -227,7 +524,14 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
     The signal API's rule: an administrator (and a ``system`` signal, which
     only administrators read) sees every signal of the organization, anyone
     else only the signals recorded for them.
+
+    #6221 slice 2: inside :func:`decide_reads_per_pass` the batch reads them in bulk (:func:`_bulk_related`).
     """
+    held = _DECIDE_PASS.get()
+    if held is not None:
+        passed = await _pass_related(db, held, row)
+        if passed is not None:
+            return passed
     statement = (
         select(CtemSignal)
         .where(
@@ -236,7 +540,7 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
             CtemSignal.subject_kind == row.subject_kind,
             func.lower(CtemSignal.subject_ref) == row.subject_ref.lower(),
         )
-        .limit(100)
+        .limit(RELATED_READ_LIMIT)
     )
     if not recorded_by_its_agent(row) and not await recorder_reads_all(db, row.recorded_by):
         statement = statement.where(CtemSignal.recorded_by == row.recorded_by)
@@ -873,7 +1177,50 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
 
 
-async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> None:
+#: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
+_IN_FAILED_TRANSACTION = "25P02"
+
+
+def _aborted_transaction(exc: BaseException) -> bool:
+    """#6248: *exc* says the whole transaction is aborted, which no savepoint of this read contained.
+
+    A statement timeout inside :meth:`AsyncSession.begin_nested` is rolled back to its savepoint and
+    leaves the transaction healthy: no rollback then, which would also drop the caller's own work.
+    Only ``25P02`` (the transaction was aborted before the savepoint, or the savepoint rollback
+    itself failed) needs the whole session rolled back.
+    """
+    seen: BaseException | None = exc
+    for _ in range(10):
+        if seen is None:
+            return False
+        code = getattr(seen, "sqlstate", None) or getattr(seen, "pgcode", None)
+        if code == _IN_FAILED_TRANSACTION or type(seen).__name__ == "InFailedSQLTransactionError":
+            return True
+        seen = getattr(seen, "orig", None) or seen.__cause__ or seen.__context__
+    return False
+
+
+async def _recover(db: AsyncSession, exc: BaseException) -> None:
+    """#6248: roll the session back when the transaction is aborted beyond the read's savepoint, so the reads
+    after it run on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
+    if not _aborted_transaction(exc):
+        return
+    logger.error("CTEM scope gate: the transaction was aborted; the session is rolled back")
+    try:
+        await db.rollback()
+    except Exception:
+        logger.error("CTEM scope gate: the session could not be rolled back after a read failed", exc_info=True)
+
+
+async def _links_read(db: AsyncSession, organization_id: uuid.UUID) -> Any:
+    """The inventory link index, raising on a failure: unlike :func:`_primary_assets`, an unread index is not
+    kept as an empty one (#6248), so the next evaluation reads it again."""
+    from app.services import ctem_primary_assets
+
+    return await ctem_primary_assets.load_index(db, organization_id)
+
+
+async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
     """#4172: the organization's software profile, link index and OpenCRQ reads, built again now; never raises.
 
     Called inside :func:`shared_reads` by a bulk caller, so the seconds a large inventory costs are
@@ -881,25 +1228,39 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
     cancelled mid-build every pass, nothing was kept, and the next delivery built it again. Each
     value is loaded afresh (never answered from the cache) and stamped with the time its load
     started, so a caller that refreshes them before :data:`READ_CACHE_SECONDS` never sees them expire.
+
+    #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
+    to it and the next read runs on a healthy transaction; only a transaction already aborted
+    (``25P02``, which no savepoint contains) rolls the session back. A value not read is not cached
+    (each signal reads it again) and its name is answered, so the caller says in its pass result
+    what it did not read.
     """
+    unread: list[str] = []
     loads = (
         (("profile", organization_id), partial(_profile, db, organization_id)),
-        (("links", organization_id), partial(_primary_assets, db, organization_id)),
+        (("links", organization_id), partial(_links_read, db, organization_id)),
     )
     for key, load in loads:
         at = time.monotonic()
         try:
-            _session_put(db, key, await load(), at)
-        except Exception:
-            logger.warning("CTEM scope gate: %s not prepared for %s", key[0], organization_id, exc_info=True)
+            async with db.begin_nested():
+                value = await load()
+            _session_put(db, key, value, at)
+        except Exception as exc:
+            unread.append(str(key[0]))
+            logger.error("CTEM scope gate: %s not prepared for %s", key[0], organization_id, exc_info=True)
+            await _recover(db, exc)
     at = time.monotonic()
     try:
         async with db.begin_nested():
             fallback = await default_scenario_reader(db)
         _session_put(db, ("fallback_reader",), fallback, at)
         _session_put(db, ("scenarios", fallback), await read_scenarios(db, user_id=fallback), at)
-    except Exception:
-        logger.warning("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
+    except Exception as exc:
+        unread.append("scenarios")
+        logger.error("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
+        await _recover(db, exc)
+    return tuple(unread)
 
 
 async def _with_cve_software(
@@ -926,7 +1287,8 @@ async def _with_cve_software(
     """
     from app.services import ctem_cve_software
 
-    cves = gate.matched_cve_ids(facts)
+    # #6301: a relationship naming its own software is decided on it alone, never on the CVE's other software.
+    cves = gate.cve_software_cves(facts)
     if not cves:
         return facts
     if not remote:
@@ -950,7 +1312,8 @@ async def _with_cve_software(
             lambda: ctem_cve_software.cve_software(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, cve_software=tuple(found), cve_lookup=how)
@@ -1004,7 +1367,8 @@ async def _with_threat_software(
             lambda: ctem_threat_software.threat_software(db, reader, threat_id, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: threat software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
@@ -1043,6 +1407,27 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
 #: #4409 second reopen: how many resolves :func:`_resolve_task` keeps (oldest dropped first).
 RESOLVE_MEMO_SIZE = 1024
 _RESOLVE_MEMO: OrderedDict[tuple[int, int, str], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
+#: #6299: seconds a (profile, link index) generation keeps its resolves after its last use. The drain builds both
+#: again every few minutes (:func:`prepare_shared_reads`); an entry holds its profile and index strongly, so with a
+#: count bound alone every generation of the last 1,024 resolves stayed alive (on ctem.one the worker grew from
+#: 1.9 to 6.1 GB in about 3 hours, one step per rebuild, and was OOMKilled). Two cache windows cover a pass that
+#: started on the previous generation; an older one is dropped whole, its profile and index with it.
+RESOLVE_GENERATION_SECONDS = 2 * READ_CACHE_SECONDS
+#: #6299: (id(profile), id(index)) -> when a resolve last used that generation (monotonic).
+_RESOLVE_GENERATIONS: dict[tuple[int, int], float] = {}
+
+
+def _note_resolve_generation(generation: tuple[int, int]) -> None:
+    """#6299: stamp *generation* as used now and drop the resolves of every generation unused for too long."""
+    now = time.monotonic()
+    _RESOLVE_GENERATIONS[generation] = now
+    stale = {g for g, used in _RESOLVE_GENERATIONS.items() if now - used >= RESOLVE_GENERATION_SECONDS}
+    if not stale:
+        return
+    for g in stale:
+        del _RESOLVE_GENERATIONS[g]
+    for key in [key for key in _RESOLVE_MEMO if (key[0], key[1]) in stale]:
+        del _RESOLVE_MEMO[key]
 
 
 def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> asyncio.Future[gate.Resolution]:
@@ -1059,6 +1444,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     if profile is None:
         return asyncio.ensure_future(run_in_cpu_lane(run))
     key = (id(profile), id(primary_assets), repr(facts))
+    _note_resolve_generation((key[0], key[1]))
     loop = asyncio.get_running_loop()
     held = _RESOLVE_MEMO.get(key)
     if held is not None and held[0] is profile and held[1] is primary_assets:
@@ -1106,6 +1492,9 @@ def resolve_facts(facts: gate.SignalFacts) -> gate.SignalFacts:
 #: #4409 third reopen: where :func:`evaluate` adds its step seconds when its caller passes no *timings*
 #: (the decision step of a bulk pass sets it per row, so a test double of ``evaluate`` keeps its signature).
 _EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
+#: #6221: where :func:`_with_remote_software` adds its step seconds inside the prepare loop (:func:`_prepare_each`):
+#: the loop took 0.1 to 1 s a row on a production platform and the pass log did not say which read.
+_PREPARE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_prepare_timings", default=None)
 
 
 class ReadDeadlinePassedError(Exception):
@@ -1180,7 +1569,8 @@ async def _with_cve_fixes(
             lambda: ctem_cve_software.cve_fixes(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
     return fixed(found, how)
@@ -1267,7 +1657,8 @@ async def _with_cve_scores(
             lambda: ctem_cve_software.cve_scores(db, reader, cves, release=release),
             reuse_failure=reuse_failure,
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         reader = None
         found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
@@ -1281,7 +1672,8 @@ async def _with_cve_scores(
             lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
             reuse_failure=reuse_failure,
         )
-    except Exception:  # the gate never fails on OpenCRQ
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
     return with_opencrq_scores(out, crq, crq_how)
@@ -1332,9 +1724,25 @@ async def read_opencrq_scores(
     holds on *cves*, read with *user_id*'s own OpenCRQ connection (the one :func:`read_scenarios` uses).
 
     Never raises: no connection or a failed read answers ``(None, None)`` and the reason.
+
+    #6221: on ctem.one this read was half of the new-signal recheck's prefetch (``prepare_cve_scores`` 22-37 s of
+    37-50 s for 45-100 rows, the OpenCTI scores already seeded by the bulk read): every row resolved the OpenCRQ
+    connection again (an integration query and a token mint), listed the tenants and read each CVE, even when the
+    row before it had just read the same ones. The connection and the tenant are now kept per reader for the
+    session (:func:`_session_cached`, :data:`READ_CACHE_SECONDS`; the headers re-mint a stale token themselves), and
+    each CVE OpenCRQ answered is kept per reader and CVE, so a row reads only the CVEs no row read before it. A CVE
+    that did not answer is never kept: it is read again, as before. The answer for a CVE list is the same highest
+    CVSS and EPSS over the same per-CVE answers. The prepare loop's timings (:data:`_PREPARE_TIMINGS`) get
+    ``opencrq_connection``, ``opencrq_tenant`` and ``opencrq_cves`` (seconds, within ``cve_scores``).
     """
     if user_id is None:
         return (None, None), "OpenCRQ not read: no reader"
+    timings = _PREPARE_TIMINGS.get()
+
+    def _spent(name: str, since: float) -> None:
+        if timings is not None:
+            timings[name] = timings.get(name, 0.0) + max(0.0, time.monotonic() - since)
+
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
@@ -1344,10 +1752,24 @@ async def read_opencrq_scores(
         if timeout is None:
             # #4293: the pass read deadline has passed: not read, decided without it.
             return (None, None), OPENCRQ_SCORES_FAILED
-        connection = await _opencrq_connection(db, str(user_id))
+        started = time.monotonic()
+        connection = await _session_cached(
+            db,
+            ("opencrq_connection", user_id),
+            lambda: _opencrq_connection(db, str(user_id)),
+            keep=lambda value: not isinstance(value, str),
+        )
+        _spent("opencrq_connection", started)
         if isinstance(connection, str):
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
+        wanted = list(dict.fromkeys(cves[:MAX_CVES]))
+        answered: dict[str, dict[str, Any]] = {}
+        for cve in wanted:
+            hit = _session_hit(db, ("opencrq_cve", user_id, cve))
+            if isinstance(hit, dict):
+                answered[cve] = hit
+        missing = [cve for cve in wanted if cve not in answered]
 
         async def one(cve: str, tenant: str) -> dict[str, Any] | None:
             found, error = await _trpc(
@@ -1355,17 +1777,34 @@ async def read_opencrq_scores(
             )
             return found if not error and isinstance(found, dict) else None
 
-        async def read() -> tuple[str | None, list[Any]]:
+        async def tenant_of() -> tuple[str | None, str | None]:
             tenant, err = await _resolve_tenant(base_url, headers, "")
-            if err:
-                return str(err), []
-            return None, list(await asyncio.gather(*(one(cve, tenant or "") for cve in cves[:MAX_CVES])))
+            return (None, str(err)) if err else (tenant or "", None)
 
-        # #4293 reopen: the tenant read is an OpenCRQ call too: bounded with the CVE reads, never before them.
-        err, rows = await asyncio.wait_for(read(), timeout=timeout)
-        if err:
-            return (None, None), f"OpenCRQ not read: {err}"
-        known = [row for row in rows if row]
+        async def read() -> tuple[str | None, list[Any]]:
+            mark = time.monotonic()
+            tenant, err = await _session_cached(
+                db, ("opencrq_tenant", user_id, base_url), tenant_of, keep=lambda value: value[1] is None
+            )
+            _spent("opencrq_tenant", mark)
+            if err:
+                return err, []
+            mark = time.monotonic()
+            try:
+                return None, list(await asyncio.gather(*(one(cve, tenant or "") for cve in missing)))
+            finally:
+                _spent("opencrq_cves", mark)
+
+        if missing:
+            # #4293 reopen: the tenant read is an OpenCRQ call too: bounded with the CVE reads, never before them.
+            err, rows = await asyncio.wait_for(read(), timeout=timeout)
+            if err:
+                return (None, None), f"OpenCRQ not read: {err}"
+            for cve, row in zip(missing, rows, strict=True):
+                if isinstance(row, dict):
+                    _session_put(db, ("opencrq_cve", user_id, cve), row)
+                    answered[cve] = row
+        known = [answered[cve] for cve in wanted if cve in answered]
         return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
     except TimeoutError:
         logger.warning("CTEM scope gate: OpenCRQ CVE scores timed out")
@@ -1390,20 +1829,37 @@ async def _with_remote_software(
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
     then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
+    # #6221: the seconds of each step, added to the prepare loop's timings when it set them (:func:`_prepare_each`).
+    timings = _PREPARE_TIMINGS.get()
+    mark = time.monotonic()
+
+    def _step(name: str) -> None:
+        nonlocal mark
+        moment = time.monotonic()
+        if timings is not None:
+            timings[name] = timings.get(name, 0.0) + max(0.0, moment - mark)
+        mark = moment
+
     # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
     facts = await _with_evidence_inventory(db, row, facts, profile)
+    _step("inventory_records")
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
+    _step("cve_software")
     # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
     # read (the resolve, the credential lookup) carried one row seconds past the read deadline.
     if _read_deadline_passed():
         return facts
     facts = await _with_threat_software(db, row, facts, profile, primary_assets, **kw)
+    _step("threat_software")
     if _read_deadline_passed():
         return facts
     facts = await _with_cve_fixes(db, row, facts, profile, primary_assets, **kw)
+    _step("cve_fixes")
     if _read_deadline_passed():
         return facts
-    return await _with_cve_scores(db, row, facts, profile, **kw)
+    facts = await _with_cve_scores(db, row, facts, profile, **kw)
+    _step("cve_scores")
+    return facts
 
 
 #: #5383: the evidence host values one signal reads from the inventory records at most, and the records answered.
@@ -1446,7 +1902,8 @@ async def _with_evidence_inventory(
         found = await _session_cached(
             db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs)
         )
-    except Exception:
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
         logger.warning("CTEM gate: evidence hosts of %s not read from the inventory", row.id, exc_info=True)
         return facts
     return replace(facts, evidence_inventory=tuple(found))
@@ -1638,6 +2095,12 @@ async def _prepare_rows(
     # the rows a 4-6 s read would have left to the one-by-one loop below are read together here; the loop stays
     # sequential because it shares the pass's session (#1953), and reads the head's answers from the cache.
     # #6134: the new-signal recheck takes the same bound, on its own lane.
+    if lane == BULK_LANE_NEW:
+        # #6207: the CVE software and scores the bulk read left unanswered are read for every row together, on one
+        # client, before the one-by-one loop below, which then finds them in the cache instead of reading each.
+        await _prefetch_row_cves(
+            db, rows, profiles=profiles, release=release, deadline=deadline, states=states, stats=stats
+        )
     head = rows if bounded is None else rows[: prefetch_row_bound(len(rows), deadline, lane=bounded)]
     if stats is not None and bounded is not None:
         stats["rows_bulk"] = round(stats.get("rows_bulk", 0.0) + len(head), 3)
@@ -1673,6 +2136,7 @@ async def _prepare_rows(
         states=states,
         row_seconds=row_seconds,
         leftover=leftover,
+        stats=stats,
     )
     if stats is not None and row_seconds is not None:
         # The marker of this fix in the pass phases: the head rows prepared, past the window or not.
@@ -1699,11 +2163,59 @@ async def _prepare_each(
     states: tuple[str, ...],
     row_seconds: float | None,
     leftover: dict[str, Any] | None = None,
+    stats: dict[str, float] | None = None,
 ) -> int:
     """:func:`_prepare_rows`' per-row reads: the first *head* rows end by *head_by*, the others by *deadline*.
 
     #6134: *leftover* as :func:`prepare_cve_reads` (the rows from the cut on, prepared from the cache only).
+
+    #6221: *stats* (when given) gets the loop's seconds by step, ``prepare_<step>``: the inventory records, each
+    OpenCTI read of :func:`_with_remote_software` and the resolve, and ``prepare_rows`` the rows it reached.
     """
+    timings: dict[str, float] = {}
+    token = _PREPARE_TIMINGS.set(timings)
+    reached = [0]
+    try:
+        return await _prepare_each_row(
+            db,
+            rows,
+            head,
+            profiles=profiles,
+            links=links,
+            release=release,
+            deadline=deadline,
+            head_by=head_by,
+            states=states,
+            row_seconds=row_seconds,
+            leftover=leftover,
+            timings=timings,
+            reached=reached,
+        )
+    finally:
+        _PREPARE_TIMINGS.reset(token)
+        if stats is not None:
+            for step, seconds in timings.items():
+                stats[f"prepare_{step}"] = round(stats.get(f"prepare_{step}", 0.0) + seconds, 3)
+            stats["prepare_rows"] = round(stats.get("prepare_rows", 0.0) + reached[0], 3)
+
+
+async def _prepare_each_row(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    head: int,
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    links: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    head_by: float | None,
+    states: tuple[str, ...],
+    row_seconds: float | None,
+    leftover: dict[str, Any] | None,
+    timings: dict[str, float],
+    reached: list[int],
+) -> int:
+    """The loop of :func:`_prepare_each`; *timings* gets the resolve seconds, *reached* the rows it read."""
     for index, row in enumerate(rows):
         bound = head_by if index < head else deadline
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
@@ -1714,6 +2226,7 @@ async def _prepare_each(
             continue
         # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
         await asyncio.sleep(0)
+        reached[0] += 1
         try:
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
@@ -1738,11 +2251,16 @@ async def _prepare_each(
                 # #4409 third reopen: the resolve the decision runs on the facts read (a fixed version included)
                 # is started here, inside the prefetch bound, so the decision step finds it done.
                 if isinstance(read, gate.SignalFacts) and read is not facts and not _read_deadline_passed():
-                    await resolve_off_loop(profile, read, primary_assets)
+                    resolving = time.monotonic()
+                    try:
+                        await resolve_off_loop(profile, read, primary_assets)
+                    finally:
+                        timings["resolve"] = timings.get("resolve", 0.0) + time.monotonic() - resolving
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
-        except Exception:
+        except Exception as exc:
+            _raise_if_session_unusable(exc)
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
         if index and bound is not None and time.monotonic() >= bound:
             # #4409: a row the deadline cut mid-read is not prepared: deciding it would record the reads
@@ -1820,7 +2338,7 @@ def _reads_answered(
     """
     fallback = _session_hit(db, ("fallback_reader",))
     reader = scenario_reader(row, fallback)
-    cves = gate.matched_cve_ids(facts)
+    cves = gate.cve_software_cves(facts)
     if cves:
         hit = _session_hit(db, ("cve_software", reader, tuple(cves)))
         if hit is not None:
@@ -1960,6 +2478,8 @@ BULK_UNANSWERED = {
     "no reader": "no_reader",
     "no OpenCTI access": "no_access",
     "OpenCTI did not answer": "failed",
+    # #6221: the read never reached OpenCTI (its deadline had passed): not an OpenCTI failure.
+    "not read, the pass deadline passed": "not_read_deadline",
 }
 
 
@@ -2021,7 +2541,7 @@ async def _prefetch_cves_bulk(
             if not isinstance(facts, gate.SignalFacts):
                 continue
             reader = scenario_reader(row, fallback)
-            cves = gate.matched_cve_ids(facts)
+            cves = gate.cve_software_cves(facts)
             if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
                 keys.append(("cve_software", reader, tuple(cves)))
             profile = (profiles or {}).get(row.organization_id)
@@ -2039,12 +2559,19 @@ async def _prefetch_cves_bulk(
         read = True
         bound = deadline
         if deadline is not None:
-            bound = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+            # #6221: the bulk read has its own budget, :func:`bulk_read_cap` seconds of the lane, never only what
+            # is left of the pass: decide passes started it with under 1 s left (270 reads in 24 h never started,
+            # timeouts "after 0.0s" while OpenCTI answers in 0.3-1.5 s). A longer window keeps its share.
+            now = time.monotonic()
+            own = bulk_read_cap(lane)
+            share = max(0.0, deadline - now) * BULK_READ_SHARE
+            bound = now + max(own, share)
             if backoff:
                 # #6010: the lookup retry's bulk read is capped in seconds too, so a read that times out never
                 # takes half of a window the selection already shortened; #6010 reopen: the cap follows the
-                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor.
-                bound = min(bound, time.monotonic() + bulk_read_cap(lane))
+                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor. #6221 keeps
+                # this lane inside its window: its head rows are prepared after the read, within the window.
+                bound = now + min(own, share)
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
@@ -2308,6 +2835,88 @@ async def _prefetch_rows_bulk(
         stats["row_io"] = round(stats.get("row_io", 0.0) + io[0], 3)
 
 
+async def _prefetch_row_cves(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    states: tuple[str, ...],
+    stats: dict[str, float] | None = None,
+) -> int:
+    """#6207: the CVE software and scores of *rows* the cache misses, read together; never raises.
+
+    On a backlog each 25-row batch spent 13-20 s in the one-by-one loop of :func:`_prepare_rows`: a row whose CVE
+    the bulk read left unanswered read its software and scores itself, one credential lookup and one client each,
+    one row after the other. Here those keys are gathered first and read per reader with one credential lookup
+    and one client, :data:`ctem_cve_software.BULK_READ_CONCURRENCY` at a time
+    (:func:`ctem_cve_software.reads_with_access`), within :data:`BULK_READ_SHARE` of the window left. Each answer
+    lands under the key :func:`_with_cve_software` and :func:`_with_cve_scores` read, a failure under its
+    ``failed`` key (the loop reuses it, one timeout per key and pass); a key the window cut stays unread and its
+    row reads it itself, as before. The session is never used while the reads are in flight (#1953). Answers the
+    number of keys seeded; *stats* gets ``row_cves_read`` and ``row_cves_seeded``.
+    """
+    from app.services import ctem_cve_software
+
+    stats = {} if stats is None else stats
+    try:
+        fallback = _session_hit(db, ("fallback_reader",))
+        wanted: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
+        for row in rows:
+            if row.state not in states:
+                continue
+            facts = facts_of(row)
+            if not isinstance(facts, gate.SignalFacts):
+                continue
+            reader = scenario_reader(row, fallback)
+            if reader is None:
+                continue
+            cves = gate.matched_cve_ids(facts)
+            key = ("cve_software", reader, tuple(cves))
+            if cves and _software_hit(db, key) is None:
+                wanted.setdefault(reader, {})[key] = partial(
+                    _cve_list_read, ctem_cve_software.read_cve_software, list(cves)
+                )
+            profile = (profiles or {}).get(row.organization_id)
+            scored = _needs_scores(profile, facts) if profile is not None else []
+            key = ("cve_scores", reader, tuple(scored))
+            if scored and _software_hit(db, key) is None:
+                wanted.setdefault(reader, {})[key] = partial(
+                    _cve_list_read, ctem_cve_software.read_cve_scores, list(scored)
+                )
+        if not wanted:
+            return 0
+        window = None
+        if deadline is not None:
+            window = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+        found: dict[tuple[Any, ...], Any] = {}
+        with ctem_cve_software.read_deadline(window):
+            for reader, reads in wanted.items():
+                found.update(await ctem_cve_software.reads_with_access(db, reader, reads, release=release, stats=stats))
+        seeded = 0
+        for key, answer in found.items():
+            if key[0] == "cve_software":
+                done = (tuple(answer), gate.LOOKUP_READ) if answer is not None else None
+                seeded += _seed_read(db, key, done, ((), ctem_cve_software.LOOKUP_FAILED))
+            else:
+                done = (answer, gate.LOOKUP_READ) if answer is not None else None
+                seeded += _seed_read(db, key, done, ((None, None, False), ctem_cve_software.LOOKUP_FAILED))
+        stats["row_cves_read"] = round(stats.get("row_cves_read", 0.0) + sum(len(r) for r in wanted.values()), 3)
+        stats["row_cves_seeded"] = round(stats.get("row_cves_seeded", 0.0) + seeded, 3)
+        return seeded
+    except Exception:
+        logger.warning("CTEM scope gate: row CVE prefetch not taken", exc_info=True)
+        return 0
+
+
+def _cve_list_read(read: Any, cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
+    """#6207: one CVE list's software or scores read on a shared client (:func:`_prefetch_row_cves`)."""
+    from app.services.ctem_cve_software import MAX_CVES
+
+    return read(client, base_url, headers, cves[:MAX_CVES])
+
+
 def _threat_read(module: Any, threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
     """#4524: one threat's software read on a shared client (:func:`_prefetch_rows_bulk`)."""
     return module.read_threat_software(client, base_url, headers, threat_id)
@@ -2439,21 +3048,56 @@ async def evaluate(
     await _drop_inventory_held(db, row.organization_id, decision.record)
     _step("inventory")
     _count_lookup_attempts(decision.record, row.decision)
+    if decision.record.get("incomplete") is True:
+        # #6237: a read the decision needs did not answer: the gate has not decided. The signal stays (or goes
+        # back to) ``new`` with a pending record and the new-signal recheck reads it again on the capped backoff,
+        # until a read answers. Never an Unmatched verdict taken on what the session holds, never a give-up.
+        if not remote_reads and row.state != "new" and not _lookup_failed(row.decision):
+            # #6236: a pass that takes no remote read (a re-sighting decided on cached reads) never undoes a verdict
+            # taken with its reads, and never counts an attempt: the row keeps its decision as it is.
+            return None
+        previous = row.decision if isinstance(row.decision, dict) else {}
+        pending = waiting_for_opencti(decision.record, previous, at)
+        retry_at = previous.get("retry_at") if previous.get("waiting_for") == WAITING_FOR_OPENCTI else None
+        if isinstance(retry_at, str) and retry_at > at.isoformat():
+            # #6236: an attempt inside the backoff window (a re-sighting decided on cached reads) is not counted:
+            # one counted attempt per window, whatever the sighting rate.
+            pending["lookup_attempts"] = previous.get("lookup_attempts") or pending["lookup_attempts"]
+            pending["retry_at"] = retry_at
+        else:
+            pending["retry_at"] = (at + lookup_backoff(pending["lookup_attempts"])).isoformat()
+        row.decision = pending
+        row.state = "new"
+        mark_gate_attempt(row, at)
+        return None
     row.state = decision.state
     row.decision = decision.record
+    # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
+    # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
+    # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
+    from app.services.ctem_has_lens_repair import settled_lens
+
+    if isinstance(facts, gate.SignalFacts):
+        lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
+        if lens != facts.lens:
+            row.lens = lens
     mark_gate_attempt(row, at)
-    # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
-    if row.state == "watchlist":
-        from app.services import ctem_case_loop
+    # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
+    try:
+        # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
+        if row.state == "watchlist":
+            from app.services import ctem_case_loop
 
-        if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
-            return None
-    # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
-    if row.state in ("to_validate", "watchlist"):
-        from app.services import ctem_case_loop
+            if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
+                return None
+        # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
+        if row.state in ("to_validate", "watchlist"):
+            from app.services import ctem_case_loop
 
-        if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
-            return None
+            if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
+                return None
+    finally:
+        _step("join")
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(
@@ -2557,7 +3201,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
-_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory")
+_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
 async def _decide_and_open(
@@ -2734,15 +3378,19 @@ RECHECK_BATCH = 500
 
 #: #2542: the decisions of a build before #2542 whose OpenCTI software read failed (no ``incomplete`` flag).
 LOOKUP_FAILURES: tuple[str, ...] = ("OpenCTI did not answer", "no OpenCTI access")
-#: #2542: how many times an incomplete decision is taken (its first decision included) before it stays failed.
-LOOKUP_ATTEMPTS_MAX = 6
 #: #2542: the wait before the first retry; each next retry waits twice the previous one (5, 10, 20, 40, 80 min).
 LOOKUP_RETRY_BASE = timedelta(minutes=5)
+#: #6237: the doublings of the backoff; past them every retry waits :func:`lookup_backoff` of this many attempts
+#: (80 min). Retries never stop: a signal whose OpenCTI read did not answer is retried until a read answers.
+LOOKUP_BACKOFF_STEPS = 5
+#: #6237: what a signal waiting for an OpenCTI read says it waits for (``decision.waiting_for``).
+WAITING_FOR_OPENCTI = "opencti"
 
 
 def lookup_backoff(attempts: int) -> timedelta:
-    """#2542: how long a decision taken *attempts* times waits before the next retry."""
-    return LOOKUP_RETRY_BASE * (2 ** max(0, int(attempts) - 1))
+    """#2542: how long a decision taken *attempts* times waits before the next retry, capped (#6237)."""
+    doublings: int = min(max(0, int(attempts) - 1), LOOKUP_BACKOFF_STEPS - 1)
+    return LOOKUP_RETRY_BASE * (1 << doublings)
 
 
 def _lookup_failed(record: Any) -> bool:
@@ -2763,21 +3411,39 @@ def _lookup_failed(record: Any) -> bool:
 def _count_lookup_attempts(record: dict[str, Any], previous: Any) -> None:
     """#2542: count the decisions taken while an OpenCTI software read kept failing, on *record*.
 
-    A decision that follows an incomplete one carries ``lookup_attempts`` (the earlier
-    count plus this one; an older build's failed decision counts as one); an
-    incomplete one also says whether the retry pass takes it again
-    (``lookup_retry`` ``scheduled``) or gave up after :data:`LOOKUP_ATTEMPTS_MAX`
-    (``exhausted``), so the failed state stays visible.
+    A decision that follows an incomplete one carries ``lookup_attempts`` (the earlier count plus this
+    one; an older build's failed decision counts as one). #6237: the count only spaces the retries
+    (:func:`lookup_backoff`); it never stops them.
     """
     before = 0
     if _lookup_failed(previous):
         count = previous.get("lookup_attempts")
         before = count if isinstance(count, int) and count > 0 else 1
-    if record.get("incomplete"):
+    if record.get("incomplete") or before:
         record["lookup_attempts"] = before + 1
-        record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
-    elif before:
-        record["lookup_attempts"] = before + 1
+
+
+def waiting_for_opencti(record: dict[str, Any], previous: Any, at: datetime) -> dict[str, Any]:
+    """#6237: the record a signal keeps while an OpenCTI read its decision needs did not answer.
+
+    No reason and no outcome: the gate has not decided, so the signal stays ``new`` ("Waiting for
+    reconcile") and the new-signal recheck reads it again, on :func:`lookup_backoff`, until a read
+    answers. Never decided on what the session holds without that read, never given up. The lookups say
+    which read is missing; ``waiting_since`` keeps the first attempt that found it missing, for the
+    Signals page's OpenCTI indicator.
+    """
+    found = record.get("reconcile")
+    reconcile: dict[str, Any] = found if isinstance(found, dict) else {}
+    since = previous.get("waiting_since") if isinstance(previous, dict) else None
+    attempts = record.get("lookup_attempts")
+    return {
+        "incomplete": True,
+        "waiting_for": WAITING_FOR_OPENCTI,
+        "waiting_since": since if isinstance(since, str) and since else at.isoformat(),
+        "lookup_attempts": attempts if isinstance(attempts, int) and attempts > 0 else 1,
+        "attempted_at": at.isoformat(),
+        "reconcile": {key: reconcile.get(key) for key in ("cve_lookup", "threat_lookup", "fix_lookup")},
+    }
 
 
 @dataclass
@@ -2794,6 +3460,8 @@ class LookupRetryProgress:
     phases: dict[str, float] = field(default_factory=dict)
     #: #4524: the batch size :func:`drain_new` selected with (0: not a drain pass).
     batch: int = 0
+    #: #6221: the ``new`` rows past the grace this drain pass counted (``None``: not counted).
+    backlog: int | None = None
 
     def outcome(self) -> dict[str, int]:
         """The committed counts, the rows selected and not committed counted ``deferred``."""
@@ -2819,8 +3487,8 @@ async def recheck_lookup_failed(
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
-    ``cve_lookup`` of :data:`LOOKUP_FAILURES`), taken fewer than
-    :data:`LOOKUP_ATTEMPTS_MAX` times, whose last decision is older than
+    ``cve_lookup`` of :data:`LOOKUP_FAILURES`), whatever their attempts (#6237: never given up),
+    whose last decision is older than
     :func:`lookup_backoff`; *batch* per call, oldest first. The OpenCTI reads are
     taken up front by :func:`prepare_cve_reads` (no row lock held, connection
     released), then each row is decided in its own savepoint.
@@ -2839,8 +3507,10 @@ async def recheck_lookup_failed(
     at = now or datetime.now(UTC)
     decision = CtemSignal.decision
     attempts = func.coalesce(decision["lookup_attempts"].as_integer(), 0)
+    # #6237: no attempt cap: past the last doubling every retry waits the capped backoff, and never stops.
     due = or_(
-        *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_ATTEMPTS_MAX))
+        *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_BACKOFF_STEPS)),
+        and_(attempts >= LOOKUP_BACKOFF_STEPS, CtemSignal.updated_at < at - lookup_backoff(LOOKUP_BACKOFF_STEPS)),
     )
     # #2829: a ``version_not_verified`` decision whose OpenCTI fix read failed is retried too, and one
     # decided by a build before #2829 (no ``fixed_version_source``) is decided once more with the read.
@@ -2973,14 +3643,14 @@ def mark_lookup_cut(row: Any, previous: Any, at: datetime) -> None:
 
     *previous* is the decision the row held before the cut one (read before it, never from the row after
     its savepoint rolled back). The attempt goes into ``lookup_attempts`` like a decided retry does
-    (:func:`_count_lookup_attempts`), ``lookup_retry`` says ``exhausted`` at :data:`LOOKUP_ATTEMPTS_MAX`,
-    so a row that is always slow leaves the selection, and ``lookup_cut_at`` says why it was not decided.
+    (:func:`_count_lookup_attempts`), so the capped backoff spaces a row that is always slow (#6237: it is never
+    given up), and ``lookup_cut_at`` says why it was not decided.
     """
     record = dict(previous) if isinstance(previous, dict) else {}
+    record.pop("lookup_retry", None)
     count = record.get("lookup_attempts")
     before = count if isinstance(count, int) and count > 0 else 1
     record["lookup_attempts"] = before + 1
-    record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
     record["lookup_cut_at"] = at.isoformat()
     row.decision = record
     mark_gate_attempt(row, at)
@@ -3025,7 +3695,9 @@ async def recheck_parked(
                 .as_string()
                 .in_((gate.VERSION_NOT_AFFECTED_CODE, gate.ASSET_NOT_SEEN_CODE)),
             ),
-        )
+        ),
+        # #6360: a profile save never decides again a signal a rollback retracted.
+        not_rolled_back(),
     ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
@@ -3134,11 +3806,17 @@ async def _decide_again(
             profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
             links[org] = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
     _lap("profile")
+    # #6207: the attempts of every row of the new-signal lane are kept for its record. #6237: no row is ever decided
+    # without the reads it needs (the #6207 age bound decided an old row on what the session held): every row takes
+    # its reads, and a read that does not answer keeps it ``new``, retried on the capped backoff.
+    new_lane = rotate and lane == BULK_LANE_NEW
+    attempts = {id(row): recheck_attempts(row) for row in rows} if new_lane else {}
+    total = len(rows)
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
         # #4524 slice 5: a large batch keeps 0.1 s a row to decide what it prepares, never only the fixed reserve.
-        until = None if deadline is None else deadline - decide_reserve(len(rows), deadline - time.monotonic())
+        until = None if deadline is None else deadline - decide_reserve(total, deadline - time.monotonic())
         # #4409 fifth reopen: the bulk CVE read's figures go into the pass phases (``bulk_*``).
         bulk: dict[str, float] = {}
         # #5972: the lookup retry bounds each row's reads by its row limit, as it bounds each decision.
@@ -3160,7 +3838,10 @@ async def _decide_again(
             if left:
                 counts["deferred"] = len(left)
                 if rotate and any(row is stop for row in left):
-                    mark_gate_attempt(stop, at)
+                    if new_lane:
+                        rotate_new(stop, at)
+                    else:
+                        mark_gate_attempt(stop, at)
             if phases is not None:
                 # #6134: the rows the cache prepared past the row the reads stopped at, in the pass outcome.
                 phases["rows_from_cache"] = phases.get("rows_from_cache", 0) + len(rows) - leftover["cut"] - len(left)
@@ -3183,27 +3864,49 @@ async def _decide_again(
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     # #4409 third reopen: the rows the decision step got and the slowest row's seconds by step, in the outcome.
     slowest: dict[str, float] = {}
+    # #6221: every decided row's seconds by step, in the pass phases (``decide_<step>``).
+    sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
+    from app.services.ctem_case_loop import open_cases_per_pass
+
+    # #6221 slice 2: the related signals, recorders and case-opening switch read once for the batch, not once a row.
+    # #6359: the related signals are read before the rows, a phase of their own (``related_read``) bounded by a
+    # share of the decision window; with *isolate* and a *deadline*, a row whose subject it did not reach waits.
+    reads_per_pass = decide_reads_per_pass(
+        rows,
+        read_until=related_read_until(decide_by) if decide_by is not None else None,
+        defer_unread=isolate and decide_by is not None,
+    )
+    held_reads = reads_per_pass.__enter__()
+    checkpoint = _settings_fresh_after(checkpoint)
     try:
-        await _decide_rows(
-            db,
-            rows,
-            counts,
-            by_reader,
-            profiles,
-            links,
-            fallback,
-            at,
-            isolate,
-            decide_by,
-            _lap,
-            checkpoint,
-            slowest,
-            row_seconds=row_seconds,
-            cut=cut,
-            bound_cut=bound_cut,
-        )
+        if rows and held_reads.subjects:
+            await prepare_related(db, held_reads)
+        _lap("related_read")
+        # #6221: the held-row joins read the open cases of an organization once for the batch, not once a row.
+        with open_cases_per_pass():
+            await _decide_rows(
+                db,
+                rows,
+                counts,
+                by_reader,
+                profiles,
+                links,
+                fallback,
+                at,
+                isolate,
+                decide_by,
+                _lap,
+                checkpoint,
+                slowest,
+                row_seconds=row_seconds,
+                cut=cut,
+                bound_cut=bound_cut,
+                sums=sums,
+            )
+        if new_lane:
+            _keep_recheck_attempts(rows, attempts)
         if rotate:
             # #5988: no row decided: the rows the decision bound cut after a real try are charged and rotated too.
             if not _decided(counts):
@@ -3215,14 +3918,21 @@ async def _decide_again(
             for row in rows:
                 # the gate never decides ``new``: a row still there was deferred
                 if id(row) not in held and row.state == "new":
-                    mark_gate_attempt(row, at)
+                    if not new_lane:
+                        mark_gate_attempt(row, at)
+                    elif (row.decision or {}).get("waiting_for") != WAITING_FOR_OPENCTI:
+                        # #6237: a row left waiting for OpenCTI already carries its attempt and its retry time.
+                        rotate_new(row, at)
     finally:
+        reads_per_pass.__exit__(None, None, None)
         _lap("decide")
         if phases is not None:
             for step, seconds in spent.items():
                 phases[step] = round(phases.get(step, 0.0) + seconds, 3)
             phases["rows_prepared"] = phases.get("rows_prepared", 0) + len(rows)
             phases["rows_decided"] = phases.get("rows_decided", 0) + _decided(counts)
+            for step, seconds in (sums or {}).items():
+                phases[f"decide_{step}"] = round(phases.get(f"decide_{step}", 0.0) + seconds, 3)
             if slowest and slowest.get("total", 0.0) > phases.get("slowest_row", 0.0):
                 for step in [key for key in phases if key.startswith("slowest_row_")]:
                     del phases[step]
@@ -3234,8 +3944,9 @@ async def _decide_again(
 
 
 def _decided(counts: dict[str, int]) -> int:
-    """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``)."""
-    return sum(n for state, n in counts.items() if state not in ("deferred", "failed"))
+    """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``; #6237: and ``new``,
+    a row whose read did not answer and that waits for OpenCTI)."""
+    return sum(n for state, n in counts.items() if state not in ("deferred", "failed", "new"))
 
 
 #: #5988: the seconds a row's decision must have run before a cut by the decision bound charges it an attempt
@@ -3261,8 +3972,11 @@ async def _decide_rows(
     row_seconds: float | None = None,
     cut: list[tuple[Any, Any]] | None = None,
     bound_cut: list[tuple[Any, Any]] | None = None,
+    sums: dict[str, float] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
+
+    #6221: *sums* (when given) gets every row's seconds by step of :func:`evaluate`, not only the slowest row's.
 
     #4409: *deadline* (the decision bound, the decide floor included) bounds the decisions and the
     OpenCRQ read alike: a read that needs more is cut, never cached, and its rows wait for the next pass.
@@ -3276,6 +3990,8 @@ async def _decide_rows(
     #5988: a row *deadline* cut first, after :data:`LOOKUP_CUT_MIN_SECONDS`, goes to *bound_cut* instead; a cut
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     """
+    from app.services.ctem_case_loop import forget_pass_open_cases
+
     since = 0
     last_commit = time.monotonic()
     for index, row in enumerate(rows):
@@ -3330,7 +4046,15 @@ async def _decide_rows(
                         await decide()
                     else:
                         await asyncio.wait_for(decide(), timeout=limit)
+            except RelatedReadUnfinishedError:
+                # #6359: the batch's related-signals read did not reach this row's subject in its time: the row
+                # waits for the next pass like a row the deadline deferred, never counted failed.
+                forget_pass_open_cases()
+                counts["deferred"] = counts.get("deferred", 0) + 1
+                continue
             except TimeoutError:
+                # #6221: the savepoint rolled back: the open cases the pass held may carry its writes.
+                forget_pass_open_cases()
                 if limit is None or time.monotonic() - started < limit:
                     # A read's own timeout, not the row's limit: the row failed like any other error.
                     logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
@@ -3352,6 +4076,7 @@ async def _decide_rows(
                 )
                 continue
             except Exception as exc:
+                forget_pass_open_cases()
                 if session_unusable(exc):
                     # #4687: a lost or invalidated connection is no row's failure: every next row would
                     # fail on the same dead transaction and the caller's commit raise PendingRollbackError.
@@ -3365,6 +4090,9 @@ async def _decide_rows(
         finally:
             _EVALUATE_TIMINGS.reset(token)
             took = round(time.monotonic() - started, 3)
+            if sums is not None:
+                for step, seconds in timings.items():
+                    sums[step] = sums.get(step, 0.0) + seconds
             if slowest is not None and took >= slowest.get("total", -1.0):
                 slowest.clear()
                 slowest.update(timings)
@@ -3378,6 +4106,19 @@ def _row_limit(row_seconds: float | None, deadline: float | None) -> float | Non
     if deadline is None:
         return max(0.0, row_seconds)
     return max(0.0, min(row_seconds, deadline - time.monotonic()))
+
+
+def _raise_if_session_unusable(exc: BaseException) -> None:
+    """Re-raise *exc* when it left the session unusable (:func:`session_unusable`), never a row's own failure.
+
+    A per-row read that swallowed a ``PendingRollbackError`` (the connection invalidated mid-pass, a worker
+    rollout) went on with the next row on the same dead session: each row logged the same failure, was marked
+    a failed read, and the pass ended in a rollback error instead of releasing its session at once. Raised, the
+    error reaches the pass's own handler (``ctem_background_passes._decide_within``), which keeps the batches
+    committed and starts the next run on a fresh session. Any other error is still the row's alone.
+    """
+    if session_unusable(exc):
+        raise exc
 
 
 def session_unusable(exc: BaseException) -> bool:
@@ -3435,7 +4176,9 @@ RECHECK_NEW_BATCH = RECHECK_BATCH
 RECHECK_NEW_SECONDS = 90
 #: How long one :func:`drain_new` pass may keep deciding batches before it hands the tick back.
 RECHECK_NEW_BUDGET_SECONDS = 20.0
-#: #4524: past this many ``new`` rows past the grace, the drain runs on its backlog cadence and budget.
+#: #4524: past this many ``new`` rows past the grace, the drain runs on its backlog cadence and budget at once.
+#: #6221: no longer the only way in: a pass that left more rows than it decided enters the backlog settings too
+#: (:func:`settle_backlog_regime`), and the backlog settings stay until the backlog is drained.
 RECHECK_NEW_BACKLOG_ROWS = 2 * RECHECK_NEW_BATCH
 #: #4524: the slot of :func:`recheck_new_due` on a backlog: shorter than one cycle of the background loop
 #: (``ctem_background_passes.LOOP_SECONDS``), so the drain runs on every cycle instead of every other one.
@@ -3454,6 +4197,13 @@ RECHECK_NEW_BACKLOG_BATCH = 25
 DECIDE_SECONDS_PER_ROW = 0.1
 #: #4524: the ``new`` rows past the grace the last drain pass of this process counted (``None`` before a count).
 _new_backlog: int | None = None
+#: #6221: at most this many ``new`` rows left past the grace is a drained backlog: one backlog batch.
+RECHECK_NEW_DRAINED_ROWS = RECHECK_NEW_BACKLOG_BATCH
+#: #6221: whether the drain runs on its backlog settings (``None`` before the first pass of this process decided it:
+#: the count alone then says it, :func:`new_backlog_high`).
+_backlog_regime: bool | None = None
+#: #6221: why the drain runs on the settings it runs on (read in the pass settings and the pass log).
+_backlog_reason: str = ""
 
 
 def recheck_clock() -> Any:
@@ -3472,6 +4222,92 @@ def mark_gate_attempt(row: Any, at: datetime) -> None:
     row.gate_attempted_at = at
 
 
+#: #6207: past the grace, the record age from which a ``new`` row takes the first places of a backlog batch (oldest
+#: first). #6237: such a row is still decided with its reads, never on what the session holds.
+RECHECK_NEW_MAX_AGE = timedelta(hours=2)
+
+
+def recheck_attempts(row: Any) -> int:
+    """#6207: how many times the new-signal recheck rotated *row* undecided (kept on its pending decision)."""
+    record = getattr(row, "decision", None)
+    count = record.get("recheck_attempts") if isinstance(record, dict) else None
+    return count if isinstance(count, int) and count > 0 else 0
+
+
+def retry_due(at: datetime) -> Any:
+    """#6237: the clause a ``new`` row waiting for OpenCTI passes once its capped backoff (``retry_at``) is over."""
+    from sqlalchemy import or_
+
+    retry_at = CtemSignal.decision["retry_at"].as_string()
+    return or_(retry_at.is_(None), retry_at <= at.isoformat())
+
+
+def rotate_new(row: Any, at: datetime) -> None:
+    """#6207: *row* left ``new`` by the new-signal recheck: rotated (:func:`mark_gate_attempt`), its attempt counted.
+
+    The count lives on the row's pending decision (``recheck_attempts``, ``recheck_rotated_at``): a ``new`` row
+    holds no gate decision, and a row a case delete released starts again from none.
+    """
+    record = dict(row.decision) if isinstance(getattr(row, "decision", None), dict) else {}
+    record["recheck_attempts"] = recheck_attempts(row) + 1
+    record["recheck_rotated_at"] = at.isoformat()
+    row.decision = record
+    mark_gate_attempt(row, at)
+
+
+def _keep_recheck_attempts(rows: list[Any], attempts: dict[int, int]) -> None:
+    """#6207: the rows the new-signal recheck decided keep their rotations on their decision.
+
+    A row rotated before carries ``recheck_attempts`` (this attempt included). #6237: a row whose read did not
+    answer stays ``new`` waiting for OpenCTI (:func:`waiting_for_opencti`) and is never decided without it.
+    """
+    for row in rows:
+        record = row.decision if row.state != "new" else None
+        if not isinstance(record, dict):
+            continue
+        before = attempts.get(id(row), 0)
+        if not before:
+            continue
+        record = dict(record)
+        record["recheck_attempts"] = before + 1
+        row.decision = record
+
+
+#: #6207: the places of a backlog batch :func:`recheck_new` keeps for the rows past the age bound, oldest first.
+RECHECK_NEW_AGED_ROWS = 5
+
+
+async def _aged_new_rows(db: AsyncSession, at: datetime, grace: timedelta, limit: int) -> list[CtemSignal]:
+    """#6207: up to *limit* ``new`` rows recorded :data:`RECHECK_NEW_MAX_AGE` past *grace* ago, oldest first.
+
+    Read in a savepoint: a failed read answers none, and the batch is selected on the recheck clock alone, as before.
+    """
+    if limit <= 0:
+        return []
+    try:
+        async with db.begin_nested():
+            return list(
+                (
+                    await db.execute(
+                        select(CtemSignal)
+                        .where(
+                            CtemSignal.state == "new",
+                            recheck_clock() < at - grace,
+                            CtemSignal.created_at < at - grace - RECHECK_NEW_MAX_AGE,
+                            retry_due(at),
+                        )
+                        .order_by(CtemSignal.created_at)
+                        .limit(limit)
+                    )
+                ).scalars()
+            )
+    except Exception as exc:
+        if session_unusable(exc):
+            raise
+        logger.debug("CTEM new-signal recheck: aged rows not read", exc_info=True)
+        return []
+
+
 async def count_new_backlog(
     db: AsyncSession,
     *,
@@ -3483,7 +4319,7 @@ async def count_new_backlog(
     at = now or datetime.now(UTC)
     bounded = (
         select(CtemSignal.id)
-        .where(CtemSignal.state == "new", recheck_clock() < at - grace)
+        .where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
         .limit(max(1, int(cap)) + 1)
         .subquery()
     )
@@ -3501,8 +4337,55 @@ def new_backlog_count() -> int | None:
 
 
 def new_backlog_high() -> bool:
-    """#4524: whether the last count of this process was over :data:`RECHECK_NEW_BACKLOG_ROWS`."""
+    """#4524: whether the drain runs on its backlog settings (cadence, budget, batch).
+
+    #6221: the regime the last drain pass settled (:func:`settle_backlog_regime`); before any pass of this process
+    settled one, whether the last count was over :data:`RECHECK_NEW_BACKLOG_ROWS`.
+    """
+    if _backlog_regime is not None:
+        return _backlog_regime
     return _new_backlog is not None and _new_backlog > RECHECK_NEW_BACKLOG_ROWS
+
+
+def _enter_backlog(reason: str) -> None:
+    """#6221: the drain runs on its backlog settings from now on, for *reason*."""
+    global _backlog_regime, _backlog_reason
+    _backlog_regime, _backlog_reason = True, reason
+
+
+def new_backlog_regime() -> tuple[str, str]:
+    """#6221: the settings the drain runs on (``backlog`` or ``small``) and why."""
+    regime = "backlog" if new_backlog_high() else "small"
+    if _backlog_reason:
+        return regime, _backlog_reason
+    return regime, "over_threshold" if regime == "backlog" else "no_backlog_counted"
+
+
+def settle_backlog_regime(counted: int, decided: int) -> tuple[str, str]:
+    """#6221: the settings the next drain pass runs on, from this pass's count and the rows it decided.
+
+    The fixed :data:`RECHECK_NEW_BACKLOG_ROWS` cliff left a backlog of 500-1,000 rows on the small settings, at
+    about 25-30 rows a minute while it grew. Now a pass that left more rows ``new`` than it decided (and more than
+    :data:`RECHECK_NEW_DRAINED_ROWS`) hands the next pass the backlog budget and cadence, and the backlog settings
+    stay until the rows left are at most :data:`RECHECK_NEW_DRAINED_ROWS` (hysteresis: no flapping on a backlog the
+    backlog settings hold steady). A count at its cap (over the threshold) is a backlog of unknown size: never drained.
+    Nothing is capped or given up: the rows left stay ``new`` for the next pass.
+    """
+    global _backlog_regime, _backlog_reason
+    saturated = counted > RECHECK_NEW_BACKLOG_ROWS
+    left = max(0, counted - max(0, decided))
+    if new_backlog_high():
+        if not saturated and left <= RECHECK_NEW_DRAINED_ROWS:
+            _backlog_regime, _backlog_reason = False, "drained"
+        else:
+            _backlog_regime, _backlog_reason = True, "over_threshold" if saturated else "draining"
+    elif saturated:
+        _backlog_regime, _backlog_reason = True, "over_threshold"
+    elif left > RECHECK_NEW_DRAINED_ROWS and left > decided:
+        _backlog_regime, _backlog_reason = True, "left_more_than_decided"
+    else:
+        _backlog_regime, _backlog_reason = False, "keeping_up"
+    return new_backlog_regime()
 
 
 def new_recheck_budget(default: float) -> float:
@@ -3545,16 +4428,15 @@ async def recheck_new(
     reads the cache holds.
     """
     at = now or datetime.now(UTC)
-    rows = list(
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.state == "new", recheck_clock() < at - grace)
-                .order_by(recheck_clock())
-                .limit(max(1, int(batch)))
-            )
-        ).scalars()
-    )
+    size = max(1, int(batch))
+    # #6207: on a backlog the oldest rows by record time past the age bound take the first places of the batch: a
+    # row rotated behind a backlog of thousands would otherwise reach its age bound and still wait for its turn.
+    rows = await _aged_new_rows(db, at, grace, min(RECHECK_NEW_AGED_ROWS, size)) if new_backlog_high() else []
+    picked = select(CtemSignal).where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
+    if rows:
+        picked = picked.where(CtemSignal.id.notin_([row.id for row in rows]))
+    if size > len(rows):
+        rows += list((await db.execute(picked.order_by(recheck_clock()).limit(size - len(rows)))).scalars())
     # #4409: rotate: the rows reached but left ``new`` move behind the backlog, never selected again first.
     if progress is None:
         return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, rotate=True, lane=BULK_LANE_NEW)
@@ -3672,6 +4554,11 @@ async def drain_new(
         counted = await count_new_backlog(db, now=now, grace=grace)
         if counted is not None:
             _new_backlog = counted
+            # #6221: this pass's count, read once the pass ends to settle the next pass's settings.
+            progress.backlog = counted
+            if counted > RECHECK_NEW_BACKLOG_ROWS and not new_backlog_high():
+                # #6221: a count over the threshold takes the backlog settings in this very pass, as before.
+                _enter_backlog("over_threshold")
         size = backlog_batch(size)
         progress.batch = size
         # #4524 slice 5: the batch size in the pass phases, so a reading never derives it from sums.
@@ -3730,6 +4617,41 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
 HELD_BY_SCOPE: tuple[str, ...] = ("primary_asset_below_policy", "criticality_unknown", "below_scope_threshold")
+#: #6360: the evidence key a rollback writes on each signal it retracts (``ctem_attack_surface.rollback_provider_added_pass``).
+ROLLED_BACK_EVIDENCE = "rolled_back"
+
+
+def not_rolled_back() -> Any:
+    """#6360: the SQL clause of the signals no rollback retracted, for every sync recheck selection.
+
+    A rollback writes ``evidence.rolled_back`` on each signal it retracts: that tombstone keeps it out of
+    every recheck an inventory sync or a profile save runs, so a sync never decides it again. A new sighting
+    of the signal replaces its evidence (``ctem_signals.merge_evidence`` starts from the incoming evidence),
+    which lifts the tombstone: only a new sighting decides a retracted signal again.
+    """
+    return CtemSignal.evidence[ROLLED_BACK_EVIDENCE].as_string().is_(None)
+
+
+#: #6360: the confirmations (a case to open or a case joined) one held recheck of a sync makes at most when
+#: ``CTEM_RECHECK_HELD_OPEN_CAP`` is not set (0 or less: no cap); the rest stay held for the next sync.
+HELD_OPEN_CAP_DEFAULT = 50
+#: #6360: the states of a held signal the recheck confirmed: it opens a case at the next sweep, or joined one.
+OPENING_STATES: tuple[str, ...] = ("confirmed", "case_opened")
+
+
+def held_open_cap() -> int:
+    """#6360: ``CTEM_RECHECK_HELD_OPEN_CAP`` (0 or less: no cap), else :data:`HELD_OPEN_CAP_DEFAULT`."""
+    import os
+
+    try:
+        return int(os.environ.get("CTEM_RECHECK_HELD_OPEN_CAP") or HELD_OPEN_CAP_DEFAULT)
+    except ValueError:
+        return HELD_OPEN_CAP_DEFAULT
+
+
+def openings(counts: dict[str, int]) -> int:
+    """#6360: the signals *counts* (a recheck's counts by state) says were confirmed or joined to a case."""
+    return sum(int(counts.get(state) or 0) for state in OPENING_STATES)
 
 
 async def recheck_held(
@@ -3740,6 +4662,7 @@ async def recheck_held(
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
     prefetched: bool = False,
+    open_budget: int | None = None,
 ) -> dict[str, int]:
     """#1591 S3: the watchlist signals held for scope, decided before *since*, decided again.
 
@@ -3750,9 +4673,28 @@ async def recheck_held(
     ``updated_at`` moves past *since*, so the next call skips it. A signal the
     gate confirms waits for the case sweep (one case per fix key). The caller commits.
     *prefetched*: a caller deciding inside a savepoint ran :func:`prefetch_held` before it (#2781).
+
+    #6360: *open_budget* (when given) bounds the signals this call confirms (:data:`OPENING_STATES`): the rows
+    are decided in chunks no larger than the confirmations left, so the call never passes it, and the rows it
+    did not reach stay held, counted ``capped`` (their ``updated_at`` unchanged: the next sync takes them).
+    A rollback-retracted signal is never selected (:func:`not_rolled_back`).
     """
     rows = await _held_for_recheck(db, organization_id=organization_id, since=since, batch=batch)
-    return await _decide_again(db, rows, now=now, prefetched=prefetched)
+    if open_budget is None:
+        return await _decide_again(db, rows, now=now, prefetched=prefetched)
+    counts: dict[str, int] = {}
+    left = max(0, int(open_budget))
+    index = 0
+    while index < len(rows) and left > 0:
+        chunk = rows[index : index + left]
+        index += len(chunk)
+        decided = await _decide_again(db, chunk, now=now, prefetched=prefetched)
+        for state, count in decided.items():
+            counts[state] = counts.get(state, 0) + count
+        left -= openings(decided)
+    if index < len(rows):
+        counts["capped"] = len(rows) - index
+    return counts
 
 
 #: #4442: the reason code of a vulnerability signal the gate held because it read no score.
@@ -3802,6 +4744,55 @@ async def recheck_score_missing(
         return {}
     await prepare_cve_reads(db, rows, release=False)
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+
+
+#: #6320: how long a ``score_missing`` hold waits before its scores are read again (OpenCTI scores a CVE later).
+SCORE_MISSING_RECHECK_AFTER = timedelta(hours=6)
+#: #6320: the ``score_missing`` rows one scheduled recheck call selects at most.
+SCORE_MISSING_RECHECK_BATCH = 200
+
+
+def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
+    """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` before *cutoff*."""
+    return (
+        CtemSignal.state == "watchlist",
+        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
+        CtemSignal.updated_at < cutoff,
+        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
+    )
+
+
+async def recheck_score_missing_due(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = SCORE_MISSING_RECHECK_BATCH,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """#6320: the vulnerability signals held ``score_missing`` for :data:`SCORE_MISSING_RECHECK_AFTER`, decided again.
+
+    ``missing_score`` ``hold`` keeps a signal on the watchlist until a score is read, but nothing else re-reads
+    it: :func:`recheck_held` takes the scope reasons only, and the OpenCTI update that scores a CVE sights the
+    vulnerability's own signal, never the relationship signal keyed on the CVE. Every organization's oldest
+    such rows are decided again with the same gate, each in its own savepoint, within *deadline*: a row now
+    scored is weighed on today's policy, one still unscored keeps ``score_missing`` and its moved
+    ``updated_at`` puts it back at the end of the queue. A signal the gate confirms waits for the case sweep.
+    The caller commits.
+    """
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    return await _decide_again(db, rows, now=now, isolate=True, deadline=deadline)
 
 
 async def recheck_source_unmatched(
@@ -3875,13 +4866,44 @@ def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
     return list(out)
 
 
-def _version_unverified_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*."""
+def written_products(software: Mapping[str, Any] | None) -> list[str]:
+    """#6335: every product an endpoint read reports, with a running version or not, each once (pure)."""
+    out: dict[str, None] = {}
+    for rows in (software or {}).values():
+        for row in rows or ():
+            if isinstance(row, Mapping):
+                product = str(row.get("product") or "").strip()
+                if product:
+                    out[product] = None
+    return list(out)
+
+
+def _version_unverified_filter(
+    organization_id: uuid.UUID, since: datetime, *, unresolved: bool = False, exclude_source: str | None = None
+) -> tuple[Any, ...]:
+    """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*.
+
+    #6335: with *unresolved*, the ``to_validate`` / ``subject_unresolved`` signals of any source too, but
+    *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
+    """
+    from sqlalchemy import and_, or_
+
+    reason = CtemSignal.decision["reason_code"].as_string()
+    waiting: Any = reason == "version_not_verified"
+    if unresolved:
+        parked: Any = reason == "subject_unresolved"
+        if exclude_source:
+            parked = and_(
+                parked,
+                or_(CtemSignal.source_provider.is_(None), CtemSignal.source_provider != exclude_source),
+            )
+        waiting = or_(waiting, parked)
     return (
         CtemSignal.organization_id == organization_id,
         CtemSignal.state == "to_validate",
-        CtemSignal.decision["reason_code"].as_string() == "version_not_verified",
+        waiting,
         CtemSignal.updated_at < since,
+        not_rolled_back(),  # #6360: #6335's subject_unresolved widening never takes a retracted signal
     )
 
 
@@ -3903,34 +4925,62 @@ class VersionRecheckMatcher:
     Used by one recheck at a time, from its CPU lane thread (:func:`run_in_cpu_lane`).
     """
 
-    def __init__(self, products: list[str]) -> None:
+    def __init__(
+        self, products: list[str], written: list[str] | None = None, exclude_source: str | None = None
+    ) -> None:
         self.products = list(products)
+        # #6335: every product the read wrote (a version or not): a ``subject_unresolved`` signal of any source
+        # naming one of them is decided again too; empty keeps the #5700 ``version_not_verified`` recheck alone.
+        self.written = list(dict.fromkeys([*self.products, *(written or ())])) if written else []
+        self.exclude_source = exclude_source or None
         self.after: tuple[datetime, uuid.UUID] | None = None
         self.unfinished = False
         self._index: Any = None
         self._seen: dict[str, bool] = {}
+        self._written_index: Any = None
+        self._written_seen: dict[str, bool] = {}
 
-    def names(self, refs: list[Any]) -> bool:
-        """Whether one of *refs* (software references or matched products) names one of the products."""
+    @property
+    def unresolved(self) -> bool:
+        """#6335: whether the ``subject_unresolved`` signals are rechecked too."""
+        return bool(self.written)
+
+    def names(self, refs: list[Any], reason: str | None = None) -> bool:
+        """Whether one of *refs* (software references or matched products) names one of the products.
+
+        #6335: a *reason* ``subject_unresolved`` is matched against every written product, any other against
+        the products read with a running version.
+        """
+        written = reason == "subject_unresolved" and self.unresolved
+        seen = self._written_seen if written else self._seen
         for ref in refs:
             text = str(ref or "")
             if not text.strip():
                 continue
-            hit = self._seen.get(text)
+            hit = seen.get(text)
             if hit is None:
-                if self._index is None:
-                    from app.services.ctem_primary_assets import ProductIndex
-
-                    self._index = ProductIndex(self.products)
-                hit = self._seen[text] = self._index.any_match(text)
+                hit = seen[text] = self._index_for(written).any_match(text)
             if hit:
                 return True
         return False
 
+    def _index_for(self, written: bool) -> Any:
+        from app.services.ctem_primary_assets import ProductIndex
+
+        if written:
+            if self._written_index is None:
+                self._written_index = ProductIndex(self.written)
+            return self._written_index
+        if self._index is None:
+            self._index = ProductIndex(self.products)
+        return self._index
+
     def pick(
         self, page: list[Any], want: int, budget_s: float = VERSION_RECHECK_MATCH_BUDGET_S
     ) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
-        """The ids of *page* rows ``(id, updated_at, software_refs, products)`` naming a product, *want* at most.
+        """The ids of *page* rows ``(id, updated_at, software_refs, products[, reason_code])`` naming a product.
+
+        *want* ids at most.
 
         Answers the ids, the key of the last row read and whether the page was read to its end (False:
         *want* reached or *budget_s* spent). Pure CPU: called in a CPU lane thread, never on the loop.
@@ -3940,8 +4990,9 @@ class VersionRecheckMatcher:
         last: tuple[datetime, uuid.UUID] | None = None
         for row in page:
             sid, updated_at, refs, products = row[0], row[1], row[2], row[3]
+            reason = row[4] if len(row) > 4 else None
             last = (updated_at, sid)
-            if self.names([*_refs_list(refs), *_refs_list(products)]):
+            if self.names([*_refs_list(refs), *_refs_list(products)], reason):
                 ids.append(sid)
                 if len(ids) >= want:
                     return ids, last, False
@@ -3969,8 +5020,16 @@ async def _version_recheck_ids(
     scanned = 0
     exhausted = False
     while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
-        query = select(CtemSignal.id, CtemSignal.updated_at, reconcile["software_refs"], reconcile["products"]).where(
-            *_version_unverified_filter(organization_id, since)
+        query = select(
+            CtemSignal.id,
+            CtemSignal.updated_at,
+            reconcile["software_refs"],
+            reconcile["products"],
+            CtemSignal.decision["reason_code"].as_string(),
+        ).where(
+            *_version_unverified_filter(
+                organization_id, since, unresolved=matcher.unresolved, exclude_source=matcher.exclude_source
+            )
         )
         if after is not None:
             query = query.where(
@@ -4005,6 +5064,8 @@ async def recheck_version_unverified(
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
     matcher: VersionRecheckMatcher | None = None,
+    written: list[str] | None = None,
+    exclude_source: str | None = None,
 ) -> dict[str, int]:
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
@@ -4022,10 +5083,16 @@ async def recheck_version_unverified(
     :data:`VERSION_RECHECK_MATCH_BUDGET_S`; *matcher* (one per sync run) keeps the index, the answers per
     reference and the read position across rounds, moved only once a round's decisions are taken, and
     ``matcher.unfinished`` when the round was cut before the candidates ran out with fewer than *batch* found.
+
+    #6335: with *written* (every product the read wrote), the ``to_validate`` / ``subject_unresolved``
+    signals of any source naming one of them are decided again in the same scan, budget and lane: an
+    OpenCTI signal on a product a Defender or Intune read just wrote no longer waits for its next update.
+    *exclude_source* leaves out the unresolved signals of the sync's own source, already taken by
+    :func:`recheck_source_unmatched` in the same run.
     """
-    if not products:
+    if not products and not written and not (matcher is not None and matcher.unresolved):
         return {}
-    matcher = matcher if matcher is not None else VersionRecheckMatcher(products)
+    matcher = matcher if matcher is not None else VersionRecheckMatcher(products, written, exclude_source)
     matcher.unfinished = False
     want = max(1, int(batch))
     ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)
@@ -4078,6 +5145,7 @@ def _source_unmatched_filter(
         CtemSignal.source_provider == source,
         CtemSignal.updated_at < since,
         waiting,
+        not_rolled_back(),  # #6360
     )
 
 
@@ -4100,6 +5168,8 @@ def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]
         CtemSignal.state == "watchlist",
         CtemSignal.updated_at < since,
         CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+        # #6360: a signal a rollback retracted is decided again by a new sighting only, never by a sync.
+        not_rolled_back(),
     )
 
 

@@ -754,6 +754,8 @@ async def update_case(
     recorded_for: str | None = None,
     acceptance_answered: bool = False,
     acting_agent: str | None = None,
+    decided_in_words_by: str | None = None,
+    side_report: list[dict[str, Any]] | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -782,6 +784,11 @@ async def update_case(
     date edited, one ``state`` event, ``state_since`` kept) as that decision says, by an agent too. The
     *actor* is then the person whose decision is applied; *acting_agent* names the agent that applies it
     (the side findings it records keep that agent, never the person, as ``recorded_by_agent_id``).
+
+    *decided_in_words_by* (#6279): the caller checked that this person answered a decision of this case in their
+    own words (``ctem_gate_answer.person_answered_decision``: answered, a user id, no component on their behalf)
+    and the agent read a close in them: a dismissal or a close without its re-test is that person's decision, as
+    the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -826,7 +833,7 @@ async def update_case(
         rules.check_owner(case.state, owned)
     else:
         answered = False
-        if resolution_kind == rules.DISMISSED and actor_kind != "user":
+        if resolution_kind == rules.DISMISSED and actor_kind != "user" and not decided_in_words_by:
             dismissal = await dismissal_answer(db, case.id)
         trigger_path = getattr(case, "trigger_path", None)
         if (
@@ -839,7 +846,7 @@ async def update_case(
             )
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
-            answered = await close_without_retest_answered(db, case.id)
+            answered = bool(decided_in_words_by) or await close_without_retest_answered(db, case.id)
         rules.check_transition(
             current=case.state,
             target=state,
@@ -853,7 +860,7 @@ async def update_case(
             validations=getattr(case, "validations", None),
             close_without_retest_answered=answered,
             resolution_kind=resolution_kind,
-            dismissal_answered=dismissal is not None,
+            dismissal_answered=dismissal is not None or bool(decided_in_words_by),
             trigger_path=trigger_path,
             acceptance_answered=acceptance_answered,
         )
@@ -861,7 +868,8 @@ async def update_case(
             from app.services import ctem_case_side_findings as side
 
             # #4994: the side findings of the case become signals before any close; one that cannot
-            # be recorded holds the close, with the reason.
+            # be recorded holds the close, with the reason. #6375: through the closer's own intake (an
+            # agent's tool, a person's API), each outcome in *side_report* for the close's response.
             outcomes: list[Any] = []
             failed = await side.record_pending_before_close(
                 db,
@@ -871,6 +879,8 @@ async def update_case(
                 pending=outcomes,
                 recorded_by=recorded_for,
                 agent_id=(acting_agent or actor) if actor_kind == "agent" and recorded_for else None,
+                recorded_via=side.CLOSER_INTAKE.get(actor_kind, "listener"),
+                report=side_report,
             )
             if failed:
                 raise rules.CaseRuleError(side.held_close_message(failed))
@@ -947,7 +957,11 @@ async def update_case(
         evidence_text = (evidence or "").strip()
         if resolution_kind == rules.DISMISSED:
             # The person and their reason stay on the history; none given is said (#2252).
-            who = (dismissal.reason or "a person").strip() if dismissal is not None else "a person"
+            who = (
+                (dismissal.reason or "a person").strip()
+                if dismissal is not None
+                else (decided_in_words_by or "a person")
+            )
             reason_text = reason_text or rules.NO_REASON_GIVEN
             evidence_text = evidence_text or f"dismissed by {who}: not relevant, no action"
         db.add(

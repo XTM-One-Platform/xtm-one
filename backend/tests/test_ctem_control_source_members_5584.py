@@ -15,6 +15,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -31,7 +32,12 @@ HEALTH_KEY = "restore_control:control/sensor-health-nosensordata"
 
 
 @pytest.fixture(autouse=True)
-def _no_cache() -> None:
+def _no_cache() -> Iterator[None]:
+    # The reads here run on a fake clock (now=0.0, 1.0, ...): an entry left behind would be served to a later
+    # test reading on time.monotonic() while the runner's uptime is below its fake expiry (#6308 ejection).
+    source._CACHE.clear()
+    source._PENDING.clear()
+    yield
     source._CACHE.clear()
     source._PENDING.clear()
 

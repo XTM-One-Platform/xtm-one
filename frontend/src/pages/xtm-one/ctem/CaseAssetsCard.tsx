@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The one asset table of a case page (#6307): one row per asset of the case, from the case read's `asset_table`
+ * (`GET /ctem-cases/{id}`), never a second request. It replaces the Issues, Findings, Affected assets and "Named in
+ * evidence, not in inventory" sections, which showed the same assets four times and could contradict each other.
+ *
+ * #6338: each row carries ONE state the backend derives (`row_state`): Exposed, Fix unknown, No data (with its reason),
+ * Accepted, Fixed, Not affected, drawn as one badge; the version status and the per-source chip that could contradict
+ * it are gone. Hovering the badge explains it (source, product, version seen, fixed version, finding state, first and
+ * last seen, why this state); pressing it opens the finding in a panel with its link at the source; the rest of the
+ * row still opens the device page. A finding of another product on the device is a sub-line under its row, and a line
+ * above the table says what closes the case, counted from the same rows.
+ */
+import { useState } from "react";
+import { Icon } from "@filigran/design-system";
+import { useSearchParams } from "react-router-dom";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { InfoTip } from "@/components/ui/info-tip";
+import { Switch } from "@/components/ui/switch";
+import { ToneBadge } from "@/components/ui/tone-badge";
+import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
+import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
+import { formatPercent } from "@/lib/number-format";
+import { signalProviderName } from "@/lib/signal-provider-name";
+import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
+import {
+  NO_DATA_SHORT,
+  ROW_STATE_LABEL,
+  ROW_STATE_RANK,
+  ROW_STATE_TONE,
+  SOURCE_STATE_LABEL,
+  STATE_REASON,
+  closingCounts,
+  noDataShort,
+  shownAssetRows,
+  sourcesByState,
+  stateReason,
+} from "./case-asset-rows";
+import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import { cvssCellText } from "./case-cvss-line";
+import { severityLabelKey } from "./ctem-viz";
+import { INVENTORY_PATH } from "./inventory";
+import { SourceLogo } from "./inventory-icons";
+
+/** The URL key of the "Show assets not affected" switch, under the table's prefix. */
+const SHOW_NOT_AFFECTED_PARAM = "at_apart";
+
+/** The reason whose sentence already carries its date. */
+const DATED_REASON = STATE_REASON.silent;
+
+function assetHref(row: CtemCaseAssetRow): string | undefined {
+  return row.in_inventory && row.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(row.asset_id)}` : undefined;
+}
+
+/** One label and its value in the state tooltip; nothing when the value is unknown. */
+function TipFact({ label, value }: { label: string; value: string | null | undefined }) {
+  if (!value) return null;
+  return (
+    <>
+      <dt className="text-default-secondary">{label}</dt>
+      <dd className="min-w-0 break-words">{value}</dd>
+    </>
+  );
+}
+
+/** The structured explanation of a row's state (Sam, 20 Dec 2026): why, then what each source reports. */
+function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
+  const { t_i18n, intl } = useFormatter();
+  const date = (at: string | null | undefined) => (at ? intl.formatDate(at, { dateStyle: "medium" }) : null);
+  const reason = stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => date(at) ?? at);
+  const values = reason.values;
+  const sources = sourcesByState(row.sources);
+  const source = (s: CtemCaseAssetSource) => (
+    <dl key={`${s.provider}:${s.product ?? ""}`} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5" data-testid="ctem-case-asset-state-tip-source">
+      <TipFact label={t_i18n("Source")} value={signalProviderName(s.provider, t_i18n)} />
+      <TipFact label={t_i18n("Product")} value={s.product} />
+      <TipFact label={t_i18n("Version seen")} value={s.installed_version} />
+      <TipFact label={t_i18n("Fixed version")} value={s.fixed_version ?? row.fixed_version} />
+      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[s.state])} />
+      <TipFact label={t_i18n("First seen")} value={date(s.first_seen)} />
+      <TipFact label={t_i18n("Last seen")} value={date(s.last_seen)} />
+    </dl>
+  );
+  const dated = row.state_at && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  return (
+    <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
+      <span data-testid="ctem-case-asset-state-tip-why">
+        {t_i18n("Why this state: {reason}", {
+          reason: dated ? t_i18n("{reason}, read on {date}", { reason: t_i18n(reason.key, values), date: dated }) : t_i18n(reason.key, values),
+        })}
+      </span>
+      {sources.length > 0 ? (
+        sources.map(source)
+      ) : (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+          <TipFact label={t_i18n("Version seen")} value={row.running_versions.join(", ")} />
+          <TipFact label={t_i18n("Fixed version")} value={row.fixed_version} />
+        </dl>
+      )}
+      {(sources.length > 0 || (row.other_products ?? []).length > 0) && <span className="text-default-secondary">{t_i18n("Press to open the finding.")}</span>}
+    </span>
+  );
+}
+
+/**
+ * The row's one state badge (#6338): the plain label, the mark of the source it rests on, the short reason of a "No
+ * data"; a press opens the finding panel, a hover or focus its structured tooltip. A press never opens the device page.
+ */
+function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
+  const { t_i18n } = useFormatter();
+  const lead = sourcesByState(row.sources)[0];
+  const short = noDataShort(row);
+  const label = t_i18n(ROW_STATE_LABEL[row.state]);
+  return (
+    <Tip content={<StateTipBody row={row} />}>
+      <button
+        type="button"
+        onClick={() => onOpen(row)}
+        className="inline-flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus @4xl:flex-nowrap"
+        data-testid="ctem-case-asset-state"
+        data-state={row.state}
+        data-source={lead?.provider}
+        aria-label={short ? `${label}: ${t_i18n(NO_DATA_SHORT[short])}` : label}
+        aria-haspopup="dialog"
+      >
+        <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead.provider} /> : undefined}>
+          {label}
+        </ToneBadge>
+        {short && <span className="content-compact text-default-secondary">{t_i18n(NO_DATA_SHORT[short])}</span>}
+      </button>
+    </Tip>
+  );
+}
+
+/** The findings of other products on the device, one sub-line each, under the row (#6338). */
+function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
+  const { t_i18n } = useFormatter();
+  return (
+    <ul className="flex flex-col gap-1 content-compact" data-testid="ctem-case-asset-other-products" aria-label={t_i18n("Other products on this device")}>
+      {(row.other_products ?? []).map((other, i) => (
+        <li key={`${other.product ?? ""}:${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-7" data-testid="ctem-case-asset-other-product" data-state={other.state}>
+          <span className="font-medium">{other.product || t_i18n("Another product")}</span>
+          {other.installed_version && <span>{t_i18n("Version seen: {version}", { version: other.installed_version })}</span>}
+          {other.fixed_version && <span>{t_i18n("Fixed version: {version}", { version: other.fixed_version })}</span>}
+          <ToneBadge tone={other.state === "exposed" ? "orange" : "green"}>{t_i18n(ROW_STATE_LABEL[other.state])}</ToneBadge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
+function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
+  const { t_i18n, intl } = useFormatter();
+  // An accepted-risk case does not close: it reopens when the acceptance ends (#6338, point 6).
+  if (table.closing?.accepted) {
+    const until = table.closing.accepted_until;
+    const text = until
+      ? t_i18n("The risk is accepted until {date}: the case reopens then, unless the devices are fixed.", {
+          date: intl.formatDate(`${until}T00:00:00Z`, { dateStyle: "medium", timeZone: "UTC" }),
+        })
+      : t_i18n("The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.");
+    return (
+      <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable="false" data-accepted="true">
+        <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      </div>
+    );
+  }
+  const c = closingCounts(table);
+  // The server's counts cover the rows past its cap too.
+  const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
+  const noData = table.closing ? table.closing.counts.no_data + (table.ids_only?.count ?? 0) : c.noData;
+  const conditions: string[] = [];
+  if (c.below > 0)
+    conditions.push(
+      c.fix
+        ? t_i18n("{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}", { count: c.below, fix: c.fix })
+        : t_i18n("{count, plural, one {# device reaches the fix} other {# devices reach the fix}}", { count: c.below }),
+    );
+  if (c.bySource > 0)
+    conditions.push(t_i18n("{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}", { count: c.bySource }));
+  const blockers: string[] = [];
+  if (fixUnknown > 0) blockers.push(t_i18n("{count, plural, one {# device has no known fix} other {# devices have no known fix}}", { count: fixUnknown }));
+  if (noData > 0) blockers.push(t_i18n("{count, plural, one {# device has no data} other {# devices have no data}}", { count: noData }));
+  let text: string;
+  if (conditions.length === 0 && blockers.length === 0) text = t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
+  else if (conditions.length > 0) {
+    text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
+    // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
+    if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
+  } else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  const decision =
+    fixUnknown > 0
+      ? t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
+      : noData > 0
+        ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
+        : null;
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={blockers.length === 0 ? "true" : "false"}>
+      <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      {decision && (
+        <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-closing-decision">
+          {t_i18n("Decision needed: {decision}", { decision })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
+  const { t_i18n, intl } = useFormatter();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
+  const showNotAffected = searchParams.get(SHOW_NOT_AFFECTED_PARAM) === "1";
+  const setShowNotAffected = (on: boolean) =>
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (on) params.set(SHOW_NOT_AFFECTED_PARAM, "1");
+        else params.delete(SHOW_NOT_AFFECTED_PARAM);
+        params.delete("at_page");
+        return params;
+      },
+      { replace: true },
+    );
+  const rows = shownAssetRows(table, showNotAffected);
+  const notAffectedListed = table.rows.filter((r) => r.state === "not_affected").length;
+  const reasonText = (r: CtemCaseAssetRow): string => {
+    const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
+    return t_i18n(reason.key, reason.values);
+  };
+  const providerList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
+
+  const columns: DataTableColumn<CtemCaseAssetRow>[] = [
+    {
+      key: "name",
+      header: "Asset",
+      fill: true,
+      // A floor at every width, so a host name of about 14 characters reads whole at 1080 too (UX r1 B2 on #6315).
+      className: "min-w-[9.5rem]",
+      headerClassName: "min-w-[9.5rem]",
+      cell: (r) =>
+        r.restricted ? (
+          <span className="flex min-w-0 items-center gap-1.5" data-testid="ctem-case-asset-restricted">
+            <Icon name="lock" size={16} className="shrink-0 text-default-secondary" aria-hidden />
+            <TruncatedText text={r.name} className="block" />
+          </span>
+        ) : (
+          <TruncatedText text={r.name} className="block" />
+        ),
+      sortValue: (r) => r.name.toLowerCase(),
+      csv: (r) => r.name,
+    },
+    {
+      key: "state",
+      header: "State",
+      // The badge is its own button: pressing it opens the finding, never the device page.
+      interactive: true,
+      cell: (r) => <StateBadge row={r} onOpen={setDrawerRow} />,
+      sortValue: (r) => ROW_STATE_RANK[r.state] ?? 9,
+      csv: (r) => `${t_i18n(ROW_STATE_LABEL[r.state])}: ${reasonText(r)}`,
+    },
+    {
+      key: "running",
+      header: "Running version",
+      // Each version names its product (#6338), as the server writes it.
+      cell: (r) => {
+        const text = r.running_versions.join(", ");
+        // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353).
+        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-none" /> : null;
+      },
+      sortValue: (r) => r.running_versions.join(", "),
+      csv: (r) => r.running_versions.join("; "),
+      hideable: true,
+    },
+    {
+      key: "fixed",
+      header: "Fixed version",
+      cell: (r) => (r.fixed_version ? <span className="whitespace-nowrap">{r.fixed_version}</span> : null),
+      sortValue: (r) => r.fixed_version ?? "",
+      csv: (r) => r.fixed_version ?? "",
+      hideable: true,
+      // Below 56rem the State column says whether the fix is reached; the version itself is back from Columns (UX r1 B2 on #6315).
+      hideBelow: "4xl",
+    },
+    {
+      key: "last_seen",
+      header: "Last seen",
+      cell: (r) => (r.last_seen ? <DateTimeCell value={r.last_seen} /> : null),
+      sortValue: (r) => r.last_seen ?? "",
+      csv: (r) => r.last_seen ?? "",
+      firstSort: "desc",
+      hideable: true,
+      // At 1080 the card is under 56rem: Last seen and Severity step aside (back from Columns) so the table never scrolls sideways.
+      hideBelow: "4xl",
+    },
+    {
+      key: "severity",
+      header: "Severity",
+      cell: (r) => (r.severity ? <span className="whitespace-nowrap">{t_i18n(severityLabelKey(r.severity))}</span> : null),
+      sortValue: (r) => r.severity ?? "",
+      csv: (r) => r.severity ?? "",
+      hideable: true,
+      hideBelow: "4xl",
+    },
+    {
+      key: "cvss",
+      header: "CVSS",
+      align: "right",
+      cell: (r) => (r.cvss == null ? null : <span className="whitespace-nowrap">{cvssCellText(r.cvss, r.cvss_version, intl.locale, t_i18n)}</span>),
+      sortValue: (r) => r.cvss ?? -1,
+      csv: (r) => r.cvss ?? "",
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "epss",
+      header: "EPSS",
+      align: "right",
+      cell: (r) => (r.epss == null ? null : formatPercent(intl.locale, r.epss)),
+      sortValue: (r) => r.epss ?? -1,
+      csv: (r) => r.epss ?? "",
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "kev",
+      header: "KEV",
+      cell: (r) => (r.kev ? t_i18n("Yes") : t_i18n("No")),
+      sortValue: (r) => (r.kev ? 1 : 0),
+      csv: (r) => (r.kev ? "yes" : "no"),
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "other_products",
+      header: "Other products",
+      // Drawn as sub-lines under the row; in the CSV, one cell per row.
+      exportOnly: true,
+      cell: () => null,
+      csv: (r) => (r.other_products ?? []).map((o) => [o.product, o.installed_version, o.fixed_version, o.state].filter(Boolean).join(" ")).join("; "),
+    },
+  ];
+
+  // Typed filters, as on the Running versions table beside it (UX r1 B4 on #6315): the row state and the source.
+  const states = (Object.keys(ROW_STATE_RANK) as CtemCaseAssetRowState[]).filter((s) => table.rows.some((r) => r.state === s));
+  const providers = [...new Set(table.rows.flatMap((r) => r.sources.map((s) => s.provider)))];
+  const filters: DataTableFilter<CtemCaseAssetRow>[] = [
+    {
+      key: "state",
+      label: "State",
+      values: (r: CtemCaseAssetRow) => [r.state],
+      // Ordinal: worst first, the order the column sorts.
+      ordered: true,
+      options: states.sort((a, b) => ROW_STATE_RANK[a] - ROW_STATE_RANK[b]).map((s) => ({ value: s, label: t_i18n(ROW_STATE_LABEL[s]) })),
+    } satisfies DataTableFilter<CtemCaseAssetRow>,
+    // No source pill when no row carries a source: a case read before any source state (lab seed, UX r2 self-check).
+    ...(providers.length > 0
+      ? [
+          {
+            key: "source",
+            label: "Source",
+            values: (r: CtemCaseAssetRow) => r.sources.map((s) => s.provider),
+            options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
+          } satisfies DataTableFilter<CtemCaseAssetRow>,
+        ]
+      : []),
+  ];
+
+  return (
+    <Card data-testid="ctem-case-asset-table" className="flex flex-col">
+      <CardHeader>
+        <CardTitle>
+          <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Assets (case asset table)")}</CaseCardTitleText>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 content-base">
+        {table.rows.length > 0 && <ClosingLine table={table} />}
+        {table.ids_only && table.ids_only.count > 0 && (
+          <p data-testid="ctem-case-asset-table-ids-only" className="content-compact text-default-secondary">
+            {table.ids_only.providers.length > 0
+              ? t_i18n("{count, plural, one {# signal from {sources} names a device by its ID only} other {# signals from {sources} name devices by their IDs only}}", {
+                  count: table.ids_only.count,
+                  sources: providerList(table.ids_only.providers),
+                })
+              : t_i18n("{count, plural, one {# signal names a device by its ID only} other {# signals name devices by their IDs only}}", { count: table.ids_only.count })}
+          </p>
+        )}
+        {table.sources_unread.map((provider) => (
+          <p key={provider} data-testid="ctem-case-asset-table-unread" className="content-compact text-feedback-warning-primary">
+            {t_i18n("{source} could not be read: its findings are missing from the rows", { source: signalProviderName(provider, t_i18n) })}
+          </p>
+        ))}
+        <DataTable
+          fill
+          framed={false}
+          rows={rows}
+          columns={columns}
+          filters={filters}
+          rowKey={(r) => r.key}
+          rowHref={assetHref}
+          expandedRow={(r) => ((r.other_products ?? []).length > 0 ? <OtherProductLines row={r} /> : null)}
+          searchFields={(r) => [r.name, ...r.running_versions, ...(r.other_products ?? []).map((o) => o.product ?? "")]}
+          searchPlaceholder={t_i18n("Search asset")}
+          defaultSort={{ key: "state", direction: "asc" }}
+          defaultPageSize={10}
+          exportName="ctem-case-assets"
+          urlKey="at_"
+          totalAll={rows.length + table.more}
+          toolbar={
+            notAffectedListed > 0 || table.more > 0 ? (
+              <span className="flex items-center gap-3">
+                {notAffectedListed > 0 && (
+                  <label className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                    <span>{t_i18n("Show assets not affected (case asset table)")}</span>
+                    <Switch
+                      checked={showNotAffected}
+                      onCheckedChange={setShowNotAffected}
+                      aria-label={t_i18n("Show assets not affected (case asset table)")}
+                      data-testid="ctem-case-asset-table-show-not-affected"
+                    />
+                  </label>
+                )}
+                {table.more > 0 && (
+                  <InfoTip
+                    label={t_i18n("Assets not listed")}
+                    content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count: table.more })}
+                  />
+                )}
+              </span>
+            ) : undefined
+          }
+          emptyLabel={t_i18n("No asset")}
+          rowTestId="ctem-case-asset-row"
+        />
+        <CaseAssetFindingDrawer row={drawerRow} onClose={() => setDrawerRow(null)} />
+      </CardContent>
+    </Card>
+  );
+}

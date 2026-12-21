@@ -43,6 +43,7 @@ from app.services.ctem_primary_assets import (
     contains_word,
     is_family_word,
     is_generic_word,
+    is_opaque_identifier,
     is_placeholder_software,
     is_url_like,
     link_basis,
@@ -494,6 +495,32 @@ def matched_cve_ids(facts: SignalFacts) -> list[str]:
     if is_coverage_path(facts):
         return []
     return signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
+def relationship_software(facts: SignalFacts) -> list[str]:
+    """#6301: the software an OpenCTI relationship signal starts from, as its evidence names it (pure).
+
+    A ``relationship:has`` delivery says one product has the CVE; its evidence names that product
+    (``software``, and the CPEs). Empty for any other signal, and for a placeholder Software (#4514),
+    which names no product.
+    """
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    if not str(evidence.get("stix_type") or "").strip().lower().startswith("relationship:"):
+        return []
+    named = _evidence_list(evidence, *SOFTWARE_EVIDENCE_KEYS)
+    return [s for s in dict.fromkeys(named) if not is_placeholder_software(s)]
+
+
+def cve_software_cves(facts: SignalFacts) -> list[str]:
+    """#6301: the CVEs whose OpenCTI software the gate reads for *facts* (#2171), none when it needs none (pure).
+
+    A relationship signal naming its own software is decided on that software alone: the rest of the
+    CVE's software is another product's relationship, so reading it would prove the CVE on any product
+    of the inventory (a vendor's hardware SKU decided in scope through Windows).
+    """
+    if relationship_software(facts):
+        return []
+    return matched_cve_ids(facts)
 
 
 #: #4125: the dependency scopes of a package the product does not ship (Dependabot ``development``).
@@ -1252,6 +1279,10 @@ def resolve(
     narrow = narrow or bool(bare_matched)
     # #3509: a machine matched on its MAC or external reference is in the inventory, whatever its name.
     out.unmatched_assets = [] if identified else _unmatched_evidence_assets(profile, facts, primary_assets)
+    # #6306: a device-scoped finding names ONE device by its several identifiers (name, machine id, directory
+    # id): once one of them matched an inventory asset, the others are that asset's, never other hosts.
+    if out.unmatched_assets and out.assets and _device_scoped(facts):
+        out.unmatched_assets = []
     if bare_matched:
         out.unmatched_assets = [a for a in out.unmatched_assets if stable_key(a) not in bare_matched]
     if narrow:
@@ -1269,8 +1300,10 @@ def resolve(
         software.insert(0, facts.subject_ref)
     if facts.subject_kind == "threat":
         software += threat_software(facts.evidence)
-    # #2171: the software OpenCTI says has the CVEs the signal names.
-    software += [s for s in facts.cve_software if str(s or "").strip()]
+    # #2171: the software OpenCTI says has the CVEs the signal names; #6301: never for a relationship
+    # naming its own software, which is decided on that software alone.
+    if not relationship_software(facts):
+        software += [s for s in facts.cve_software if str(s or "").strip()]
     # #2523: the software OpenCTI says the threat targets or uses.
     software += [s for s in facts.threat_software if str(s or "").strip()]
     # #4514: a placeholder reference (``n/a n/a (n/a)``) names no product: never matched to the inventory.
@@ -1377,6 +1410,8 @@ def _build_profile_keys(assets: list[AssetEntry]) -> ProfileKeys:
             by_product.setdefault(product, []).append(position)
         known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
         known |= {stable_key(ip) for ip in asset.ip}
+        # #6306: the device id and serial the inventory matcher answers exactly (#5614) name the asset too.
+        known |= inventory_device_keys(asset)
     return ProfileKeys(
         names=tuple(names),
         identity=tuple(identity),
@@ -1434,6 +1469,26 @@ def profile_assets_capped(profile: OrganizationProfile) -> bool:
 def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
     """#5383: the keys an asset is named by (its name, external id and hostname), as the profile index folds them."""
     return frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
+
+
+#: #6306: the evidence events whose ``assets`` are the identifiers of one device (Defender's device
+#: vulnerability: ``device_name``, ``device_id`` and its identity keys, ``ctem_code_findings``).
+DEVICE_SCOPED_EVENTS: frozenset[str] = frozenset({"defender_device_vulnerability"})
+
+
+def _device_scoped(facts: SignalFacts) -> bool:
+    """#6306: whether the signal's evidence assets are the identifiers of one device (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return str(evidence.get("event") or "") in DEVICE_SCOPED_EVENTS
+
+
+def inventory_device_keys(asset: AssetEntry) -> frozenset[str]:
+    """#6306: the device keys an inventory asset is known by (its directory device id and serial), folded.
+
+    The inventory matcher answers both exactly (#5614): an evidence value equal to one names that asset,
+    so it is never an evidence host the inventory lacks.
+    """
+    return frozenset({stable_key(asset.device_id), stable_key(asset.serial)} - {""})
 
 
 def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> list[str]:
@@ -1496,6 +1551,7 @@ def _unmatched_evidence_assets(
     for asset in facts.evidence_inventory or ():
         known |= inventory_asset_names(asset)
         known |= {stable_key(ip) for ip in asset.ip}
+        known |= inventory_device_keys(asset)
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1510,7 +1566,9 @@ def _unmatched_evidence_assets(
     out: dict[str, str] = {}
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
-        if key and key not in known and key not in reacher_keys:
+        # #6306: an opaque device id (a UUID, a 32 or 40 hex digit machine id) the inventory does not hold is
+        # an identifier of a device, never a host: it is not listed as one.
+        if key and key not in known and key not in reacher_keys and not is_opaque_identifier(value):
             out.setdefault(key, value)
     return list(out.values())
 
@@ -2005,7 +2063,10 @@ def decide(
     coverage = is_coverage_path(facts)
     # #4815: a coverage gap's cited CVEs are context: never matched, scored or read as KEV.
     matched_cves = [] if coverage else _cve_ids(facts)
-    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(matched_cves), resolved=resolution.resolved)
+    # #6301: a relationship naming its own software takes no CVE software read: not applicable, settled.
+    cve_lookup = lookup_value(
+        facts.cve_lookup, applicable=bool(matched_cves) and bool(cve_software_cves(facts)), resolved=resolution.resolved
+    )
     threat_lookup = lookup_value(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )
@@ -2152,6 +2213,10 @@ def decide(
         record["reconcile"]["reach"] = "unproven"
         record["severity"] = NO_EXPOSURE_SEVERITY
         record["sla_hours"] = getattr(policy.sla_hours, NO_EXPOSURE_SEVERITY.lower())
+        # #6237: the hunt opens its case on the threat's id whatever OpenCTI says of its software (the reach is
+        # unproven by design): a threat read that did not answer leaves nothing undecided, so the decision is
+        # complete and never waits in New for that read.
+        record["incomplete"] = False
         return done(
             "case",
             "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",

@@ -4,7 +4,8 @@
  * The ticket of a case and where its sync stands (CTEM-19-UI, #1032;
  * dev-docs/ctem-ticketing.md, dev-docs/ctem-loop-visibility.md): the system,
  * the key linking to the ticket, its status, and the sync state (linked, in
- * sync, out of date since a time, error with its fix). A case with no ticket
+ * sync with its last read, read overdue, read failed or error with its fix,
+ * #6227). A case with no ticket
  * says nothing unless no ticketing is declared at all: then "No ticketing
  * connected" links to the settings. Shared by the Cases board (Mobilization) and
  * the case page, so both say the same thing in the same words; the
@@ -30,6 +31,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { isForbiddenError } from "@/lib/api";
+import { formatTimeAgo } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
@@ -45,13 +47,20 @@ const TICKET_STATUS_LABELS = {
   cancelled: "Ticket cancelled",
 } as const;
 
+/**
+ * What the chip shows of a ticket's sync (#6227): the stored state, with `out_of_date` split into a read the
+ * pass has not made in a full lap (`read_overdue`) and a read that failed (`read_failed`), never one word for both.
+ */
+type TicketSyncView = "linked" | "in_sync" | "read_overdue" | "read_failed" | "error";
+
 /** The sync state words. @i18n-keys */
 const SYNC_LABELS = {
   linked: "Linked",
   in_sync: "In sync",
-  out_of_date: "Out of date",
+  read_overdue: "Read overdue",
+  read_failed: "Read failed",
   error: "Sync error",
-} as const;
+} as const satisfies Record<TicketSyncView, string>;
 
 /**
  * The fix of a sync failure, by the stable code the backend records
@@ -78,11 +87,12 @@ function fixSentence(sync: CtemCaseTicket["sync"], t_i18n: Translate): string | 
   return sync?.fix || sync?.error ? t_i18n(FIX_LABELS.check_integration) : null;
 }
 
-/** The tone of each sync state: a failure reads high, a lag reads medium, healthy reads low. */
-const SYNC_TONE: Record<CtemTicketSyncState, "high" | "medium" | "low" | "info"> = {
+/** The tone of each sync view: a failure reads high, a read overdue by a full lap reads medium, healthy reads low. */
+const SYNC_TONE: Record<TicketSyncView, "high" | "medium" | "low" | "info"> = {
   linked: "info",
   in_sync: "low",
-  out_of_date: "medium",
+  read_overdue: "medium",
+  read_failed: "high",
   error: "high",
 };
 
@@ -303,6 +313,13 @@ export function ticketSyncState(ticket: CtemCaseTicket): CtemTicketSyncState {
   return ticket.sync?.state ?? "linked";
 }
 
+/** #6227: what the chip shows: `out_of_date` reads overdue when the pass has not read it in a full lap, else failed. */
+export function ticketSyncView(ticket: CtemCaseTicket): TicketSyncView {
+  const state = ticketSyncState(ticket);
+  if (state !== "out_of_date") return state;
+  return ticket.sync?.read_overdue ? "read_overdue" : "read_failed";
+}
+
 /** The system name of a ticket: the provider the sync recorded, else unknown (never the integration id). */
 function systemName(ticket: CtemCaseTicket): string | null {
   const provider = ticket.sync?.provider;
@@ -314,25 +331,38 @@ function systemName(ticket: CtemCaseTicket): string | null {
  * it, all in the reader's language. The backend's raw `error` and `fix` text
  * (English, with code values) is never drawn: it stays for agents and logs.
  */
-export function ticketSyncSentence(ticket: CtemCaseTicket, t_i18n: Translate, formatDate: (iso: string) => string): string {
-  const state = ticketSyncState(ticket);
+export function ticketSyncSentence(
+  ticket: CtemCaseTicket,
+  t_i18n: Translate,
+  formatDate: (iso: string) => string,
+  formatAgo: (iso: string) => string = formatDate,
+): string {
+  const view = ticketSyncView(ticket);
   const since = ticket.sync?.since ? formatDate(ticket.sync.since) : null;
+  const ago = ticket.sync?.since ? formatAgo(ticket.sync.since) : null;
   const external = ticket.sync?.external_status;
-  if (state === "out_of_date" || state === "error") {
+  if (view === "read_overdue") {
+    // #6227: late, not broken: a full lap of the sync passed without reading it.
+    return ago
+      ? t_i18n("Not read in a full sync cycle. Last read {when}.", { when: ago })
+      : t_i18n("Not read in a full sync cycle.");
+  }
+  if (view === "read_failed" || view === "error") {
     let head: string;
     const retry = ticket.sync?.pending_create && ticket.sync.next_retry_at ? formatDate(ticket.sync.next_retry_at) : null;
     if (ticket.sync?.pending_create) {
       head = retry
         ? t_i18n("The ticket could not be created. Next attempt on {date}.", { date: retry })
         : t_i18n("The ticket could not be created.");
-    } else if (state === "error") head = t_i18n("The last sync failed.");
-    else head = since ? t_i18n("The ticket has not been read since {date}.", { date: since }) : t_i18n("The ticket could not be read.");
+    } else if (view === "error") head = t_i18n("The last sync failed.");
+    else head = since ? t_i18n("The last read of the ticket failed on {date}.", { date: since }) : t_i18n("The ticket could not be read.");
     const fix = fixSentence(ticket.sync, t_i18n);
     return fix ? `${head} ${fix}` : head;
   }
-  if (state === "in_sync") {
-    if (since && external) return t_i18n("In sync since {date}, status in the ticketing system: {status}.", { date: since, status: external });
-    if (since) return t_i18n("In sync since {date}.", { date: since });
+  if (view === "in_sync") {
+    // #6227: how long ago the sync read it, in plain words.
+    if (ago && external) return t_i18n("Last read {when}, status in the ticketing system: {status}.", { when: ago, status: external });
+    if (ago) return t_i18n("Last read {when}.", { when: ago });
     return t_i18n("In sync.");
   }
   return t_i18n("Linked by hand: the sync does not manage this ticket.");
@@ -370,14 +400,19 @@ export function CaseTicketChip({
       </span>
     );
   }
-  const state = ticketSyncState(ticket);
+  const state = ticketSyncView(ticket);
   const system = systemName(ticket);
   // A creation that failed after the Mobilize decision has no key yet (#2888): say so, never an empty key.
   const pending = Boolean(ticket.sync?.pending_create);
   // One catalog sentence with the system as a value, never a join of a translated phrase (UX round 1, B1).
   const pendingLabel = system ? t_i18n("{system} ticket not created yet", { system }) : t_i18n("Ticket not created yet");
   const label = pending ? pendingLabel : system ? `${system} ${ticket.key}` : ticket.key;
-  const sentence = ticketSyncSentence(ticket, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" }));
+  const sentence = ticketSyncSentence(
+    ticket,
+    t_i18n,
+    (iso) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" }),
+    (iso) => formatTimeAgo(intl, iso),
+  );
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 content-caption" data-testid="ctem-case-ticket" data-sync-state={state}>
       <span className="flex min-w-0 items-center gap-1 text-default-primary">

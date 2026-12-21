@@ -52,6 +52,7 @@ WRITE_TOOLS = {
     "delete_oauth_default",
     "create_integration_app_secret",
     "apply_oauth_default_to_integration",
+    "reattribute_llm_usage",
 }
 
 

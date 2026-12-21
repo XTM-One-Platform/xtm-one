@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -28,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.core.utils import safe_uuid
-from app.models.department import Department, DepartmentGroupRule, TraceAttributionBackfill
+from app.models.department import Department, DepartmentGroupRule
 from app.models.group import Group
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
@@ -90,20 +91,15 @@ class DirectoryImport(BaseModel):
 class HistoryRewrite(BaseModel):
     #: Resolve the department of every stored usage again from the current mapping.
     rewrite: bool = True
+    #: Only the usage from this day on (#6349: re-attribute the window since a
+    #: cost department was set); None = every day.
+    since: date | None = None
 
 
 async def _backfill_state(db: AsyncSession) -> dict[str, Any]:
-    state = await db.get(TraceAttributionBackfill, 1)
-    if state is None:
-        return {"started": False, "completed_at": None, "cursor_date": None, "rewrite_requested_at": None}
-    return {
-        "started": True,
-        "completed_at": state.completed_at.isoformat() if state.completed_at else None,
-        "cursor_date": state.cursor_date.isoformat() if state.cursor_date else None,
-        "rewrite_requested_at": (
-            state.department_rewrite_before.isoformat() if state.department_rewrite_before else None
-        ),
-    }
+    from app.services.tracing.attribution_backfill import backfill_state
+
+    return await backfill_state(db)
 
 
 async def _mapping(db: AsyncSession) -> DepartmentMappingResponse:
@@ -300,16 +296,22 @@ async def apply_departments_to_history(
     """
     from app.services.tracing.attribution_backfill import restart_walk
 
-    await restart_walk(db, rewrite=body.rewrite)
+    if body.since is not None and body.since > datetime.now(UTC).date():
+        raise HTTPException(status_code=422, detail="since is a past day.")
+    await restart_walk(db, rewrite=body.rewrite, since=body.since if body.rewrite else None)
     await log_audit(
         db,
         user=admin,
         action="configure",
         entity_type="observability",
         entity_name="Departments",
-        summary="Applied the department mapping to the stored usage"
-        if body.rewrite
-        else "Restarted the attribution backfill",
+        summary=(
+            f"Applied the department mapping to the stored usage since {body.since.isoformat()}"
+            if body.rewrite and body.since
+            else "Applied the department mapping to the stored usage"
+            if body.rewrite
+            else "Restarted the attribution backfill"
+        ),
         request=request,
     )
     await db.commit()

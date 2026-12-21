@@ -658,6 +658,15 @@ class Agent(Base):
     # setting a budget a user cannot exceed on their own.
     budget_config: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
+    # The department this agent serves (#6349): the usage it spends with no
+    # acting person behind it (a run no person triggered, a webhook, a channel
+    # bot, the sub-agents of such a run) counts for this department in LLM
+    # analytics, before its home fleet's and its owner's
+    # (``services/tracing/attribution.py``). NULL = the fleet's, then the owner's.
+    cost_department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+
     # Guardrails – safety constraints always injected into the system prompt,
     # separate from the persona so they can't be accidentally overwritten.
     guardrails: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -27,8 +27,15 @@ date written beside it in the same clause (``17 Dec 2026``, ``17 Dec``,
 none is written (#6151); with no date it is dated the day of the write, and
 one more than 12 hours ahead is read as the day before. A time right after a
 future-facing word (expires, due, scheduled, next, deadline, valid, planned,
-moved to, follow-up, reminder) is a plan, not an observation, and is
-left out.
+moved to, follow-up, reminder, until, re-check, check again, re-read, ends) is
+a plan, not an observation, and is left out; a date written between the word
+and the time does not count in the distance (``next check on Mon 21 Dec 2026
+at 08:31 UTC``), and "planned" or "scheduled" right after the time counts too
+(#6265). "until" after a time or an observation verb is the end of a window
+(``ran from 16:53Z until 17:05Z``) and is still judged. A bare time dated on a
+later calendar day than the write is a plan unless an observation verb
+(observed, read, ran, ...) precedes it in its clause (#6265); an ISO timestamp
+is a machine value (a shared-state ``at``) and is always judged.
 """
 
 from __future__ import annotations
@@ -47,8 +54,23 @@ _ISO = re.compile(
 )
 _BARE = re.compile(r"(?<![\d:.T-])(\d{1,2}):(\d{2})(?::(\d{2}))?\s?(Z|UTC)\b")
 _FUTURE_WORDS = re.compile(
-    r"\b(expir\w*|due|schedul\w*|next|deadline|valid\w*|planned|moved\s+to|follow-?ups?|reminders?)\b"
-    r"[^.;\n]{0,24}$",
+    r"\b(expir\w*|due|schedul\w*|next|deadline|valid\w*|planned|moved\s+to|follow-?ups?|reminders?"
+    r"|until|re-?checks?|check(?:ed|s)?\s+again|re-?read\w*|ends?)\b",
+    re.I,
+)
+#: How far the plan word may end before the time, the dates between them left out.
+_PLAN_GAP = 24
+#: A plan word written right after the time, in the same clause ("11:19 UTC is a planned check").
+_PLAN_AFTER = re.compile(r"[^.;\n]{0,24}?\b(?:planned|scheduled)\b", re.I)
+#: A weekday written before a date ("Mon 21 Dec 2026").
+_WEEKDAY = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\b\.?,?",
+    re.I,
+)
+#: A verb saying the writer saw the time happen: the time is judged even on a later date.
+_OBSERVED = re.compile(
+    r"(?<!-)\b(?:observed|read|ran|seen|saw|queried|polled|collected|measured|happened|occurred|detected"
+    r"|logged|recorded|received|sent)\b",
     re.I,
 )
 
@@ -89,8 +111,35 @@ def _offset(text: str) -> timedelta:
     return sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:4]))
 
 
-def _planned(text: str, start: int) -> bool:
-    return bool(_FUTURE_WORDS.search(text[max(0, start - 40) : start]))
+def _clause_before(text: str, start: int, reach: int) -> str:
+    """The text of the time's clause before *start*, at most *reach* characters."""
+    window = text[max(0, start - reach) : start]
+    ends = [found.end() for found in _CLAUSE_END.finditer(window)]
+    return window[ends[-1] :] if ends else window
+
+
+def _planned(text: str, start: int, end: int) -> bool:
+    """Whether the time at *start*..*end* is a plan: a plan word just before it, dates aside, or just after."""
+    window = _clause_before(text, start, 80)
+    # "next check on Mon 21 Dec 2026 at 08:31 UTC": the written date is not distance (#6265).
+    window = _WEEKDAY.sub("", _DATE.sub("", window))
+    for word in _FUTURE_WORDS.finditer(window):
+        if len(window) - word.end() > _PLAN_GAP:
+            continue
+        if word.group(1).lower() == "until":
+            lead = window[: word.start()]
+            # "ran from 16:53Z until 17:05Z" is the end of an observed window (#6088).
+            if _BARE.search(lead) or _ISO.search(lead) or _OBSERVED.search(lead):
+                continue
+        return True
+    return bool(_PLAN_AFTER.match(text, end))
+
+
+def _later_day_plan(text: str, start: int, day: datetime, at: datetime) -> bool:
+    """A bare time dated on a later calendar day than the write, no observation verb before it (#6265)."""
+    if day.date() <= at.date():
+        return False
+    return not _OBSERVED.search(_clause_before(text, start, _DATE_BEFORE + 32))
 
 
 def _date_of(match: re.Match[str], at: datetime) -> datetime | None:
@@ -146,7 +195,7 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
     taken: list[tuple[int, int]] = []
     for match in _ISO.finditer(text):
         taken.append(match.span())
-        if _planned(text, match.start()):
+        if _planned(text, match.start(), match.end()):
             continue
         year, month, day, hour, minute = (int(match.group(i)) for i in range(1, 6))
         second = int(match.group(6) or 0)
@@ -158,7 +207,7 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
         if when > limit:
             found.append((match.start(), match.group(0)))
     for match in _BARE.finditer(text):
-        if any(start <= match.start() < end for start, end in taken) or _planned(text, match.start()):
+        if any(start <= match.start() < end for start, end in taken) or _planned(text, match.start(), match.end()):
             continue
         hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
         if hour > 23 or minute > 59 or second > 59:
@@ -166,6 +215,8 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
         date = _date_beside(text, match.start(), match.end(), at)
         if date is not None:
             when = date.replace(hour=hour, minute=minute, second=second)
+            if _later_day_plan(text, match.start(), when, at):
+                continue
         else:
             when = at.replace(hour=hour, minute=minute, second=second, microsecond=0)
             if when - at > timedelta(hours=12):

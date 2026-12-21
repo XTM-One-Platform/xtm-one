@@ -81,6 +81,7 @@ from app.api.v1.schemas.evaluation import (
     BundleReviewsRequest,
     CreateEvaluationRequest,
     CreateExternalSubjectRequest,
+    CreateVariantRequest,
     EvaluationChartResponse,
     EvaluationComparisonResponse,
     EvaluationCostSummaryResponse,
@@ -134,6 +135,9 @@ from app.api.v1.schemas.evaluation import (
     TriggerEvaluationRequest,
     UpdateEvaluationRequest,
     UpdateExternalSubjectRequest,
+    UpdateVariantRequest,
+    VariantChangeResponse,
+    VariantResponse,
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
@@ -153,6 +157,7 @@ from app.models.evaluation import (
     EvaluationResult,
     EvaluationResultTrace,
     EvaluationRun,
+    EvaluationVariant,
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
@@ -226,6 +231,7 @@ from app.services.evaluation.ownership import (
     transfer_evaluation_module_entity,
     transfer_response,
 )
+from app.services.evaluation.reference_runs import any_in_variant_launch, reference_run
 from app.services.evaluation.resume_secret import (
     RESUME_SECRET_KEY,
     resume_secret,
@@ -261,6 +267,8 @@ from app.services.evaluation.tags import (
 )
 from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
 from app.services.evaluation.training.dataset_use import training_datasets
+from app.services.evaluation.variants import store as variant_store
+from app.services.evaluation.variants.ops import ChangeRefusedError
 from app.services.evaluation_continuation import (
     TERMINAL_RUN_STATUSES,
     CallbackOutcome,
@@ -787,6 +795,9 @@ def predates_headlines(run: EvaluationRun) -> bool:
 #: Why a placebo comparison's run is never re-run alone: the 422 of the
 #: replay and trigger-from-runs routes, and a comparison run's ``replay_block_reason``.
 COMPARISON_RUN_REFUSAL = "A placebo comparison's run cannot be re-run on its own: launch a new placebo comparison"
+VARIANT_LAUNCH_RUN_REFUSAL = (
+    "A run of a variant launch cannot be re-run on its own: its variants and trials are compared together"
+)
 #: Nor re-scored alone: its comparison's statistics stay on the scores it settled with.
 COMPARISON_RUN_RESCORE_REFUSAL = (
     "A placebo comparison's run cannot be re-scored on its own: launch a new placebo comparison"
@@ -1075,12 +1086,13 @@ async def _build_evaluation_export_bundle(
             }
         )
 
-    # 3) Runs + results for this evaluation. A placebo comparison's runs stay
-    # out: the bundle carries no arm, so an import would turn its
-    # control runs into the agent's own.
+    # 3) Runs + results for this evaluation. A placebo comparison's runs, a
+    # variant's and a launch's repeated trials stay out: the bundle carries no
+    # arm, variant or trial (#4616), so an import would turn them into the
+    # agent's own configurations.
     runs_result = await db.execute(
         select(EvaluationRun)
-        .where(EvaluationRun.evaluation_id == evaluation.id, EvaluationRun.placebo_comparison_id.is_(None))
+        .where(EvaluationRun.evaluation_id == evaluation.id, reference_run())
         .order_by(EvaluationRun.created_at)
     )
     runs = runs_result.scalars().all()
@@ -2459,6 +2471,7 @@ async def replay_run(
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
     _refuse_comparison_runs([original])
+    await _refuse_variant_launch_runs(db, [original])
     _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
     await _require_runs_subjects_visible(db, evaluation, [original])
@@ -3241,6 +3254,8 @@ async def copy_evaluation(
         ds = ds_result.scalar_one_or_none()
         if ds:
             db.add(EvaluationDataset(evaluation_id=copy.id, dataset_id=ds_link.dataset_id, position=ds_link.position))
+    # The copy links the same agents, so it takes their variants as they are.
+    await variant_store.copy_variants(db, source.id, copy.id, user.id)
 
     await log_audit(
         db,
@@ -4208,6 +4223,11 @@ async def update_evaluation(
         placebo_error = placebo_mode_error(stored_placebo, evaluation.execution_mode)
         if placebo_error:
             raise HTTPException(status_code=422, detail=placebo_error)
+    # The variants are checked against the new mode as at save time.
+    if evaluation.execution_mode != execution_mode_before:
+        variant_error = await variant_store.mode_error(db, evaluation)
+        if variant_error:
+            raise HTTPException(status_code=422, detail=variant_error)
 
     # Disabled model IDs stay a subset of the configured models.
     if body.model_ids is not None or body.disabled_model_ids is not None:
@@ -4579,6 +4599,8 @@ async def remove_agent(
             EvaluationAgent.agent_id == aid,
         )
     )
+    # Unlinking the agent drops its variants too: a link added back starts with none.
+    await variant_store.delete_agent_variants(db, evaluation.id, aid)
     await db.commit()
 
 
@@ -4693,6 +4715,176 @@ async def remove_external_subject(
             EvaluationAgent.external_subject_id == sid,
         )
     )
+    await db.commit()
+
+
+def _variant_response(variant: EvaluationVariant, names: dict[str, str]) -> VariantResponse:
+    return VariantResponse(
+        id=str(variant.id),
+        evaluation_id=str(variant.evaluation_id),
+        agent_id=str(variant.agent_id),
+        name=variant.name,
+        changes=[
+            VariantChangeResponse(
+                op=str(change.get("op")),
+                target=str(change.get("target")),
+                value=change.get("value"),
+                target_name=names.get(str(change.get("target"))),
+            )
+            for change in variant.changes or []
+        ],
+        enabled=variant.enabled,
+        position=variant.position,
+        revision=variant.revision,
+        created_at=variant.created_at,
+        updated_at=variant.updated_at,
+    )
+
+
+async def _variant_responses(db: AsyncSession, variants: list[EvaluationVariant]) -> list[VariantResponse]:
+    names = await variant_store.target_names(db, variants)
+    return [_variant_response(variant, names) for variant in variants]
+
+
+async def _manageable_evaluation(db: AsyncSession, user: User, evaluation_id: str) -> Evaluation:
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    require_admin_for_company_managed(evaluation, user)
+    return evaluation
+
+
+async def _variant_or_404(db: AsyncSession, evaluation: Evaluation, variant_id: str) -> EvaluationVariant:
+    vid = parse_path_id(variant_id, not_found_detail="Variant not found")
+    try:
+        return await variant_store.get_variant(db, evaluation.id, vid)
+    except variant_store.VariantNotFoundError:
+        raise HTTPException(status_code=404, detail="Variant not found") from None
+
+
+async def _log_variant(
+    db: AsyncSession, user: User, evaluation: Evaluation, summary: str, variant: EvaluationVariant
+) -> None:
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=summary,
+        details={"variant_id": str(variant.id), "agent_id": str(variant.agent_id), "revision": variant.revision},
+    )
+
+
+@router.get("/{evaluation_id}/variants", response_model=list[VariantResponse])
+async def list_variants(
+    evaluation_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The evaluation's variants (dev-docs/evaluation-variants.md), in their order."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    return await _variant_responses(db, await variant_store.list_variants(db, evaluation.id))
+
+
+@router.post("/{evaluation_id}/variants", response_model=VariantResponse, status_code=status.HTTP_201_CREATED)
+async def create_variant(
+    evaluation_id: str,
+    body: CreateVariantRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Add a variant to one of the evaluation's agents; 422 names a change the catalog or the agent refuses."""
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    agent_id = parse_uuid(body.agent_id, label="Agent ID")
+    try:
+        checked = await variant_store.checked_variant(
+            db, evaluation, agent_id, name=body.name, changes=[change.model_dump() for change in body.changes]
+        )
+    except ChangeRefusedError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    variant = EvaluationVariant(
+        evaluation_id=evaluation.id,
+        agent_id=agent_id,
+        name=checked.name,
+        changes=checked.stored_changes,
+        enabled=body.enabled,
+        position=await variant_store.next_position(db, evaluation.id),
+        created_by=user.id,
+    )
+    db.add(variant)
+    await db.flush()
+    await _log_variant(db, user, evaluation, f"Added variant {variant.name}", variant)
+    await db.commit()
+    await db.refresh(variant)
+    return (await _variant_responses(db, [variant]))[0]
+
+
+@router.patch("/{evaluation_id}/variants/{variant_id}", response_model=VariantResponse)
+async def update_variant(
+    evaluation_id: str,
+    variant_id: str,
+    body: UpdateVariantRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Rename a variant, change its changes or switch it; a new name or new changes bump its revision.
+
+    The changes are checked again even when only the name changes: the agent
+    may have changed since the variant was saved. No run reads the row, so an
+    edit changes no past run.
+    """
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    # Locked before the variant is read, so a concurrent edit is read once it
+    # commits, never written back stale nor bumped from the same revision.
+    await variant_store.lock_evaluation(db, evaluation.id)
+    variant = await _variant_or_404(db, evaluation, variant_id)
+    fields = body.model_fields_set
+    if fields & {"name", "changes"}:
+        changes = (
+            [change.model_dump() for change in body.changes]
+            if "changes" in fields and body.changes is not None
+            else list(variant.changes or [])
+        )
+        try:
+            checked = await variant_store.checked_variant(
+                db,
+                evaluation,
+                variant.agent_id,
+                name=body.name if "name" in fields and body.name is not None else variant.name,
+                changes=changes,
+                variant_id=variant.id,
+            )
+        except ChangeRefusedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        if checked.name != variant.name or checked.stored_changes != list(variant.changes or []):
+            variant.name = checked.name
+            variant.changes = checked.stored_changes
+            variant.revision += 1
+    if "enabled" in fields and body.enabled is not None:
+        variant.enabled = body.enabled
+    await _log_variant(db, user, evaluation, f"Updated variant {variant.name}", variant)
+    await db.commit()
+    await db.refresh(variant)
+    return (await _variant_responses(db, [variant]))[0]
+
+
+@router.delete("/{evaluation_id}/variants/{variant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_variant(
+    evaluation_id: str,
+    variant_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Delete a variant; the runs that ran it keep their ``variant_snapshot``."""
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    variant = await _variant_or_404(db, evaluation, variant_id)
+    await _log_variant(db, user, evaluation, f"Deleted variant {variant.name}", variant)
+    await db.delete(variant)
     await db.commit()
 
 
@@ -4961,6 +5153,17 @@ def _refuse_comparison_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...
     """
     if any(run.placebo_comparison_id is not None for run in runs):
         raise HTTPException(status_code=422, detail=COMPARISON_RUN_REFUSAL)
+
+
+async def _refuse_variant_launch_runs(db: AsyncSession, runs: Iterable[EvaluationRun]) -> None:
+    """A run of a variant launch (a variant's, or one of repeated trials) is never re-run on its own: 422.
+
+    Its reference included: copied alone, it leaves behind the variants and
+    trials it is paired with, and the copy of a variant's run would carry no
+    variant (dev-docs/evaluation-variants.md, D6).
+    """
+    if await any_in_variant_launch(db, runs):
+        raise HTTPException(status_code=422, detail=VARIANT_LAUNCH_RUN_REFUSAL)
 
 
 def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...]) -> None:
@@ -5285,6 +5488,7 @@ async def trigger_evaluation_from_runs(
             detail="Baseline run(s) not found in this evaluation: " + ", ".join(missing),
         )
     _refuse_comparison_runs(baseline_runs)
+    await _refuse_variant_launch_runs(db, baseline_runs)
     _refuse_imported_runs(baseline_runs)
     await _require_runs_subjects_visible(db, evaluation, baseline_runs)
 
@@ -5702,8 +5906,9 @@ async def list_runs(
 ):
     """List runs for an evaluation with pagination.
 
-    ``exclude_comparisons`` leaves a placebo comparison's runs out: the
-    Overview ranks configurations, and a comparison's trials would fill its page.
+    ``exclude_comparisons`` keeps only the reference's runs (``reference_run()``):
+    no placebo, variant or repeated-trial run. The Overview ranks configurations,
+    and a comparison's or a launch's trials would fill its page.
 
     ``metric_keys`` adds each completed run's own figure on those quality metrics
     (``metric_values``, ``metric_counts``: :func:`run_quality_figures`), the columns
@@ -5725,7 +5930,7 @@ async def list_runs(
     if model_id:
         query = query.where(EvaluationRun.model_id == model_id)
     if exclude_comparisons:
-        query = query.where(EvaluationRun.placebo_comparison_id.is_(None))
+        query = query.where(reference_run())
 
     query = query.limit(limit).offset(offset)
 
@@ -5955,9 +6160,9 @@ async def get_chart_data(
             # measured on Overall Quality and Overall Performance like any
             # other. Excluding it could name a lower-scoring run as the leader.
             #
-            # A placebo comparison's runs are not: they are trials of
-            # control variants, not the agent's configurations over time.
-            EvaluationRun.placebo_comparison_id.is_(None),
+            # A placebo comparison's runs, a variant's and a launch's repeated
+            # trials are not: they are not the agent's configurations over time.
+            reference_run(),
         )
         .order_by(EvaluationRun.created_at)
     )

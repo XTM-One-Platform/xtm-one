@@ -17,7 +17,11 @@ import pytest
 from app.integrations import file_delivery
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import drive_ops
-from app.integrations.providers.microsoft.sharepoint import parse_field_values, unwritten_fields
+from app.integrations.providers.microsoft.sharepoint import (
+    parse_field_values,
+    parse_site_zone,
+    unwritten_fields,
+)
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
 SITE = "/v1.0/sites/SITE1"
@@ -92,6 +96,40 @@ def test_unwritten_fields_compares_dates_numbers_and_clears() -> None:
     assert unwritten_fields(written, stored) == ["Status"]
 
 
+PARIS = parse_site_zone("Europe/Paris")
+UTC_SITE = parse_site_zone("(UTC) Coordinated Universal Time")
+PLUS_ONE = parse_site_zone("(UTC+01:00) Brussels, Copenhagen, Madrid, Paris")
+
+
+@pytest.mark.parametrize("zone", [PARIS, PLUS_ONE, None], ids=["iana", "offset", "unknown"])
+def test_a_date_only_column_east_of_utc_reads_back_as_local_midnight(zone: Any) -> None:
+    # SharePoint stores 2026-03-15 on a UTC+1 site as local midnight in UTC (#6379).
+    assert unwritten_fields({"Signed": "2026-03-15"}, {"Signed": "2026-03-14T23:00:00Z"}, zone) == []
+
+
+def test_a_date_only_column_on_a_utc_site_reads_back_as_utc_midnight() -> None:
+    assert unwritten_fields({"Signed": "2026-03-15"}, {"Signed": "2026-03-15T00:00:00Z"}, UTC_SITE) == []
+
+
+@pytest.mark.parametrize("zone", [PARIS, PLUS_ONE, None], ids=["iana", "offset", "unknown"])
+def test_a_date_only_column_a_day_off_is_a_mismatch(zone: Any) -> None:
+    assert unwritten_fields({"Signed": "2026-03-15"}, {"Signed": "2026-03-13T23:00:00Z"}, zone) == ["Signed"]
+
+
+def test_a_date_written_with_an_offset_compares_as_an_instant() -> None:
+    assert unwritten_fields({"At": "2026-03-15T10:00:00+01:00"}, {"At": "2026-03-15T09:00:00Z"}) == []
+    assert unwritten_fields({"At": "2026-03-15T10:00:00+01:00"}, {"At": "2026-03-15T10:00:00Z"}) == ["At"]
+
+
+def test_a_site_zone_names_an_iana_zone_or_an_offset_else_nothing() -> None:
+    assert PARIS is not None and PARIS.zone is not None
+    assert PLUS_ONE is not None and PLUS_ONE.offset is not None and PLUS_ONE.offset.total_seconds() == 3600
+    minus = parse_site_zone("(UTC-05:00) Eastern Time (US & Canada)")
+    assert minus is not None and minus.offset is not None and minus.offset.total_seconds() == -18000
+    assert parse_site_zone("Romance Standard Time") is None
+    assert parse_site_zone("") is None
+
+
 # ── update_microsoft_list_item_fields ─────────────────────────────────────
 
 
@@ -129,6 +167,58 @@ async def test_field_write_reports_a_value_graph_did_not_keep(graph: FakeGraph) 
     )
 
     assert "read back with another value: Status" in result.content
+
+
+@pytest.mark.asyncio
+async def test_field_write_of_a_date_only_column_reads_the_site_zone_and_shows_the_local_date(
+    graph: FakeGraph,
+) -> None:
+    graph.on("PATCH", f"{ITEM}/listItem/fields", _json({}))
+    graph.on(
+        "GET",
+        f"{ITEM}/listItem",
+        _json(
+            {
+                "id": "7",
+                "parentReference": {"siteId": "host,S1,W1"},
+                "fields": {"FileLeafRef": "A.docx", "Signed": "2026-03-14T23:00:00Z"},
+            }
+        ),
+    )
+    graph.on("GET", "/beta/sites/host,S1,W1/settings", _json({"timeZone": "(UTC+01:00) Brussels, Paris"}))
+
+    result = await _call(
+        "update_microsoft_list_item_fields",
+        site_id="SITE1",
+        item_path="Contracts/A.docx",
+        fields={"Signed": "2026-03-15"},
+    )
+
+    assert not result.is_error, result.content
+    assert "Signed: 2026-03-14T23:00:00Z (UTC; the date 2026-03-15 in the site's zone" in result.content
+
+
+@pytest.mark.asyncio
+async def test_field_write_of_a_date_only_column_without_the_site_zone_takes_the_wide_band(
+    graph: FakeGraph,
+) -> None:
+    graph.on("PATCH", f"{ITEM}/listItem/fields", _json({}))
+    graph.on(
+        "GET",
+        f"{ITEM}/listItem",
+        _json({"id": "7", "parentReference": {"siteId": "S9"}, "fields": {"Signed": "2026-03-14T22:00:00Z"}}),
+    )
+    graph.on("GET", "/beta/sites/S9/settings", _json({"error": {"message": "denied"}}, 403))
+
+    result = await _call(
+        "update_microsoft_list_item_fields",
+        site_id="SITE1",
+        item_path="Contracts/A.docx",
+        fields={"Signed": "2026-03-15"},
+    )
+
+    assert not result.is_error, result.content
+    assert "the site's time zone was not read" in result.content
 
 
 @pytest.mark.asyncio

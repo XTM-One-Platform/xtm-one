@@ -455,16 +455,22 @@ class TrpcError(str):
     ``ASSESSMENT_PUBLISHED``), ``None`` when OpenCRQ sent none or the failure
     never reached a tRPC envelope. A caller switches on it, never on the text.
     ``status`` is the HTTP status of the response, ``None`` when there was none
-    (a network error).
+    (a network error). ``transport`` is true when no response came back at all
+    (#6357: a dropped connection, an incomplete chunked read): OpenCRQ refused
+    nothing, the call may be made again.
     """
 
     reason: str | None
     status: int | None
+    transport: bool
 
-    def __new__(cls, text: str, reason: str | None = None, status: int | None = None) -> TrpcError:
+    def __new__(
+        cls, text: str, reason: str | None = None, status: int | None = None, *, transport: bool = False
+    ) -> TrpcError:
         error = super().__new__(cls, text)
         error.reason = reason
         error.status = status
+        error.transport = transport
         return error
 
 
@@ -561,7 +567,7 @@ async def _trpc(
             with suppress(ValueError):
                 reason = _envelope_reason(resp.json())
         status = resp.status_code if resp is not None else None
-        return None, TrpcError(err, reason, status)
+        return None, TrpcError(err, reason, status, transport=resp is None)
     if resp is None:
         return None, f"Error: OpenCRQ {action} returned no response."
     try:

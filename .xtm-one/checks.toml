@@ -1691,7 +1691,13 @@ report_path = ".xtm/dead-code.xml"
 
 [check.backend-unit]
 description = "backend unit tests (no external service); args: a test file or -k expression; add --repeat N to run each selected test N times (flaky check); affected=true also runs the backend-tripwires suites on any source change"
-argv = ["python", "-m", "pytest", "-m", "not integration", "-q", "--junitxml=.xtm/pytest.xml"]
+# scripts/batch_pytest.py runs the test files 4 per pytest process, one process after the other, and
+# merges the JUnit reports: the parsed-source cache of tests/app_sources.py and the app import are held
+# per process, and the 7 ratchet gates alone in one process were OOM-killed at the 4 GiB of the
+# python-dev sandbox after 266 s, where 3 and 4 of them passed in 84 s and 105 s (#6190). A file that
+# reads tests/app_sources.py runs in a process of its own (--gate-batch 1): one peaks at 2.5 to 2.9 GB,
+# and a batch of 4 holding two reached 4,093 MB (#6190, run de070574daae).
+argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/pytest.xml"]
 cwd = "backend"
 timeout = 1800
 image = "python-dev"
@@ -1716,6 +1722,14 @@ affected_always = [
 # them as source-scan gates on any source change, after the named hits.
 # Both import spellings: `from tests import app_sources` and `from tests.app_sources import ...`.
 affected_scan_patterns = ['\bfrom tests(?:\.app_sources\s+import\b|\s+import\s+[^\n]*\bapp_sources\b)']
+# At most this many of those gates run beside the named tests, the most related first; the rest are
+# named with how to run them. About 50 in one pytest process were OOM-killed at the 4 GiB of the
+# python-dev sandbox, where the same run without them passed in 98 s (#6190). CI runs them all.
+affected_scan_limit = 8
+# At most this many selected test files run in one affected call, the best ranked first (changed tests,
+# ratchet gates, named hits, then the gates); the rest are named with how to run them. 56 files with 8
+# gates were still OOM-killed at 4 GiB after 257 s, where 19 files passed in 98 s (#6190). CI runs them all.
+affected_run_limit = 24
 
 # The backend tests marked `integration` (pyproject.toml: "requires external
 # services"), offline: .xtm-one/stores.py starts PostgreSQL 16 + pgvector, a
@@ -1741,7 +1755,7 @@ report_path = ".xtm/integration.xml"
 # network.
 [check.backend-tripwires]
 description = "the repository-wide tripwire suites over backend/app (placeholders, no workaround, layering, logging, BaseException catches, write routes commit before the response, AI-disabled read surface); run after any change under backend/app"
-argv = ["python", "-m", "pytest", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
+argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
 cwd = "backend"
 timeout = 900
 image = "python-dev"

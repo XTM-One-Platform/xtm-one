@@ -27,7 +27,10 @@ it.
    the process does.
 2. **A slow collection freezes what it walked.** A collection that took
    ``GC_FREEZE_AFTER_SECONDS`` of CPU or more has just shown that what it kept
-   is alive and costly to walk again: it is frozen on the spot. The next
+   is alive and costly to walk again: it is frozen on the spot. A process
+   with no interval thaw (the SAQ worker) freezes after a full collection
+   only (#6299): a young one leaves the objects of the work in flight
+   unwalked, and frozen they outlive it until memory pressure. The next
    collections walk what was allocated since, so a pause is bounded by that
    threshold plus what the process allocates between two full collections,
    whatever the heap holds.
@@ -48,6 +51,12 @@ it.
    so its cost and its use are both measured. The SAQ worker thaws under
    memory pressure only (``GC_WORKER_THAW_INTERVAL_SECONDS``, 0 by default):
    its interval thaws stopped its loop 5 to 15 s each (#6163).
+5. **Heap census** (#6299). A memory thaw, at most every
+   :data:`HEAP_CENSUS_SPACING_SECONDS`, counts the live heap by type between its
+   collection and the freeze that follows (the one instant ``gc.get_objects()``
+   sees the whole heap, alive), with the process's own resident set: the worker
+   container runs three interpreters, and a working set near the limit is then
+   named by what holds it, in the logs, without a debugger on the pod.
 
 A process whose collections are fast is left alone but for its startup heap: it
 never freezes again and never thaws. The policy is process wide (the collector
@@ -60,6 +69,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import os
 import sys
 import threading
 import time
@@ -91,6 +101,13 @@ _CGROUP_MEMORY = (
     ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.stat", "anon"),
     ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.stat", "total_rss"),
 )
+#: #6299: the generation a full collection reports to ``gc.callbacks``.
+FULL_GENERATION = 2
+#: #6299: a memory thaw counts the live heap by type at most this often (the count walks it once more).
+HEAP_CENSUS_SPACING_SECONDS = 1800.0
+#: #6299: the types the census names, largest first.
+HEAP_CENSUS_TOP = 12
+_PROC_STATM = "/proc/self/statm"
 #: cgroup v1 writes "no limit" as a page-rounded 2^63: anything past this is none.
 _NO_LIMIT = 1 << 60
 
@@ -112,6 +129,33 @@ def container_memory() -> tuple[int, int] | None:
             # No such cgroup version here, or "max": no limit to compare with.
             continue
     return None
+
+
+def process_resident_bytes() -> int | None:
+    """#6299: this process's resident set, in bytes (``/proc/self/statm``); ``None`` where it cannot be read.
+
+    The worker container runs three interpreters (#6221, #6288): the container's figure does not say which one
+    holds the memory, this one does.
+    """
+    try:
+        with open(_PROC_STATM, encoding="ascii") as handle:
+            pages = int(handle.read().split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    try:
+        return pages * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def heap_census(objects: list[Any], top: int = HEAP_CENSUS_TOP) -> list[tuple[str, int]]:
+    """#6299: the *top* types of *objects* by count, as ``module.QualName``, largest first."""
+    counts: dict[type, int] = {}
+    for obj in objects:
+        kind = type(obj)
+        counts[kind] = counts.get(kind, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)[: max(0, top)]
+    return [(f"{kind.__module__}.{kind.__qualname__}", count) for kind, count in ranked]
 
 
 class GcPolicy:
@@ -167,6 +211,10 @@ class GcPolicy:
         #: #4671: the last memory reading and when it was taken (see :data:`MEMORY_READ_EVERY_SECONDS`).
         self._memory_read_at: float | None = None
         self._memory_seen: tuple[int, int] | None = None
+        #: #6299: when the last heap census ran (``None``: never), and what it found.
+        self._census_at: float | None = None
+        self.last_census: dict[str, Any] | None = None
+        self._resident: Callable[[], int | None] = process_resident_bytes
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -260,6 +308,11 @@ class GcPolicy:
             return
         started, self._started = self._started, None
         if started is None or self._thawing:
+            return
+        if not self.thaw_interval and info.get("generation", FULL_GENERATION) < FULL_GENERATION:
+            # #6299: without an interval thaw (the worker) only a full collection freezes: it just walked the whole
+            # unfrozen heap, so what it leaves is alive. A young one froze the pass in flight with it, which died
+            # frozen; on ctem.one the first memory thaw found 3,052,698 such objects after 74 freezes.
             return
         seconds = self._cpu_clock() - started
         if seconds < self.freeze_after:
@@ -360,6 +413,7 @@ class GcPolicy:
             self._gc.unfreeze()
             found = int(self._gc.collect() or 0)
             seconds = self._cpu_clock() - started
+            census = self._census(reason) if self._thaw_ran else None
             self._gc.freeze()
             # The collector weighs what is promoted against the size of its old generation at
             # the last full collection: the whole heap, a moment ago. Collecting the unfrozen
@@ -406,7 +460,55 @@ class GcPolicy:
             freezes,
             spacing,
         )
+        if census is not None:
+            self._report_census(census)
         return found
+
+    # ── the heap census (#6299) ──────────────────────────────────────────
+
+    def _census(self, reason: str) -> dict[str, Any] | None:
+        """Count the live heap by type, right after a memory thaw collected it whole and before it is frozen again.
+
+        That instant is the one where ``gc.get_objects()`` sees every tracked object of the process (a frozen
+        object is invisible to it) and where what it sees is alive (the collection just ran). It runs under
+        memory pressure only, at most every :data:`HEAP_CENSUS_SPACING_SECONDS`: a working set that stays near
+        the limit is then measured by what holds it, by type, by process, every half hour, in the logs.
+        """
+        get_objects = getattr(self._gc, "get_objects", None)
+        if reason != "memory" or get_objects is None:
+            return None
+        now = self._clock()
+        if self._census_at is not None and now - self._census_at < HEAP_CENSUS_SPACING_SECONDS:
+            return None
+        self._census_at = now
+        started = self._cpu_clock()
+        objects = get_objects()
+        try:
+            tracked = len(objects)
+            top = heap_census(objects)
+        finally:
+            del objects
+        return {
+            "tracked": tracked,
+            "top": top,
+            "blocks": sys.getallocatedblocks(),
+            "resident": self._resident(),
+            "seconds": self._cpu_clock() - started,
+        }
+
+    def _report_census(self, census: dict[str, Any]) -> None:
+        self.last_census = census
+        resident = census["resident"]
+        logger.info(
+            "Garbage collection policy '%s': heap census after a memory collection (%.1fs): process resident %s, "
+            "%d object(s) tracked, %d interpreter block(s) allocated; largest types: %s",
+            self.name,
+            census["seconds"],
+            f"{resident / 1048576:.0f} MiB" if resident is not None else "unknown",
+            census["tracked"],
+            census["blocks"],
+            ", ".join(f"{name} {count}" for name, count in census["top"]),
+        )
 
 
 _policy: GcPolicy | None = None

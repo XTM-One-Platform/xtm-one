@@ -283,6 +283,42 @@ def test_checks_toml_declares_the_source_scan_gate_patterns_of_a_tests_check() -
         load_checks('[check.x]\nargv = ["x"]\naffected_scan_patterns = ["("]\n')
 
 
+def test_checks_toml_declares_the_source_scan_gate_limit_of_a_tests_check() -> None:
+    specs = load_checks('[check.unit]\nargv = ["pytest"]\naffected_scan_limit = 8\n')
+    assert specs["unit"].affected_scan_limit == 8
+    assert load_checks('[check.unit]\nargv = ["pytest"]\n')["unit"].affected_scan_limit == 0
+    with pytest.raises(ChecksError, match="affected_scan_limit applies"):
+        load_checks('[check.x]\nargv = ["x"]\naffected = "lines"\naffected_scan_limit = 3\n')
+    for bad in ("-1", "true", '"8"'):
+        with pytest.raises(ChecksError, match="affected_scan_limit must be"):
+            load_checks(f'[check.x]\nargv = ["x"]\naffected_scan_limit = {bad}\n')
+
+
+def test_the_repository_backend_unit_check_caps_its_source_scan_gates() -> None:
+    """#6190: about 50 app_sources tripwires in one process were OOM-killed at the sandbox's 4 GiB."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    spec = load_checks((root / ".xtm-one" / "checks.toml").read_text(encoding="utf-8"))["backend-unit"]
+    assert 0 < spec.affected_scan_limit <= 10
+    # 56 files with 8 gates were still OOM-killed at 4 GiB; 19 passed in 98 s. The gates and the
+    # always gates fit under the run limit beside some named hits.
+    assert len(spec.affected_always) + spec.affected_scan_limit < spec.affected_run_limit <= 30
+    # The 7 always gates alone were still OOM-killed in one process: the files run 4 per process.
+    assert spec.argv[:5] == ("python", "-m", "scripts.batch_pytest", "--batch", "4")
+
+
+def test_checks_toml_declares_the_run_limit_of_a_tests_check() -> None:
+    specs = load_checks('[check.unit]\nargv = ["pytest"]\naffected_run_limit = 24\n')
+    assert specs["unit"].affected_run_limit == 24
+    assert load_checks('[check.unit]\nargv = ["pytest"]\n')["unit"].affected_run_limit == 0
+    with pytest.raises(ChecksError, match="affected_run_limit applies"):
+        load_checks('[check.x]\nargv = ["x"]\naffected = "files"\naffected_run_limit = 3\n')
+    for bad in ("-1", "true", '"24"'):
+        with pytest.raises(ChecksError, match="affected_run_limit must be"):
+            load_checks(f'[check.x]\nargv = ["x"]\naffected_run_limit = {bad}\n')
+
+
 def test_the_repository_backend_unit_check_selects_the_app_sources_tripwires() -> None:
     """#659 was dequeued on a flag-tier guard of test_assignment_visibility.py that affected=true never ran."""
     import re

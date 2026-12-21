@@ -1327,6 +1327,63 @@ async def test_repricing_replaces_a_stale_rollup_and_leaves_no_row_behind(monkey
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_the_dry_run_counts_what_the_real_run_applies(monkeypatch):
+    """#6346: the preview reads grouped counts instead of walking the rows, and finds exactly what
+    the real run then writes: priced rows, rows with no usage, spans that fall back to their
+    trace's model, a span with a usage payload and no token column."""
+    from app.services.tracing import repricing
+
+    _flat_price(monkeypatch)
+    monkeypatch.setattr(repricing, "_BATCH_SIZE", 2)
+    day = (datetime.now(UTC) - timedelta(days=3)).date()
+
+    async with _temp_database("copilot_reprice_dry_run") as session_factory, session_factory() as session:
+        for index in range(5):
+            await _insert_trace(session, started_at=_noon(day) + timedelta(minutes=index))
+        await session.execute(text("UPDATE llm_traces SET total_cost = NULL"))
+        await session.execute(
+            text(
+                'UPDATE llm_traces SET input_tokens = 0, output_tokens = NULL, metadata = \'{"provider": "Anthropic"}\' '
+                "WHERE id = (SELECT id FROM llm_traces ORDER BY id LIMIT 1)"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO llm_spans (id, trace_id, type, name, started_at, input_tokens, output_tokens, usage_details) "
+                "SELECT gen_random_uuid(), id, 'GENERATION', 'call', started_at, NULL, NULL, "
+                "CAST('{\"input_tokens\": 4}' AS jsonb) FROM llm_traces"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO llm_spans (id, trace_id, type, name, started_at, input_tokens, output_tokens, usage_details) "
+                "SELECT gen_random_uuid(), id, 'SPAN', 'tool', started_at, 0, 0, CAST('{}' AS jsonb) FROM llm_traces"
+            )
+        )
+        await session.commit()
+
+        preview = await repricing.reprice_null_costs(session, dry_run=True)
+        assert (await session.execute(text("SELECT count(*) FROM llm_traces WHERE total_cost IS NULL"))).scalar() == 5
+
+        applied = await repricing.reprice_null_costs(session)
+
+    counters = (
+        "traces_updated",
+        "traces_skipped_no_price",
+        "traces_skipped_no_usage",
+        "traces_skipped_effective_from",
+        "spans_updated",
+        "spans_skipped_no_price",
+        "spans_skipped_no_usage",
+        "spans_skipped_effective_from",
+    )
+    assert {name: getattr(preview, name) for name in counters} == {name: getattr(applied, name) for name in counters}
+    assert (preview.traces_updated, preview.traces_skipped_no_usage) == (4, 1)
+    assert (preview.spans_updated, preview.spans_skipped_no_usage) == (5, 5)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_repricing_leaves_an_expired_days_rollup_alone(monkeypatch):
     """A trace older than the retention window can
     still be there - the purge deletes a day in batches, and only once it has a
@@ -1413,11 +1470,23 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
     inline refresh reaches it, and ``aggregate_daily_stats`` then rolls back.
     On the request session that rollback expired the admin loaded for the
     request: the audit's read of ``user.id`` raised ``MissingGreenlet`` - every
-    cost committed, a 500, and no audit entry."""
-    from app.api.v1.settings import ModelPricingRepriceRequest, reprice_null_cost_traces
-    from app.models.audit_log import AuditLog
-    from app.services.tracing import repricing
+    cost committed, a 500, and no audit entry.
 
+    The route starts a background job since #6346: the test drives that job to
+    its end on the temp database and reads its final status and audit row."""
+    import asyncio
+
+    from app.api.v1.settings import ModelPricingRepriceRequest, reprice_null_cost_traces
+    from app.core import database
+    from app.models.audit_log import AuditLog
+    from app.services.tracing import reprice_jobs, repricing
+
+    async def _no_redis():
+        raise RuntimeError("no Redis in this test: the job keeps its status in process")
+
+    monkeypatch.setattr(reprice_jobs, "_redis", _no_redis)
+    monkeypatch.setattr(reprice_jobs, "_LOCAL", {"status": None})
+    monkeypatch.setattr(reprice_jobs, "_JOBS", set())
     _flat_price(monkeypatch)
     day = (datetime.now(UTC) - timedelta(days=3)).date()
 
@@ -1444,6 +1513,8 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
             return await refresh(*args, **kwargs)
 
         monkeypatch.setattr(repricing, "_refresh_daily_stats", _backfill_gets_there_first)
+        # The job opens its own session from app.core.database: point it at the temp database.
+        monkeypatch.setattr(database, "async_session", session_factory)
 
         async with session_factory() as session:
             user = await session.get(User, admin_id)
@@ -1455,8 +1526,14 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
                 _ai_gate=None,
             )
 
-        assert response.traces_updated == 1
-        assert response.days_reaggregated == 0
+        assert response.job is not None and response.job["state"] == "running"
+        jobs = list(reprice_jobs._JOBS)
+        assert len(jobs) == 1
+        final = await asyncio.wait_for(jobs[0], timeout=60)
+
+        assert final["state"] == "done", final["error"]
+        assert final["counts"]["traces_updated"] == 1
+        assert final["counts"]["days_reaggregated"] == 0
         async with session_factory() as session:
             summaries = (await session.execute(text("SELECT summary FROM audit_logs"))).scalars().all()
         assert summaries == ["Repriced NULL-cost traces (1 traces, 0 spans)"]

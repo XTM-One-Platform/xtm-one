@@ -19,6 +19,7 @@ import { formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decision-primary-assets";
+import { parkedAfterGate } from "./loop-stages";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
@@ -93,6 +94,8 @@ const REASON_SENTENCE = {
   pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
   pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
   joined_open_case: "Joined an open case already covering it",
+  // #6328: the open upgrade case covering its fix runs a product none of its assets runs.
+  upgrade_asset_not_running_product: "Not joined: none of its assets runs the product of the open upgrade case covering its fix",
   // #5618: a passive sighting that adds nothing to a case resolved on the same key.
   resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
   // #5902: a signal that adds nothing to a fix scoping settled below the relevance bar.
@@ -159,6 +162,7 @@ const NEXT_STEP = {
   finding_unread: "Decided again once OpenAEV can be read",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
+  upgrade_asset_not_running_product: "Joins the upgrade case once one of its assets is seen running the product",
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
   settled_not_relevant:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
@@ -173,10 +177,11 @@ const FAILED_LOOKUPS = new Set(["OpenCTI did not answer", "no OpenCTI access"]);
 
 /**
  * #2542: whether an unmatched decision waits for an OpenCTI software read: "scheduled" (the
- * retry pass takes it again), "exhausted" (retries stopped, the failure stays shown), else null.
+ * retry pass takes it again), else null. #6237: retries never stop, so there is no other state;
+ * a signal waiting for OpenCTI is `new` ("Waiting for reconcile") and the page says the outage once.
  * A record of a build before #2542 carries no `incomplete` flag: a failed lookup reads as scheduled.
  */
-export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "scheduled" | "exhausted" | null {
+export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "scheduled" | null {
   if (!decision || decision.reason_code !== "subject_unresolved") return null;
   if (decision.incomplete === false) return null;
   if (decision.incomplete !== true) {
@@ -184,7 +189,7 @@ export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "s
     const failed = [reconcile.threat_lookup, reconcile.cve_lookup].some((value) => typeof value === "string" && FAILED_LOOKUPS.has(value));
     if (!failed) return null;
   }
-  return decision.lookup_retry === "exhausted" ? "exhausted" : "scheduled";
+  return "scheduled";
 }
 
 /** The level words a record carries (criticality, threshold, confidence), translated before they fill a sentence. */
@@ -311,13 +316,14 @@ function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): str
 /**
  * The English label of a signal's state, read with its decision: an Unmatched decision
  * taken while OpenCTI did not answer is not final and says so (UX r1 B1 on #2548):
- * "Waiting for OpenCTI" while a retry is scheduled, "OpenCTI not read" once retries stopped.
+ * "Waiting for OpenCTI" while a retry is scheduled (#6237: retries never stop). A signal the case
+ * step parked after the gate matched it (#6328 UX round 1 B1) reads "Waiting for a case", never "Unmatched".
  */
 export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDecisionRecord | null | undefined): string {
+  if (parkedAfterGate(state, decision)) return "Waiting for a case";
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
-    if (lookup === "exhausted") return "OpenCTI not read";
   }
   return SIGNAL_STATE_LABEL[state] ?? state;
 }
@@ -341,7 +347,6 @@ export function decisionSentence(
   // #2542: an unmatched decision taken while OpenCTI did not answer is not final, and says so.
   const lookup = lookupRetry(decision);
   if (lookup === "scheduled") return t_i18n("OpenCTI software not read, will retry");
-  if (lookup === "exhausted") return t_i18n("OpenCTI software not read, retries stopped");
   const sentence = reasonSentence(decision);
   if (!sentence) return t_i18n("Reason not available in this version");
   return t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay));
@@ -379,8 +384,6 @@ export function nextStepSentence(
 ): string | null {
   if (!decision?.reason_code || decision.outcome === "case") return null;
   if (lookupRetry(decision) === "scheduled") return t_i18n("Decided again once OpenCTI answers");
-  // The control is named by its label in the signals list (UX r1 B2 on #2548).
-  if (lookupRetry(decision) === "exhausted") return t_i18n("Once OpenCTI answers, select it and choose Check again");
   // #2726: an unmatched signal not seen for the retention window is deleted; 0 keeps the sentence above.
   if (decision.reason_code === "subject_unresolved" && unmatchedRetentionDays && unmatchedRetentionDays > 0) {
     return t_i18n("Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting", {
@@ -463,7 +466,9 @@ export function gateStep(
   formatDay: (iso: string) => string = (iso) => iso,
   unmatchedRetentionDays?: number | null,
 ): GateStep | null {
-  if (stage !== "reconcile" && stage !== "scope") return null;
+  // #6328 UX round 1 B1: a signal parked at the case step after the gate passed shows its decision, reason and next step there.
+  const parkedAtCase = stage === "case" && status === "parked";
+  if (stage !== "reconcile" && stage !== "scope" && !parkedAtCase) return null;
   if (status === "stopped" || status === "parked") {
     return {
       decision: t_i18n(signalStateLabel(state, decision)),

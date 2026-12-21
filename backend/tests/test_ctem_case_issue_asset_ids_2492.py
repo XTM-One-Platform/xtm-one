@@ -88,7 +88,10 @@ async def test_a_name_matching_two_assets_or_none_stays_name_only() -> None:
         "resolved": False,
         "ambiguous": True,
         "inventory_matches": 2,
+        "inventory_candidates": twin["inventory_candidates"],
     }
+    # #6386: the sample of the two records, never one picked.
+    assert len(twin["inventory_candidates"]) == 2
     assert ghost == {"name": "ghost.example", "provenance": "inventory", "resolved": False}
 
 
@@ -137,4 +140,7 @@ def test_the_case_read_and_the_case_page_resolve_the_issue_named_rows() -> None:
     tool = (root / "services" / "builtin_tools" / "ctem_cases.py").read_text()
     page = (root / "api" / "v1" / "ctem_cases.py").read_text()
     assert "case_assets.resolve_named_rows(" in tool
-    assert "case_assets.resolve_named_rows(" in page
+    # #6307: the page resolves them through the asset table's shared input, the agents' case read too.
+    shared = (root / "services" / "ctem_case_asset_table.py").read_text()
+    assert "ctem_case_asset_table.affected_for_case(" in page
+    assert "case_assets.resolve_named_rows(" in shared

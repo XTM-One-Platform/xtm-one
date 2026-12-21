@@ -20,9 +20,15 @@ evidence, the CVE ids its evidence text names are read into ``evidence.cves`` wh
 none, and a device finding of a vulnerability path written on a CVE case inherits that case's CVEs.
 Without a CVE the loop keyed the device on its own ``patch:asset/<device>`` case, one per device.
 
-A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED` or
-:data:`UNRECORDED`, ``issue`` the signal when recorded, ``reason`` the finding as JSON,
-``evidence`` why it is not recorded yet.
+A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED`,
+:data:`UNRECORDED` or :data:`REFUSED_PREMISE`, ``issue`` the signal when recorded, ``reason`` the finding
+as JSON, ``evidence`` why it is not recorded.
+
+#6375: a ``blind_spot`` finding the #4803 premise check refuses is a verdict (:data:`REFUSED_PREMISE`), never
+a failure: the close guard does not retry it and it does not hold the close. The close guard records through
+the closer's intake (``tool`` for an agent, ``api`` for a person, ``listener`` for a sweep), and every side
+finding meets the premise check whatever its intake (``check_premise``): a side finding is an agent's or a
+person's claim, never a sensor's, so no retry path bypasses a refusal.
 """
 
 from __future__ import annotations
@@ -48,12 +54,20 @@ EVENT_KIND = "side_finding"
 RECORDED = "recorded"
 #: ``to_value`` of a side finding whose signal is not recorded yet: the next close records it first.
 UNRECORDED = "unrecorded"
+#: #6375: ``to_value`` of a ``blind_spot`` finding the #4803 premise check refused: a verdict, never retried.
+REFUSED_PREMISE = "refused_premise"
+#: #6375: the signal intake of a close guard by the closer's kind: an agent's close is a tool call, a
+#: person's an API call; any other closer (the sweeps) records as a listener.
+CLOSER_INTAKE: dict[str, str] = {"agent": "tool", "user": "api"}
 #: The ``issue`` prefix that links the signal.
 SIGNAL_REF = "signal"
 #: Side findings one write takes.
 MAX_PER_WRITE = 20
-#: The provider a side finding without a source is recorded under.
+#: The ``source`` a side finding without one carries in the case history (and its dedupe key); its signal is
+#: stored under :data:`XTM_ONE_SOURCE` (#6238).
 DEFAULT_SOURCE = "ctem-case"
+#: #6238: the signal source of a side finding that names no integration: XTM One's own case reasoning.
+XTM_ONE_SOURCE = "xtm_one"
 #: The lead of the refusal of a close a side finding holds.
 CLOSE_HELD = "close held: a side finding of this case could not be recorded as a signal"
 #: The fields of one side finding.
@@ -217,19 +231,54 @@ def inherited(finding: SideFinding, case: Any) -> SideFinding:
     return SideFinding(finding.subject, finding.subject_kind, finding.trigger_path, finding.source, evidence)
 
 
+def signal_source(finding: SideFinding) -> str:
+    """The source a side finding's signal is stored under (#6238, pure).
+
+    The integration its ``source`` names (``defender``, "Microsoft Intune"), else the integration a control
+    reading's evidence says it read (``source_read``), else ``xtm_one``: the case's own reasoning. A case
+    label (``ctem-case``, ``ctem-control-reading``), an agent's name or a run id is never a source.
+    """
+    from app.services import ctem_signals as signals
+
+    return (
+        signals.signal_source_key(finding.source)
+        or signals.signal_source_key(str(finding.evidence.get("source_read") or ""))
+        or XTM_ONE_SOURCE
+    )
+
+
 def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
-    """The signal a side finding records: subject + source make its dedupe key."""
+    """The signal a side finding records: subject + source make its dedupe key.
+
+    #6238: the signal is stored under :func:`signal_source`; the dedupe key keeps the side finding's own
+    ``source`` as before, so a finding recorded again after the change is the same signal, never a second.
+    """
     from app.services import ctem_signals as signals
 
     evidence = dict(finding.evidence)
     if case_id is not None:
         evidence.setdefault("found_on_case", str(case_id))
+    source = signal_source(finding)
+    written = " ".join(finding.source.split()).lower()
+    if written and written != source:
+        evidence.setdefault(signals.SOURCE_WRITTEN_EVIDENCE, written[:300])
+    subject = " ".join(finding.subject.split())[:300]
     return signals.SignalInput(
         trigger_path=finding.trigger_path,
-        source_provider=finding.source,
+        source_provider=source,
         subject_kind=finding.subject_kind,
         subject_ref=finding.subject,
         evidence=evidence,
+        dedupe_key=signals.default_dedupe_key(
+            finding.trigger_path,
+            written[: signals.SOURCE_MAX_CHARS],
+            None,
+            finding.subject_kind,
+            subject,
+            signals.evidence_cves(evidence),
+        )
+        if subject
+        else None,
     )
 
 
@@ -268,8 +317,13 @@ async def record(
     recorded_by: str | None = None,
     pending: list[Any] | None = None,
     held: Any | None = None,
+    report: list[dict[str, Any]] | None = None,
 ) -> tuple[Any, str | None]:
     """Record *finding* as a signal and write its history event; ``(event, why not recorded)``.
+
+    #6375: a ``blind_spot`` finding the #4803 premise check refuses is written :data:`REFUSED_PREMISE`, a
+    verdict the close guard never retries; *why* still carries the reason. *report* collects one
+    :func:`outcome_of` per call for the write's response.
 
     The record runs in a savepoint: a refusal leaves the event :data:`UNRECORDED` with the reason, for
     the next close to record. A signal kept for the replay at resume (#2821) counts as recorded.
@@ -288,6 +342,8 @@ async def record(
 
     why: str | None = None
     ref: str | None = None
+    opened: Any = None
+    refused = False
     # #5572: a device finding of a vulnerability path keeps the CVE of the case it was found on.
     finding = inherited(finding, case)
     try:
@@ -300,26 +356,62 @@ async def record(
                 recorded_by=recorded_by or actor or rules.SYSTEM_ACTOR,
                 now=now,
                 recorded_by_agent_id=agent_id,
+                # #6375: a side finding is a claim an agent or a person wrote: the #4803 premise check
+                # applies whatever the intake, a close guard's or a sweep's retry included.
+                check_premise=True,
             )
             ref = f"{SIGNAL_REF}:{row.id}"
             outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
+            opened = getattr(row, "case_id", None)
             if pending is not None:
                 pending.append(outcome)
     except signals.SignalIntakePausedError as exc:
         if not exc.kept:
             why = str(exc)
+    except signals.SignalPremiseRefusedError as exc:
+        why, refused = str(exc), True
     except signals.SignalError as exc:
         why = str(exc)
     if why and held is not None and getattr(held, "to_value", None) == UNRECORDED:
         held.evidence = why[:2000]
-        return held, why
-    event = _event(case.id, actor, finding, now=now, ref=ref, why=why)
-    db.add(event)
+        if refused:
+            held.to_value = REFUSED_PREMISE
+        event = held
+    else:
+        event = _event(case.id, actor, finding, now=now, ref=ref, why=why, refused=refused)
+        db.add(event)
+    if report is not None:
+        report.append(outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused))
     return event, why
 
 
+def outcome_of(
+    finding: SideFinding, *, ref: str | None, case_id: Any = None, why: str | None = None, refused: bool = False
+) -> dict[str, Any]:
+    """#6375: one side finding's outcome as a case write answers it: subject, recorded, signal, case, reason."""
+    out: dict[str, Any] = {
+        "subject": finding.subject,
+        "trigger_path": finding.trigger_path,
+        "recorded": why is None,
+        "signal": ref,
+    }
+    if case_id:
+        out["case_id"] = str(case_id)
+    if why:
+        out["status"] = REFUSED_PREMISE if refused else UNRECORDED
+        out["why"] = why
+    return out
+
+
 def _event(
-    case_id: uuid.UUID, actor: str, finding: SideFinding, *, now: datetime, ref: str | None, why: str | None
+    case_id: uuid.UUID,
+    actor: str,
+    finding: SideFinding,
+    *,
+    now: datetime,
+    ref: str | None,
+    why: str | None,
+    refused: bool = False,
 ) -> Any:
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_cases as rules
@@ -331,7 +423,7 @@ def _event(
         at=now,
         issue=ref[:220] if ref else None,
         from_value=finding.trigger_path[:300],
-        to_value=UNRECORDED if why else RECORDED,
+        to_value=(REFUSED_PREMISE if refused else UNRECORDED) if why else RECORDED,
         reason=finding.as_json(),
         evidence=why[:2000] if why else None,
     )
@@ -355,12 +447,15 @@ def unrecorded(history: list[Any]) -> list[SideFinding]:
 
 
 def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
-    """Each unrecorded side finding of *history* once, with its latest unrecorded event."""
-    done = {_identity(f) for e in history if e.to_value == RECORDED and (f := finding_of(e))}
+    """Each unrecorded side finding of *history* once, with its latest unrecorded event.
+
+    A finding recorded, or refused by the #4803 premise check (#6375: a verdict), is never held.
+    """
+    done = {_identity(f) for e in history if e.to_value in (RECORDED, REFUSED_PREMISE) and (f := finding_of(e))}
     out: dict[tuple[str, str, str], tuple[SideFinding, Any]] = {}
     for event in history:
         finding = finding_of(event)
-        if finding and event.to_value != RECORDED and _identity(finding) not in done:
+        if finding and event.to_value == UNRECORDED and _identity(finding) not in done:
             first = out.get(_identity(finding))
             out[_identity(finding)] = (first[0] if first else finding, event)
     return list(out.values())
@@ -375,17 +470,22 @@ async def record_pending_before_close(
     pending: list[Any] | None = None,
     recorded_by: str | None = None,
     agent_id: str | None = None,
+    recorded_via: str = "listener",
+    report: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """The close guard (#4994): record every side finding of *case* not recorded yet; the ones that still fail.
 
     Answers one line per finding that could not be recorded: the caller holds the close on it
     (a person's or an agent's close is refused with the lines, the sweep proposes the close).
     *recorded_by* and *agent_id* as :func:`record` (#5723): an agent's close records for its user.
+    *recorded_via* (#6375) is the closer's intake: ``tool`` for an agent, ``api`` for a person, the sweep's
+    own. A finding the #4803 premise check refuses is a verdict: written, never a failure, never a hold.
+    *report* collects each finding's outcome for the close's response.
     """
     waiting = _held(await history_of(db, case.id))
     failed: list[str] = []
     for finding, held in waiting:
-        _, why = await record(
+        event, why = await record(
             db,
             case,
             finding,
@@ -395,8 +495,10 @@ async def record_pending_before_close(
             held=held,
             recorded_by=recorded_by,
             agent_id=agent_id,
+            recorded_via=recorded_via,
+            report=report,
         )
-        if why:
+        if why and getattr(event, "to_value", None) != REFUSED_PREMISE:
             failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
     return failed
 

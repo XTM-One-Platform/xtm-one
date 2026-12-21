@@ -1586,26 +1586,29 @@ async def get_task_result(
     }
 
 
-async def get_task_result_by_id(task_id: str) -> str | None:
-    """Get the raw result string of a task by ID only (no user filter).
+async def get_task_result_by_id(task_id: str, *, user_id: str | None = None) -> str | None:
+    """Get the raw result string of a completed task by ID.
 
     Used internally by integration tools (e.g. ``import_opencti_dashboard``)
     that run within an authenticated agent loop but don't have the user_id
     in scope.  Returns the result text or *None*.
+
+    With *user_id*, only a task of that user is read: the ownership rule of
+    ``get_task_result``, so ``collect_task_results`` given the full id of a
+    task of an earlier run reads it only under the same acting user (#6383).
     """
     from app.core.database import async_session
 
     try:
         tid = uuid.UUID(task_id)
+        owner = uuid.UUID(user_id) if user_id is not None else None
     except (ValueError, AttributeError, TypeError):
         return None
+    clauses = [SubAgentTask.id == tid, SubAgentTask.status == "completed"]
+    if owner is not None:
+        clauses.append(SubAgentTask.user_id == owner)
     async with async_session() as own_db:
-        row = await own_db.execute(
-            select(SubAgentTask).where(
-                SubAgentTask.id == tid,
-                SubAgentTask.status == "completed",
-            )
-        )
+        row = await own_db.execute(select(SubAgentTask).where(*clauses))
         task = row.scalar_one_or_none()
     return task.result if task else None
 
@@ -4551,6 +4554,16 @@ async def _execute_sub_agent_task(
             task_workspace_id = await load_conversation_workspace_id(
                 db, str(task.conversation_id) if task.conversation_id else None
             )
+            # The spawning turn's workspace files it named, copied into the
+            # task's run workspace before its turn (#6354). A resumed attempt
+            # copies nothing again and gets the same note.
+            from app.services.sandbox_workspace.inherit import copy_for_task
+
+            _inherit_note = await copy_for_task(
+                task.metadata_json, user_id=_turn_user_id, assignment_run_id=assignment_run_id
+            )
+            if _inherit_note:
+                task_description = f"{task_description}\n\n{_inherit_note}"
             # A work item this task claims is held by its child run, else by
             # the task itself: released when the task ends. Its trace
             # is checkpointed from its open, span by span, so a turn the engine

@@ -422,9 +422,13 @@ async def list_ctem_cases(
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
             version_history.with_asset_count(row, versions.get(case_id, []))
+            # #6247: the inventory's primary asset links could not be read for this view: the row's
+            # primary assets are unknown, never "none".
+            row["primary_assets_unread"] = bool(view.primary_assets_unread)
     # #5903: the inventory's running versions clear "no running version reported", as the case read does.
+    # #6247: shared per case version across requests, off this session, within a budget; a row not read says so.
     async with view_of.timed("versions"):
-        await version_match.reconcile_rows_unverified(db, rows)
+        versions_unread = await version_match.reconcile_rows_unverified(db, rows)
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
@@ -448,6 +452,8 @@ async def list_ctem_cases(
         # Why each of those products did not answer this viewer's read (#1852): rejected, too_large,
         # timeout, not_connected or unavailable, so the empty state says what failed.
         "details_unavailable_reasons": {p: view.reasons.get(p, "unavailable") for p in view.missing},
+        # #6247: why the primary asset index could not be read for this view (None: read).
+        "primary_assets_unread": view.primary_assets_unread,
         # Whether a ticketing target is declared (CTEM-19-UI, #1032): the case
         # screens say "No ticketing connected" with the settings link.
         "ticketing": target,
@@ -461,6 +467,9 @@ async def list_ctem_cases(
         "my_team_ids": await _my_teams(db, user.id),
         # #6141: the chip, facet and group counts of the list's server mode.
         **list_extra,
+        # #6247: the rows whose inventory versions were not read (failed, or still reading): each row says
+        # why in ``version_inventory_unread``; the next read answers them.
+        "versions_unread": versions_unread,
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
@@ -1405,6 +1414,25 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/consistency")
+async def get_ctem_case_consistency(
+    limit: int = Query(default=500, ge=1, le=2000),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Read-only consistency report of the vulnerability cases' asset tables, administrators only (#6338).
+
+    Counts the cases and rows whose state contradicts their own inputs (sources, versions, retests) and
+    the resolved cases a source still reports open, with the breakdown per contradiction and a few case
+    ids each; nothing is written. Run before and after a deploy to compare.
+    """
+    _require_xtm_one()
+    from app.services import ctem_case_consistency as consistency
+
+    primary = await get_primary(db)
+    return await consistency.report(db, organization_id=primary.id if primary is not None else None, limit=limit)
+
+
 @router.get("/routing")
 async def get_ctem_case_routing(
     db: AsyncSession = Depends(get_db),
@@ -1501,6 +1529,11 @@ async def get_ctem_case(
             _scopes_of(case, rendered),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
+    # so "open at source" says one number on the page; the member issues' own count stays served apart.
+    from app.services.ctem_case_asset_table import with_head_counts
+
+    with_head_counts(body)
     # #4827: the inventory's running versions clear "no running version reported" on the same read.
     version_match.reconcile_unverified(body, body.get("running_versions"))
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
@@ -1663,42 +1696,29 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             issues = [dict(i) for i in issues]
             if case_versions.attribute_assets(issues, await case_versions.running_asset_names(db, case)):
                 rendered["issues"] = issues
-        running = await case_versions.for_case(db, case)
+        # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
+        # its own session), never a second read of the same inventory on this request's connection.
+        running = await version_match.shared_for_case(case)
         # The asset count agrees with the running versions this read serves (#2225).
         version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
-        # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
-        # The hosts a validation ran on, with their provenance, after the issues' own (#2395).
-        affected = case_assets.with_attached(
-            await case_versions.assets_for_case(db, case, rendered.get("issues") or []),
-            case_assets.attached_assets(case.validations),
-        )
-        # Copies (a cached view is never changed in place), then the module ids of each attached
-        # host, rows stored before #2448 included: asset_id is the inventory id.
+        # Copies (a cached view is never changed in place) of the issue-named assets, enriched in the
+        # same lookups as the affected assets (#6307: the agents' case read builds the same input).
+        from app.services import ctem_case_asset_table
+
         assets = [dict(a) for a in rendered.get("assets") or []]
-        await case_assets.enrich_source_ids(db, [*assets, *(affected.get("assets") or [])])
-        # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
-        await case_assets.resolve_named_rows(
-            db,
-            getattr(case, "organization_id", None),
-            [*assets, *(affected.get("assets") or [])],
-            # #5987: a control member resolves by the source device id it carries, never an ambiguous name.
-            device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
-        )
-        # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
-        case_assets.mark_inventory_rows(affected.get("assets"))
+        affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
         # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
         not_held = await case_assets.drop_ambiguous_names(
             db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
         )
-        if getattr(case, "remediation_kind", None) == "patch":
-            # #4331: a member no affected product runs on is set apart, out of the exposed count;
-            # a row with no product reading says when each source last saw the asset.
-            case_versions.set_apart_unaffected(affected)
-            await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
-            # #5772: the members still affected, so a header can say "N members, 0 affected".
-            affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
         crypto = await _crypto_of(db, case, assets, rendered)
+        # #6307: one row per asset (inventory version, live state per source) and the signals per source, read
+        # with a fixed number of statements whatever the case holds; the page's single table and short provenance.
+        table = await ctem_case_asset_table.read(
+            db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
+        )
         return {
+            **table,
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
             "crypto": crypto,
             "assets": assets,
@@ -2007,6 +2027,8 @@ async def relink_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
+        # #6225: the case page's relink is an explicit replace: the old ticket is retired.
+        replace=True,
         # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),

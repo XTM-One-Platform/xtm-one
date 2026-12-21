@@ -300,6 +300,17 @@ _COMMON = {
     "timeout_seconds": 1800,
 }
 
+#: How a funding recommendation is filed (#6208): a decision for a person, never an open note no
+#: inbox takes. Blocked with ``needs_human`` and a complete ask card, no recipient named, so the
+#: platform routes it to the fleet's decide groups; "Gate answered" applies the answer.
+RECOMMENDATION_FILING = (
+    f"one recommendation decision keyed {RECOMMENDATION_PREFIX} followed by the control's OpenCRQ id: "
+    "status blocked with needs_human true and a complete ask card (the question; the options fund, "
+    "defer and refuse, each with its effect and, for fund, the cost and the expected annual loss removed "
+    "with their currency; your recommendation as the key of one option), naming no recipient so the "
+    "platform routes it to the fleet's decide group; the case goes in its description"
+)
+
 _EVENT_PROMPT = (
     "OpenCRQ finished the jobs named in the trigger information below ({what}); `covers` lists every "
     "job this one run stands for, `run_count` how many.\n"
@@ -311,7 +322,7 @@ _EVENT_PROMPT = (
     "snapshot keyed by the current month (update the entry of that month in place, never a second one; "
     f"a new month is appended with keep_last {SNAPSHOTS_KEPT} and archive_key {STATE_ARCHIVE_KEY}). "
     "When a scenario crosses the risk tolerance, have the Investment Analyst price the control upgrades "
-    "that bring it back and file one recommendation work item. A write the register needs (a scenario, its "
+    f"that bring it back and file {RECOMMENDATION_FILING}. A write the register needs (a scenario, its "
     "loss estimates, the risk tolerance) is proposed for a person as one needs_human work item keyed "
     f"{APPROVAL_PREFIX} followed by the write kind and the OpenCRQ id; never write it yourself. Answer "
     "with the run JSON."
@@ -367,9 +378,8 @@ RISK_BUDGET_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Weekly investment review. Delegate to the Investment Analyst the what-if of the control "
             "upgrades on the scenarios with the highest expected annual loss, ranked by loss removed per "
             "dollar, and the comparison with the open OpenCRQ treatment plans and budget reviews (read "
-            f"only). File one recommendation work item, keyed {RECOMMENDATION_PREFIX} followed by the "
-            "control's OpenCRQ id, per control "
-            "worth funding that no plan covers. Answer with the run JSON."
+            f"only). Per control worth funding that no plan covers, file {RECOMMENDATION_FILING}. "
+            "The informational summary stays in the run JSON. Answer with the run JSON."
         ),
     },
     {

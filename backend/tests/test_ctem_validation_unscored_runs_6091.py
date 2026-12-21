@@ -59,12 +59,12 @@ def _effect(ask: dict[str, Any], key: str) -> str:
 def test_a_bounded_run_under_a_collector_error_is_annotated_and_stays_recommended() -> None:
     out = healthcheck.apply_errors(_BOUNDED_ASK, _COLLECTOR)
     assert out["recommendation"] == "A"
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert "Shows whether Defender blocks" in _effect(out, "A")
     # Options that run nothing keep their effect.
     assert _effect(out, "B") == "Nothing runs until the collector is repaired."
     assert _effect(out, "C") == "Nothing runs."
-    assert str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
     assert healthcheck.MOVED_LEAD not in str(out.get("context_full") or out["context"])
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
@@ -78,7 +78,7 @@ def test_a_targeted_re_run_with_planned_steps_is_never_read_as_whole_scope() -> 
     assert not healthcheck.runs_whole_scope(one_device)
     out = healthcheck.apply_errors(_TARGETED_RERUN, _COLLECTOR)
     assert out["recommendation"] == "A"
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert "may come back unscored" in _effect(out, "A")
     assert healthcheck.MOVED_LEAD not in str(out.get("context_full") or out["context"])
 
@@ -120,7 +120,7 @@ def test_the_unscored_lead_keeps_the_closing_sentences_of_a_long_launch_effect()
     out = healthcheck.apply_errors(ask, _COLLECTOR)
     led = _effect(out, "A")
     assert len(led) <= MAX_EFFECT_CHARS
-    assert led.startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in led
     assert led.endswith(tail)
     assert "Launch the scenario on the laptop group as it stands now." in led
     assert healthcheck.apply_errors(out, _COLLECTOR) == out

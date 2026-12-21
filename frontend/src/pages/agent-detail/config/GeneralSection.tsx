@@ -73,6 +73,7 @@ import { ICON_MAP, OUTPUT_FORMATS, OUTPUT_FORMAT_CONFIG, REASONING_EFFORT_LEVELS
 import { ALL_HANDOVER_TYPES, consultsBackgroundDelegator, editedHandoverType, handoverTypeParts, shownHandoverType } from "@/lib/handover-types";
 import type { Agent, AvailableModel, Integration, LLMProvider, OrganizationContextMode, ProviderCatalogItem, ToolRef } from "@/types";
 import { OrganizationContextModeSelect, useOrganizationContextEffectiveLabel } from "@/components/organization-context-mode-select";
+import { CostDepartmentSelect } from "@/components/cost-department-select";
 import { useUpdateAgent, usePipelineTools, useAgentPersonaVersions } from "@/hooks/api/useAgentApi";
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
 import { useToast } from "@/components/ui/toast";
@@ -346,6 +347,9 @@ type GeneralSectionProps = {
   setHideRuns: (v: boolean) => void;
   hideActivity: boolean;
   setHideActivity: (v: boolean) => void;
+  /** Administrators only (#6349): the department its unattended usage counts for. */
+  costDepartmentId: string | null;
+  setCostDepartmentId: (v: string | null) => void;
   humanInTheLoop: boolean;
   setHumanInTheLoop: (v: boolean) => void;
   hitlPrompt: string | null;
@@ -450,6 +454,8 @@ export function GeneralSection({
   setHideRuns,
   hideActivity,
   setHideActivity,
+  costDepartmentId,
+  setCostDepartmentId,
   humanInTheLoop,
   setHumanInTheLoop,
   hitlPrompt,
@@ -782,6 +788,12 @@ export function GeneralSection({
               <div className="min-w-0">
                 <OrganizationContextModeSelect scope="agent" value={organizationContextMode} onChange={setOrganizationContextMode} />
               </div>
+              {/* Cost department (#6349): administrators only, it moves spend between departments. */}
+              {isAdmin && (
+                <div className="min-w-0">
+                  <CostDepartmentSelect scope="agent" value={costDepartmentId} onChange={setCostDepartmentId} />
+                </div>
+              )}
               </div>
 
               <SettingsField

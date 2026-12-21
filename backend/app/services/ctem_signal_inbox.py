@@ -312,8 +312,9 @@ def _object_key(provider: str, integration_id: str, event_key: str, payload: Any
 SIGNAL_KEY_PREFIX = "sig:"
 
 
-def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, str] | None:
-    """#4888: the signal dedupe key and own version of an OpenCTI software ``has`` delivery, ``None`` otherwise.
+def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, str, str] | None:
+    """#4888: the signal dedupe key, own version and own product (#6301) of an OpenCTI software ``has``
+    delivery, ``None`` otherwise.
 
     A delivery naming a tracked organization is never folded: its recording reads that name.
     """
@@ -348,44 +349,62 @@ def signal_key(provider: str, integration_id: str, event_key: str, payload: Any)
     return key if len(key) <= OBJECT_KEY_MAX else None
 
 
-def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], int]:
-    """#4888: the versions a folded row brings and how many deliveries they stand for: its own, then its folded."""
-    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
+def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], list[str], int]:
+    """#4888: the versions a folded row brings, their product families (#6301) and how many deliveries
+    they stand for: its own, then its folded."""
+    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY, folded_product
 
     found = _software_fold(row[1], row[3], row[4])
     versions = [found[1]] if found and found[1] else []
+    # #6301: the row's own product, also when its Software names no version (one Software per SKU).
+    own = found[2] if found and found[2] else ""
+    products = [own] if own else [p for p in (folded_product(v) for v in versions) if p]
     total = len(versions)
     carried = row[4].get(FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
     if isinstance(carried, Mapping):
         versions.extend(v for v in carried.get("versions") or [] if isinstance(v, str) and v)
+        products.extend(p for p in carried.get("products") or [] if isinstance(p, str) and p)
         more = carried.get("total")
         total += more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
-    return versions, total
+    return versions, products, total
 
 
 def with_folded(payload: Any, folded: list[tuple[Any, ...]]) -> dict[str, Any]:
-    """#4888: *payload* carrying the versions of the *folded* rows (bounded, counted). Pure."""
+    """#4888: *payload* carrying the versions of the *folded* rows (bounded, counted). Pure.
+
+    #6301: the distinct product families of every folded row are carried too (``products``, bounded by
+    :data:`~app.services.ctem_signals.SOFTWARE_PRODUCTS_KEPT`, not by the versions kept), so a product
+    folded past the first :data:`~app.services.ctem_signals.SOFTWARE_VERSIONS_KEPT` versions still
+    reaches the ``software`` list the scope gate decides a relationship signal on.
+    """
     from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
-    from app.services.ctem_signals import SOFTWARE_VERSIONS_KEPT
+    from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT, SOFTWARE_VERSIONS_KEPT
 
     merged = dict(payload) if isinstance(payload, Mapping) else {}
     carried = merged.get(FOLDED_VERSIONS_KEY)
     versions: list[str] = []
+    products: list[str] = []
     total = 0
     if isinstance(carried, Mapping):
         versions = [v for v in carried.get("versions") or [] if isinstance(v, str) and v]
+        products = [p for p in carried.get("products") or [] if isinstance(p, str) and p]
         more = carried.get("total")
         total = more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
     for row in folded:
-        brought, count = _folded_of(row)
+        brought, families, count = _folded_of(row)
         total += count
         for value in brought:
             if len(versions) >= SOFTWARE_VERSIONS_KEPT:
                 break
             if value not in versions:
                 versions.append(value[:200])
-    if versions or total:
-        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "total": total}
+        for family in families:
+            if len(products) >= SOFTWARE_PRODUCTS_KEPT:
+                break
+            if family not in products:
+                products.append(family[:200])
+    if versions or products or total:
+        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "products": products, "total": total}
     return merged
 
 
@@ -635,13 +654,16 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         batch, folded = fold_signals(batch)
         batch, same_object = coalesce(batch)
         folded.extend(same_object)
+        # #6359: the backlog reads below end by a share of the time left, so the batch always reaches its recordings;
+        # under an OpenCTI create burst they ran past the budget and grace, and the cancelled batch settled nothing.
+        until = fold_until(deadline)
         # #4671: and the backlog's waiting deliveries of the batch's signals, absorbed into this batch's one.
-        batch, absorbed = await absorb_waiting(batch)
+        batch, absorbed = await absorb_waiting(batch, until=until)
         counts["absorbed"] = absorbed
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
-        superseded = await _superseded(batch)
+        superseded = await _superseded(batch, until=until)
         # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
-        superseded |= await _fold_into_later(batch)
+        superseded |= await _fold_into_later(batch, until=until)
         if superseded:
             folded.extend(superseded)
             batch = [row for row in batch if row[0] not in superseded]
@@ -698,6 +720,39 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     return counts
 
 
+#: #6359: the share of a batch's time left its backlog reads (:func:`absorb_waiting`, :func:`_superseded`,
+#: :func:`_fold_into_later`) may take together, and the least time a read is started with.
+FOLD_SHARE = 0.4
+FOLD_MIN_SECONDS = 0.2
+
+
+def fold_until(deadline: float | None, now: float | None = None) -> float | None:
+    """#6359: when the backlog reads of a drain batch must end: a share of its time left before the last recording
+    may start (*deadline* less :data:`RECORD_TIMEOUT_SECONDS`); ``None`` (no bound) without a *deadline*."""
+    if deadline is None:
+        return None
+    moment = time.monotonic() if now is None else now
+    return moment + max(0.0, (deadline - RECORD_TIMEOUT_SECONDS - moment) * FOLD_SHARE)
+
+
+def _time_left(until: float | None) -> float | None:
+    """#6359: the seconds left before *until* (``None``: no bound); 0 when too little is left to start a read."""
+    if until is None:
+        return None
+    left = until - time.monotonic()
+    return left if left >= FOLD_MIN_SECONDS else 0.0
+
+
+async def _bound_statements(db: Any, left: float | None) -> None:
+    """#6359: the statements of *db*'s transaction end after *left* seconds on the server (``SET LOCAL``)."""
+    if left is not None:
+        from sqlalchemy import text
+
+        await db.execute(
+            text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(max(1, int(left * 1000)))}
+        )
+
+
 #: #4671: waiting deliveries one batch absorbs into its software signals at most (:func:`absorb_waiting`):
 #: one NVD import delivers one ``has`` link per affected version (9,833 for one Chrome CVE on ctem.one,
 #: 11 Dec 2026), so the backlog holds thousands of deliveries of a few signals; a recording costs about
@@ -706,7 +761,7 @@ ABSORB_ROWS_MAX = 2000
 
 
 async def absorb_waiting(
-    batch: list[tuple[Any, ...]], *, now: datetime | None = None
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None, until: float | None = None
 ) -> tuple[list[tuple[Any, ...]], int]:
     """#4671: the waiting deliveries of the batch's software signals folded into the batch's row of each signal.
 
@@ -717,6 +772,9 @@ async def absorb_waiting(
     again, and the signal records once a batch for thousands of deliveries instead of once each. A
     row of another drain's batch or under a live lease is left alone. Answers the batch with the
     payloads written and the count absorbed. Never raises: a failed read or write absorbs nothing.
+
+    #6359: *until* (a ``time.monotonic()`` value) ends it: its statements carry a server timeout at it, and past
+    it the signals not merged yet keep their waiting deliveries for a later batch.
     """
     keyed: dict[str, int] = {}
     for index, row in enumerate(batch):
@@ -724,6 +782,9 @@ async def absorb_waiting(
         if key is not None:
             keyed[key] = index
     if not keyed:
+        return batch, 0
+    left = _time_left(until)
+    if left == 0.0:
         return batch, 0
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
@@ -734,6 +795,7 @@ async def absorb_waiting(
     out = list(batch)
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             waiting = (
                 await db.execute(
                     select(Row.id, Row.provider, Row.integration_id, Row.event_key, Row.payload, Row.object_key)
@@ -759,6 +821,9 @@ async def absorb_waiting(
                     )
             absorbed: list[Any] = []
             for into, rows in groups.items():
+                if until is not None and time.monotonic() >= until:
+                    # #6359: out of time: the rest wait for a later batch, nothing of theirs written or deleted.
+                    break
                 mine = out[into]
                 merged = await run_in_cpu_lane(partial(with_folded, mine[4], rows))
                 await db.execute(update(Row).where(Row.id == mine[0]).values(payload=merged))
@@ -779,7 +844,7 @@ async def _settle_cut_batch(settled: list[Any], unsettled: list[Any]) -> None:
     await _give_back(unsettled)
 
 
-async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
+async def _superseded(batch: list[tuple[Any, ...]], *, until: float | None = None) -> set[Any]:
     """#4280: the rows of *batch* whose OpenCTI object has a later live update waiting in the inbox.
 
     One read on ``ix_ctem_signal_inbox_object_key``: the latest live delivery of each object the
@@ -787,6 +852,8 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
     delivered), the way :func:`coalesce` folds within a batch; a dead-lettered later update never
     supersedes, so the row records as before. Rows accepted before the key existed are never read.
     Never raises: a failed read folds nothing, and every row records as before.
+
+    #6359: *until* ends the read on the server; a read out of time folds nothing.
     """
     keyed: dict[str, list[tuple[Any, ...]]] = {}
     for row in batch:
@@ -795,11 +862,15 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
             keyed.setdefault(key, []).append(row)
     if not keyed:
         return set()
+    left = _time_left(until)
+    if left == 0.0:
+        return set()
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             latest = (
                 await db.execute(
                     select(Row.object_key, func.max(Row.created_at))
@@ -819,7 +890,9 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
     return folded
 
 
-async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None = None) -> set[Any]:
+async def _fold_into_later(
+    batch: list[tuple[Any, ...]], *, now: datetime | None = None, until: float | None = None
+) -> set[Any]:
     """#4888: the rows of *batch* whose software signal has a later live delivery waiting, folded into it.
 
     One read on ``ix_ctem_signal_inbox_object_key`` names the latest live delivery of each signal the
@@ -828,6 +901,8 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
     batch's row is folded: the signal records once, from that later delivery, with every version. A
     later delivery another drain holds is left alone and the batch's row records as before. Never
     raises: a failed read or write folds nothing.
+
+    #6359: *until* ends it: its statements carry a server timeout at it; a read out of time folds nothing.
     """
     keyed: dict[str, tuple[Any, ...]] = {}
     for row in batch:
@@ -836,6 +911,9 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
             keyed[key] = row
     if not keyed:
         return set()
+    left = _time_left(until)
+    if left == 0.0:
+        return set()
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
@@ -843,6 +921,7 @@ async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None
     folded: set[Any] = set()
     try:
         async with async_session() as db:
+            await _bound_statements(db, left)
             newest = (
                 select(Row.object_key, func.max(Row.created_at).label("newest"))
                 .where(Row.object_key.in_(list(keyed)), Row.dead_lettered_at.is_(None))
@@ -1196,9 +1275,17 @@ async def _prepare(organization_id: Any) -> None:
     started = time.monotonic()
     try:
         async with intake_session() as db:
-            await gate_store.prepare_shared_reads(db, organization_id)
+            unread = await gate_store.prepare_shared_reads(db, organization_id)
     except Exception:
-        logger.warning("CTEM signal inbox: gate reads not prepared", exc_info=True)
+        logger.error("CTEM signal inbox: gate reads not prepared", exc_info=True)
+        return
+    if unread:
+        # #6248: never a silent partial build; the values not read are read again per signal.
+        logger.error(
+            "CTEM signal inbox: gate reads prepared in %.1fs without %s; each signal reads them again",
+            time.monotonic() - started,
+            ", ".join(unread),
+        )
         return
     logger.info("CTEM signal inbox: gate reads prepared in %.1fs", time.monotonic() - started)
 

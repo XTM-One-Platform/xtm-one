@@ -147,6 +147,8 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck_parked)
+    # #6320: the score_missing recheck runs after it on the same share.
+    monkeypatch.setattr(ctem_scope_gate_store, "recheck_score_missing_due", recheck_parked)
     monkeypatch.setattr(ctem_case_loop, "sweep", do_sweep)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)

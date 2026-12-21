@@ -324,11 +324,13 @@ class EventLoopWatchdog:
 _watchdogs: dict[str, EventLoopWatchdog] = {}
 
 
-def start_loop_watchdog(name: str) -> EventLoopWatchdog | None:
+def start_loop_watchdog(name: str, *, threshold_seconds: float | None = None) -> EventLoopWatchdog | None:
     """Start (or return) the named watchdog on the running loop.
 
-    Reads enablement + threshold from settings. Returns ``None`` when the
-    watchdog is disabled. Must be called from inside the target event loop.
+    Reads enablement + threshold from settings; *threshold_seconds* lowers it for
+    one role (the worker reports every stall of 1 s or more, #6288). Returns
+    ``None`` when the watchdog is disabled. Must be called from inside the
+    target event loop.
     """
     from app.core.config import settings
 
@@ -336,10 +338,10 @@ def start_loop_watchdog(name: str) -> EventLoopWatchdog | None:
         return None
     watchdog = _watchdogs.get(name)
     if watchdog is None:
-        watchdog = EventLoopWatchdog(
-            threshold_seconds=settings.event_loop_stall_threshold_seconds,
-            name=name,
-        )
+        threshold = settings.event_loop_stall_threshold_seconds
+        if threshold_seconds is not None:
+            threshold = min(threshold, threshold_seconds)
+        watchdog = EventLoopWatchdog(threshold_seconds=threshold, name=name)
         _watchdogs[name] = watchdog
     watchdog.start()
     return watchdog

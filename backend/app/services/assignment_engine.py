@@ -7513,6 +7513,20 @@ async def execute_assignment_run(
             # chain even when the agent has no peer handover agents.
             _visited_agents: list[str] = [str(agent.id)]
             _needs_delegate = False
+            # The run's session store for collect_task_results -> $collected
+            # (#6383), as the chat keeps one per conversation: persisted under
+            # the run id, so a resumed run keeps what it collected, and read by
+            # the agent loop to resolve $collected and guard uncollected fields.
+            from app.services.agent_chat import (
+                load_run_session_vars,
+                save_run_session_vars,
+            )
+
+            _run_session_vars: dict[str, Any] = await load_run_session_vars(str(run.id))
+
+            async def _persist_run_session_vars() -> None:
+                await save_run_session_vars(str(run.id), _run_session_vars)
+
             # The background-task block below needs a user to record its tasks
             # under: the acting user, or, for Platform Health acting alone, its
             # agent's owner as the row's owner only (the tasks act with no user).
@@ -7891,6 +7905,12 @@ async def execute_assignment_run(
 
                                 async def _transfer_to_agent(agent_id: str, message: str, reason: str = "") -> str:
                                     """Transfer remaining work to another agent; its response becomes the output."""
+                                    if "$collected" in _run_session_vars:
+                                        return (
+                                            "Cannot transfer while $collected data is active. "
+                                            "Use the collected data first (its write tool), "
+                                            "or call clear_collected."
+                                        )
                                     target = resolve_handover_agent(agent_id, _peers_by_type["transfer"])
                                     if not target:
                                         return f"Agent {agent_id} is not available for transfer."
@@ -8200,6 +8220,10 @@ async def execute_assignment_run(
                         inherited_template_picks=_run_template_picks,
                         # The run's draft context, read at each spawn (#2688).
                         scope_headers=_run_scope_headers,
+                        # collect_task_results / read_collected /
+                        # clear_collected, as in chat (#6383).
+                        session_vars=_run_session_vars,
+                        session_persist=_persist_run_session_vars,
                     )
                     if _sa_result:
                         composite.add_tools(*_sa_result)
@@ -8875,6 +8899,10 @@ async def execute_assignment_run(
                         str(run.user_id) if run.user_id else None,
                         agent_id=str(agent.id),
                     ),
+                    # $collected placeholders and the uncollected-fields guard
+                    # (#6383), with the agent's opt-out read as chat reads it.
+                    session_vars=_run_session_vars,
+                    collected_free_text=bool((agent.config or {}).get("allow_collected_free_text")),
                 )
                 # A run still making progress at its cap keeps going in blocks,
                 # within the assignment's own timeout: the loop winds

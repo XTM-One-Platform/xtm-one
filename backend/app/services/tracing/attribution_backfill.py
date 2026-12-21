@@ -36,8 +36,13 @@ Per day:
 Every stamp is a ``WHERE`` on what is still missing, so a second walk changes
 nothing (idempotent). The walk starts again when the first department is
 created (the history is then resolved from that first mapping) and when an
-administrator asks to apply the mapping to history (``request_history_rewrite``);
-otherwise a mapping change never rewrites history. The last
+administrator asks to apply the mapping to history (``restart_walk`` with
+*rewrite*), from a first day on when they name one (#6349: after a cost
+department is set on an agent or a fleet, re-attribute the window since);
+otherwise a mapping change never rewrites history. A rewrite resolves the
+department of a stamped trace again by ``attribution.place_departments`` - its
+attribution stands - and a purged day's rollup rows by the rule a rollup row
+can answer alone (:func:`_rollup_departments`). The last
 :data:`_RECHECK_DAYS` days are walked on every run: a replica still on the
 previous build writes unstamped traces during a rolling deploy.
 
@@ -61,7 +66,15 @@ from app.core.utils import format_exception_message
 from app.models.department import TraceAttributionBackfill
 from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats, LLMTrace
 from app.services.departments import DepartmentMap, load_department_map, resolve_user_departments
-from app.services.tracing.attribution import TraceRefs, stamp_traces
+from app.services.tracing.attribution import (
+    BASIS_AGENT,
+    BASIS_FLEET,
+    BASIS_OWNER,
+    BASIS_PERSON,
+    TraceRefs,
+    place_departments,
+    stamp_traces,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +93,7 @@ _STAMP_TRACE_SQL = text(
         department_id = :department_id,
         department_resolved_at = :department_resolved_at,
         department_backfilled = :department_backfilled,
+        department_basis = :department_basis,
         agent_name_snapshot = COALESCE(agent_name_snapshot, :agent_name_snapshot)
     WHERE id = :trace_id
     """
@@ -120,13 +134,41 @@ async def _state(db: AsyncSession) -> TraceAttributionBackfill:
     return state
 
 
-async def restart_walk(db: AsyncSession, *, rewrite: bool = False) -> None:
-    """Walk the whole history again, in the caller's transaction; *rewrite* resolves every department again."""
+async def restart_walk(db: AsyncSession, *, rewrite: bool = False, since: date | None = None) -> None:
+    """Walk the history again, in the caller's transaction; *rewrite* resolves every department again.
+
+    *since* bounds a rewrite to the days from that one on (the walk stops
+    there); None rewrites every day. A walk that never reached the oldest day
+    is never bounded: the older days still wait for their first stamp.
+    """
     state = await _state(db)
+    if state.completed_at is None:
+        since = None
     state.cursor_date = None
     state.completed_at = None
     if rewrite:
         state.department_rewrite_before = datetime.now(UTC)
+        state.department_rewrite_from = since
+
+
+async def backfill_state(db: AsyncSession) -> dict[str, Any]:
+    """Where the walk stands: the Departments screen and ``reattribute_llm_usage`` read it."""
+    state = await db.get(TraceAttributionBackfill, _STATE_ID)
+    if state is None:
+        return {"started": False, "completed_at": None, "cursor_date": None, "rewrite_requested_at": None}
+    return {
+        "started": True,
+        "completed_at": state.completed_at.isoformat() if state.completed_at else None,
+        "cursor_date": state.cursor_date.isoformat() if state.cursor_date else None,
+        "rewrite_requested_at": (
+            state.department_rewrite_before.isoformat() if state.department_rewrite_before else None
+        ),
+        "rewrite_since": (
+            state.department_rewrite_from.isoformat()
+            if state.department_rewrite_before and state.department_rewrite_from
+            else None
+        ),
+    }
 
 
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -205,8 +247,18 @@ async def _stamp_day_traces(
         }
         stamps = await stamp_traces(db, unstamped, mapping=mapping)
         # Already attributed, only the department is missing: their attribution stands.
-        persons = [row.attributed_user_id for row in rows if row.attribution is not None and row.attributed_user_id]
-        departments = await resolve_user_departments(db, persons, mapping) if mapping.configured else {}
+        attributed = [row for row in rows if row.attribution is not None]
+        departments = await place_departments(
+            db,
+            {
+                row.id: TraceRefs(
+                    row.user_id, row.agent_id, row.assignment_run_id, _parent_id(row), row.conversation_id
+                )
+                for row in attributed
+            },
+            {row.id: (row.attributed_user_id, row.attribution) for row in attributed},
+            mapping,
+        )
         now = datetime.now(UTC)
         values: list[dict[str, Any]] = []
         for row in rows:
@@ -220,18 +272,21 @@ async def _stamp_day_traces(
                         "department_id": stamp.department_id,
                         "department_resolved_at": now if stamp.department_resolved else None,
                         "department_backfilled": stamp.department_resolved,
+                        "department_basis": stamp.department_basis,
                         "agent_name_snapshot": stamp.agent_name_snapshot,
                     }
                 )
             else:
+                department_id, basis = departments.get(row.id, (None, None))
                 values.append(
                     {
                         "trace_id": row.id,
                         "attributed_user_id": row.attributed_user_id,
                         "attribution": row.attribution,
-                        "department_id": departments.get(row.attributed_user_id) if row.attributed_user_id else None,
+                        "department_id": department_id,
                         "department_resolved_at": now,
                         "department_backfilled": True,
+                        "department_basis": basis,
                         "agent_name_snapshot": None,
                     }
                 )
@@ -274,26 +329,95 @@ async def _stamp_day_rollup(db: AsyncSession, day: date, mapping: DepartmentMap,
         elif walked:
             needs.append(and_(LLMDailyStats.department_id.is_(None), LLMDailyStats.department_backfilled.is_not(True)))
         if needs:
-            persons = (
-                (
-                    await db.execute(
-                        select(LLMDailyStats.attributed_user_id)
-                        .where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id.is_not(None), or_(*needs))
-                        .distinct()
+            changed += await _rollup_departments(db, day, mapping, or_(*needs))
+    await db.commit()
+    return changed
+
+
+#: The trace sources whose rows, attributed to the agent's owner, a rollup reads
+#: as an unattended run (a webhook's or channel bot's rows say ``agent_owner``).
+_UNATTENDED_SOURCES: tuple[str, ...] = ("assignment",)
+
+
+async def _rollup_departments(db: AsyncSession, day: date, mapping: DepartmentMap, needs: Any) -> int:
+    """Resolve the department of the rollup rows of *day* matching *needs*; the rows changed.
+
+    By the rule a rollup row can answer alone: it names its agent, its source,
+    its person and its attribution, not its run. A row attributed to its
+    agent's owner, or an assignment row whose person is that owner, counts for
+    the agent's cost department, else its home fleet's (#6349); every other
+    row for its person's department. A day with traces is rebuilt from the
+    trace-level stamp afterwards, so this only stands on a day the purge
+    emptied, where a run a person started by hand reads as unattended.
+    """
+    rows = (
+        await db.execute(
+            select(
+                LLMDailyStats.id,
+                LLMDailyStats.agent_id,
+                LLMDailyStats.source,
+                LLMDailyStats.attributed_user_id,
+                LLMDailyStats.attribution,
+            ).where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id.is_not(None), needs)
+        )
+    ).all()
+    if not rows:
+        return 0
+    from app.models.agent import Agent
+    from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+
+    agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None}, key=str)
+    agents: dict[uuid.UUID, tuple[uuid.UUID | None, uuid.UUID | None]] = {}
+    fleets: dict[uuid.UUID, uuid.UUID] = {}
+    if agent_ids:
+        agents = {
+            row.id: (row.user_id, row.cost_department_id)
+            for row in (
+                await db.execute(
+                    select(Agent.id, Agent.user_id, Agent.cost_department_id).where(Agent.id.in_(agent_ids))
+                )
+            ).all()
+        }
+        fleets = {
+            row.agent_id: row.cost_department_id
+            for row in (
+                await db.execute(
+                    select(FleetMember.agent_id, Fleet.cost_department_id)
+                    .join(Fleet, Fleet.id == FleetMember.fleet_id)
+                    .where(
+                        FleetMember.agent_id.in_(agent_ids),
+                        FleetMember.role == FLEET_ROLE_MEMBER,
+                        Fleet.cost_department_id.is_not(None),
                     )
                 )
-                .scalars()
-                .all()
-            )
-            for person, department_id in (await resolve_user_departments(db, persons, mapping)).items():
-                result = await db.execute(
-                    update(LLMDailyStats)
-                    .where(LLMDailyStats.date == day, LLMDailyStats.attributed_user_id == person, or_(*needs))
-                    .values(department_id=department_id, department_backfilled=True)
-                    .execution_options(synchronize_session=False)
-                )
-                changed += result.rowcount or 0
-    await db.commit()
+            ).all()
+        }
+    people = await resolve_user_departments(db, [row.attributed_user_id for row in rows], mapping)
+    placed: dict[tuple[uuid.UUID | None, str], list[uuid.UUID]] = {}
+    for row in rows:
+        department_id, basis = people.get(row.attributed_user_id), BASIS_PERSON
+        owner, own = agents.get(row.agent_id, (None, None)) if row.agent_id is not None else (None, None)
+        unattended = row.attribution == "agent_owner" or (
+            row.source in _UNATTENDED_SOURCES and owner is not None and row.attributed_user_id == owner
+        )
+        if unattended:
+            if own is not None:
+                department_id, basis = own, BASIS_AGENT
+            elif fleets.get(row.agent_id) is not None:
+                department_id, basis = fleets[row.agent_id], BASIS_FLEET
+            else:
+                basis = BASIS_OWNER
+        placed.setdefault((department_id, basis), []).append(row.id)
+    changed = 0
+    for (department_id, basis), ids in placed.items():
+        result = await db.execute(
+            update(LLMDailyStats)
+            .where(LLMDailyStats.id.in_(ids))
+            .values(department_id=department_id, department_basis=basis, department_backfilled=True)
+            .execution_options(synchronize_session=False)
+        )
+        # An UPDATE answers a CursorResult; the base Result type has no rowcount.
+        changed += getattr(result, "rowcount", 0) or 0
     return changed
 
 
@@ -313,9 +437,13 @@ async def run_attribution_backfill(
     try:
         state = await _state(db)
         cursor, completed, rewrite_before = state.cursor_date, state.completed_at, state.department_rewrite_before
+        rewrite_from = state.department_rewrite_from if rewrite_before is not None else None
         await db.commit()
         mapping = await load_department_map(db, fresh=True)
         oldest = await _oldest_day(db)
+        if rewrite_from is not None and oldest is not None:
+            # A bounded re-attribution: the walk stops at its first day.
+            oldest = max(oldest, rewrite_from)
         candidates: list[date] = []
         if completed is None and oldest is not None:
             start = (cursor - timedelta(days=1)) if cursor else today
@@ -343,6 +471,7 @@ async def run_attribution_backfill(
             state.completed_at = now
             # Every department resolved before it was resolved again on the way.
             state.department_rewrite_before = None
+            state.department_rewrite_from = None
             result.completed = True
         await db.commit()
     except Exception as exc:

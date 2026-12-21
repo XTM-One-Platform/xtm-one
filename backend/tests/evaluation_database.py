@@ -33,6 +33,7 @@ from app.models.evaluation import (
     EvaluationResult,
     EvaluationResultTrace,
     EvaluationRun,
+    EvaluationVariant,
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.evaluation_param import EvaluationRunParam
@@ -56,6 +57,8 @@ _TABLES = [
     EvaluationRun.__table__,
     # Deleting every run of an evaluation deletes its placebo comparisons.
     EvaluationPlaceboComparison.__table__,
+    # Removing an agent from an evaluation, or copying one, reads its variants.
+    EvaluationVariant.__table__,
     EvaluationResult.__table__,
     # ``get_run`` loads traces alongside results, so any test that drives the
     # endpoint with a result present needs this table to exist.

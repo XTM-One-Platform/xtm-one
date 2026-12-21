@@ -72,6 +72,9 @@ EVIDENCE_WAIT_LEAD = "waits on evidence: "
 AGENT_READ_LEAD = "waiting on evidence: agent read "
 #: The statuses an open evidence request parks a case from (scoping).
 EVIDENCE_PARK_FROM: tuple[str, ...] = ("new", "analyzing")
+#: The reason of a move back to ``analyzing`` when no open decision item asks the person (#6222): a case
+#: never waits for a decision nobody was asked.
+NO_DECISION_ITEM_REASON = "no open decision item asks the evidence request: scoping resumes"
 
 #: Ticket statuses that say the change is in flight, and the one that says it landed.
 TICKET_ACTIVE = ("open", "in_progress")
@@ -190,6 +193,7 @@ def after_evidence_request(
     actor: str,
     agent_read: dict[str, object] | None = None,
     unreadable: dict[str, object] | None = None,
+    routed: bool = True,
 ) -> CtemCaseEvent | None:
     """The status the case's open evidence requests imply (*pending*, oldest first); ``None``: no move.
 
@@ -201,9 +205,17 @@ def after_evidence_request(
     facts no connected source reads (*unreadable*, ``ctem_gate_order.unreadable_evidence``, #4877), the
     reason says so with the sources checked and the remediation proposed: no person is asked to collect it.
     A case waiting on a gate, or past scoping, is never moved here.
+
+    *routed* (#6222) says an open decision item asks the person (or the park is still inside its grace):
+    a case is parked only then, and a case parked on requests no open item asks goes back to
+    ``analyzing`` with :data:`NO_DECISION_ITEM_REASON`, so ``waiting_decision`` always has a decision item.
     """
     if pending and case.state in EVIDENCE_PARK_FROM:
+        if not routed:
+            return None
         return move(case, "waiting_decision", at, actor=actor, reason=evidence_wait_reason(pending))
+    if pending and not routed and parked and case.state == "waiting_decision":
+        return move(case, "analyzing", at, actor=actor, reason=NO_DECISION_ITEM_REASON)
     if not pending and parked and case.state == "waiting_decision":
         from app.services.ctem_gate_order import unreadable_reason
 

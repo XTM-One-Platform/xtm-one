@@ -34,8 +34,10 @@ Design: ``dev-docs/asset-model.md`` sections 6 and 9.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -589,6 +591,7 @@ async def sync_software(
     Runs after a rebuild wrote the installations (the caller commits). Answers
     counts: ``software``, ``versions``, ``dependencies`` written and ``removed``.
     """
+    _invalidate_for_write(db, organization_id)
     # Plain rows, never ORM objects (#4191 S4): one object per installation, then one dirty attribute each,
     # held the event loop through the flush hooks (~0.8 s on 24,000 installations). Links are written below
     # with one bulk UPDATE of the rows that change.
@@ -1306,10 +1309,216 @@ def matcher_entries(software: Iterable[Mapping[str, Any]]) -> list[dict[str, Any
     return out
 
 
+#: Seconds a :func:`matcher_software` answer is reused for the same organization (#6248). The read
+#: joins every installation of the estate to its asset (the most frequent statement timing out on
+#: ctem.one, recomputed by every pass and request); a write of this module drops the answer at once
+#: in this process, another process sees it at most this late.
+MATCHER_CACHE_TTL_SECONDS = 60.0
+_MATCHER_CACHE_MAX = 32
+#: (organization, versions, os_families) -> (read at, answer).
+_MatcherKey = tuple[str, bool, bool]
+_matcher_cache: dict[_MatcherKey, tuple[float, list[dict[str, Any]]]] = {}
+#: The reads in flight: a concurrent caller for the same key awaits the one read (#6248).
+_matcher_inflight: dict[_MatcherKey, asyncio.Future[list[dict[str, Any]]]] = {}
+#: Moved by every invalidation: a read that started before it never fills the cache.
+_matcher_epoch = 0
+
+
+def invalidate_matcher_cache(organization_id: uuid.UUID | str | None = None) -> None:
+    """Drop the cached :func:`matcher_software` answers of *organization_id* (every one when ``None``).
+
+    Called by every writer of the software store of this module (sync, create, update, delete,
+    attach, detach), so a reader in this process never gets an answer older than the write. The
+    reads in flight are dropped too: a caller arriving after the write starts its own read instead
+    of joining one that started before it (the callers already waiting keep their read).
+    """
+    global _matcher_epoch
+    _matcher_epoch += 1
+    if organization_id is None:
+        _matcher_cache.clear()
+        _matcher_inflight.clear()
+        _product_keys_cache.clear()
+        _product_keys_inflight.clear()
+        return
+    org = str(organization_id)
+    for key in [k for k in _matcher_cache if k[0] == org]:
+        _matcher_cache.pop(key, None)
+    for key in [k for k in _matcher_inflight if k[0] == org]:
+        _matcher_inflight.pop(key, None)
+    _product_keys_cache.pop(org, None)
+    _product_keys_inflight.pop(org, None)
+
+
+def _generation_key(organization_id: uuid.UUID | str) -> str:
+    return f"inventory:software-store:generation:{organization_id}"
+
+
+async def store_generation(client: Any, organization_id: uuid.UUID) -> int:
+    """The generation of *organization_id*'s software store, shared by every process through Redis (#6276).
+
+    Moved by every committed write of this module (the inventory rebuild's software sync included),
+    so a cache built from the store and the inventory (the CTEM matcher stack) is keyed on what it
+    is built from, never on the organization profile. ``0`` before the first write is counted.
+    """
+    raw = await client.get(_generation_key(organization_id))
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+#: The generation bumps in flight, kept referenced until they end.
+_generation_bumps: set[asyncio.Task[None]] = set()
+
+
+async def _bump_generation(organization_id: uuid.UUID) -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.incr(_generation_key(organization_id))
+    except Exception:  # no Redis: the caches keyed on it are not shared either, their TTL bounds them
+        logger.info("Software store generation not moved for %s", organization_id, exc_info=True)
+
+
+def _after_commit(organization_id: uuid.UUID) -> None:
+    invalidate_matcher_cache(organization_id)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_bump_generation(organization_id))
+    _generation_bumps.add(task)
+    task.add_done_callback(_generation_bumps.discard)
+
+
+def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Drop the cached answers now and again once *db* commits the write (#6248), and move the
+    store's generation (:func:`store_generation`) at the commit (#6276).
+
+    The second drop closes the window where a read between the write and its commit would
+    cache the answer from before the write.
+    """
+    invalidate_matcher_cache(organization_id)
+    sync_session = getattr(db, "sync_session", None)
+    if sync_session is None:
+        return
+    from sqlalchemy import event
+
+    event.listen(sync_session, "after_commit", lambda _s: _after_commit(organization_id), once=True)
+
+
+#: organization -> (read at, its distinct stored product keys) (#6248).
+_product_keys_cache: dict[str, tuple[float, tuple[str, ...]]] = {}
+_product_keys_inflight: dict[str, asyncio.Future[tuple[str, ...]]] = {}
+
+
+async def stored_product_keys(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
+    """The distinct ``product_key`` values of the installations of *organization_id*, sorted (#6248).
+
+    ``SELECT DISTINCT product_key`` over every installation of the estate timed out on the
+    ctem.one primary, read again by the cases list, the CVE matcher and every recheck pass for the
+    same answer. Kept :data:`MATCHER_CACHE_TTL_SECONDS` per organization, dropped with the
+    matcher answers by :func:`invalidate_matcher_cache` (every writer of the installations calls
+    it), and concurrent callers share one read in flight. A failed read is never cached and fails
+    every waiter (never an empty answer).
+    """
+    org = str(organization_id)
+    hit = _product_keys_cache.get(org)
+    if hit is not None and time.monotonic() - hit[0] <= MATCHER_CACHE_TTL_SECONDS:
+        return hit[1]
+    pending = _product_keys_inflight.get(org)
+    if pending is not None:
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            if not pending.cancelled():
+                raise
+            return await stored_product_keys(db, organization_id)
+    epoch = _matcher_epoch
+    future: asyncio.Future[tuple[str, ...]] = asyncio.get_running_loop().create_future()
+    _product_keys_inflight[org] = future
+    try:
+        soft = OrganizationAssetSoftware
+        rows = (
+            (await db.execute(select(soft.product_key).where(soft.organization_id == organization_id).distinct()))
+            .scalars()
+            .all()
+        )
+        answer = tuple(sorted({str(k) for k in rows if k is not None}))
+    except asyncio.CancelledError:
+        future.cancel()
+        raise
+    except BaseException as exc:
+        future.set_exception(exc)
+        future.exception()  # retrieved: a failure nobody waited on is not logged as lost
+        raise
+    finally:
+        if _product_keys_inflight.get(org) is future:
+            _product_keys_inflight.pop(org, None)
+    future.set_result(answer)
+    if epoch == _matcher_epoch:
+        while len(_product_keys_cache) >= _MATCHER_CACHE_MAX:
+            _product_keys_cache.pop(min(_product_keys_cache, key=lambda k: _product_keys_cache[k][0]))
+        _product_keys_cache[org] = (time.monotonic(), answer)
+    return answer
+
+
+def _matcher_copy(answer: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A copy a caller may change without changing the cached answer."""
+    return [{**e, "versions": list(e["versions"]), "os_families": list(e["os_families"])} for e in answer]
+
+
 async def matcher_software(
     db: AsyncSession, organization_id: uuid.UUID, *, versions: bool = True, os_families: bool = True
 ) -> list[dict[str, Any]]:
     """The software entities of *organization_id* with the versions installed, for :func:`matcher_entries`.
+
+    Read once per organization and :data:`MATCHER_CACHE_TTL_SECONDS` (#6248): the CTEM passes,
+    the scope gate of every request and the posture inputs ask the same answer many times a
+    minute, and concurrent callers share one read in flight. A read that fails is not cached
+    and fails every caller that waited on it, never answers an empty list.
+    """
+    key: _MatcherKey = (str(organization_id), versions, os_families)
+    hit = _matcher_cache.get(key)
+    if hit is not None and time.monotonic() - hit[0] <= MATCHER_CACHE_TTL_SECONDS:
+        return _matcher_copy(hit[1])
+    pending = _matcher_inflight.get(key)
+    if pending is not None:
+        try:
+            return _matcher_copy(await asyncio.shield(pending))
+        except asyncio.CancelledError:
+            if not pending.cancelled():
+                raise
+            # The reader this caller waited on was cancelled, not this caller: it reads itself.
+            return await matcher_software(db, organization_id, versions=versions, os_families=os_families)
+    epoch = _matcher_epoch
+    future: asyncio.Future[list[dict[str, Any]]] = asyncio.get_running_loop().create_future()
+    _matcher_inflight[key] = future
+    try:
+        answer = await _read_matcher_software(db, organization_id, versions=versions, os_families=os_families)
+    except asyncio.CancelledError:
+        future.cancel()
+        raise
+    except BaseException as exc:
+        future.set_exception(exc)
+        future.exception()  # retrieved: a failure nobody waited on is not logged as lost
+        raise
+    finally:
+        if _matcher_inflight.get(key) is future:
+            _matcher_inflight.pop(key, None)
+    future.set_result(answer)
+    if epoch == _matcher_epoch:
+        while len(_matcher_cache) >= _MATCHER_CACHE_MAX:
+            _matcher_cache.pop(min(_matcher_cache, key=lambda k: _matcher_cache[k][0]))
+        _matcher_cache[key] = (time.monotonic(), answer)
+    return _matcher_copy(answer)
+
+
+async def _read_matcher_software(
+    db: AsyncSession, organization_id: uuid.UUID, *, versions: bool, os_families: bool
+) -> list[dict[str, Any]]:
+    """The uncached read of :func:`matcher_software`.
 
     *versions* ``False`` skips the versions read and *os_families* ``False`` the
     installations join (#3164): a reader that never looks at them (the software
@@ -1520,6 +1729,7 @@ async def create_software(
     import read it from (``openaev``, #5261); no installation backs it either way,
     so a rebuild keeps it.
     """
+    _invalidate_for_write(db, organization_id)
     product = _cut(product, 200)
     if not product:
         raise SoftwareError("product is required")
@@ -1592,6 +1802,7 @@ async def update_software(
     A synced software is read-only but for its CPE override (422 for any other
     field): its name, type and versions come from its sources.
     """
+    _invalidate_for_write(db, organization_id)
     soft = await _software(db, organization_id, software_id)
     unknown = set(changes) - set(EDITABLE_FIELDS)
     if unknown:
@@ -1679,6 +1890,7 @@ def _is_component_of(component: Mapping[str, Any], soft: OrganizationSoftware) -
 
 async def delete_software(db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID) -> dict[str, Any]:
     """Delete a hand-typed software and its hand attachments (422 for a synced one); the caller rebuilds."""
+    _invalidate_for_write(db, organization_id)
     soft = await _software(db, organization_id, software_id)
     if soft.origin != "manual":
         raise SoftwareError("A synced software cannot be deleted; it goes when no source reports it")
@@ -1729,6 +1941,7 @@ async def attach_software(
     Attaching the same version again changes nothing; a synced software is
     attached by its sources only (422).
     """
+    _invalidate_for_write(db, organization_id)
     from datetime import UTC
     from datetime import datetime as _dt
 
@@ -1838,6 +2051,7 @@ async def detach_software(
 
     404 when the asset holds no hand attachment of that software; the caller rebuilds.
     """
+    _invalidate_for_write(db, organization_id)
     from app.services.inventory.asset_store import HAND_SOFTWARE_FORMAT
 
     soft = await _software(db, organization_id, software_id)

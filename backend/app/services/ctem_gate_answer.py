@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "6001"
+UPGRADE_REPAIR_VERSION = "6279"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
@@ -110,6 +110,22 @@ ANSWERED_ACCEPT_EVIDENCE = "set by {agent} on behalf of {person}, decision {item
 NO_ANSWERED_ACCEPT = (
     "only a person accepts risk: an agent sets accepted_risk only from a decision of this case a person "
     "answered with an accept, passed as decision_item_id ({why})"
+)
+#: The refusal of an agent's close (dismissed, or without its re-test) applied from a decision that is no person's
+#: own answer of this case (#6279): the same provenance check as an accept, the words never re-read.
+NO_ANSWERED_CLOSE = (
+    "only a person decides this close: an agent applies it only from a decision of this case a person "
+    "answered, passed as decision_item_id ({why})"
+)
+#: How far back the boot pass reads free-text answers a person gave and nothing applied (#6279).
+REREAD_WINDOW = timedelta(days=30)
+#: The ``loop_requested`` reason the boot pass writes on a case whose free-text answer was never applied (#6279):
+#: the case's loop re-reads the person's words by meaning and applies them once.
+REREAD_REASON = (
+    "A person answered decision {item} ({gate}) in their own words on {day} and the answer was never applied "
+    "(read before #6279 by a keyword matcher). Re-read the answer with get_work_item by meaning, whatever the "
+    "spelling or the language, and apply the decision it gives once (an accept: update_ctem_case state "
+    "accepted_risk with decision_item_id {item}); never ask the same person again."
 )
 #: A review horizon an accept option names in its key, label or effect: ``accept_90d``, "in 90 days" (#5298).
 _REVIEW_DAYS = re.compile(r"\b(\d{1,3})\s*d(?:ays?)?\b")
@@ -608,52 +624,27 @@ async def answered_acceptance(
     proposed (:func:`proposed_reason`), else :data:`ANSWERED_ACCEPT_REASON`, never the option's label nor its
     effect (#5939); the review date is the date the answer carries, else the days the option names, else
     ``ctem_cases.DEFAULT_MAX_ACCEPTANCE``, counted from the answer, else from *now* when that date passed.
+    Since #6279 a free-text answer is checked for provenance only: the agent that applies it read the person's
+    words by meaning (a typo, a paraphrase, another language), the guard never re-reads their vocabulary. An
+    answer by option keeps the option rule (:func:`option_accepts`).
     Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_ACCEPT`) naming what is missing. Reads only.
     """
     from app.models.ctem_case import CtemCaseEvent
-    from app.models.decision import Decision
-    from app.models.work_item import WorkItem
     from app.services import ctem_cases as rules
 
     def refused(why: str) -> rules.CaseRuleError:
         return rules.CaseRuleError(NO_ANSWERED_ACCEPT.format(why=why))
 
-    try:
-        item_id = uuid.UUID(str(decision_item_id or "").strip())
-    except (ValueError, TypeError):
-        raise refused(
-            "no decision_item_id given" if not decision_item_id else "decision_item_id is not an id"
-        ) from None
-    item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
-    found = accept_card_key(getattr(item, "correlation_key", None)) if item is not None else None
-    if item is None or found is None:
-        raise refused(f"decision {item_id} is not a CTEM gate decision")
-    gate, case_ref = found
-    if case_ref != str(case.id):
-        raise refused(f"decision {item_id} belongs to another case")
-    decision = (
-        (
-            await db.execute(
-                select(Decision)
-                .where(Decision.source_type == "work_item", Decision.source_id == item_id)
-                .order_by(Decision.created_at.desc())
-                .limit(1)
-            )
-        )
-        .scalars()
-        .first()
+    person, item, decision, gate, option, label, words = await person_answered_decision(
+        db, case, decision_item_id, template=NO_ANSWERED_ACCEPT
     )
-    said: dict[str, Any] = dict((item.payload or {}).get("answer") or {})
-    person = _person_id(getattr(decision, "answered_by", None)) if decision is not None else None
-    if decision is None or decision.status != _ANSWERED or person is None:
-        raise refused(f"decision {item_id} was not answered by a person")
-    if said.get("actor") or (decision.answer or {}).get("actor"):
-        raise refused(f"decision {item_id} was answered by a component on a person's behalf")
-    option = str(said.get("option") or (decision.answer or {}).get("option") or "")
-    label = said.get("label") or (decision.answer or {}).get("label")
-    words = str(said.get("text") or (decision.answer or {}).get("text") or "") or None
-    if not answer_accepts(gate, option, label, words):
+    item_id = item.id
+    # An answer by option keeps the option rule: an option that is not an accept refuses.
+    if option.strip() and not option_accepts(gate, option, label):
         raise refused(f"decision {item_id} was not answered with an accept")
+    # #6279: a person's free-text answer is read by the agent that applies it, by meaning (typos, paraphrases,
+    # other languages); the guard checks provenance only, never the vocabulary of the person's words.
+    said: dict[str, Any] = dict((item.payload or {}).get("answer") or {})
     marker = f"decision {item_id}"
     applied = (
         (
@@ -691,6 +682,63 @@ async def answered_acceptance(
     if until is None:
         raise refused(f"decision {item_id} gives no review date")
     return person, text_[:2000], until, item
+
+
+async def person_answered_decision(
+    db: AsyncSession, case: Any, decision_item_id: object, *, template: str
+) -> tuple[uuid.UUID, Any, Any, str, str, Any, str | None]:
+    """``(person, item, decision, gate, option, label, words)`` of a decision of *case* a person answered (#6279).
+
+    The provenance check every agent write that applies a person's answer shares: *decision_item_id* names a
+    gate decision of this case or an evidence request of it (:func:`accept_card_key`), its ``decisions`` row is
+    answered, ``answered_by`` a user id, no component answered on the person's behalf, and the answer carries an
+    option or words. What the words mean is the reading agent's, never checked here. Raises
+    :class:`CaseRuleError` with *template* (a ``{why}`` slot) naming what is missing. Reads only.
+    """
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+    from app.services import ctem_cases as rules
+
+    def refused(why: str) -> rules.CaseRuleError:
+        return rules.CaseRuleError(template.format(why=why))
+
+    try:
+        item_id = uuid.UUID(str(decision_item_id or "").strip())
+    except (ValueError, TypeError):
+        raise refused(
+            "no decision_item_id given" if not decision_item_id else "decision_item_id is not an id"
+        ) from None
+    item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
+    found = accept_card_key(getattr(item, "correlation_key", None)) if item is not None else None
+    if item is None or found is None:
+        raise refused(f"decision {item_id} is not a CTEM gate decision")
+    gate, case_ref = found
+    if case_ref != str(case.id):
+        raise refused(f"decision {item_id} belongs to another case")
+    decision = (
+        (
+            await db.execute(
+                select(Decision)
+                .where(Decision.source_type == "work_item", Decision.source_id == item_id)
+                .order_by(Decision.created_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    said: dict[str, Any] = dict((item.payload or {}).get("answer") or {})
+    person = _person_id(getattr(decision, "answered_by", None)) if decision is not None else None
+    if decision is None or decision.status != _ANSWERED or person is None:
+        raise refused(f"decision {item_id} was not answered by a person")
+    if said.get("actor") or (decision.answer or {}).get("actor"):
+        raise refused(f"decision {item_id} was answered by a component on a person's behalf")
+    option = str(said.get("option") or (decision.answer or {}).get("option") or "")
+    label = said.get("label") or (decision.answer or {}).get("label")
+    words = str(said.get("text") or (decision.answer or {}).get("text") or "") or None
+    if not option.strip() and not " ".join((words or "").split()):
+        raise refused(f"decision {item_id} was answered with no option and no words")
+    return person, item, decision, gate, option, label, words
 
 
 async def apply_answer(
@@ -818,7 +866,12 @@ async def apply_answer(
             "analyzing",
             now,
             actor=by or rules.SYSTEM_ACTOR,
-            reason=f"gate {gate} answered {how}: the Gate answered run reads it and sets the next step",
+            # #6279: the words are the agent's to read, by meaning: no keyword miss is a refusal. The case waits on
+            # no person any more (#5483), so it is handed to the run, which applies the decision it reads.
+            reason=(
+                f"gate {gate} answered {how}: the Gate answered run reads the words by meaning and applies the "
+                "decision they give"
+            ),
         )
         if moved_back is not None:
             db.add(moved_back)
@@ -1336,6 +1389,98 @@ async def _end_withdrawn(db: AsyncSession, case: Any, waited: Any, *, now: datet
     return True
 
 
+async def reread_unapplied_answers(
+    db: AsyncSession, *, now: datetime | None = None, events: PendingEvents | None = None
+) -> int:
+    """#6279: ask the loop once to re-read each person's free-text answer nothing applied; how many asked.
+
+    Before #6279 a person's free-text answer was read by a keyword matcher: a misspelt accept ("we acept the
+    risk"), a paraphrase ("keep it as is, it is just a library") or another language was read as no accept and
+    the agent's ``accepted_risk`` was refused. Each decision of a CTEM case (a gate of the catalog or an evidence
+    request, :func:`accept_card_key`) answered within :data:`REREAD_WINDOW` by a person (a user id, no component on
+    their behalf) in words with no option, the newest answer a person gave on that case, on a case still open and
+    not closed since the answer, gets one ``loop_requested`` row naming the decision
+    (:data:`REREAD_REASON`) and ``ctem_case.rescope_requested`` on *events*: the case's loop reads the words by
+    meaning and applies them. Idempotent: a decision a ``loop_requested`` row already names is never asked again.
+    The caller commits, then publishes *events*.
+    """
+    from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_cases as rules
+
+    now = now or datetime.now(UTC)
+    rows = (
+        await db.execute(
+            select(Decision, WorkItem.correlation_key, WorkItem.payload)
+            .join(WorkItem, and_(Decision.source_type == "work_item", Decision.source_id == WorkItem.id))
+            .where(
+                Decision.status == _ANSWERED,
+                Decision.answered_at >= now - REREAD_WINDOW,
+                WorkItem.correlation_key.like("ctem:%"),
+            )
+        )
+    ).all()
+    newest: dict[str, tuple[Any, str, str, datetime]] = {}
+    for decision, key, payload in rows:
+        found = accept_card_key(key)
+        said = dict((payload or {}).get("answer") or {})
+        stored = decision.answer if isinstance(decision.answer, dict) else {}
+        option = str(said.get("option") or stored.get("option") or "").strip()
+        words = " ".join(str(said.get("text") or stored.get("text") or "").split())
+        if found is None or (not option and not words) or said.get("actor") or stored.get("actor"):
+            continue
+        if _person_id(getattr(decision, "answered_by", None)) is None:
+            continue
+        gate, case_ref = found
+        at = rules.as_utc(decision.answered_at) or now
+        if case_ref not in newest or at > newest[case_ref][3]:
+            # The newest answer a person gave on the case decides: a later option answer supersedes the words.
+            newest[case_ref] = (decision, gate if not option else "", str(decision.source_id), at)
+    asked = 0
+    for case_ref, (_decision, gate, item_id, at) in newest.items():
+        if not gate:
+            continue
+        try:
+            case = await db.get(CtemCase, uuid.UUID(case_ref))
+        except ValueError:
+            continue
+        if case is None or getattr(case, "demo", False) or case.state not in OPEN_STATES:
+            continue
+        history = (
+            (
+                await db.execute(
+                    select(CtemCaseEvent).where(
+                        CtemCaseEvent.case_id == case.id,
+                        CtemCaseEvent.kind.in_(("state", case_loop.LOOP_REQUESTED)),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        marker = f"decision {item_id}"
+        if any(
+            getattr(e, "kind", None) == case_loop.LOOP_REQUESTED and marker in str(getattr(e, "reason", None) or "")
+            for e in history
+        ):
+            continue
+        if any(
+            getattr(e, "kind", None) == "state"
+            and getattr(e, "to_value", None) in CLOSED_STATES
+            and _utc(getattr(e, "at", None)) >= at
+            for e in history
+        ):
+            # Closed after the answer and reopened since: the answer was applied, a new fact reopened it.
+            continue
+        reason = REREAD_REASON.format(item=item_id, gate=gate, day=f"{at:%Y-%m-%d}")
+        # Our own marker is the idempotency key: a recent loop request of another cause does not hold this one.
+        if case_loop.request_loop(db, events, case, actor=rules.SYSTEM_ACTOR, reason=reason, history=[], now=now):
+            asked += 1
+    return asked
+
+
 async def _upgrade_done() -> bool | None:
     try:
         from app.core.redis import redis_client
@@ -1372,9 +1517,15 @@ async def run_upgrade_repair() -> dict[str, int]:
             if not taken:
                 return totals
             try:
+                from app.services import ctem_case_loop as case_loop
+
+                pending = case_loop.PendingEvents()
                 async with async_session() as db:
                     totals = await repair(db)
+                    # #6279: a free-text answer read before by the keyword matcher and never applied is re-read once.
+                    totals["free_text_answers_reread"] = await reread_unapplied_answers(db, events=pending)
                     await db.commit()
+                await case_loop.publish_pending(pending)
                 await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
@@ -1387,6 +1538,7 @@ async def run_upgrade_repair() -> dict[str, int]:
 __all__ = [
     "ACCEPT_GATES",
     "ACCEPT_RISK_GATE",
+    "NO_ANSWERED_CLOSE",
     "REMEDIATION_GATE",
     "UPGRADE_REPAIR_VERSION",
     "accepts_on_gate",
@@ -1399,8 +1551,10 @@ __all__ = [
     "option_acceptance",
     "option_accepts",
     "pair_withdrawn",
+    "person_answered_decision",
     "proposed_reason",
     "repair",
+    "reread_unapplied_answers",
     "run_upgrade_repair",
     "starts_work",
     "text_accepts_on_gate",

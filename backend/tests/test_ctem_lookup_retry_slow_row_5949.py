@@ -4,8 +4,7 @@
 
 The retry selects its rows oldest first and decided them without rotating the ones it reached but
 left undecided: the row the deadline cut rolled back with its ``updated_at`` and ``lookup_attempts``
-unchanged, so it headed the selection again on the next run and ``LOOKUP_ATTEMPTS_MAX`` never retired
-it. One row's decision is now cut at :data:`store.LOOKUP_RETRY_ROW_SECONDS` (or the decision bound),
+unchanged, so it headed the selection again on the next run. One row's decision is now cut at :data:`store.LOOKUP_RETRY_ROW_SECONDS` (or the decision bound),
 the row rotated with its attempt counted, and the rows behind it are decided in the same run.
 """
 
@@ -129,8 +128,8 @@ async def test_a_slow_head_row_is_rotated_and_the_rows_behind_it_are_decided(
     assert counts.get("deferred") == 1
     assert sum(v for k, v in counts.items() if k != "deferred") == 49
     assert head.id not in db.decided and len(db.decided) == 49
-    # Rotated with its attempt counted: no longer the oldest, one step nearer LOOKUP_ATTEMPTS_MAX.
-    assert head.decision["lookup_attempts"] == 2 and head.decision["lookup_retry"] == "scheduled"
+    # Rotated with its attempt counted: no longer the oldest, its next retry further on the capped backoff.
+    assert head.decision["lookup_attempts"] == 2 and "lookup_retry" not in head.decision
     assert head.decision["lookup_cut_at"] == NOW.isoformat()
     assert head.updated_at == NOW and head.gate_attempted_at == NOW
     assert head.decision["incomplete"] is True  # still selected by the retry, never decided by the cut
@@ -143,19 +142,18 @@ async def test_a_slow_head_row_is_rotated_and_the_rows_behind_it_are_decided(
     assert head.decision["lookup_attempts"] == 3
 
 
-async def test_an_always_slow_row_leaves_the_retry_at_the_attempts_max(
-    no_io: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_an_always_slow_row_is_never_given_up(no_io: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6237: an always slow row is spaced by the capped backoff, never retired from the retry."""
     rows = [_row(n) for n in range(3)]
     head = rows[0]
-    head.decision = {**head.decision, "lookup_attempts": store.LOOKUP_ATTEMPTS_MAX - 1}
+    head.decision = {**head.decision, "lookup_attempts": 143}
     db = _Db(rows)
     monkeypatch.setattr(store, "evaluate", _deciding(db, head.id, [0]))
 
     run = store.recheck_lookup_failed(db, now=NOW, batch=3, deadline=time.monotonic() + 10.0)  # type: ignore[arg-type]
     await asyncio.wait_for(run, timeout=8)
-    assert head.decision["lookup_attempts"] == store.LOOKUP_ATTEMPTS_MAX
-    assert head.decision["lookup_retry"] == "exhausted"
+    assert head.decision["lookup_attempts"] == 144
+    assert "lookup_retry" not in head.decision and head.decision["incomplete"] is True
 
 
 async def test_a_row_the_pass_deadline_cuts_is_not_charged_an_attempt(

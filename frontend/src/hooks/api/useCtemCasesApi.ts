@@ -204,6 +204,8 @@ export interface CtemCaseTicket {
   sync?: {
     state: CtemTicketSyncState;
     since?: string;
+    /** #6227: `out_of_date` because the sync pass has not read the ticket in a full lap, not because a read failed. */
+    read_overdue?: boolean;
     provider?: string;
     external_status?: string;
     /** The ticket's priority as the ticketing system names it (Jira priority, ServiceNow urgency), #3079. */
@@ -766,6 +768,104 @@ export interface CtemCaseDetectionRule {
   outcome: string | null;
 }
 
+/** #6307: the live state of the asset at one source: Open, Fixed, or the source could not be read. */
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread";
+
+export interface CtemCaseAssetSource {
+  provider: string;
+  state: CtemCaseAssetSourceState;
+  last_seen: string | null;
+  finding_id: string | null;
+  /** #6338: what the state badge's tooltip and drawer name: the finding at its source, its product and versions. */
+  first_seen?: string | null;
+  fixed_at?: string | null;
+  source_link?: string | null;
+  title?: string | null;
+  product?: string | null;
+  installed_version?: string | null;
+  fixed_version?: string | null;
+}
+
+/** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
+export type CtemCaseAssetRowState = "exposed" | "fix_unknown" | "no_data" | "accepted" | "fixed" | "not_affected";
+
+/** #6338: a finding of another product than the case's on the same device, a sub-line of its row. */
+interface CtemCaseAssetOtherProduct {
+  product: string | null;
+  sources: CtemCaseAssetSource[];
+  installed_version: string | null;
+  fixed_version: string | null;
+  state: "exposed" | "fixed";
+}
+
+/** #6338: the newest conclusive reading a retest made on the device, when one did. */
+interface CtemCaseAssetValidated {
+  provider?: string | null;
+  version: string;
+  at?: string | null;
+  status: "fixed" | "below_fixed" | null;
+}
+
+/** #6338: what closes the case, from its rows. */
+interface CtemCaseAssetClosing {
+  counts: Record<CtemCaseAssetRowState, number>;
+  closable: boolean;
+  /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
+  accepted?: boolean;
+  /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
+  accepted_until?: string | null;
+}
+
+/** #6307: one asset of a case, the one row of the case page's asset table. */
+export interface CtemCaseAssetRow {
+  key: string;
+  name: string;
+  asset_id: string | null;
+  in_inventory: boolean;
+  running_versions: string[];
+  fixed_version: string | null;
+  version_status: "below_fixed" | "fixed" | "not_comparable" | "not_read" | null;
+  sources: CtemCaseAssetSource[];
+  last_seen: string | null;
+  severity: string | null;
+  cvss: number | null;
+  cvss_version: string | null;
+  epss: number | null;
+  kev: boolean;
+  /** false: no affected product runs on it (shown behind "Show assets not affected"). */
+  affected: boolean;
+  apart_reason: string | null;
+  /** The caller cannot see the issue behind this row: its name only. */
+  restricted: boolean;
+  /** #6338: the row's one state, and the date of the reading it rests on. */
+  state: CtemCaseAssetRowState;
+  state_at?: string | null;
+  other_products?: CtemCaseAssetOtherProduct[];
+  validated?: CtemCaseAssetValidated | null;
+}
+
+export interface CtemCaseAssetTable {
+  rows: CtemCaseAssetRow[];
+  total: number;
+  /** Rows past the server's cap, counted, never listed. */
+  more: number;
+  affected_count: number;
+  not_affected_count: number;
+  /** Signals that named an asset by a raw device id only, with their sources. */
+  ids_only: { count: number; providers: string[] } | null;
+  /** Sources the read could not reach: their rows say not read. */
+  sources_unread: string[];
+  /** Assets a source still reports open. */
+  open_at_source: number;
+  /** #6338: what closes the case, from the same rows. */
+  closing?: CtemCaseAssetClosing;
+}
+
+export interface CtemCaseProvenance {
+  by_source: { provider: string; count: number }[];
+  total: number;
+}
+
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
@@ -820,6 +920,13 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   running_versions?: CtemCaseRunningVersions | null;
   /** Absent on an API older than #1176 slice 3b. */
   affected_assets?: CtemCaseAffectedAssets;
+  /**
+   * #6307: one row per asset of the case, folding its issues, its findings per source and its inventory versions.
+   * Absent on an API older than #6307 PR A: the page then keeps the Issues, Findings and Affected assets sections.
+   */
+  asset_table?: CtemCaseAssetTable;
+  /** #6307: the signals of the case counted by source; absent on an older API. */
+  provenance?: CtemCaseProvenance;
   /** The fleet that runs the case (#1390); absent on an API older than #1396. */
   owner_fleet?: CtemCaseOwnerFleet | null;
   /** One resolved decision record per gate the case met (#1518); absent on an API older than #1524. */

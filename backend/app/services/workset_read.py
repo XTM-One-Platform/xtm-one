@@ -41,6 +41,7 @@ is data — quoted, counted, attributed — never instruction.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections import Counter
@@ -717,11 +718,13 @@ async def chunks_for_document(
     # non-positive size or an overlap outside [0, size) cannot be trusted.
     known = chunk_size is not None and chunk_size > 0 and chunk_overlap is not None and 0 <= chunk_overlap < chunk_size
     if known:
-        chunks = _chunks_of(content, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        # Off the event loop (#6276): tiktoken over a whole document is CPU work.
+        chunks = await asyncio.to_thread(_chunks_of, content, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     else:
         # Chunk it anyway - a character window is still useful - but say it is
         # not exact.
-        chunks = _chunks_of(
+        chunks = await asyncio.to_thread(
+            _chunks_of,
             content,
             chunk_size=WORKSET_CHUNK_SIZE,
             chunk_overlap=WORKSET_CHUNK_OVERLAP,
@@ -743,7 +746,8 @@ async def chunks_for_document(
                 if normalize_html_ingestion(html_ingestion) == HTML_INGESTION_RENDERED
                 else HTML_INGESTION_RENDERED
             )
-            other_chunks = _chunks_of(
+            other_chunks = await asyncio.to_thread(
+                _chunks_of,
                 await embedding_text_for_async(source, filename, other_mode),
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
@@ -754,7 +758,8 @@ async def chunks_for_document(
             # The figure setting changed since this document was embedded:
             # its stored chunks may be the reading with (or without) the
             # descriptions. Use the other one when it matches exactly.
-            other_chunks = _chunks_of(
+            other_chunks = await asyncio.to_thread(
+                _chunks_of,
                 await embedding_text_for_async(
                     source, filename, html_ingestion, figures=None if figures is not None else figure_reading
                 ),

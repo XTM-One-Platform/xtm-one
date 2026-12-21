@@ -10,9 +10,11 @@ remediation card asking a person to patch. This pass, run by the scheduled case
 sweep (:func:`app.services.ctem_case_loop.sweep`), reads each open patch case the
 way its page reads it and decides, rules only:
 
+- a member whose source still reports its finding open (the exposure findings store, #6302) is
+  exposed, whatever the inventory reads;
 - a member is ``not_affected`` when the inventory holds its asset and reads none of
-  the case's products on it (``product_not_seen``) or reads it on or above the fix
-  (``status`` ``fixed``);
+  the case's products on it (``product_not_seen``) while its own signal reports no
+  running version (#6264), or reads it on or above the fix (``status`` ``fixed``);
 - a member is ``stale`` when the inventory holds its asset, no product reading
   dates it, and no source has seen it for more than the organization's
   ``attack_surface.stale_after_days``, with no live record of the same device id
@@ -22,7 +24,8 @@ way its page reads it and decides, rules only:
   as exposure, unchanged.
 
 A case is resolved ``not_relevant`` only when every open member is a signal and
-every member is ``not_affected`` or ``stale``. Its members close with one evidence
+every member is ``not_affected`` or ``stale``, and no open evidence request asks about
+a host no member is (#6306: the pass never closes such a request unweighed). Its members close with one evidence
 line each (asset, verdict, source, last seen, days, signal id), its open decisions
 and timers are cancelled as a platform action with that evidence (never answered
 in a person's name), and ``ctem_case.resolved`` is raised. A gate that waits for a
@@ -45,7 +48,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
@@ -104,12 +107,18 @@ def member_verdict(
     tail = f"; signal {signal_id}" if signal_id else ""
     if not asset_id or not row.get("in_inventory"):
         return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
-    if row.get("apart_reason") == "product_not_seen":
+    # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
+    open_at = str(row.get("open_at_source") or "")
+    if open_at:
+        return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}")
+    signal_version = str(row.get("signal_version") or "")
+    # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
+    # product running is exposed, never not affected (the disagreement counts as doubt).
+    if row.get("apart_reason") == "product_not_seen" and not signal_version:
         return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}")
     status = row.get("status")
     if status == "fixed":
         return Verdict(name, NOT_AFFECTED, f"{name}: not affected, on the fix; {seen_text}{tail}")
-    signal_version = str(row.get("signal_version") or "")
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
@@ -117,6 +126,24 @@ def member_verdict(
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
     read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
     return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
+
+
+def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[str]:
+    """The hosts an open evidence request of the case asks about that no member verdict weighed (#6306, pure).
+
+    *events* are the case's ``evidence_request`` events. A case whose decision waits on a fact about such a
+    host is never resolved on its members alone: the pass keeps it open and names the host.
+    """
+    from app.services.ctem_case_assets import asset_key, decision_hosts
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    events = list(events)
+    pending = {" ".join(w.lower().split()) for w in open_evidence_requests(events)}
+    if not pending:
+        return []
+    still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
+    weighed = {asset_key(v.name) for v in verdicts}
+    return [h for h in decision_hosts(still_open) if asset_key(h) not in weighed]
 
 
 def settles(verdicts: list[Verdict]) -> bool:
@@ -187,7 +214,8 @@ async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> lis
     rows = answer.get("assets") or []
     await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rows)
     case_assets.mark_inventory_rows(rows)
-    versions.set_apart_unaffected(answer)
+    # #6264: a member whose own signal reports a running version is never set apart.
+    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals))
     if int(answer.get("more_assets") or 0):
         # Rows past the cap are not read: one of them could be exposed.
         return [*answer["assets"], {"name": "more assets than read", "in_inventory": False}]
@@ -249,6 +277,53 @@ def fold_sightings(
     return out
 
 
+async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[Any]) -> dict[str, str]:
+    """#6302: per asset key, the source whose finding behind a case signal is still open there.
+
+    The finding a signal came from (``source_provider``, ``source_external_id``) is read in the exposure
+    findings store; an open one means the source reports the vulnerability on that device today.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    by_pair: dict[tuple[str, str], list[Any]] = {}
+    for signal in signals:
+        provider = str(getattr(signal, "source_provider", "") or "").lower()
+        external = str(getattr(signal, "source_external_id", "") or "")
+        if provider and external:
+            by_pair.setdefault((provider, external), []).append(signal)
+    if not by_pair or organization_id is None:
+        return {}
+    rows = (
+        await db.execute(
+            select(func.lower(F.source_provider), F.external_id, F.source_provider).where(
+                F.organization_id == organization_id,
+                F.state == "open",
+                tuple_(func.lower(F.source_provider), F.external_id).in_(list(by_pair)),
+            )
+        )
+    ).all()
+    out: dict[str, str] = {}
+    for provider, external, shown in rows:
+        for signal in by_pair.get((str(provider), str(external)), ()):
+            for name in case_signal_asset_names(signal):
+                out.setdefault(asset_key(name), str(shown or provider))
+    return out
+
+
+def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) -> list[dict[str, Any]]:
+    """#6302: the *rows* with ``open_at_source`` set where a source still reports the finding open (pure)."""
+    from app.services.ctem_case_assets import asset_key
+
+    return [
+        {**row, "open_at_source": open_at[key]} if (key := asset_key(row.get("name"))) in open_at else row
+        for row in rows
+    ]
+
+
 def _signal_of_name(signals: list[Any]) -> dict[str, str]:
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
@@ -272,6 +347,7 @@ async def decide_case(
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals))
+    rows = fold_open_at_source(rows, await _open_at_source(db, getattr(case, "organization_id", None), signals))
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()
@@ -376,6 +452,19 @@ async def _settle_case(
     stale_days = await _stale_days(db, case.organization_id, cache)
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
     if not settles(verdicts):
+        return False
+    # #6306: an open evidence request about a host outside the members keeps the case open.
+    asked = (
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if hosts := unweighed_hosts(sorted(asked, key=lambda e: _aware(e.at) or now), verdicts):
+        logger.info("CTEM case %s stays open: an evidence request about %s is unanswered", case.id, ", ".join(hosts))
         return False
     if await retire._preconditions_owed(db, case.id):
         return False

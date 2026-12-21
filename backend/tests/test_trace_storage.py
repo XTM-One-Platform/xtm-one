@@ -338,6 +338,7 @@ async def test_aggregate_daily_stats_inserts_rows_and_updates_last_aggregation_a
         "attributed_user_id": user_id,
         "attribution": "user",
         "department_id": department_id,
+        "department_basis": "person",
     }
     db = _FakeDB(
         results=[
@@ -392,6 +393,7 @@ async def test_aggregate_daily_stats_inserts_rows_and_updates_last_aggregation_a
     assert payload[0]["user_id"] == user_id
     assert payload[0]["duration_histogram"] == {"v": 1, "b": {"31": 7, "36": 3}}
     assert payload[0]["department_id"] == department_id
+    assert payload[0]["department_basis"] == "person"
     assert payload[0]["total_cached_input_tokens"] == 200
     update_sql = str(db.calls[-1][0]).lower()
     assert "update platform_settings" in update_sql

@@ -94,6 +94,16 @@
     },
     {
       "provider": "anthropic",
+      "model_id": "claude-haiku-5-5",
+      "model_pattern": "^claude-haiku-5-5(-.*)?$",
+      "effective_from": "2026-10-01",
+      "input_price_per_1m": 0.1,
+      "output_price_per_1m": 0.5,
+      "cache_read_price_per_1m": 0.01,
+      "cache_write_price_per_1m": 0.125
+    },
+    {
+      "provider": "anthropic",
       "model_id": "claude-haiku-4-5-20251001",
       "model_pattern": "^claude-haiku-4-5(-.*)?$",
       "effective_from": "2025-10-01",
@@ -473,6 +483,26 @@
     },
     {
       "provider": "openai",
+      "model_id": "gpt-6.2-sol",
+      "model_pattern": "^gpt-6\\.2-sol(-\\d{4}-\\d{2}-\\d{2})?$",
+      "effective_from": "2026-10-01",
+      "input_price_per_1m": 2.0,
+      "output_price_per_1m": 10.0,
+      "cache_read_price_per_1m": 0.1,
+      "cache_write_price_per_1m": 2.5
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-6.2-astra",
+      "model_pattern": "^gpt-6\\.2-astra(-\\d{4}-\\d{2}-\\d{2})?$",
+      "effective_from": "2026-10-01",
+      "input_price_per_1m": 8.0,
+      "output_price_per_1m": 40.0,
+      "cache_read_price_per_1m": 0.4,
+      "cache_write_price_per_1m": 10.0
+    },
+    {
+      "provider": "openai",
       "model_id": "gpt-6-sol",
       "model_pattern": "^gpt-6-sol(-.*)?$",
       "input_price_per_1m": 2.0,
@@ -839,6 +869,26 @@
       "output_price_per_1m": 15.0,
       "cache_read_price_per_1m": 0.3,
       "cache_write_price_per_1m": 3.75
+    },
+    {
+      "provider": "bedrock",
+      "model_id": "global.anthropic.claude-haiku-5-5",
+      "model_pattern": "^global\\.anthropic\\.claude-haiku-5-5(-.*)?$",
+      "effective_from": "2026-10-01",
+      "input_price_per_1m": 0.1,
+      "output_price_per_1m": 0.5,
+      "cache_read_price_per_1m": 0.01,
+      "cache_write_price_per_1m": 0.125
+    },
+    {
+      "provider": "bedrock",
+      "model_id": "anthropic.claude-haiku-5-5",
+      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-haiku-5-5(-.*)?$",
+      "effective_from": "2026-10-01",
+      "input_price_per_1m": 0.11,
+      "output_price_per_1m": 0.55,
+      "cache_read_price_per_1m": 0.011,
+      "cache_write_price_per_1m": 0.1375
     },
     {
       "provider": "bedrock",

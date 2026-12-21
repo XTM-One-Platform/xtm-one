@@ -2458,7 +2458,12 @@ async def create_work_item(
         structured_ask, payload, kind_warnings = fault_card_at_create(key, structured_ask, payload)
         ask_warnings.extend(kind_warnings)
         written_ask = structured_ask
+        from app.services.ctem_validation_healthcheck import take_warnings
+
+        take_warnings()
         structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
+        # An agent-addressed diagnostic is a write warning, never card prose (#6185).
+        ask_warnings.extend(take_warnings())
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -2481,6 +2486,10 @@ async def create_work_item(
             structured_ask, written_ask, internal_name_check(key, written_ask)
         )
         ask_warnings += composed_warnings
+        # A gate card says what happens if nobody answers (#6185 fix 5).
+        from app.services.ctem_card_quality import with_unanswered_line
+
+        structured_ask = with_unanswered_line(key, structured_ask)
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -3474,10 +3483,12 @@ async def update_work_item(
                 item.claimed_by_run_id = None
                 item.claimed_at = None
         if ask is not None:
+            # The sources the reader opens, from the item's own text when the agent gave none (#834).
+            from app.services.ctem_validation_healthcheck import take_warnings
             from app.services.decision_ask import keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
-            # The sources the reader opens, from the item's own text when the agent gave none (#834).
+            take_warnings()
             completed = await _complete_case_ask(
                 db,
                 item.correlation_key,
@@ -3485,6 +3496,8 @@ async def update_work_item(
                 payload=item.payload,
                 user_id=_case_reader(item.user_id, writer, getattr(item, "waits_for_user_id", None)),
             )
+            # An agent-addressed diagnostic is a write warning, never card prose (#6185).
+            ask_warnings += take_warnings()
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -3493,6 +3506,10 @@ async def update_work_item(
                 completed, new_ask, internal_name_check(item.correlation_key, new_ask)
             )
             ask_warnings += composed_warnings
+            # A gate card says what happens if nobody answers (#6185 fix 5).
+            from app.services.ctem_card_quality import with_unanswered_line
+
+            completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
@@ -6192,6 +6209,12 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services import ctem_validation_scope_card as scope_card
+
+        # #6272: the scope a platform-added validation option runs is recorded with the answer.
+        chosen_scope = scope_card.answer_scope(chosen) if chosen is not None else None
+        if chosen_scope is not None:
+            answer.update(chosen_scope)
         if in_conversation:
             answer["via"] = "chat"
             for conversation_field in ("conversation_id", "conversation_link", "agent"):
@@ -6217,6 +6240,23 @@ async def answer_work_item(
         from app.services.decision_ask import keeps_waiting
 
         grouped = ctem_decision_groups.is_group_key(item.correlation_key)
+        if not grouped and scope_card.rescope_close(item, key, label, words):
+            # #6272: a close whose words ask for another scope is recorded, never applied: the case stays open,
+            # its threat package is kept, and the item keeps waiting until the person re-scopes or confirms.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: scope_card.NOT_APPLIED_RESCOPE}
+            item.payload = payload
+            said = f"[{key}] {label}: {words}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({scope_card.RESCOPE_NOTE})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
         if joined is not None:
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
@@ -7947,24 +7987,43 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
     )
 
 
+#: How many waiting items the home notice names (#6243); Review lists them all.
+WAITING_NOTICE_ROWS = 3
+
+
 async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
     """The caller's non-terminal work items that wait for the caller.
 
     What the home dashboard's notice shows (:func:`_waits_for_person_clause`):
     a decision the person owes (``needs_human``) or an item of theirs with no
-    owner agent left open past its due date. Answers ``{"count", "oldest"}``,
-    *oldest* being the item waiting longest (``id``, ``title``, ``since``,
-    ``reason``) or ``None``. :func:`count_stale_work_items` keeps counting the
-    agents' quiet or past-due items for Operations.
+    owner agent left open past its due date. Answers ``{"count", "items",
+    "oldest"}``:
+
+    * *count*: every item waiting, exact.
+    * *items*: the :data:`WAITING_NOTICE_ROWS` items waiting longest that the
+      person can open, each ``{id, label, owner_name, since}`` (#6243).
+      *label* is the ask's question, else the title, with every id, gate key,
+      run id and correlation key removed (:func:`waiting_item_label`), or
+      ``None`` when nothing readable is left; it is never ``blocked_reason``,
+      which agents write for agents. *owner_name* is the owner agent's name.
+    * *oldest*: the item waiting longest (``id``, ``title``, ``since``,
+      ``reason``) or ``None``, kept for API callers; the dashboard reads
+      *items* and never ``reason``.
+
+    :func:`count_stale_work_items` keeps counting the agents' quiet or
+    past-due items for Operations.
     """
     from app.core.database import async_session
+    from app.models.agent import Agent
+    from app.services.work_item_plain_label import waiting_item_label
 
     uid = safe_uuid(user_id) if user_id else None
     if uid is None:
-        return {"count": 0, "oldest": None}
+        return {"count": 0, "items": [], "oldest": None}
     now = datetime.now(UTC)
     scope = (WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES), _waits_for_person_clause(uid, now))
     since = func.coalesce(WorkItem.last_activity_at, WorkItem.created_at)
+    items: list[dict] = []
     async with async_session() as db:
         count = (await db.execute(select(func.count()).select_from(WorkItem).where(*scope))).scalar_one()
         oldest = None
@@ -7985,7 +8044,28 @@ async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
                     "reason": row[2] or None,
                     "since": stamp.isoformat() if stamp else None,
                 }
-    return {"count": int(count or 0), "oldest": oldest}
+            # The rows the notice names: only items the person can open, so
+            # each row's link lands on its item (#901, #6243).
+            readable, _ = await _workspace_tiers(db, str(uid))
+            rows = (
+                await db.execute(
+                    select(WorkItem.id, WorkItem.title, WorkItem.ask, since, Agent.name)
+                    .outerjoin(Agent, Agent.id == WorkItem.owner_agent_id)
+                    .where(*scope, _visible_clause(uid, readable))
+                    .order_by(since.asc(), WorkItem.id.asc())
+                    .limit(WAITING_NOTICE_ROWS)
+                )
+            ).all()
+            for item_id, title, ask, stamp, owner_name in rows:
+                items.append(
+                    {
+                        "id": str(item_id),
+                        "label": waiting_item_label(ask, title),
+                        "owner_name": owner_name or None,
+                        "since": stamp.isoformat() if stamp else None,
+                    }
+                )
+    return {"count": int(count or 0), "items": items, "oldest": oldest}
 
 
 async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int, offset: int = 0) -> list[dict]:
@@ -8894,6 +8974,10 @@ async def _complete_case_ask(
     # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
     # #6101: a scoped gate (step re-test, build only) decides on named steps and gets no case-wide lead.
     ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask, payload=payload)
+    from app.services import ctem_validation_scope_card
+
+    # #6272: a bounded case offers its validation sample and a re-scope, and names what it leaves out.
+    ask = await ctem_validation_scope_card.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

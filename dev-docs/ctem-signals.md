@@ -120,6 +120,17 @@ nothing).
 A caller may name another lens than the default (a `has` relationship is the
 inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
 
+An OpenCTI `has` signal keeps the inside lens only when its software resolves to
+something of the organization (#6334): a vulnerability feed imports Software has
+Vulnerability edges for the whole market, so the gate store sets the lens after
+each decision (`ctem_has_lens_repair.settled_lens`): `subject_unresolved` is
+`world` (never a second lens beside the CVE's world signal), any other reason is
+`inside`. The upgrade repair `ctem-has-lens-repair` settles the rows decided
+before it once. The Platform Health check `xtm_one.ctem_source_unresolved`
+counts only the signals whose subject names an asset, host, address, repository
+or device id (an `asset` or `code` subject, or an evidence naming assets or an
+unresolved source id); a CVE or threat naming none is never counted.
+
 OpenCTI `has` relationship and sighting of a vulnerability (#2524): the signal
 is named by the target's value (the OpenCTI extension's `target_value`, a CVE
 id), else by the CVE id the event message names, and by the target's STIX id
@@ -812,6 +823,37 @@ data), and every source key that saw the signal is kept in `xtm_sources`
 under each of them. The result stays under 8,000 characters (the lowest PIR
 scores dropped first).
 
+One signal per CVE for software `has` relationships (#6301). An OpenCTI
+`Software has Vulnerability` relationship from a real Software is keyed on the
+CVE alone (`<path>:opencti:<CVE>`, the vulnerability's STIX id when no CVE id
+is delivered), whatever the product: a vendor listing one Software per
+hardware SKU no longer makes one signal per SKU. The product family stays in
+the evidence only (`software`, the source name in `software_versions`). For an
+evidence whose `stix_type` starts with `relationship:`, `merge_evidence` merges
+the `software` list with the stored one (distinct, stored first,
+`software_total` counting every product), never replaces it. The scope gate
+decides a relationship signal on this list alone (#6309), so every product is
+kept: `SOFTWARE_PRODUCTS_KEPT` = 2000 is a row-size guard far above any
+advisory, not a working cap; any other signal keeps the latest sighting's `software`.
+The gate-change test (`gate_fields_changed`) reads the merged evidence, so a
+sighting that adds a product decides the signal again and a known product
+does not. The signal inbox (#4888) folds every `has` delivery of one CVE before
+the gate: the folded payload (`_xtm_folded_versions`) carries the first
+`SOFTWARE_VERSIONS_KEPT` versions and, apart from them, the distinct product
+families of every folded delivery (`products`, bounded by
+`SOFTWARE_PRODUCTS_KEPT`), so a product folded past the versions kept still
+reaches `software`. Each folded delivery brings its own product
+(`software_fold` returns it with the key and the version), also when its
+Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` keep their key; a
+repair pass that merges them is a later slice of #6301.
+The backlog reads of a drain batch (`absorb_waiting`, `_superseded`,
+`_fold_into_later`) end together at `fold_until`: `FOLD_SHARE` of the time left
+before the last recording may start. Each runs under a server
+`statement_timeout` at that bound, and `absorb_waiting` stops merging groups
+past it; a read out of time folds nothing and its waiting deliveries stay for
+a later batch (#6359: under an OpenCTI create burst they ran past the budget
+and grace, and the cancelled batch settled nothing).
+
 ## 4. Three ways in
 
 1. **Listeners** (`services/ctem_signal_listeners.py`): `LISTENERS` is the
@@ -870,9 +912,9 @@ The Signals page reads one page at a time; it never downloads every signal.
   JSON keys are read on the page's ids only, never on the rows an OFFSET
   skips. The loop trace reads the whole record by id.
 - **A CVE's world and inside signals (#4439).** One CVE gives a `world`
-  signal (the vulnerability object) and one `inside` signal per product
-  family it relates to; both carry the CVE id as subject. The list shows a
-  Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
+  signal (the vulnerability object) and one `inside` signal naming every
+  product family it relates to (one per family before #6301); both carry
+  the CVE id as subject. The list shows a Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
   cell names the product of an inside row (`CVE-X · dcs for windows`). The
   type label follows the lens (`signal_path_label`, `PATH_LENS_LABELS`):
   `new_vulnerability` seen through the world lens reads "New vulnerability
@@ -1070,6 +1112,8 @@ Read by the recording points (slice 2b-ii): once the organization holds a route 
 A side finding is an exposure an agent meets while working one case that is about another subject (an identity, an IP, another asset). `update_ctem_case` takes `side_findings` [{subject, subject_kind, trigger_path, source, evidence}]: each is checked with `ctem_signals.normalize` before any write, recorded at once through `record_signal` (subject and source make the dedupe key, so a subject recorded elsewhere is joined, never duplicated) and linked from one `side_finding` history event (`issue` `signal:<id>`, `to_value` `recorded` or `unrecorded`, `reason` the finding as JSON, `evidence` why it is not recorded yet). `services/ctem_case_side_findings` holds it.
 
 The close guard: every close (`ctem_cases_store.update_case` for a person's or an agent's close, the re-scope sweep in `ctem_case_rescope`) first records the side findings of the case not recorded yet (`record_pending_before_close`). One that still cannot be recorded holds the close: `update_case` refuses it with `close held: ...`, the sweep proposes the close instead, the reason in the history.
+
+A `blind_spot` side finding the premise check refuses (a device every source stopped reporting) is a verdict, not a failure: its event is written `refused_premise` (`ctem_case_side_findings.REFUSED_PREMISE`), the close guard never retries it and it never holds a close. Every side finding meets the premise check whatever its intake (`record_signal(check_premise=True)`), and the close guard records through the closer's intake (`CLOSER_INTAKE`: `tool` for an agent, `api` for a person, `listener` for a sweep), so no retry path bypasses a refusal. `update_ctem_case` answers `side_findings`: one entry per finding the call or its close guard recorded or refused (subject, trigger_path, recorded, signal, case_id when a case was opened, status and why when not recorded). The premise also declines to refuse when a compared inventory source saw no device of the organization later than this one (`sync_lagging`, `CoverageContext.source_alive`): a stopped sync is never read as a silent device.
 
 At upgrade, `ctem-side-finding-backfill` (in `ctem_upgrade_repairs`, its own marker and advisory lock) logs a dry run, then records the accounts and IPv4 addresses on the note lines that name a side finding, over the cases closed in the last 30 days. Idempotent: a subject the case already holds as a `side_finding` event is skipped. The agent rule `CTEM_SIDE_FINDING_COVERAGE_RULE` and the two orchestrator personas say side findings go in `side_findings`, never only in a note.
 

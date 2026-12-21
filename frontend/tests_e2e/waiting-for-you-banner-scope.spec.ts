@@ -24,16 +24,20 @@ test('Review on the Home notice opens Waiting for me on the All scope', async ({
       route.fulfill({
         json: {
           count: 9,
+          items: [{ id: '00000000-0000-4000-8000-000000009001', label: 'Pick a tier', owner_name: 'Pricing', since: '2026-11-23T08:00:00Z' }],
           oldest: { id: '00000000-0000-4000-8000-000000009001', title: 'Pick a tier', reason: 'pick a pricing tier', since: '2026-11-23T08:00:00Z' },
         },
       }),
   );
   await page.goto('/');
 
-  // The notice itself and its Review button open the same list.
+  // Review opens the list of every item counted; each row opens its own item (#6243).
   const notice = page.getByText('9 work items are waiting for you');
   await expect(notice).toBeVisible({ timeout: 15_000 });
-  await notice.click();
+  // Home can show other notices with their own Review (an open Platform Health
+  // finding): click the Review of this notice only (#6261).
+  const waitingNotice = page.locator('[data-notice-variant]').filter({ hasText: '9 work items are waiting for you' });
+  await waitingNotice.getByRole('button', { name: 'Review' }).click();
 
   await expect(page).toHaveURL(/\/tasks\/work-items\?/);
   const url = new URL(page.url());

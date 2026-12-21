@@ -39,10 +39,17 @@ class _Result:
 
 
 class _SweepDb:
-    """Answers the sweep's reads in order: the cases, the evidence items, then each case's events."""
+    """Answers the sweep's reads in order: the cases, the evidence items, the open decision keys (#6222),
+    then each case's events."""
 
-    def __init__(self, cases: list[CtemCase], items: list[tuple[str, str, Any, datetime]], events: list[Any]) -> None:
-        self._answers: list[list[Any]] = [cases, items, *[events for _ in cases]]
+    def __init__(
+        self,
+        cases: list[CtemCase],
+        items: list[tuple[str, str, Any, datetime]],
+        events: list[Any],
+        decisions: list[str] | None = None,
+    ) -> None:
+        self._answers: list[list[Any]] = [cases, items, list(decisions or []), *[events for _ in cases]]
         self.rows: list[Any] = []
 
     async def execute(self, _stmt: Any) -> _Result:
@@ -109,18 +116,20 @@ async def test_a_case_parked_on_a_withdrawn_question_goes_back_to_analysis() -> 
 async def test_an_open_question_item_keeps_the_case_waiting() -> None:
     case = _case("analyzing")
     items = [_item(case, "cancelled", _T0 - timedelta(days=1)), _item(case, "blocked", _T0 + timedelta(seconds=5))]
-    db = _SweepDb([case], items, _history(case)[:1])
+    db = _SweepDb([case], items, _history(case)[:1], decisions=[f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}"])
     assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
     assert case.state == "waiting_decision"
     assert not [r for r in db.rows if r.kind == "evidence_request"]
 
 
 @pytest.mark.asyncio
-async def test_a_request_with_no_question_item_ever_filed_still_parks() -> None:
+async def test_a_request_with_no_question_item_ever_filed_never_parks() -> None:
+    """#6222: a request no open decision item asks parks nothing; the case stays in analysis."""
     case = _case("analyzing")
     db = _SweepDb([case], [], _history(case)[:1])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
-    assert case.state == "waiting_decision"
+    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 0
+    assert case.state == "analyzing"
+    assert not db.rows
 
 
 @pytest.mark.asyncio
@@ -128,7 +137,8 @@ async def test_a_request_asked_after_the_withdrawn_question_stays_open() -> None
     case = _case("analyzing")
     later = "Confirm the version on build-02"
     history = [*_history(case), _event(case, "evidence_request", "open", _T0 + timedelta(hours=4), later)]
-    db = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], history)
+    decision = [f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}"]
+    db = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], history, decisions=decision)
     assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=5)) == 1
     answered = [r.reason for r in db.rows if r.kind == "evidence_request"]
     assert answered == [_WHAT]

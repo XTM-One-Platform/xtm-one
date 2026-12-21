@@ -428,7 +428,7 @@ def build_kb_store_tool(
             from app.llm.router import get_embedding_provider
             from app.models.embedding import Embedding
             from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
-            from app.services.chunking import chunk_text
+            from app.services.chunking import chunk_text_async
             from app.services.kb_embedding_text import embedding_text_for_async
             from app.services.kb_helpers import bump_kb_revision
 
@@ -464,7 +464,7 @@ def build_kb_store_tool(
             # ── Phase B (no session): chunk + embed over HTTP ──────────────
             # Same choice as the document processor: the stored source, or an
             # HTML document's rendered text when the KB opted in.
-            chunks = chunk_text(
+            chunks = await chunk_text_async(
                 await embedding_text_for_async(content, title, kb_html_ingestion),
                 chunk_size=kb_chunk_size,
                 chunk_overlap=kb_chunk_overlap,

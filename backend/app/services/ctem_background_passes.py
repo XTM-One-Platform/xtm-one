@@ -31,6 +31,7 @@ dev-docs/ctem-cases.md section 9bis.3 is the contract.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 import uuid
@@ -223,12 +224,42 @@ async def _new_signal_recheck(deadline: float) -> None:
         async def _drain(db: Any) -> dict[str, int]:
             return await ctem_scope_gate_store.drain_new(db, deadline=deadline, progress=progress)
 
-        return await _decide_within("new-signal recheck", deadline, progress, _drain)
+        try:
+            return await _decide_within("new-signal recheck", deadline, progress, _drain)
+        finally:
+            _settle_new_signal_regime(progress)
 
     # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
+    # #6221: the settings say which regime the pass starts on and why (``regime``, ``regime_reason``).
     undecided = await ctem_pass_runs.track("new_signal_recheck", ctem_pass_runs.new_signal_recheck_settings(), _work())
     if undecided:
         logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
+
+
+def _settle_new_signal_regime(progress: Any) -> None:
+    """#6221: the settings the next new-signal recheck runs on, from what this pass counted and decided.
+
+    Logged once per pass with the settings this pass ran on, so the regime reads in the logs. A pass that
+    counted nothing (a failed count, the gate reads still building) leaves the regime as it was.
+    """
+    from app.services import ctem_scope_gate_store as store
+
+    counted = progress.backlog
+    if counted is None:
+        return
+    ran, ran_why = store.new_backlog_regime()
+    # #6237: a row left ``new`` (its read did not answer) or ``failed`` is not decided; it is still left.
+    decided = sum(count for state, count in progress.committed.items() if state not in ("deferred", "failed", "new"))
+    regime, why = store.settle_backlog_regime(counted, decided)
+    logger.info(
+        "CTEM new-signal recheck ran on the %s settings (%s): %d rows past the grace, %d decided; next pass: %s (%s)",
+        ran,
+        ran_why,
+        counted,
+        decided,
+        regime,
+        why,
+    )
 
 
 async def _lookup_retry(deadline: float) -> None:
@@ -268,6 +299,26 @@ DRAIN_LOOP_IDLE_SECONDS = 10.0
 DRAIN_LOOP_BUSY_SECONDS = 1.0
 #: #4671 slice 4b: whether this process runs the signal inbox on its own loop; the cycle's pass then stands aside.
 _drain_loop_running = False
+#: #6288 slice 2: whether this process leaves the signal inbox to sibling processes that drain it on their own loop.
+_inbox_elsewhere = False
+#: #6288 slice 2: whether this process's drains keep the ``signal_inbox`` pass-run record. Exactly one inbox process
+#: keeps it: ``ctem_pass_runs.track`` holds one record, one alive key and one history per pass name, so two drains
+#: tracked side by side would mark each other ``interrupted`` and overwrite each other's counts.
+_tracks_signal_inbox = True
+
+
+def drain_signal_inbox_untracked() -> None:
+    """#6288 slice 2: this process drains the signal inbox beside a sibling that keeps its pass-run record
+    (``background_process.plan``): its drains run untracked, their counts still on the inbox metrics."""
+    global _tracks_signal_inbox
+    _tracks_signal_inbox = False
+
+
+def leave_signal_inbox_to_its_own_process() -> None:
+    """#6288 slice 2: this process runs the passes while sibling processes drain the signal inbox on their own
+    loop (``background_process``): the cycle's ``signal inbox`` pass stands aside here for the life of the process."""
+    global _inbox_elsewhere
+    _inbox_elsewhere = True
 
 
 async def _signal_inbox(deadline: float) -> None:
@@ -276,7 +327,7 @@ async def _signal_inbox(deadline: float) -> None:
     #4671 slice 4b: skipped while this process runs the inbox on its own loop (:func:`run_signal_inbox_loop`,
     the worker); a web process that runs the passes without a worker still drains it here.
     """
-    if _drain_loop_running:
+    if _drain_loop_running or _inbox_elsewhere:
         return
     await _drain_inbox(deadline)
 
@@ -286,9 +337,12 @@ async def _drain_inbox(deadline: float) -> dict[str, int]:
     from app.services import ctem_signal_inbox
 
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
-    drained = await ctem_pass_runs.track(
-        "signal_inbox", ctem_pass_runs.signal_inbox_settings(), ctem_signal_inbox.drain_within(deadline=deadline)
-    )
+    # #6288 slice 2: kept by one inbox process only (:func:`drain_signal_inbox_untracked`).
+    work = ctem_signal_inbox.drain_within(deadline=deadline)
+    if _tracks_signal_inbox:
+        drained = await ctem_pass_runs.track("signal_inbox", ctem_pass_runs.signal_inbox_settings(), work)
+    else:
+        drained = await work
     if any(drained.values()):
         logger.info("CTEM signal inbox drained: %s", drained)
     # #4281: the pass's counts on the settled counter, the oldest-age gauge (0 once drained), and one
@@ -452,6 +506,15 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
                 if rechecked:
                     logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
+            if time.monotonic() < deadline:
+                # #6320: the watchlist rows held for a score read nowhere are read again once their hold is old
+                # enough, so a CVE OpenCTI scores later leaves "held for validation"; on the recheck's share only.
+                rescored = await ctem_scope_gate_store.recheck_score_missing_due(
+                    db, deadline=recheck_deadline(deadline)
+                )
+                await db.commit()
+                if rescored:
+                    logger.info("CTEM score_missing signals decided again: %s", rescored)
             pending = ctem_case_loop.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
@@ -532,18 +595,52 @@ async def _cases_refresh(_deadline: float) -> None:
     task.add_done_callback(_REFRESH_TASKS.discard)
 
 
-async def _attack_surface(_deadline: float) -> None:
-    """CTEM-26: the outside lens, opt-in, its own cadence."""
-    from app.core.database import async_session
-    from app.services import ctem_attack_surface
+#: The seconds one external attack surface scan may take. The provider reads of a scan take minutes on a real
+#: perimeter: under the cycle's :data:`PASS_BUDGET_SECONDS` every scan was cancelled at 30 s, its slot backed off
+#: (to a day), and no scan completed for days. The scan now runs beside the cycle, bounded by these seconds.
+ATTACK_SURFACE_SCAN_SECONDS = 900.0
+#: The scan this process runs beside the cycle (``None``: none started), so a tick never starts a second one.
+_attack_surface_scan: list[asyncio.Task[None] | None] = [None]
 
+
+async def _attack_surface(_deadline: float) -> None:
+    """CTEM-26: the outside lens, opt-in, its own cadence.
+
+    The due scan runs in a task of its own (:func:`_run_attack_surface_scan`), outside the cycle budget: the
+    tick only starts it, and a tick that finds it still running starts nothing. Which scans are due, what a
+    scan reads and records, and the backoff after a scan that did not complete are unchanged.
+    """
     # #2528: the pass keeps its cadence slot for after a purge of every signal.
     if await _paused():
         return
-    async with async_session() as db:
-        counts = await ctem_attack_surface.scheduled_pass(db)
+    running = _attack_surface_scan[0]
+    if running is not None and not running.done():
+        return
+    # A fresh context: the cycle's hard limit and statement counter stay the cycle's, never the scan's.
+    _attack_surface_scan[0] = asyncio.create_task(
+        _run_attack_surface_scan(), name="ctem-attack-surface-scan", context=contextvars.Context()
+    )
+
+
+async def _run_attack_surface_scan(limit: float | None = None) -> None:
+    """One attack surface pass on its own session, cancelled past *limit* seconds (:data:`ATTACK_SURFACE_SCAN_SECONDS`)."""
+    from app.core.database import async_session
+    from app.services import ctem_attack_surface
+
+    seconds = ATTACK_SURFACE_SCAN_SECONDS if limit is None else limit
+    try:
+        # The cycle's hard limit is not this scan's: a cancellation is read against the scan's own limit.
+        with ctem_pass_runs.hard_limit(time.monotonic() + seconds):
+            async with async_session() as db:
+                counts = await asyncio.wait_for(ctem_attack_surface.scheduled_pass(db), timeout=seconds)
         if counts:
             logger.info("CTEM attack surface pass: %s", counts)
+    except TimeoutError:
+        logger.warning("CTEM attack surface scan stopped past its %ds limit", int(seconds))
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error("CTEM attack surface scan error: %s", format_exception_message(e), exc_info=True)
 
 
 async def _wiz_findings(deadline: float) -> None:
@@ -883,11 +980,15 @@ def pass_budget(name: str) -> float:
 
 async def run_pass(name: str, call: Pass) -> float:
     """One pass within its deadline; its duration. A pass past the deadline and the grace is cancelled."""
+    from app.core.db_stats import db_stats_scope
+
     started = time.monotonic()
     budget = pass_budget(name)
     deadline = started + budget
+    db_stats = None
     try:
-        with ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
+        # #6248: the statements the pass sent and the database time they took, logged with its duration.
+        with db_stats_scope() as db_stats, ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
             await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
@@ -899,7 +1000,10 @@ async def run_pass(name: str, call: Pass) -> float:
         await _record_cancel(name)
     except Exception as e:
         logger.error("CTEM pass '%s' error: %s", name, format_exception_message(e), exc_info=True)
-    return time.monotonic() - started
+    took = time.monotonic() - started
+    if db_stats is not None:
+        logger.info("CTEM pass '%s' took %.1fs: %s", name, took, db_stats.text())
+    return took
 
 
 async def run_passes(passes: tuple[tuple[str, Pass], ...] = PASSES) -> dict[str, float]:

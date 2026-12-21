@@ -50,6 +50,8 @@ export interface Fleet {
   is_company_managed: boolean;
   /** Runs, traces, work items and state hidden from non-admins (#11624). */
   hide_activity_from_non_admins?: boolean;
+  /** The department the members' unattended usage counts for (#6349); null = each owner's. */
+  cost_department_id?: string | null;
   /** Seeded by the platform: read-only except archiving and the run defaults. */
   is_builtin?: boolean;
   shared_group_ids: string[] | null;
@@ -1344,6 +1346,8 @@ export interface FleetSettingsUpdate {
   is_company_managed?: boolean;
   /** Administrator only (#11624). */
   hide_activity_from_non_admins?: boolean;
+  /** Administrator only (#6349); `null` clears it. */
+  cost_department_id?: string | null;
   shared_group_ids?: string[];
   shared_group_permissions?: Record<string, string>;
   shared_user_ids?: string[];

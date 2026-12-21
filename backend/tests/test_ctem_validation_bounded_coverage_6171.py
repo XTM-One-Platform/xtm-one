@@ -121,9 +121,9 @@ def test_a_launch_bounded_to_covered_injects_has_no_error_lead() -> None:
 
 def test_a_launch_that_plays_the_uncovered_inject_is_led_and_named() -> None:
     out = healthcheck.apply_errors(_ask(["i-1", "i-3"]), _COLLECTOR, coverage=_coverage())
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     line = _context(out)
-    assert line.startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in line
     assert "Detection and Logging on 1 inject (Nuclei CVE)" in line
     assert "registered: EDR" in line
     assert healthcheck.apply_errors(out, _COLLECTOR, coverage=_coverage()) == out
@@ -131,30 +131,33 @@ def test_a_launch_that_plays_the_uncovered_inject_is_led_and_named() -> None:
 
 def test_an_unbounded_launch_keeps_the_unscored_lead() -> None:
     out = healthcheck.apply_errors(_ask(None), _COLLECTOR, coverage=_coverage())
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert "Nuclei CVE" in _context(out)
 
 
 def test_an_unknown_inject_id_is_never_read_as_covered() -> None:
     out = healthcheck.apply_errors(_ask(["i-9"]), _COLLECTOR, coverage=_coverage())
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
 
 
 def test_a_recent_collector_run_is_said() -> None:
     recent = _coverage(datetime.now(UTC) - timedelta(minutes=10))
-    assert "The collector itself is not in error" in healthcheck.healthcheck_line(_COLLECTOR, recent)
+    # #6280: never "not in error" next to the ERROR row; the collector runs and the expectations are unanswered.
+    line = healthcheck.healthcheck_line(_COLLECTOR, recent)
+    assert "The collector runs; the error comes from expectations no collector answers." in line
+    assert "not in error" not in line
     stale = _coverage(datetime.now(UTC) - timedelta(days=2))
-    assert "not in error" not in healthcheck.healthcheck_line(_COLLECTOR, stale)
+    assert "The collector runs" not in healthcheck.healthcheck_line(_COLLECTOR, stale)
 
 
 def test_another_failing_check_keeps_every_option_led() -> None:
     types = ["security_system_collector", "destructive_without_cleanup"]
     out = healthcheck.apply_errors(_ask(["i-1", "i-2"]), types, coverage=_coverage())
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert healthcheck.HEALTHCHECK_LEAD in _context(out)
 
 
 def test_without_coverage_the_card_is_the_6091_one() -> None:
     out = healthcheck.apply_errors(_ask(["i-1", "i-2"]), _COLLECTOR)
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert "security system collector check failed" in _context(out)

@@ -1770,23 +1770,18 @@ async def floored_max_iterations(
 ) -> int | None:
     """The iteration cap the chat floor raises this run's agent to, else ``None``.
 
-    The configured cap is read by ``configured_max_iterations``, as
-    ``run_agent_chat`` reads it, so the fingerprint records the cap the loop
-    gets. ``None`` when the floor leaves the cap as configured: the fingerprint
-    then gains no key, and stored answers that predate the floor stay
-    reusable.
+    The configured cap is read by ``configured_turn_max_iterations``, home fleet
+    included, as ``run_agent_chat`` reads it, so the fingerprint records the cap
+    the loop gets. ``None`` when the floor leaves the cap as configured: the
+    fingerprint then gains no key, and stored answers that predate the floor
+    stay reusable.
     """
-    from app.models.general_assistant_config import (
-        DEFAULT_MAX_ITERATIONS,
-        GeneralAssistantConfig,
-        chat_loop_max_iterations,
-        clamp_max_iterations,
-        configured_max_iterations,
-    )
+    from app.models.general_assistant_config import chat_loop_max_iterations, clamp_max_iterations
+    from app.services.evaluation.overrides import EvaluationOverrides, agent_turn_max_iterations
 
-    stored = await db.scalar(select(GeneralAssistantConfig.max_iterations).limit(1))
-    platform_max_iterations = stored if stored is not None else DEFAULT_MAX_ITERATIONS
-    configured = configured_max_iterations(agent.max_iterations, platform_max_iterations, evaluation_overrides)
+    configured = await agent_turn_max_iterations(
+        db, agent, EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
+    )
     floored = chat_loop_max_iterations(configured)
     return floored if floored != clamp_max_iterations(int(configured)) else None
 
@@ -2198,10 +2193,11 @@ async def _execute_agent_llm_only(
     """
     llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
 
-    overrides = evaluation_overrides if isinstance(evaluation_overrides, dict) else {}
-    has_persona_override = "persona" in overrides
-    override_persona = overrides.get("persona") if has_persona_override else None
-    if has_persona_override:
+    from app.services.evaluation.overrides import EvaluationOverrides
+
+    overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
+    override_persona = overrides.get("persona")
+    if overrides.has("persona"):
         system_message = (
             override_persona
             if isinstance(override_persona, str) and override_persona.strip()
@@ -3708,9 +3704,17 @@ async def execute_evaluation_run(
             param_rows = await run_params.get_run_params(db, run_uuid)
             reuse_val = next((p["value"] for p in param_rows if p["key"] == "reuse"), None)
             reuse_effective = reuse_val if reuse_val in ("on", "off") else getattr(evaluation, "reuse_default", "off")
-            # A placebo comparison's runs never reuse: every arm and
-            # trial is an execution of its own, or the statistics compare copies.
-            reuse_enabled = (reuse_effective == "on") and not await_callback and run.placebo_comparison_id is None
+            # A placebo comparison's runs and a variant launch's never reuse:
+            # every arm, variant and trial is an execution of its own, or the
+            # statistics compare copies (dev-docs/evaluation-variants.md, D10).
+            from app.services.evaluation.reference_runs import any_in_variant_launch
+
+            reuse_enabled = (
+                (reuse_effective == "on")
+                and not await_callback
+                and run.placebo_comparison_id is None
+                and not await any_in_variant_launch(db, [run])
+            )
         except Exception as reuse_err:  # pragma: no cover - defensive
             logger.warning("Failed to resolve reuse for run %s: %s", run_uuid, reuse_err)
             reuse_enabled = False
@@ -4980,15 +4984,18 @@ async def _recompute_performance_headlines(
         {"key": f"evaluation_headlines:{evaluation_id}"},
     )
 
-    # A placebo comparison's runs stay out: its trials of three variants
-    # would move every other run's performance, and they rank no configuration.
+    # A placebo comparison's runs, a variant's and a launch's repeated trials
+    # stay out: they would move every other run's performance, and they rank
+    # no configuration.
+    from app.services.evaluation.reference_runs import reference_run
+
     basis = (
         (
             await db.execute(
                 select(EvaluationRun).where(
                     EvaluationRun.evaluation_id == evaluation_id,
                     EvaluationRun.status == "completed",
-                    EvaluationRun.placebo_comparison_id.is_(None),
+                    reference_run(),
                 )
             )
         )

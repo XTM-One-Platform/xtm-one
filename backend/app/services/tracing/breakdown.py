@@ -16,7 +16,8 @@
 The rows of ``read_store.analytics_stats_subquery`` - past 7 days the rollup
 and the days it lacks, within 7 days the window's traces - grouped in SQL by a
 time bucket and any of: the department, the person, the agent, the model, the
-source, the attribution class. Every row carries the sums every metric is
+source, the attribution class, the rule that placed the department
+(``attribution_basis``). Every row carries the sums every metric is
 computed from, and the number of distinct people it covers; the per-group
 reads fold person rows (a person is in many groups).
 
@@ -87,6 +88,20 @@ class Selection:
                 cast(columns.department_id, String),
             ),
             (person.is_not(None), literal(UNASSIGNED_KEY)),
+            else_=literal(UNATTRIBUTED_KEY),
+        )
+
+    def basis_key(self, columns: Any) -> Any:
+        """Which rule placed the row's department (#6349): ``attribution.DEPARTMENT_BASES``,
+        ``unattributed`` (nobody) or ``unstamped`` (not stamped yet). A row resolved
+        before the rule existed counts as ``person``."""
+        person = self.person(columns)
+        if self.attribution == "raw":
+            return case((columns.user_id.is_(None), literal(UNATTRIBUTED_KEY)), else_=literal("person"))
+        return case(
+            (columns.attribution.is_(None), literal(UNSTAMPED)),
+            (columns.department_basis.is_not(None), columns.department_basis),
+            (person.is_not(None), literal("person")),
             else_=literal(UNATTRIBUTED_KEY),
         )
 
@@ -186,6 +201,8 @@ def _key_expression(key: str, base: Any, selection: Selection):
         return base.c.source
     if key == "attribution":
         return func.coalesce(base.c.attribution, literal(UNSTAMPED))
+    if key == "attribution_basis":
+        return selection.basis_key(base.c)
     raise ValueError(f"unknown breakdown key {key!r}")
 
 

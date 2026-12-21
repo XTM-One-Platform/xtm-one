@@ -80,6 +80,12 @@ tripwire reading every module through a shared helper (``app_sources``)
 names no changed identifier, and a guard on a new company-managed read went
 red only in the merge queue.
 
+A check may bound its source-scan gates per run with ``affected_scan_limit``
+(:meth:`Selection.cap_gates`): the most related gates up to the limit run with
+the named tests, the rest are named with how to run them. A Python tripwire
+holds the parsed source tree in memory, and about 50 of them beside the named
+tests were OOM-killed at 4 GiB where the same run without them took 98 s (#6190).
+
 A check may name its ratchet gates in ``affected_always`` (globs on the test
 path under its directory, ``.xtm-one/checks.toml``): on a source change they
 are selected with the hit :data:`ALWAYS_HIT` and ranked right after the
@@ -569,10 +575,13 @@ def wording_words(path: str, old_text: str, new_text: str) -> set[str] | None:
     asserting the new value imports the module, so its change keeps the
     definition and module selection. The answer is the words removed or added
     in the comments and docstrings (a word diff), kept when distinctive
-    (:func:`_kept`); no distinctive word left means ``None``, the code path,
-    never an empty selection. A rename of a product in docstrings and comments
-    across 17 modules selected 55 test files through the edited definitions and
-    module paths, about 60 minutes of run for no code change.
+    (:func:`_kept`) and not a plain lower-case word: prose words such as
+    ``committed`` or ``throwaway`` are in the comments of hundreds of test
+    files, and a three-comment change selected 260 of them (#6190). No
+    distinctive word left means ``None``, the code path, never an empty
+    selection. A rename of a product in docstrings and comments across 17
+    modules selected 55 test files through the edited definitions and module
+    paths, about 60 minutes of run for no code change.
     """
     if not path.endswith(".py") or old_text == new_text:
         return None
@@ -587,7 +596,7 @@ def wording_words(path: str, old_text: str, new_text: str) -> set[str] | None:
         if tag != "equal":
             words.update(before[i1:i2])
             words.update(after[j1:j2])
-    kept = {w for w in words if _kept(w)}
+    kept = {w for w in words if _kept(w) and not _PLAIN_WORD.fullmatch(w)}
     return kept or None
 
 
@@ -871,6 +880,26 @@ class Selection:
     deselected: dict[str, list[str]] = field(default_factory=dict)
     #: Deselected marker -> the checks of the same directory that select it (:func:`marker_runners`).
     runners: dict[str, list[str]] = field(default_factory=dict)
+    #: Source-scan gates past the check's ``affected_scan_limit``: selected, not run (:meth:`cap_gates`).
+    gates_left: list[str] = field(default_factory=list)
+    #: The ``affected_scan_limit`` that left :attr:`gates_left` out.
+    gate_limit: int = 0
+
+    def cap_gates(self, limit: int) -> None:
+        """Keep the first *limit* source-scan gates (best ranked: most related to the change); name the rest.
+
+        ``0`` keeps every gate. The named hits, the changed tests and the always gates are never dropped.
+        """
+        if limit <= 0:
+            return
+        gates = [path for path, hits in self.tests.items() if hits == [SOURCE_SCAN_HIT]]
+        left = gates[limit:]
+        if not left:
+            return
+        self.gates_left = left
+        self.gate_limit = limit
+        dropped = set(left)
+        self.tests = {path: hits for path, hits in self.tests.items() if path not in dropped}
 
     def runnable(self) -> list[str]:
         """The selected test files this checkout can run: every one but those reading a directory it lacks."""
@@ -921,6 +950,16 @@ class Selection:
                 + (f", +{len(files) - NAMED_IN_NOTE} more" if len(files) > NAMED_IN_NOTE else "")
                 + ". "
                 + self._runner_sentence(markers)
+            )
+        if self.gates_left:
+            rows.append(
+                f"Source-scan gates capped: {len(self.gates_left)} more selected gate(s) past this check's "
+                f"affected_scan_limit of {self.gate_limit} are not run in this call (whole-tree tripwires held in one "
+                "process ran out of memory): "
+                + ", ".join(self.gates_left[:NAMED_IN_NOTE])
+                + (f", +{len(self.gates_left) - NAMED_IN_NOTE} more" if len(self.gates_left) > NAMED_IN_NOTE else "")
+                + f". Run them with this check, args: a few of these files per call (at most {self.gate_limit}), "
+                "or leave them to the pull request's CI."
             )
         if self.scoped:
             rows.append(

@@ -579,7 +579,9 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
                 kb_html_ingestion,
                 figures=doc_figure_reading if kb_describe_figures else None,
             )
-            chunks = chunk_text(
+            # Off the event loop (#6276): tiktoken over a whole document is CPU work.
+            chunks = await asyncio.to_thread(
+                chunk_text,
                 to_embed.text,
                 chunk_size=kb_chunk_size,
                 chunk_overlap=kb_chunk_overlap,

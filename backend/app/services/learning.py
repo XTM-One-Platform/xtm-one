@@ -86,7 +86,7 @@ async def ingest_documents(
     if not documents:
         return 0
 
-    from app.services.chunking import chunk_text as _chunk
+    from app.services.chunking import chunk_text_async as _chunk
 
     effective_user_id = await _resolve_embedding_owner(db, user_id, knowledge_base_id, agent_id)
 
@@ -98,7 +98,7 @@ async def ingest_documents(
             continue
 
         try:
-            chunks = _chunk(content, chunk_size=500, chunk_overlap=100)
+            chunks = await _chunk(content, chunk_size=500, chunk_overlap=100)
             for chunk in chunks:
                 embedding = await embedding_provider.embed(chunk, model=embedding_model)
                 await store_embedding(

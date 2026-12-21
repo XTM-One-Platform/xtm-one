@@ -23,9 +23,10 @@ import {
   policyRuleLabel,
   SEVERITY_RULES,
   severityLevelLabel,
-  SIGNAL_STATE_LABEL,
+  signalStateLabel,
 } from "./DecisionReason";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
+import { parkedAfterGate } from "./loop-stages";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type PolicyCheck = NonNullable<CtemDecisionRecord["policy_checks"]>[number] & Record<string, unknown>;
@@ -79,7 +80,11 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
   const checks = (decision?.policy_checks ?? []) as PolicyCheck[];
   const scope = decision?.scope ?? null;
   const threshold = thresholdWithSource(scope?.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n);
-  const stopped = decision?.outcome && decision.outcome !== "case";
+  // #6328 UX round 2 B1: a signal parked at the case step after the gate passed reads the true gate result,
+  // "In scope" with the passed icon; any other state reads the same label as its chip, never the raw state map.
+  const parked = parkedAfterGate(state, decision);
+  const stopped = !parked && decision?.outcome && decision.outcome !== "case";
+  const gateResult = parked ? t_i18n("In scope") : t_i18n(signalStateLabel(state, decision));
   return (
     <ol className="flex min-w-0 flex-col gap-1" aria-label={t_i18n("Policy funnel")} data-testid="ctem-policy-funnel">
       {checks.map((check, index) => {
@@ -123,6 +128,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
       })}
       <li
         data-rule="outcome"
+        data-stopped={stopped ? "true" : "false"}
         className="flex min-w-0 items-center gap-3 rounded-sm border border-elevation-subtle layer-1 bg-elevation-hover px-3 py-2"
         style={{ marginInline: `${Math.min(checks.length, 6) * 4}%` }}
         data-testid="ctem-policy-funnel-outcome"
@@ -130,7 +136,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
         <Icon name={stopped ? "ban" : "shield-check"} size={16} className={cn("shrink-0", stopped ? "text-feedback-warning-primary" : "text-accent")} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block content-compact font-medium">
-            {t_i18n("Scope gate")}: {t_i18n(SIGNAL_STATE_LABEL[state] ?? state)}
+            {t_i18n("Scope gate")}: {gateResult}
           </span>
           <span className="block content-caption text-default-secondary">
             {decisionSentence(decision, t_i18n, (iso) => formatDayIntl(intl, iso))}

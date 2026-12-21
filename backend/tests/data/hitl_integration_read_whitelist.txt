@@ -197,6 +197,10 @@ anomali:search_anomali_threat_models
 anthropic:list_anthropic_models
 anthropic:query_anthropic
 anthropic:query_anthropic_web_search
+anthropic_admin:get_anthropic_claude_code_usage
+anthropic_admin:get_anthropic_cost_by_dimension
+anthropic_admin:get_anthropic_cost_report
+anthropic_admin:get_anthropic_messages_usage
 anyrun:get_anyrun_analysis_iocs
 anyrun:get_anyrun_analysis_report
 anyrun:get_anyrun_environment
@@ -1261,6 +1265,8 @@ microsoft:list_microsoft_site_files
 microsoft:list_microsoft_task_lists
 microsoft:list_microsoft_tasks
 microsoft:list_microsoft_teams_and_channels
+microsoft:list_microsoft_workbook_sheets
+microsoft:read_microsoft_workbook_range
 microsoft:search_microsoft_emails
 microsoft:search_microsoft_files
 misp:check_misp_warninglists
@@ -1337,12 +1343,14 @@ notion:get_notion_page
 notion:get_notion_page_properties
 notion:get_notion_page_property
 notion:get_notion_user
+notion:get_notion_view
 notion:list_notion_block_children
 notion:list_notion_children
 notion:list_notion_comments
 notion:list_notion_databases
 notion:list_notion_templates
 notion:list_notion_users
+notion:list_notion_views
 notion:query_notion_database
 notion:search_notion
 odoo:count_odoo_records

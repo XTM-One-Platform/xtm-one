@@ -14,8 +14,8 @@ import base64
 import contextlib
 import json as _json
 import logging
+from datetime import UTC, datetime, timedelta
 from datetime import date as _date
-from datetime import timedelta
 from typing import Any
 from urllib.parse import unquote
 
@@ -95,7 +95,7 @@ async def _client(timeout: int = 30):
         yield c
 
 
-def _safe_parse_json(resp: httpx.Response, action: str) -> tuple[Any, str | None]:
+def _safe_parse_json(resp: httpx.Response | None, action: str) -> tuple[Any, str | None]:
     """Parse a HiBob HTTP response body as JSON, returning ``(data, None)``
     on success or ``(None, error_message)`` on a degenerate response.
 
@@ -130,7 +130,7 @@ def _safe_parse_json(resp: httpx.Response, action: str) -> tuple[Any, str | None
     recognise them as failures alongside the other error paths in
     this module.
     """
-    if not resp.content:
+    if resp is None or not resp.content:
         return None, (f"Error: HiBob API returned an empty response while {action}.")
     try:
         return resp.json(), None
@@ -292,8 +292,11 @@ def _extract_field(emp: dict, *paths: str, default: str = "N/A") -> str:
         if slash_key in emp:
             val = emp[slash_key]
             if isinstance(val, dict):
-                return str(val.get("value", val.get("humanReadable", default)))
-            if val is not None:
+                # An empty wrapper ({"value": null}) is no value, never "None".
+                for raw in (val.get("value"), val.get("humanReadable")):
+                    if raw not in (None, "") and not isinstance(raw, (dict, list)):
+                        return str(raw)
+            elif val is not None:
                 return str(val)
 
         # 2) Nested dict walk: work -> title
@@ -539,14 +542,30 @@ def _is_value_wrapper(node: dict) -> bool:
     return all(key in ("value", "humanReadable") for key in node)
 
 
-def _flatten_employee_fields(emp: dict) -> dict[str, str]:
+def _scalar_list(items: list[Any]) -> str | None:
+    """A multi-select value (a list of scalars or value-wrappers) joined for
+    display; ``None`` for an empty list or a table (a list of row objects)."""
+    rendered: list[str] = []
+    for item in items:
+        if isinstance(item, dict) and not _is_value_wrapper(item):
+            return None
+        scalar = _coerce_scalar(item)
+        if scalar is not None:
+            rendered.append(scalar)
+    return ", ".join(rendered) or None
+
+
+def _flatten_employee_fields(emp: dict[str, Any], keep_roots: frozenset[str] = frozenset()) -> dict[str, str]:
     """Flatten a HiBob employee object to ``{dotted.path: display_value}``.
 
     Walks nested category objects (``work``, ``about``, custom ``category_*``
     …), descends into ``custom`` sub-objects, and normalises slash-path keys
     (``/work/custom/field_x`` → ``work.custom.field_x``).  Value-wrappers are
-    collapsed via :func:`_coerce_scalar`.  List values (historical tables)
-    are skipped — those have dedicated table tools.
+    collapsed via :func:`_coerce_scalar`.  A multi-select value (a list of
+    scalars, such as ``about.hobbies``) is joined; a list of row objects (a
+    historical table) is skipped — those have dedicated table tools.
+    *keep_roots* names identity roots the caller asked for by id, flattened
+    instead of skipped.
 
     This is the single source of truth that lets the employee read tools
     surface *every* returned field, including custom fields such as an Equity
@@ -559,6 +578,9 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
         if isinstance(node, dict):
             if prefix and _is_value_wrapper(node):
                 scalar = _coerce_scalar(node)
+                raw = node.get("value")
+                if scalar is None and isinstance(raw, list):
+                    scalar = _scalar_list(raw)
                 if scalar is not None:
                     out[prefix] = scalar
                 return
@@ -566,11 +588,15 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
                 norm = str(key).strip("/").replace("/", ".")
                 if not norm:
                     continue
-                if not prefix and norm in _EMPLOYEE_FLATTEN_SKIP_ROOTS:
+                if not prefix and norm in _EMPLOYEE_FLATTEN_SKIP_ROOTS and norm not in keep_roots:
                     continue
                 child = f"{prefix}.{norm}" if prefix else norm
                 _walk(val, child)
         elif isinstance(node, list):
+            if prefix:
+                joined = _scalar_list(node)
+                if joined is not None:
+                    out[prefix] = joined
             return
         elif prefix:
             scalar = _coerce_scalar(node)
@@ -585,24 +611,16 @@ def _flatten_employee_fields(emp: dict) -> dict[str, str]:
 _MAX_WITHHELD_LISTED = 60
 
 
-def _returned_paths(emp: dict[str, Any]) -> set[str]:
-    """Every dotted path that carries a non-null value in *emp*, any depth.
-
-    Unlike :func:`_flatten_employee_fields` it keeps dict and list nodes, so a
-    table or an object field counts as returned. Slash-path keys
-    (``/work/title``) are normalised to dotted paths.
-    """
-    paths: set[str] = set()
+def _answered_paths(emp: dict[str, Any]) -> dict[str, Any]:
+    """Every dotted path HiBob sent a key for in *emp*, any depth, whatever
+    its value (``null``, ``""``, ``[]`` included), mapped to that value.
+    Slash-path keys (``/work/title``) are normalised to dotted paths."""
+    paths: dict[str, Any] = {}
 
     def _walk(node: Any, prefix: str) -> None:
-        if node is None:
-            return
         if prefix:
-            paths.add(prefix)
+            paths.setdefault(prefix, node)
         if isinstance(node, dict):
-            if prefix and _is_value_wrapper(node) and _coerce_scalar(node) is None:
-                paths.discard(prefix)
-                return
             for key, val in node.items():
                 norm = str(key).strip("/").replace("/", ".")
                 if norm:
@@ -612,39 +630,136 @@ def _returned_paths(emp: dict[str, Any]) -> set[str]:
     return paths
 
 
-def _withheld_field_ids(emp: dict[str, Any], requested: list[str]) -> list[str]:
-    """The requested field ids the People read did not return.
+def _is_blank(node: Any) -> bool:
+    """True when *node* holds no value: ``null``, ``""``, an empty list or
+    object, an empty ``{"value": null}`` wrapper, or only blanks inside."""
+    if node is None or node == "":
+        return True
+    if isinstance(node, list):
+        return all(_is_blank(item) for item in node)
+    if isinstance(node, dict):
+        return all(_is_blank(val) for val in node.values())
+    return False
 
-    HiBob drops a field the service user may not read without an error, and an
-    empty field the same way: the caller names both so an absent indicator is
-    never read as "not set". ``root.`` ids are matched on the top-level key
-    the API answers them under.
+
+#: Characters of a requested value printed raw when no line renders it.
+_MAX_RAW_FIELD_CHARS = 300
+
+#: Ids a single-employee read always asks for, so its header names the person.
+_EMPLOYEE_HEADER_FIELDS = ("root.id", "root.displayName", "root.email")
+
+
+def _restricted_column_lines(data: Any, resp: Any) -> list[str]:
+    """Name the columns an employee table read filtered out.
+
+    The API reference lists them under ``restricted_columns``
+    (``no_view_permission``, ``no_view_history_permission``) and flags the
+    answer with ``X-Has-Restricted-Columns: true``; a column outside both is
+    readable, and a cell it sends as null is empty.
     """
-    present = _returned_paths(emp)
-    missing: list[str] = []
+    restricted = data.get("restricted_columns") if isinstance(data, dict) else None
+    lines: list[str] = []
+    for key, label in (
+        ("no_view_permission", "Columns withheld by the service user's permissions"),
+        ("no_view_history_permission", "Columns withheld for lack of View history permission"),
+    ):
+        cols = restricted.get(key) if isinstance(restricted, dict) else None
+        if cols:
+            lines.append(f"{label}: {', '.join(map(str, cols))}")
+    flagged = str((getattr(resp, "headers", None) or {}).get("X-Has-Restricted-Columns", "")).lower() == "true"
+    if flagged and not lines:
+        lines.append("Some columns were withheld by the service user's permissions (HiBob did not name them).")
+    return lines
+
+
+def _policy_names(data: Any) -> list[str] | None:
+    """The policy names of a ``GET /timeoff/policies/names`` answer.
+
+    The API reference documents ``{"policyNames": ["..."]}``; a bare list,
+    a ``names`` or ``policies`` list and items that are objects carrying a
+    ``name`` or ``policyName`` are read too. ``None`` when the answer holds
+    no list at all, so the caller says the shape was not understood instead
+    of reporting no policies.
+    """
+    items: Any = data
+    if isinstance(data, dict):
+        items = next(
+            (data[k] for k in ("policyNames", "names", "policies", "values") if isinstance(data.get(k), list)), None
+        )
+        if items is None:
+            return [] if not data else None
+    if not isinstance(items, list):
+        return None
+    names: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            item = item.get("name") or item.get("policyName") or item.get("displayName")
+        if item not in (None, "") and not isinstance(item, (dict, list)):
+            names.append(str(item))
+    return names
+
+
+def _requested_roots(requested: list[Any]) -> frozenset[str]:
+    """The identity roots (``root.firstName``) asked for by id, printed
+    instead of skipped by the employee detail."""
+    return frozenset(
+        bare
+        for fid in requested
+        if isinstance(fid, str) and (bare := fid.removeprefix("root.")) in _EMPLOYEE_FLATTEN_SKIP_ROOTS
+    ) - {"humanReadable"}
+
+
+def _classify_requested(
+    emp: dict[str, Any], requested: list[Any], printed: set[str]
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """``(with_value, raw_lines, empty, withheld)`` for the requested ids.
+
+    A field counts as having a value only when a line shows it: the employee
+    detail printed it (*printed*, or a printed sub-path of an object field),
+    or it is in *raw_lines* (``id: value`` for a non-empty value of a shape
+    the detail does not render), so the summary never counts what the reader
+    cannot see. A field HiBob sent with no value (``null``, ``""``, ``[]``,
+    an empty wrapper) is empty; a field HiBob left out is withheld: it drops
+    a field the service user may not read without an error. ``root.`` ids
+    are matched on the top-level key the API answers them under.
+    """
+    answered = _answered_paths(emp)
+    with_value: list[str] = []
+    raw_lines: list[str] = []
+    empty: list[str] = []
+    withheld: list[str] = []
     for fid in requested:
         if not isinstance(fid, str) or not fid:
             continue
         bare = fid.removeprefix("root.")
-        if fid in present or bare in present:
+        if bare in printed or any(p.startswith(f"{bare}.") for p in printed):
+            with_value.append(fid)
+        elif bare not in answered:
+            withheld.append(fid)
+        elif _is_blank(answered[bare]):
+            empty.append(fid)
+        else:
+            with_value.append(fid)
+            raw = _json.dumps(answered[bare], default=str, ensure_ascii=False)
+            if len(raw) > _MAX_RAW_FIELD_CHARS:
+                raw = raw[:_MAX_RAW_FIELD_CHARS] + "..."
+            raw_lines.append(f"  {fid}: {raw}")
+    return with_value, raw_lines, empty, withheld
+
+
+def _withheld_lines(missing: list[str], empty: list[str] | None = None) -> list[str]:
+    """Render the empty and withheld footers of an employee read."""
+    lines: list[str] = []
+    for ids, label in (
+        (empty or [], "Requested fields empty for this employee"),
+        (missing, "Requested fields withheld (not returned: the service user may not read them)"),
+    ):
+        if not ids:
             continue
-        missing.append(fid)
-    return missing
-
-
-def _withheld_lines(missing: list[str]) -> list[str]:
-    """Render the withheld-field footer of an employee read."""
-    if not missing:
-        return []
-    shown = missing[:_MAX_WITHHELD_LISTED]
-    more = len(missing) - len(shown)
-    lines = [
-        f"Requested fields not returned ({len(missing)}): withheld by the "
-        "service user's permissions, or empty for this employee:",
-        "  " + ", ".join(shown),
-    ]
-    if more:
-        lines.append(f"  ... and {more} more")
+        shown = ids[:_MAX_WITHHELD_LISTED]
+        lines.extend([f"{label} ({len(ids)}):", "  " + ", ".join(shown)])
+        if len(ids) > len(shown):
+            lines.append(f"  ... and {len(ids) - len(shown)} more")
     return lines
 
 
@@ -690,8 +805,10 @@ def _format_employee(emp: dict) -> str:
     return line
 
 
-def _format_employee_detail(emp: dict) -> str:
-    """Format a single employee with all available scalar fields.
+def _employee_detail(emp: dict[str, Any], keep_roots: frozenset[str] = frozenset()) -> tuple[str, set[str]]:
+    """``(text, printed)``: a single employee with all available scalar
+    fields, and the dotted paths it printed a value line for (bare, without
+    ``root.``), so the requested-fields summary counts what is shown.
 
     Renders the well-known fields with friendly labels first, then appends
     every remaining scalar field (including custom fields in any category)
@@ -710,6 +827,13 @@ def _format_employee_detail(emp: dict) -> str:
     email = _extract_field(emp, "root.email", default=str(emp.get("email", "N/A")))
 
     lines = [f"Employee ID: {eid}", f"Name: {name}", f"Email: {email}"]
+    printed: set[str] = set()
+    if _extract_field(emp, "root.id", default=""):
+        printed.add("id")
+    if _extract_field(emp, "root.displayName", default=""):
+        printed.add("displayName")
+    if _extract_field(emp, "root.email", default=""):
+        printed.add("email")
     shown: set[str] = {
         "root.id",
         "id",
@@ -732,6 +856,7 @@ def _format_employee_detail(emp: dict) -> str:
             # but a scalar from the latter); marking it shown unconditionally
             # would silently drop that scalar.
             shown.add(path)
+            printed.add(path)
 
     # Address — composed from individual lines.  As above, only mark a
     # sub-field shown when it actually contributed, so a value the flattener
@@ -743,32 +868,146 @@ def _format_employee_detail(emp: dict) -> str:
         if val:
             addr_parts.append(val)
             shown.add(f"address.{f}")
+            printed.add(f"address.{f}")
     addr_str = ", ".join(addr_parts)
     if addr_str:
         lines.append(f"Address: {addr_str}")
 
     # Append every other scalar field returned by the API — including custom
     # fields in any category — so nothing is silently dropped.
-    extras = [f"{path}: {val}" for path, val in sorted(_flatten_employee_fields(emp).items()) if path not in shown]
+    flat = _flatten_employee_fields(emp, keep_roots)
+    extras = [f"{path}: {val}" for path, val in sorted(flat.items()) if path not in shown]
+    printed.update(path for path in flat if path not in shown)
     if extras:
         lines.append("Additional fields:")
         lines.extend(f"  {extra}" for extra in extras)
 
-    return "\n".join(lines)
+    return "\n".join(lines), printed
 
 
 def _format_timeoff(entry: dict) -> str:
-    emp_name = entry.get("employeeName", entry.get("employeeDisplayName", "Unknown"))
+    """One time-off row: who's out, out today and request changes alike.
+
+    Only the fields HiBob returned are printed: a changes row carries
+    ``changeType`` (Created, Canceled, Deleted, Pending) and the request's
+    current ``status`` when it was read; an hours request carries ``date``.
+    """
+    emp_name = entry.get("employeeDisplayName") or entry.get("employeeName") or "Unknown"
     emp_id = entry.get("employeeId", "N/A")
-    policy = entry.get("policyTypeDisplayName", entry.get("policyType", "N/A"))
-    start = entry.get("startDate", "N/A")
-    end = entry.get("endDate", "N/A")
-    status = entry.get("status", "N/A")
-    request_id = entry.get("requestId", entry.get("id", "N/A"))
-    return (
-        f"{emp_name} | Policy: {policy} | {start} → {end} "
-        f"| Status: {status} | Employee ID: {emp_id} | Request ID: {request_id}"
-    )
+    policy = entry.get("policyTypeDisplayName") or entry.get("policyType") or "N/A"
+    start = entry.get("startDate") or entry.get("date") or "N/A"
+    end = entry.get("endDate") or start
+    parts = [f"{emp_name} | Policy: {policy} | {start} → {end}"]
+    if entry.get("changeType"):
+        parts.append(f"Change: {entry['changeType']}")
+    if entry.get("status"):
+        parts.append(f"Status: {entry['status']}")
+    parts.append(f"Employee ID: {emp_id}")
+    request_id = entry.get("requestId", entry.get("id"))
+    if request_id is not None:
+        parts.append(f"Request ID: {request_id}")
+    return " | ".join(parts)
+
+
+#: Pages of 100 a job catalog list reads, at most.
+_JOB_CATALOG_MAX_PAGES = 20
+#: Requests whose current status a changes read looks up, at most.
+_CHANGES_STATUS_LOOKUPS = 50
+#: Default window of a changes read without ``since``.
+_CHANGES_DEFAULT_DAYS = 30
+
+
+def _api_timestamp(value: str, *, end_of_day: bool = False) -> tuple[str, str | None]:
+    """An ISO 8601 UTC date-time for HiBob from a date or a date-time.
+
+    ``YYYY-MM-DD`` is the start of that day in UTC (its last millisecond with
+    *end_of_day*); a date-time without an offset is read as UTC.  Answers
+    ``(timestamp, None)`` or ``("", error)``.
+    """
+    text = value.strip()
+    try:
+        day = _date.fromisoformat(text)
+    except ValueError:
+        day = None
+    if day is not None:
+        clock = "23:59:59.999" if end_of_day else "00:00:00.000"
+        return f"{day.isoformat()}T{clock}Z", None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return "", (
+            f"Error: '{value}' is neither a date (YYYY-MM-DD) nor an ISO 8601 date-time (e.g. 2026-12-01T09:00:00Z)."
+        )
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z", None
+
+
+def _named_lists(data: Any) -> list[tuple[str, list[Any]]]:
+    """``(name, items)`` of every company list in a named-lists answer.
+
+    HiBob answers an array of ``{name, items}``, or an object keyed by the
+    list name (``{"department": {"name": ..., "items": [...]}}``); a
+    ``lists`` wrapper is read too.
+    """
+    if isinstance(data, dict) and isinstance(data.get("lists"), (list, dict)):
+        data = data["lists"]
+    out: list[tuple[str, list[Any]]] = []
+    if isinstance(data, list):
+        for lst in data:
+            if isinstance(lst, dict):
+                items = lst.get("items") or lst.get("values") or []
+                out.append((str(lst.get("name") or lst.get("id") or "N/A"), items if isinstance(items, list) else []))
+            elif lst:
+                out.append((str(lst), []))
+    elif isinstance(data, dict):
+        for key, lst in data.items():
+            if isinstance(lst, dict):
+                items = lst.get("items") or lst.get("values") or []
+                out.append((str(lst.get("name") or key), items if isinstance(items, list) else []))
+            elif isinstance(lst, list):
+                out.append((str(key), lst))
+    return out
+
+
+def _object_value(fields: Any, key: str) -> Any:
+    """The display value of one ``{"value", "humanReadable"}`` field of an
+    object-search row (projects, tasks, job catalog), else ``None``."""
+    if not isinstance(fields, dict):
+        return None
+    node = fields.get(key)
+    if isinstance(node, dict):
+        shown = node.get("humanReadable")
+        return shown if shown not in (None, "") else node.get("value")
+    return node
+
+
+def _search_filters(parsed: Any, prefix: str) -> list[dict[str, Any]]:
+    """The ``filters`` array of a HiBob object search from a tool argument.
+
+    Accepts the API's own array of ``{fieldId, operator, values}``, or an
+    object such as ``{"status": "active"}`` read as equals filters on
+    ``/<prefix>/<key>``.  Anything else is no filter: HiBob still needs the
+    (empty) array.
+    """
+    if isinstance(parsed, list):
+        return [f for f in parsed if isinstance(f, dict)]
+    if isinstance(parsed, dict):
+        if "fieldId" in parsed:
+            return [parsed]
+        out: list[dict[str, Any]] = []
+        for key, val in parsed.items():
+            field_id = key if str(key).startswith("/") else f"/{prefix}/{key}"
+            values = val if isinstance(val, list) else [val]
+            out.append(
+                {
+                    "fieldId": field_id,
+                    "operator": "equals",
+                    "values": [str(v).lower() if isinstance(v, bool) else str(v) for v in values],
+                }
+            )
+        return out
+    return []
 
 
 def _fmt_task_person(val: Any) -> str:
@@ -891,6 +1130,67 @@ def _parse_json_param(value: str) -> Any | None:
 # Cap on field IDs requested in one People search/read call. HiBob allows up
 # to 400 field IDs in ``fields[]`` (see People read API contract).
 _MAX_PEOPLE_FIELD_IDS = 400
+
+
+async def _expand_field_categories(
+    headers: dict[str, str], requested: list[Any]
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Expand the category names in *requested* to their field ids.
+
+    A requested id without a dot (``identification``, ``financial``) that
+    names a field category (``categoryId``, ``category`` or its display name,
+    case-insensitive) becomes every field id of that category, read from
+    ``GET /company/people/fields``.  A name no field carries as its category
+    still matches the fields whose id starts with it (``financial.iban``):
+    the metadata may file a field under another ``categoryId`` than its id
+    prefix.  Answers ``(field ids, categories expanded, names matching no
+    category, the categories the metadata knows)``: a dotless name that
+    matches no category is still sent (it may be a top-level field such as
+    ``displayName``) but named apart, so a misspelt category is never read
+    as withheld; ids with a dot are kept as they are.
+    """
+    names = [str(f) for f in requested if isinstance(f, str) and f]
+    if not any("." not in f for f in names):
+        return names, [], [], []
+    async with _client() as client:
+        resp, err = await safe_request(
+            client,
+            "get",
+            f"{_BASE_URL}/company/people/fields",
+            _PROVIDER,
+            "list employee fields",
+            headers=headers,
+        )
+    by_category: dict[str, list[str]] = {}
+    by_prefix: dict[str, list[str]] = {}
+    if not err and resp is not None:
+        data, parse_err = _safe_parse_json(resp, "listing employee fields")
+        fields = [] if parse_err else (data if isinstance(data, list) else (data or {}).get("fields", []))
+        for field in fields:
+            if not isinstance(field, dict) or not isinstance(field.get("id"), str):
+                continue
+            if "." in field["id"]:
+                by_prefix.setdefault(field["id"].split(".", 1)[0].lower(), []).append(field["id"])
+            for key in ("categoryId", "category", "categoryDisplayName"):
+                cat = field.get(key)
+                if isinstance(cat, str) and cat:
+                    bucket = by_category.setdefault(cat.lower(), [])
+                    if field["id"] not in bucket:
+                        bucket.append(field["id"])
+    out: list[str] = []
+    expanded: list[str] = []
+    unknown: list[str] = []
+    for fid in names:
+        ids = (by_category.get(fid.lower()) or by_prefix.get(fid.lower())) if "." not in fid else None
+        if ids:
+            expanded.append(fid)
+            out.extend(i for i in ids if i not in out)
+        elif fid not in out:
+            if "." not in fid and by_category:
+                unknown.append(fid)
+            out.append(fid)
+    known = sorted(by_category)[:_MAX_WITHHELD_LISTED] if unknown else []
+    return out[:_MAX_PEOPLE_FIELD_IDS], expanded, unknown, known
 
 
 async def _all_employee_field_ids(headers: dict) -> list[str]:
@@ -1397,8 +1697,20 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
         body: dict[str, Any] = {"humanReadable": "REPLACE"}
         parsed_fields = _parse_json_param(fields_json)
+        if parsed_fields is None and fields_json.strip() and not fields_json.strip().startswith(("[", "{")):
+            # A bare name ("financial") or a list of names separated by commas.
+            parsed_fields = [p.strip() for p in fields_json.split(",") if p.strip()]
+        if isinstance(parsed_fields, str):
+            parsed_fields = [parsed_fields]
+        expanded: list[str] = []
+        unknown: list[str] = []
+        known: list[str] = []
+        if isinstance(parsed_fields, list) and parsed_fields:
+            parsed_fields, expanded, unknown, known = await _expand_field_categories(headers, parsed_fields)
         if parsed_fields:
-            body["fields"] = parsed_fields
+            # The header ids ride along so a categories-only read still names
+            # the employee; they are not counted in the requested footers.
+            body["fields"] = [*parsed_fields, *(f for f in _EMPLOYEE_HEADER_FIELDS if f not in parsed_fields)]
         elif include_custom_fields:
             # A fieldless People read only returns the default categories
             # (root/about/employment/work), so custom fields living in other
@@ -1426,10 +1738,29 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             if parse_err:
                 return parse_err
             emp = data if isinstance(data, dict) else {}
-            lines = [_format_employee_detail(emp)]
-            requested = body.get("fields")
+            if not emp.get("id") and not _extract_field(emp, "root.id", default=""):
+                emp = {**emp, "id": resolved_id}
+            requested = parsed_fields if parsed_fields else body.get("fields")
+            roots = _requested_roots(requested) if isinstance(requested, list) else frozenset()
+            detail, printed = _employee_detail(emp, roots)
+            lines = [detail]
+            if expanded:
+                lines.append(f"Categories expanded to their fields: {', '.join(expanded)}")
+            if unknown:
+                lines.append(
+                    f"Not a field category (sent as a field id): {', '.join(unknown)}; "
+                    f"categories known: {', '.join(known)}"
+                )
             if isinstance(requested, list):
-                lines.extend(_withheld_lines(_withheld_field_ids(emp, requested)))
+                with_value, raw_lines, empty, withheld = _classify_requested(emp, requested, printed)
+                if raw_lines:
+                    lines.append(f"Requested fields with a value in another shape ({len(raw_lines)}):")
+                    lines.extend(raw_lines)
+                lines.append(
+                    f"Requested fields: {len(requested)}, with a value {len(with_value)}, "
+                    f"empty {len(empty)}, not returned {len(withheld)}"
+                )
+                lines.extend(_withheld_lines(withheld, empty))
             return "\n".join(lines)
 
     async def list_hibob_profiles(count: int = 100) -> str:
@@ -1698,8 +2029,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     async def get_hibob_out_today(date: str = "") -> str:
         params: dict[str, str] = {}
-        if date:
-            params["date"] = date
+        if date.strip():
+            try:
+                params["today"] = _date.fromisoformat(date.strip()).isoformat()
+            except ValueError:
+                return f"Error: date must be YYYY-MM-DD, got '{date}'."
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -1717,7 +2051,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             if not outs or (isinstance(outs, list) and len(outs) == 0):
                 return "No one is out of office today."
             if isinstance(outs, list):
-                return format_entity_list(outs, _format_timeoff, noun="time-off entry")
+                return (
+                    format_entity_list(outs, _format_timeoff, noun="time-off entry")
+                    + "\nOut-today rows carry no request status or request id (API reference)."
+                )
             return _json_dump(outs)
 
     async def get_hibob_timeoff_balance(
@@ -1737,9 +2074,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "Error: policy_type is required. Use list_hibob_timeoff_policy_types "
                 "to discover valid policy type names (e.g. 'Holiday')."
             )
-        params: dict[str, str] = {"policyType": policy_type}
-        if date:
-            params["date"] = date
+        # HiBob requires the point in time: an empty date is today.
+        point = date.strip() or _date.today().isoformat()
+        try:
+            point = _date.fromisoformat(point).isoformat()
+        except ValueError:
+            return f"Error: date must be YYYY-MM-DD, got '{date}'."
+        params: dict[str, str] = {"policyType": policy_type, "date": point}
 
         async with _client() as client:
             resp, err = await safe_request(
@@ -1776,7 +2117,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             if isinstance(data, dict) and data:
                 total = data.get("totalBalanceAsOfDate")
                 rounded = data.get("totalRoundedBalanceAsOfDate")
-                point = data.get("pointInTime", date or "today")
+                point = data.get("pointInTime", params["date"])
                 if total is not None or rounded is not None:
                     shown = rounded if rounded is not None else total
                     return (
@@ -1913,8 +2254,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
-            types = data.get("types", data) if isinstance(data, dict) else data
+            data, parse_err = _safe_parse_json(resp, "listing time-off policy types")
+            if parse_err:
+                return parse_err
+            types = data.get("policyTypes", data.get("types", data)) if isinstance(data, dict) else data
             if isinstance(types, list):
                 if not types:
                     return "No time-off policy types found."
@@ -1947,32 +2290,60 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     lines.append(f"  Policy: [{p.get('id', 'N/A')}] {p.get('name', p.get('policyName', 'N/A'))}")
             return "\n".join(lines)
 
-    async def list_hibob_timeoff_policies() -> str:
+    async def list_hibob_timeoff_policies(policy_type: str = "") -> str:
+        # HiBob has no list-all endpoint: GET /timeoff/policies needs one
+        # policyName.  The policies are the names of each policy type,
+        # GET /timeoff/policies/names?policyTypeName=<type>.
         async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/timeoff/policies",
-                _PROVIDER,
-                "list time-off policies",
-                headers=headers,
-            )
-            if err:
-                return err
-            data = resp.json()
-            policies = data.get("policies", data) if isinstance(data, dict) else data
-            if isinstance(policies, list):
-                if not policies:
-                    return "No time-off policies found."
-                lines = [f"Found {len(policies)} time-off policy(ies):"]
-                for p in policies:
-                    if isinstance(p, dict):
-                        lines.append(
-                            f"  [{p.get('id', 'N/A')}] {p.get('name', 'N/A')} "
-                            f"| Type: {p.get('policyType', 'N/A')} | Unit: {p.get('unit', 'N/A')}"
-                        )
-                return "\n".join(lines)
-            return _json_dump(data)
+            types: list[str] = [policy_type.strip()] if policy_type.strip() else []
+            if not types:
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_BASE_URL}/timeoff/policy-types",
+                    _PROVIDER,
+                    "list time-off policy types",
+                    headers=headers,
+                )
+                if err:
+                    return err
+                data, parse_err = _safe_parse_json(resp, "listing time-off policy types")
+                if parse_err:
+                    return parse_err
+                raw = data.get("policyTypes", []) if isinstance(data, dict) else data
+                types = [str(t) for t in raw or [] if t]
+            if not types:
+                return "No time-off policy types found, so no policies."
+            lines: list[str] = []
+            total = 0
+            for ptype in types:
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_BASE_URL}/timeoff/policies/names",
+                    _PROVIDER,
+                    f"list policies of '{ptype}'",
+                    headers=headers,
+                    params={"policyTypeName": ptype},
+                )
+                if err:
+                    lines.append(f"  {ptype}: {err}")
+                    continue
+                if resp is None or not resp.content:
+                    lines.append(f"  {ptype}: no policies (HiBob answered an empty body)")
+                    continue
+                data, parse_err = _safe_parse_json(resp, f"listing policies of '{ptype}'")
+                if parse_err:
+                    lines.append(f"  {ptype}: {parse_err}")
+                    continue
+                names = _policy_names(data)
+                if names is None:
+                    shape = sorted(data) if isinstance(data, dict) else type(data).__name__
+                    lines.append(f"  {ptype}: answer not understood (no policyNames list; answer keys: {shape})")
+                    continue
+                total += len(names)
+                lines.append(f"  {ptype}: " + (", ".join(names) if names else "no policies"))
+        return "\n".join([f"Time-off policies ({total}) by policy type ({len(types)}):", *lines])
 
     async def list_hibob_timeoff_reason_codes(policy_type: str) -> str:
         async with _client() as client:
@@ -2018,12 +2389,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 return err
             return f"Reason code '{name}' added to policy type '{policy_type}'."
 
-    async def get_hibob_timeoff_changes(since: str = "", until: str = "") -> str:
-        params: dict[str, str] = {}
-        if since:
-            params["since"] = since
-        if until:
-            params["until"] = until
+    async def get_hibob_timeoff_changes(since: str = "", until: str = "", include_pending: bool = True) -> str:
+        # ``since`` is required by HiBob and the end bound is ``to``; both are
+        # ISO 8601 date-times, so a plain date is widened to its whole day.
+        start_text = since.strip() or (_date.today() - timedelta(days=_CHANGES_DEFAULT_DAYS)).isoformat()
+        start, err = _api_timestamp(start_text)
+        if err:
+            return err
+        params: dict[str, str] = {"since": start}
+        if until.strip():
+            end, err = _api_timestamp(until, end_of_day=True)
+            if err:
+                return err
+            params["to"] = end
+        if include_pending:
+            params["includePending"] = "true"
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -2036,15 +2416,48 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
+            data, parse_err = _safe_parse_json(resp, "reading time-off changes")
+            if parse_err:
+                return parse_err
             changes = data.get("changes", data) if isinstance(data, dict) else data
             if isinstance(changes, list):
-                return format_entity_list(
+                # A change row is a snapshot with its changeType only: read the
+                # request's current status (approved, pending, canceled,
+                # declined) for the first rows.
+                for row in changes[:_CHANGES_STATUS_LOOKUPS]:
+                    if not isinstance(row, dict) or row.get("status"):
+                        continue
+                    emp, rid = row.get("employeeId"), row.get("requestId")
+                    if not emp or rid is None:
+                        continue
+                    req_resp, req_err = await safe_request(
+                        client,
+                        "get",
+                        f"{_BASE_URL}/timeoff/employees/{emp}/requests/{rid}",
+                        _PROVIDER,
+                        f"get time-off request {rid}",
+                        headers=headers,
+                    )
+                    if req_err or req_resp is None or not req_resp.content:
+                        continue
+                    with contextlib.suppress(Exception):
+                        detail = req_resp.json()
+                        if isinstance(detail, dict) and detail.get("status"):
+                            row["status"] = detail["status"]
+                listed = format_entity_list(
                     changes,
                     _format_timeoff,
                     noun="time-off change",
                     empty_msg="No time-off changes found for the specified period.",
                 )
+                no_status = sum(1 for row in changes if isinstance(row, dict) and not row.get("status"))
+                if no_status:
+                    listed += (
+                        f"\n{no_status} change(s) carry no Status: a change row has its changeType only "
+                        f"(API reference); the request's current status is read for the first "
+                        f"{_CHANGES_STATUS_LOOKUPS} rows, and a deleted request has none."
+                    )
+                return listed
             return _json_dump(data)
 
     async def create_hibob_timeoff_balance_adjustment(
@@ -2592,16 +3005,15 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
-            lists = data if isinstance(data, list) else data.get("lists", [])
+            data, parse_err = _safe_parse_json(resp, "listing company lists")
+            if parse_err:
+                return parse_err
+            lists = _named_lists(data)
             if not lists:
                 return "No company lists found."
             lines = [f"Found {len(lists)} company list(s):"]
-            for lst in lists:
-                if isinstance(lst, dict):
-                    lines.append(f"  {lst.get('name', 'N/A')} ({len(lst.get('items', []))} items)")
-                else:
-                    lines.append(f"  {lst}")
+            for name, items in lists:
+                lines.append(f"  {name} ({len(items)} items)")
             return "\n".join(lines)
 
     async def get_hibob_company_list(list_name: str) -> str:
@@ -2901,10 +3313,18 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return f"Attendance data imported successfully ({len(entries)} entries, method: {import_method})."
 
     async def search_hibob_projects(filters_json: str = "") -> str:
-        body: dict[str, Any] = {}
-        parsed = _parse_json_param(filters_json)
-        if parsed:
-            body["filters"] = parsed
+        body: dict[str, Any] = {
+            "fields": [
+                "/project/id",
+                "/project/name",
+                "/project/description",
+                "/project/billable",
+                "/project/status",
+                "/project/clientReference",
+            ],
+            "filters": _search_filters(_parse_json_param(filters_json), "project"),
+            "includeHumanReadable": True,
+        }
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -2917,18 +3337,30 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
-            projects = data.get("projects", data) if isinstance(data, dict) else data
+            data, parse_err = _safe_parse_json(resp, "searching attendance projects")
+            if parse_err:
+                return parse_err
+            projects = data.get("items", data.get("projects", data)) if isinstance(data, dict) else data
             if isinstance(projects, list):
                 if not projects:
                     return "No attendance projects found."
                 lines = [f"Found {len(projects)} project(s):"]
                 for p in projects:
-                    if isinstance(p, dict):
-                        lines.append(
-                            f"  [{p.get('id', 'N/A')}] {p.get('name', 'Unnamed')} "
-                            f"| Billable: {p.get('billable', 'N/A')} | Status: {p.get('status', 'active')}"
-                        )
+                    if not isinstance(p, dict):
+                        continue
+                    f = p.get("fields", p)
+                    line = (
+                        f"  [{_object_value(f, '/project/id')}] {_object_value(f, '/project/name') or 'Unnamed'} "
+                        f"| Billable: {_object_value(f, '/project/billable')} "
+                        f"| Status: {_object_value(f, '/project/status')}"
+                    )
+                    client_ref = _object_value(f, "/project/clientReference")
+                    if client_ref not in (None, ""):
+                        line += f" | Client: {client_ref}"
+                    desc = _object_value(f, "/project/description")
+                    if desc:
+                        line += f" | {desc}"
+                    lines.append(line)
                 return "\n".join(lines)
             return _json_dump(data)
 
@@ -2978,10 +3410,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return f"Project {project_id} updated successfully."
 
     async def search_hibob_project_tasks(filters_json: str = "") -> str:
-        body: dict[str, Any] = {}
-        parsed = _parse_json_param(filters_json)
-        if parsed:
-            body["filters"] = parsed
+        body: dict[str, Any] = {
+            "fields": ["/projectTask/id", "/projectTask/name", "/projectTask/billable", "/projectTask/status"],
+            "filters": _search_filters(_parse_json_param(filters_json), "projectTask"),
+            "includeHumanReadable": True,
+        }
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -2994,18 +3427,26 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
-            tasks = data.get("tasks", data) if isinstance(data, dict) else data
+            data, parse_err = _safe_parse_json(resp, "searching project tasks")
+            if parse_err:
+                return parse_err
+            tasks = data.get("items", data.get("tasks", data)) if isinstance(data, dict) else data
             if isinstance(tasks, list):
                 if not tasks:
                     return "No project tasks found."
                 lines = [f"Found {len(tasks)} project task(s):"]
                 for t in tasks:
-                    if isinstance(t, dict):
-                        lines.append(
-                            f"  [{t.get('id', 'N/A')}] {t.get('name', 'Unnamed')} "
-                            f"| Billable: {t.get('billable', 'N/A')}"
-                        )
+                    if not isinstance(t, dict):
+                        continue
+                    f = t.get("fields", t)
+                    line = (
+                        f"  [{_object_value(f, '/projectTask/id')}] {_object_value(f, '/projectTask/name') or 'Unnamed'} "
+                        f"| Billable: {_object_value(f, '/projectTask/billable')}"
+                    )
+                    status = _object_value(f, "/projectTask/status")
+                    if status not in (None, ""):
+                        line += f" | Status: {status}"
+                    lines.append(line)
                 return "\n".join(lines)
             return _json_dump(data)
 
@@ -3040,10 +3481,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{_BASE_URL}/people/{employee_id}/custom-tables/{table_id}",
+                f"{_BASE_URL}/people/custom-tables/{employee_id}/{table_id}",
                 _PROVIDER,
                 f"get custom table {table_id} for {employee_id}",
                 headers=headers,
+                params={"includeHumanReadable": "true"},
             )
             if err:
                 return err
@@ -3056,16 +3498,38 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             entries = data.get("values", data) if isinstance(data, dict) else data
             if isinstance(entries, list):
                 if not entries:
-                    return f"No entries in custom table {table_id} for employee {employee_id}."
+                    return "\n".join(
+                        [
+                            f"No entries in custom table {table_id} for employee {employee_id}.",
+                            *_restricted_column_lines(data, resp),
+                        ]
+                    )
                 lines = [f"Custom table '{table_id}' for employee {employee_id} ({len(entries)} entries):"]
                 for e in entries:
+                    if not isinstance(e, dict):
+                        continue
                     eid = e.get("id", "N/A")
-                    summary = " | ".join(
-                        f"{k}: {v}"
-                        for k, v in e.items()
-                        if k != "id" and v is not None and not isinstance(v, (dict, list))
-                    )
-                    lines.append(f"  [{eid}] {summary}")
+                    readable = e.get("humanReadable")
+                    shown: dict[str, Any] = readable if isinstance(readable, dict) else {}
+                    cells: list[str] = []
+                    empty_cells: list[str] = []
+                    for k, v in e.items():
+                        if k in ("id", "humanReadable"):
+                            continue
+                        if v is None:
+                            empty_cells.append(str(k))
+                            continue
+                        if k in shown and shown[k] not in (None, ""):
+                            v = shown[k]
+                        elif isinstance(v, dict) and "value" in v:
+                            v = f"{v.get('value')} {v.get('currency', '')}".strip()
+                        elif isinstance(v, (dict, list)):
+                            continue
+                        cells.append(f"{k}: {v}")
+                    if empty_cells:
+                        cells.append(f"empty: {', '.join(empty_cells)}")
+                    lines.append(f"  [{eid}] " + " | ".join(cells))
+                lines.extend(_restricted_column_lines(data, resp))
                 return "\n".join(lines)
             return _json_dump(data)
 
@@ -3077,7 +3541,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             _, err = await safe_request(
                 client,
                 "post",
-                f"{_BASE_URL}/people/{employee_id}/custom-tables/{table_id}",
+                f"{_BASE_URL}/people/custom-tables/{employee_id}/{table_id}",
                 _PROVIDER,
                 f"create custom table entry for {employee_id}",
                 headers=headers,
@@ -3095,7 +3559,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             _, err = await safe_request(
                 client,
                 "put",
-                f"{_BASE_URL}/people/{employee_id}/custom-tables/{table_id}/{entry_id}",
+                f"{_BASE_URL}/people/custom-tables/{employee_id}/{table_id}/{entry_id}",
                 _PROVIDER,
                 f"update custom table entry {entry_id}",
                 headers=headers,
@@ -3110,7 +3574,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             _, err = await safe_request(
                 client,
                 "delete",
-                f"{_BASE_URL}/people/{employee_id}/custom-tables/{table_id}/{entry_id}",
+                f"{_BASE_URL}/people/custom-tables/{employee_id}/{table_id}/{entry_id}",
                 _PROVIDER,
                 f"delete custom table entry {entry_id}",
                 headers=headers,
@@ -4042,19 +4506,29 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         role_id: str = "",
         family_id: str = "",
     ) -> str:
+        # HiBob requires both ``fields`` and ``filters`` (an array, empty
+        # when no filter is given) and names fields by slash path.
+        filters: list[dict[str, Any]] = []
+        for field_id, value in (
+            ("/jobProfile/status", status),
+            ("/jobProfile/jobRoleId", role_id),
+            ("/jobProfile/jobFamilyId", family_id),
+        ):
+            if value.strip():
+                filters.append({"fieldId": field_id, "operator": "equals", "values": [value.strip()]})
         body: dict[str, Any] = {
             "includeHumanReadable": True,
-            "fields": ["jobProfile.id", "jobProfile.title", "jobProfile.status"],
+            "fields": [
+                "/jobProfile/id",
+                "/jobProfile/title",
+                "/jobProfile/status",
+                "/jobProfile/jobRoleId",
+                "/jobProfile/jobFamilyId",
+                "/jobProfile/jobFamilyGroupId",
+            ],
+            "filters": filters,
+            "pagination": {"limit": 100},
         }
-        filters: dict[str, Any] = {}
-        if status:
-            filters["status"] = status
-        if role_id:
-            filters["jobRoleId"] = role_id
-        if family_id:
-            filters["jobFamilyId"] = family_id
-        if filters:
-            body["filters"] = filters
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -4067,105 +4541,93 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            data = resp.json()
-            profiles = data.get("profiles", data.get("results", data)) if isinstance(data, dict) else data
+            data, parse_err = _safe_parse_json(resp, "searching job profiles")
+            if parse_err:
+                return parse_err
+            profiles = (
+                data.get("values", data.get("profiles", data.get("results", data))) if isinstance(data, dict) else data
+            )
             if isinstance(profiles, list):
                 if not profiles:
                     return "No job profiles found."
                 lines = [f"Found {len(profiles)} job profile(s):"]
                 for p in profiles:
-                    if isinstance(p, dict):
-                        title_obj = p.get("/jobProfile/title", {})
-                        title_val = (
-                            title_obj.get("humanReadable", title_obj.get("value", "N/A"))
-                            if isinstance(title_obj, dict)
-                            else str(title_obj)
-                            if title_obj
-                            else "N/A"
-                        )
-                        status_obj = p.get("/jobProfile/status", {})
-                        status_val = (
-                            status_obj.get("humanReadable", status_obj.get("value", "N/A"))
-                            if isinstance(status_obj, dict)
-                            else "N/A"
-                        )
-                        pid_obj = p.get("/jobProfile/id", {})
-                        pid_val = pid_obj.get("value", "N/A") if isinstance(pid_obj, dict) else "N/A"
-                        lines.append(f"  [{pid_val}] {title_val} | Status: {status_val}")
+                    if not isinstance(p, dict):
+                        continue
+                    line = (
+                        f"  [{_object_value(p, '/jobProfile/id')}] {_object_value(p, '/jobProfile/title') or 'N/A'} "
+                        f"| Status: {_object_value(p, '/jobProfile/status')}"
+                    )
+                    for label, key in (
+                        ("Role", "/jobProfile/jobRoleId"),
+                        ("Family", "/jobProfile/jobFamilyId"),
+                        ("Family group", "/jobProfile/jobFamilyGroupId"),
+                    ):
+                        val = _object_value(p, key)
+                        if val not in (None, ""):
+                            line += f" | {label}: {val}"
+                    lines.append(line)
+                if isinstance(data, dict) and (data.get("response_metadata") or {}).get("next_cursor"):
+                    lines.append("More profiles exist: narrow with status, role_id or family_id.")
                 return "\n".join(lines)
             return _json_dump(data)
+
+    async def _job_catalog_list(path: str, entity: str, noun: str) -> str:
+        """Every row of a job catalog list (roles, families, family groups).
+
+        Rows are under ``values``, keyed ``/<entity>/id`` and
+        ``/<entity>/name``; pages follow ``response_metadata.next_cursor``.
+        """
+        rows: list[dict[str, Any]] = []
+        cursor = ""
+        async with _client() as client:
+            for _ in range(_JOB_CATALOG_MAX_PAGES):
+                params: dict[str, str] = {"limit": "100", "includeHumanReadable": "true"}
+                if cursor:
+                    params["cursor"] = cursor
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_BASE_URL}/job-catalog/{path}",
+                    _PROVIDER,
+                    f"list {noun}",
+                    headers=headers,
+                    params=params,
+                )
+                if err:
+                    return err
+                data, parse_err = _safe_parse_json(resp, f"listing {noun}")
+                if parse_err:
+                    return parse_err
+                page = data.get("values", data.get("results", [])) if isinstance(data, dict) else data
+                rows.extend(r for r in page or [] if isinstance(r, dict))
+                meta = data.get("response_metadata") if isinstance(data, dict) else None
+                cursor = (meta or {}).get("next_cursor") or ""
+                if not cursor:
+                    break
+        if not rows:
+            return f"No {noun} found."
+        lines = [f"Found {len(rows)} {noun}:"]
+        for r in rows:
+            rid = _object_value(r, f"/{entity}/id") if f"/{entity}/id" in r else r.get("id", "N/A")
+            name = _object_value(r, f"/{entity}/name") if f"/{entity}/name" in r else r.get("name", "N/A")
+            line = f"  [{rid}] {name}"
+            desc = _object_value(r, f"/{entity}/description")
+            if desc:
+                line += f" | {desc}"
+            lines.append(line)
+        if cursor:
+            lines.append(f"Listing stopped after {_JOB_CATALOG_MAX_PAGES} pages.")
+        return "\n".join(lines)
 
     async def list_hibob_job_roles() -> str:
-        async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/job-catalog/job-roles",
-                _PROVIDER,
-                "list job roles",
-                headers=headers,
-            )
-            if err:
-                return err
-            data = resp.json()
-            roles = data if isinstance(data, list) else data.get("roles", data.get("results", []))
-            if isinstance(roles, list):
-                if not roles:
-                    return "No job roles found."
-                lines = [f"Found {len(roles)} job role(s):"]
-                for r in roles:
-                    if isinstance(r, dict):
-                        lines.append(f"  [{r.get('id', 'N/A')}] {r.get('name', 'N/A')}")
-                return "\n".join(lines)
-            return _json_dump(data)
+        return await _job_catalog_list("job-roles", "jobRole", "job roles")
 
     async def list_hibob_job_families() -> str:
-        async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/job-catalog/job-families",
-                _PROVIDER,
-                "list job families",
-                headers=headers,
-            )
-            if err:
-                return err
-            data = resp.json()
-            families = data if isinstance(data, list) else data.get("families", data.get("results", []))
-            if isinstance(families, list):
-                if not families:
-                    return "No job families found."
-                lines = [f"Found {len(families)} job family(ies):"]
-                for f in families:
-                    if isinstance(f, dict):
-                        lines.append(f"  [{f.get('id', 'N/A')}] {f.get('name', 'N/A')}")
-                return "\n".join(lines)
-            return _json_dump(data)
+        return await _job_catalog_list("job-families", "jobFamily", "job families")
 
     async def list_hibob_job_family_groups() -> str:
-        async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/job-catalog/job-family-groups",
-                _PROVIDER,
-                "list job family groups",
-                headers=headers,
-            )
-            if err:
-                return err
-            data = resp.json()
-            groups = data if isinstance(data, list) else data.get("familyGroups", data.get("results", []))
-            if isinstance(groups, list):
-                if not groups:
-                    return "No job family groups found."
-                lines = [f"Found {len(groups)} job family group(s):"]
-                for g in groups:
-                    if isinstance(g, dict):
-                        lines.append(f"  [{g.get('id', 'N/A')}] {g.get('name', 'N/A')}")
-                return "\n".join(lines)
-            return _json_dump(data)
+        return await _job_catalog_list("job-family-groups", "jobFamilyGroup", "job family groups")
 
     async def get_hibob_job_catalog_metadata() -> str:
         async with _client() as client:
@@ -4396,7 +4858,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                     "fields_json": {
                         "type": "string",
-                        "description": "JSON array of specific field IDs (dot notation) to return. Overrides include_custom_fields. Discover IDs with get_hibob_employee_fields_metadata.",
+                        "description": "JSON array of field IDs (dot notation) or category names (e.g. financial), expanded to their fields. Overrides include_custom_fields.",
                         "default": "",
                     },
                     "include_custom_fields": {
@@ -4448,7 +4910,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                     "start_date": {
                         "type": "string",
-                        "description": "Start date (ISO format, e.g. 2026-03-01)",
+                        "description": "Start date, YYYY-MM-DD",
                     },
                     "department": {
                         "type": "string",
@@ -4503,7 +4965,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                     "termination_date": {
                         "type": "string",
-                        "description": "Termination date (ISO format)",
+                        "description": "Termination date, YYYY-MM-DD",
                     },
                     "termination_reason": {
                         "type": "string",
@@ -4586,12 +5048,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "properties": {
                     "from_date": {
                         "type": "string",
-                        "description": "Start date (ISO format)",
+                        "description": "Start date, YYYY-MM-DD",
                         "default": "",
                     },
                     "to_date": {
                         "type": "string",
-                        "description": "End date (ISO format)",
+                        "description": "End date, YYYY-MM-DD",
                         "default": "",
                     },
                     "include_pending": {
@@ -4618,7 +5080,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "properties": {
                     "date": {
                         "type": "string",
-                        "description": "Date to check (ISO format). Empty = today.",
+                        "description": "Date to check, YYYY-MM-DD. Empty = today (UTC).",
                         "default": "",
                     }
                 },
@@ -4640,7 +5102,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                     "date": {
                         "type": "string",
-                        "description": "Balance as of this date (YYYY-MM-DD). Empty = current.",
+                        "description": "Balance as of this date, YYYY-MM-DD. Empty = today.",
                         "default": "",
                     },
                 },
@@ -4662,11 +5124,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                     "start_date": {
                         "type": "string",
-                        "description": "Start date (ISO format)",
+                        "description": "Start date, YYYY-MM-DD",
                     },
                     "end_date": {
                         "type": "string",
-                        "description": "End date (ISO format)",
+                        "description": "End date, YYYY-MM-DD",
                     },
                     "request_type": {
                         "type": "string",
@@ -4750,8 +5212,18 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             name="list_hibob_timeoff_policies",
             source=src,
             priority=2,
-            description="List all time-off policies with their names, types, and units. Provides more detail than list_hibob_timeoff_policy_types.",
-            input_schema={"type": "object", "properties": {}, "required": []},
+            description="List the time-off policy names of every policy type (or of one policy type).",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "policy_type": {
+                        "type": "string",
+                        "description": "Only this policy type, e.g. 'Holiday'. Empty = every type",
+                        "default": "",
+                    }
+                },
+                "required": [],
+            },
         ),
         ToolDefinition(
             name="list_hibob_timeoff_reason_codes",
@@ -4790,19 +5262,24 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             name="get_hibob_timeoff_changes",
             source=src,
             priority=1,
-            description="Get time-off request changes (created, approved, cancelled) in a date range. Useful for monitoring.",
+            description="Get time-off request changes (Created, Canceled, Deleted, Pending) in a date range, with each request's current status (approved, pending, canceled, declined).",
             input_schema={
                 "type": "object",
                 "properties": {
                     "since": {
                         "type": "string",
-                        "description": "Since date (ISO format)",
+                        "description": "Changes from: YYYY-MM-DD (start of day, UTC) or ISO 8601 date-time. Empty = 30 days ago; at most 6 months back",
                         "default": "",
                     },
                     "until": {
                         "type": "string",
-                        "description": "Until date (ISO format)",
+                        "description": "Changes until: YYYY-MM-DD (end of day, UTC) or ISO 8601 date-time. Empty = now",
                         "default": "",
+                    },
+                    "include_pending": {
+                        "type": "boolean",
+                        "description": "Include requests changed to pending",
+                        "default": True,
                     },
                 },
                 "required": [],
@@ -4824,7 +5301,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     "amount": {"type": "number", "description": "Adjustment amount"},
                     "effective_date": {
                         "type": "string",
-                        "description": "Effective date (ISO format)",
+                        "description": "Effective date, YYYY-MM-DD",
                         "default": "",
                     },
                     "reason": {
@@ -5300,7 +5777,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "properties": {
                     "filters_json": {
                         "type": "string",
-                        "description": "JSON filters",
+                        "description": 'JSON object, e.g. {"status": "active"}, or HiBob filters array. Empty = all',
                         "default": "",
                     }
                 },
@@ -5362,7 +5839,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "properties": {
                     "filters_json": {
                         "type": "string",
-                        "description": "JSON filters",
+                        "description": 'JSON object, e.g. {"billable": true}, or HiBob filters array. Empty = all',
                         "default": "",
                     }
                 },
@@ -5483,7 +5960,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     "employee_id": {"type": "string", "description": "Employee ID"},
                     "start_date": {
                         "type": "string",
-                        "description": "Start date (ISO format)",
+                        "description": "Start date, YYYY-MM-DD",
                     },
                     "reason": {
                         "type": "string",
@@ -5622,11 +6099,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     "owner": {"type": "string", "description": "Owner employee ID"},
                     "start_date": {
                         "type": "string",
-                        "description": "Start date (ISO format)",
+                        "description": "Start date, YYYY-MM-DD",
                     },
                     "due_date": {
                         "type": "string",
-                        "description": "Due date (ISO format)",
+                        "description": "Due date, YYYY-MM-DD",
                     },
                     "description": {
                         "type": "string",

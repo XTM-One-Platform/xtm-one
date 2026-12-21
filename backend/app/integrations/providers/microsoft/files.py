@@ -88,6 +88,12 @@ _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 # eTag the save is conditioned on, and the checkout state SharePoint reports.
 _DOCUMENT_SELECT = "id,name,size,file,eTag,webUrl,parentReference,publication"
 _ANCHOR_PREVIEW_CHARS = 80
+#: Added to an upload Graph refuses with 423: the file is open (co-authoring lock).
+_LOCKED_UPLOAD_HINT = (
+    " The file is open in Office (co-authoring lock), so a whole-file upload is refused until it is "
+    "closed. An Excel workbook is changed in place while open with write_microsoft_workbook_range, "
+    "clear_microsoft_workbook_range, manage_microsoft_workbook_sheet and add_microsoft_workbook_table_rows."
+)
 _COMMENT_PREVIEW_CHARS = 200
 #: The ``comment_ids`` argument of ``delete_microsoft_document_comments``.
 ALL_MINE = "all_mine"
@@ -760,8 +766,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "upload file",
             headers={"Content-Type": mime or "application/octet-stream"},
             content=data,
+            expected_statuses=set(),
         )
         if err:
+            if resp is not None and resp.status_code == 423:
+                err += _LOCKED_UPLOAD_HINT
             return None, err
         return resp.json(), None
 

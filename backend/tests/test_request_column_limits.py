@@ -33,6 +33,7 @@ from app.api.v1.groups import CreateGroupRequest, UpdateGroupRequest
 from app.api.v1.intents import VerticalCreate, VerticalUpdate
 from app.api.v1.schemas.agent import CreateAgentRequest, UpdateAgentRequest
 from app.api.v1.schemas.channel_bot import CreateChannelBotRequest
+from app.api.v1.schemas.evaluation import CreateVariantRequest, UpdateVariantRequest
 from app.api.v1.schemas.flow import FlowUpdate
 from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest, UpdateSyncSourceRequest
 from app.api.v1.schemas.mcp_server import (
@@ -54,7 +55,7 @@ from app.models.channel_bot import ChannelBot
 from app.models.chat import Conversation
 from app.models.custom_tool import CustomTool
 from app.models.dataset import Dataset
-from app.models.evaluation import Evaluation
+from app.models.evaluation import Evaluation, EvaluationVariant
 from app.models.file_attachment import FileAttachment
 from app.models.flow import Flow
 from app.models.flow_event import FlowEventType
@@ -101,6 +102,8 @@ ROUTER_MODELS: dict[str, tuple[type, ...]] = {
 SCHEMA_MODELS: dict[type, tuple[type, ...]] = {
     VerticalCreate: (Vertical,),
     VerticalUpdate: (Vertical,),
+    CreateVariantRequest: (EvaluationVariant,),
+    UpdateVariantRequest: (EvaluationVariant,),
 }
 
 #: Fields that share a name with a bounded column but never reach it as sent.

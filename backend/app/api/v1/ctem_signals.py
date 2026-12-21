@@ -713,21 +713,27 @@ async def list_ctem_added_sources(
         with_signals = True
     except PermissionError:
         reader, with_signals = None, False
-    return await added.list_sources(
-        db,
-        primary.id,
-        q=q,
-        providers=[p[:40] for p in provider],
-        integration_id=integration_id,
-        paused=paused,
-        states=[s for s in state if s in added.SOURCE_STATES],
-        kinds=kind,
-        sort=sort,
-        offset=offset,
-        limit=limit,
-        signals_reader=reader,
-        with_signals=with_signals,
-    )
+    from app.services.exposure_findings import IntakeCountsUnavailableError
+
+    try:
+        return await added.list_sources(
+            db,
+            primary.id,
+            q=q,
+            providers=[p[:40] for p in provider],
+            integration_id=integration_id,
+            paused=paused,
+            states=[s for s in state if s in added.SOURCE_STATES],
+            kinds=kind,
+            sort=sort,
+            offset=offset,
+            limit=limit,
+            signals_reader=reader,
+            with_signals=with_signals,
+        )
+    except IntakeCountsUnavailableError as exc:
+        # #6303: the findings column timed out: an error state, never every source at zero findings.
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)}) from None
 
 
 async def _audit_sources(db: AsyncSession, user: User, action: str, summary: str, refs: list[Any]) -> None:
@@ -894,6 +900,8 @@ async def list_ctem_signals(
     )
     shaped = rows if view == "row" else [signals.to_dict(r) for r in rows]
     out: dict[str, Any] = {"total": total, "counts": counts, "signals": shaped}
+    # #6237: the signals waiting for an OpenCTI read, said once for the page (never per row).
+    out["opencti_wait"] = await signals.opencti_wait(db, organization_id=primary.id)
     if facets:
         out["facets"] = await signals.signal_facets(
             db,

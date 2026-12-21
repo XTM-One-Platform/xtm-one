@@ -31,7 +31,9 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1612,8 +1614,60 @@ async def hold_key_lock(db: AsyncSession, organization_id: uuid.UUID, vertical: 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": lock})
 
 
+#: #6221: the open cases of each organization and vertical, read once per decision pass (:func:`open_cases_per_pass`).
+#: ``None`` outside a pass: every read goes to the database, as before.
+_PASS_OPEN_CASES: ContextVar[dict[tuple[uuid.UUID, str], list[CtemCase]] | None] = ContextVar(
+    "ctem_pass_open_cases", default=None
+)
+
+
+@contextmanager
+def open_cases_per_pass() -> Iterator[None]:
+    """#6221: inside the block, the open cases of an organization and vertical are read once.
+
+    The new-signal recheck joined every held row to its covering case (:func:`join_held_signal`) with one
+    read of every open case of the organization per row (0.15-0.25 s a row on ctem.one, 19 Dec 2026). A pass
+    now reads them once; a case this pass opens is added (:func:`open_from_signal`) and a join's key change
+    is on the same object, so the next row sees both. A row whose savepoint rolled back drops the read
+    (:func:`forget_pass_open_cases`): its objects may be expired and are read again, never lazily.
+    """
+    token = _PASS_OPEN_CASES.set({})
+    try:
+        yield
+    finally:
+        _PASS_OPEN_CASES.reset(token)
+
+
+def forget_pass_open_cases() -> None:
+    """#6221: drop the open cases this pass holds (a savepoint rolled back); the next row reads them again."""
+    held = _PASS_OPEN_CASES.get()
+    if held is not None:
+        held.clear()
+
+
+def _forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:
+    """#6221: drop the pass's read of one organization's open cases; its next :func:`_open_cases` reads them fresh."""
+    held = _PASS_OPEN_CASES.get()
+    if held is not None:
+        held.pop((organization_id, vertical), None)
+
+
+def _remember_open_case(case: CtemCase) -> None:
+    """#6221: a case opened inside a pass joins the open cases the pass holds for its organization."""
+    held = _PASS_OPEN_CASES.get()
+    if held is None:
+        return
+    rows = held.get((case.organization_id, case.vertical))
+    if rows is not None and all(row is not case for row in rows):
+        rows.append(case)
+
+
 async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> list[CtemCase]:
-    return list(
+    held = _PASS_OPEN_CASES.get()
+    if held is not None and (organization_id, vertical) in held:
+        # A case this pass moved out of the open states (a resolve, a merge) is no longer joinable.
+        return [case for case in held[(organization_id, vertical)] if case.state in OPEN_STATES]
+    rows = list(
         (
             await db.execute(
                 select(CtemCase).where(
@@ -1626,6 +1680,9 @@ async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: st
             )
         ).scalars()
     )
+    if held is not None:
+        held[(organization_id, vertical)] = rows
+    return list(rows)
 
 
 async def _open_case_for_key(
@@ -1766,6 +1823,107 @@ async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) ->
     return None
 
 
+#: #6328: why a signal did not join the upgrade case of its fix: none of its assets runs the case's product.
+UPGRADE_ASSET_NOT_RUNNING_CODE = "upgrade_asset_not_running_product"
+
+
+def signal_member_assets(signal: Any) -> list[str]:
+    """The folded inventory assets *signal* would bring to a case (#6328, pure).
+
+    The assets its gate decision proved (:func:`ctem_primary_assets.decision_assets`, a name-only hop
+    left out) and the assets its evidence names.
+    """
+    from app.services.ctem_primary_assets import decision_assets
+
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    names = [*decision_assets(getattr(signal, "decision", None)), *_evidence_values(evidence, _ASSET_KEYS)]
+    return list(dict.fromkeys(_fold(n) for n in names if _fold(n)))
+
+
+async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool:
+    """Whether *signal* must not join the upgrade *case* its fix key found (#6328).
+
+    An ``upgrade:<vendor>/<product>`` case is one product's upgrade: a signal joins it only when one of
+    its assets (:func:`signal_member_assets`) runs that product, as the inventory reads it
+    (``ctem_case_versions.running_asset_names``: software rows or the OS family). A CVE shared with
+    another product (a hardware SKU, a repository reached by a name match) never makes a member alone.
+    Doubt never refuses: a case that is not an upgrade case, a dependency signal (a package in a
+    repository: Dependabot, Aikido, a language package CVE, whose asset is the repository the inventory
+    lists no software row for), a signal that names no asset, or a case whose running assets cannot be
+    read (no product label, inventory unreadable) joins as before.
+    """
+    if getattr(case, "remediation_kind", None) != "upgrade" or _dependency_signal(signal):
+        return False
+    if not signal_member_assets(signal):
+        return False
+    from app.services.ctem_case_versions import running_asset_names
+
+    return runs_none_of(signal, await running_asset_names(db, case))
+
+
+def reached_assets(signal: Any) -> list[str]:
+    """Every folded asset a chain hop of *signal*'s decision reached, proven or not (#6328, pure).
+
+    A one-word ``name`` match (``cc`` inside ``siemens desigo_cc 10.0``) is among them: it is how a
+    member joined an upgrade case before #6329, and what the boot repair reads to move it out.
+    """
+    decision = getattr(signal, "decision", None)
+    if not isinstance(decision, dict):
+        return []
+    raw_reconcile, raw_scope = decision.get("reconcile"), decision.get("scope")
+    reconcile: dict[str, Any] = raw_reconcile if isinstance(raw_reconcile, dict) else {}
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    reached, sources = reconcile.get("primary_assets"), scope.get("sources")
+    hops: list[Any] = list(reached) if isinstance(reached, list) else []
+    for entry in sources if isinstance(sources, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
+            hops += entry["chain"]
+    names = [hop.get("asset") for hop in hops if isinstance(hop, dict) and isinstance(hop.get("asset"), str)]
+    return list(dict.fromkeys(_fold(n) for n in names if _fold(n)))
+
+
+def runs_none_of(signal: Any, running: Any, *, reached: bool = False) -> bool:
+    """Whether none of *signal*'s assets is among *running*, the assets running an upgrade case's product (#6328, pure).
+
+    The assets are :func:`signal_member_assets`; with *reached*, a signal that has none is read by its
+    :func:`reached_assets` (the boot repair of the members joined before #6329). False on doubt: a
+    dependency signal, a signal that names no asset, or no running asset read.
+    """
+    if _dependency_signal(signal):
+        return False
+    assets = signal_member_assets(signal) or (reached_assets(signal) if reached else [])
+    folded = {_fold(n) for n in running or ()} - {""}
+    if not assets or not folded:
+        return False
+    return not any(a in folded for a in assets)
+
+
+def _dependency_signal(signal: Any) -> bool:
+    """Whether *signal* reports a package of a repository rather than a product an asset runs (#6328, pure)."""
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    fix = evidence.get("case_fix")
+    if isinstance(fix, dict) and fix.get("language_package"):
+        return True
+    return any(str(evidence.get(k) or "").strip() for k in ("affected_package", "repository"))
+
+
+def park_not_running(signal: Any, case: Any) -> None:
+    """Keep *signal* out of the upgrade *case* none of its assets runs, to validate with the reason (#6328)."""
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    held_key = str((getattr(case, "keys", None) or [""])[0])[:COLUMN_MAX]
+    signal.state = "to_validate"
+    signal.decision = {
+        **decision,
+        "outcome": "review",
+        "state": "to_validate",
+        "reason": f"none of the signal's assets runs the product of the open upgrade case {held_key}"[:COLUMN_MAX],
+        "reason_code": UPGRADE_ASSET_NOT_RUNNING_CODE,
+        "reason_params": {"case_key": held_key, "case_id": str(getattr(case, "id", "") or "")},
+    }
+
+
 async def open_from_signal(
     db: AsyncSession,
     signal: CtemSignal,
@@ -1813,6 +1971,9 @@ async def open_from_signal(
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    # #6221: the lookup that decides between joining and opening reads the open cases fresh, under the key lock,
+    # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
+    _forget_open_cases(signal.organization_id, vertical)
     # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
     # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
     from app.services.ctem_accepted_device import hold_on_accepted
@@ -1820,6 +1981,10 @@ async def open_from_signal(
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is not None and await upgrade_join_refused(db, signal, case):
+        # #6328: an upgrade case is joined only by a signal whose assets run its product.
+        park_not_running(signal, case)
+        return None
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and hold_unjoined_hits(signal):
@@ -1885,6 +2050,7 @@ async def open_from_signal(
         )
         db.add(case)
         await db.flush()
+        _remember_open_case(case)
         db.add(_event(case.id, rules.SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"))
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
         # never the device user. The reason and the contributors go on the owner event.
@@ -1929,7 +2095,7 @@ async def open_from_signal(
         # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
         if extra not in (case.keys or []):
             case.keys = [*(case.keys or []), extra]
-    _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created:
         await flag_decisions_on_join(db, signal, case, now=now)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
@@ -2009,7 +2175,7 @@ async def join_case(
     if not await case_opening.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return True
 
@@ -2120,7 +2286,8 @@ async def join_held_signal(
     if not await case_opening.is_on(db, vertical):
         return None
     case = await covering_case(db, signal, vertical=vertical)
-    if case is None:
+    if case is None or await upgrade_join_refused(db, signal, case):
+        # #6328: a held signal whose assets do not run the upgrade case's product stays as the gate decided it.
         return None
     fix = fix_of(signal)
     # #5935: a device accepted as a risk for this CVE or fix joins no covering case either: the held signal
@@ -2147,7 +2314,7 @@ async def join_held_signal(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
     }
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
 
@@ -2226,7 +2393,7 @@ async def join_threat_hits(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
     }
     at = now or datetime.now(UTC)
-    _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
+    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
     await flag_decisions_on_join(db, signal, case, now=at)
     return case
 
@@ -2270,7 +2437,7 @@ async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: Cte
     return await flag_on_join(db, case, signal_id=str(signal.id), now=now)
 
 
-def _link(
+async def _link(
     db: AsyncSession,
     signal: CtemSignal,
     case: CtemCase,
@@ -2280,8 +2447,20 @@ def _link(
     now: datetime,
     created: bool,
 ) -> None:
-    db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
-    db.add(_event(case.id, rules.SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
+    """Attach *signal* to *case*: one ``signal`` member and one history row, unless an open member has its identity.
+
+    #6301: one case issue per CVE x asset. A joining signal whose source, CVEs and assets an open member
+    of the case already has folds into that member as a sighting (``ctem_case_issue_fold``): no new issue
+    row, no new "A signal joined the case" row; the signal is still linked to the case.
+    """
+    from app.services import ctem_case_issue_fold as issue_fold
+
+    member = None if created else await issue_fold.open_member_like(db, signal, case.id)
+    if member is not None:
+        issue_fold.fold_into_member(member, signal, now=now)
+    else:
+        db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
     signal.state = "case_opened"
     signal.case_id = case.id
     signal.updated_at = now
@@ -3646,11 +3825,15 @@ def _iso(value: datetime | None) -> str | None:
     return at.isoformat() if at else None
 
 
-def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+def _evidence_move(
+    case: CtemCase, events: list[Any], at: datetime, *, actor: str, routed: bool = True
+) -> CtemCaseEvent | None:
     """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none.
 
     Only the requests a person answers park a case (#4849); a case parked while its open requests are
     all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
+    *routed* ``False`` (#6222): no open decision item asks the person, so the case is never parked and
+    a case parked on its requests goes back to ``analyzing`` (``ctem_case_status.after_evidence_request``).
     """
     from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests, unreadable_evidence
 
@@ -3663,7 +3846,74 @@ def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: st
         actor=actor,
         agent_read=agent_evidence_wait(ordered),
         unreadable=unreadable_evidence(ordered),
+        routed=routed,
     )
+
+
+#: How long a case parked on an evidence request may wait for its ``ctem:evidence:<case>`` item (#6222):
+#: the agent that writes the request files the item in the same run; past it the sweep sends the case back.
+EVIDENCE_ITEM_GRACE = timedelta(minutes=15)
+
+
+def _evidence_park_at(events: list[Any]) -> datetime | None:
+    """When the case was last parked on an evidence request (its newest such move), else ``None``. Pure."""
+    moves = [
+        rules.as_utc(e.at)
+        for e in events
+        if getattr(e, "kind", None) == "state"
+        and getattr(e, "to_value", None) == "waiting_decision"
+        and str(getattr(e, "reason", "") or "").startswith(case_status.EVIDENCE_WAIT_LEAD)
+    ]
+    return max((m for m in moves if m is not None), default=None)
+
+
+def evidence_routed(case: CtemCase, events: list[Any], *, has_decision: bool, now: datetime) -> bool:
+    """Whether *case* may wait on its evidence requests (#6222). Pure.
+
+    An open decision item of the case asks the person (*has_decision*), or the case was parked on its
+    requests less than :data:`EVIDENCE_ITEM_GRACE` ago (the writer files the item in the same run).
+    """
+    if has_decision:
+        return True
+    if case.state != "waiting_decision":
+        return False
+    parked = _evidence_park_at(events)
+    return parked is not None and now - parked < EVIDENCE_ITEM_GRACE
+
+
+async def _cases_with_open_decision(db: AsyncSession, cases: list[CtemCase]) -> set[uuid.UUID]:
+    """The ids of *cases* with an open decision item (#6222): the batched read of ``ctem_gate_order.open_gate_item_keys``.
+
+    An open ``needs_human`` ``ctem:`` item whose key ends with the case id, or one grouped or parked behind
+    another card; read without a viewer's visibility, the same read as the stall sweep.
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
+
+    by_id = {str(case.id): case.id for case in cases}
+    if not by_id:
+        return set()
+    rows = await db.execute(
+        select(WorkItem.correlation_key).where(
+            or_(
+                WorkItem.needs_human.is_(True),
+                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+            ),
+            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            or_(*(WorkItem.correlation_key.like(f"ctem:%{case_id}") for case_id in by_id)),
+        )
+    )
+    found: set[uuid.UUID] = set()
+    for key in rows.scalars().all():
+        text = str(key or "")
+        for case_id, case_uuid in by_id.items():
+            if text.startswith("ctem:") and text.endswith(case_id):
+                found.add(case_uuid)
+    return found
 
 
 #: The result an evidence question item is cancelled with once no person is asked anything (#4877).
@@ -3733,6 +3983,11 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
     :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
     parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
     filed, is untouched.
+
+    A case never waits for a decision nobody was asked (#6222): a case is parked only while an open
+    decision item of the case asks the person, and a case parked on its requests with no open decision
+    item past :data:`EVIDENCE_ITEM_GRACE` goes back to ``analyzing`` (:func:`evidence_routed`), so the
+    cases parked before the fix are repaired by this sweep after the upgrade.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -3753,6 +4008,7 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .all()
     )
     withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
+    decided = await _cases_with_open_decision(db, cases)
     moved_count = 0
     for case in cases:
         events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
@@ -3760,7 +4016,8 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
             events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
         else:
             await cancel_unreadable_evidence_question(db, case, events, now=now)
-        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
+        routed = evidence_routed(case, events, has_decision=case.id in decided, now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR, routed=routed)
         if moved is not None:
             db.add(moved)
             moved_count += 1
@@ -3896,6 +4153,13 @@ def record_applied_change(
     asset = str(change.get("asset") or "").strip()[:120]
     if asset:
         detail["asset"] = asset
+    # #6381: the ids this change replaced on its platform (removed there): no longer deployed coverage.
+    raw_replaces = change.get("replaces") or []
+    if not isinstance(raw_replaces, list):
+        raise rules.CaseRuleError("applied_change.replaces must be the list of rule ids this change replaced")
+    replaces = [str(i).strip()[:200] for i in raw_replaces if str(i).strip() and str(i).strip() not in ids][:200]
+    if replaces:
+        detail["replaces"] = replaces
     db.add(
         _event(
             case.id,
@@ -5149,7 +5413,8 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     ``rule`` (``score_bar``, ``pir_bar`` or ``exploited_exposed``, consistent with the figures),
     ``scorer`` (``{agent_id, agent_name, run_id, at}``, the analyst run that scored it), ``pir_id``
     (the decisive PIR) and ``name_match_cves`` (``[{cve, confidence}]``, the CVEs a source linked to
-    the threat by a name match alone). *relevance* is the Threat Relevance Analyst's answer for the
+    the threat by a name match alone), ``mapped_cves`` (``[{cve, basis, source}]``, the CVEs the case's
+    advisory id maps to, #6263). *relevance* is the Threat Relevance Analyst's answer for the
     case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``
     required, ``relevant`` a boolean when given, the PIR figures when the analyst read a PIR.
     Raises :class:`ctem_cases.CaseRuleError`.
@@ -5176,6 +5441,9 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
         record["pir_id"] = pir_id.strip()
     if relevance.get("name_match_cves") is not None:
         record["name_match_cves"] = _name_match_cves(relevance["name_match_cves"])
+    if relevance.get("mapped_cves"):
+        # #6263: the CVEs the analyst mapped the case's advisory id to, recorded on the case as well.
+        record["mapped_cves"] = cve_mappings(relevance["mapped_cves"], "relevance.mapped_cves")
     return record
 
 
@@ -7609,6 +7877,142 @@ def recorded_cves(events: list[Any]) -> dict[str, list[str]]:
             cves += [str(c) for c in record.get("cve_ids") or [] if isinstance(c, str)]
             kev += [str(c) for c in record.get("kev_cve_ids") or [] if isinstance(c, str)]
     return {"cve_ids": list(dict.fromkeys(cves)), "kev_cve_ids": list(dict.fromkeys(kev))}
+
+
+#: The CVEs one write may map an advisory to (#6263).
+MAPPED_CVES_MAX = 20
+_MAPPING_BASIS_MAX = 300
+_MAPPING_SOURCE_MAX = 100
+
+
+def cve_mappings(value: Any, field: str = "cves") -> list[dict[str, str]]:
+    """The CVEs a vendor advisory id maps to (#6263), checked: ``[{cve, basis, source}]``, CVE ids only.
+
+    ``basis`` says why the advisory is that CVE (an alias read in OpenCTI, the advisory's own page),
+    ``source`` where it was read. An advisory id (``GHSA-...``, ``AIKIDO-...``) is refused: the case
+    records the CVE it maps to, never the advisory. Raises :class:`ctem_cases.CaseRuleError`.
+    """
+    if not isinstance(value, list) or not value:
+        raise rules.CaseRuleError(f"{field} must be a list of {{cve, basis, source}}")
+    if len(value) > MAPPED_CVES_MAX:
+        raise rules.CaseRuleError(f"{field} holds at most {MAPPED_CVES_MAX} CVEs per write")
+    out: list[dict[str, str]] = []
+    for entry in value:
+        cve = entry.get("cve") if isinstance(entry, dict) else None
+        if not isinstance(cve, str) or not _CVE_ID_WHOLE.match(cve.strip().upper()):
+            raise rules.CaseRuleError(
+                f"{field} entries name a CVE id (CVE-YYYY-NNNN); {cve!r} is not one: record the CVE the "
+                "advisory maps to, never the advisory id"
+            )
+        basis = entry.get("basis")
+        if not isinstance(basis, str) or not basis.strip():
+            raise rules.CaseRuleError(f"{field} {cve.strip().upper()} needs a basis (why the advisory is this CVE)")
+        source = entry.get("source")
+        if source is not None and not isinstance(source, str):
+            raise rules.CaseRuleError(f"{field} {cve.strip().upper()} source must be a string")
+        mapping = {
+            "cve": cve.strip().upper(),
+            "basis": " ".join(basis.split())[:_MAPPING_BASIS_MAX],
+            "source": " ".join((source or "").split())[:_MAPPING_SOURCE_MAX],
+        }
+        # #6263 point 6: the fix the advisory names (product and fixed version), learned after opening.
+        product, fixed = entry.get("product"), entry.get("fixed_version")
+        if fixed is not None or product is not None:
+            if not (isinstance(product, str) and product.strip() and isinstance(fixed, str) and fixed.strip()):
+                raise rules.CaseRuleError(f"{field} {mapping['cve']}: product and fixed_version go together")
+            mapping["product"] = " ".join(product.split())[:200]
+            mapping["fixed_version"] = fixed.strip()[:_MAPPING_SOURCE_MAX]
+        out.append(mapping)
+    first: dict[str, dict[str, str]] = {}
+    for mapping in out:
+        first.setdefault(mapping["cve"], mapping)
+    return list(first.values())
+
+
+def record_mapped_fixes(
+    db: AsyncSession, case: Any, mappings: list[dict[str, str]], *, actor: str | None, now: datetime
+) -> bool:
+    """Fold the fixes a patch *case*'s advisory mappings name into its ``fixed_versions`` (#6263, point 6).
+
+    So the inventory read of the Affected assets card runs once the loop learned the fix after opening.
+    Merged per product and release line (:func:`merged_product_fixes`, never lowered), one ``note``
+    event with the before and after map; ``False`` when nothing changed or the case is not a patch case.
+    """
+    if getattr(case, "remediation_kind", None) != "patch":
+        return False
+    offered = {m["product"]: m["fixed_version"] for m in mappings if m.get("product") and m.get("fixed_version")}
+    if not offered:
+        return False
+    held = dict(case.fixed_versions or {})
+    fixes = merged_product_fixes(held, offered)
+    if fixes == held or len(fixes) > MAX_FIXED_PLATFORMS:
+        return False
+    case.fixed_versions = fixes
+    case.fixed_version = (case.fixed_version or next(iter(fixes.values()))) if shares_one_fix(fixes) else None
+    db.add(
+        _event(
+            case.id,
+            actor or rules.SYSTEM_ACTOR,
+            "note",
+            now,
+            from_value=json.dumps(held, sort_keys=True)[:COLUMN_MAX],
+            to_value=json.dumps(fixes, sort_keys=True)[:COLUMN_MAX],
+            reason="fixed version of the case's advisory, learned after opening (#6263)",
+        )
+    )
+    return True
+
+
+def mapped_cves(evidence: str | None) -> list[str]:
+    """The CVE ids a ``cve_record`` event maps an advisory to (#6263), ``[]`` for a re-key record (pure)."""
+    try:
+        record = json.loads(evidence or "")
+    except (TypeError, ValueError):
+        return []
+    mapped = record.get("mapped") if isinstance(record, dict) else None
+    if not isinstance(mapped, list):
+        return []
+    return list(
+        dict.fromkeys(
+            str(m["cve"]).upper()
+            for m in mapped
+            if isinstance(m, dict) and isinstance(m.get("cve"), str) and _CVE_ID_WHOLE.match(m["cve"].upper())
+        )
+    )
+
+
+def record_mapped_cves(
+    db: AsyncSession,
+    case: Any,
+    mappings: list[dict[str, str]],
+    *,
+    actor: str | None,
+    history: list[Any],
+    now: datetime,
+    reason: str = "CVEs the case's advisory id maps to (#6263)",
+) -> list[str]:
+    """Record on *case* the CVEs its advisory maps to as one ``cve_record`` event (#6263); the CVEs written.
+
+    A CVE the case already records is not written again, so a retry or a repair records once. The
+    case read adds them to ``cve_ids`` and its signal members are enriched from OpenCTI with them.
+    """
+    held = set(recorded_cves(history)["cve_ids"])
+    new = [m for m in mappings if m["cve"] not in held]
+    if not new:
+        return []
+    ids = [m["cve"] for m in new]
+    db.add(
+        _event(
+            case.id,
+            actor or rules.SYSTEM_ACTOR,
+            CVE_RECORD_KIND,
+            now,
+            to_value=",".join(ids)[:300],
+            reason=reason[:1000],
+            evidence=json.dumps({"cve_ids": ids, "kev_cve_ids": [], "mapped": new}),
+        )
+    )
+    return ids
 
 
 #: Why the sweep folded a single-CVE case into the case of the one fix it shares with others (#5606).

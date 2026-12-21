@@ -387,6 +387,15 @@ def _health_findings_open_on_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _software_matcher_read_fresh() -> None:
+    """Every test reads the matcher software afresh (#6248): its process cache never leaks between tests."""
+    from app.services.inventory import software_store
+
+    software_store.invalidate_matcher_cache()
+    software_store._matcher_inflight.clear()
+
+
+@pytest.fixture(autouse=True)
 def _ctem_exclusions_read_fresh() -> None:
     """Every test reads the CTEM source exclusions afresh: the recorders' cache (#2583 point 7) never leaks between tests."""
     from app.services.ctem_signal_sources import forget_exclusions
@@ -406,6 +415,15 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     store._new_prefetch_row_cost[0] = None
     store._new_bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
     store._new_bulk_read_answered.clear()
+    # #6221: the drain regime of the new-signal recheck is process state too.
+    store._backlog_regime = None
+    store._backlog_reason = ""
+    # #6221: the process-wide CVE cache of the bulk read starts empty too.
+    from app.services import ctem_cve_software
+
+    ctem_cve_software._cve_cache.clear()
+    # #6221 slice 5: and the reader's OpenCTI access memo.
+    ctem_cve_software._access_memo.clear()
 
 
 @pytest.fixture(autouse=True)

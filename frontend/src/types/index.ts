@@ -2413,6 +2413,9 @@ export interface Agent {
   /** Admin-only switch (#11624): runs, traces, work items and shared state of
    *  this company-managed agent are hidden from non-admins. */
   hide_activity_from_non_admins?: boolean;
+  /** Admin-set (#6349): the department its unattended usage counts for in LLM
+   *  analytics; null follows the fleet's, then the owner's department. */
+  cost_department_id?: string | null;
   web_enabled: boolean;
   web_token: string | null;
   /** Suggested prompts displayed in the web widget greeting screen. */
@@ -5661,6 +5664,27 @@ export interface ModelPricingRepriceResult {
   spans_skipped_effective_from: number;
   days_reaggregated: number;
   message: string;
+  /** A real run starts a background job: its first status (#6346). */
+  job?: ModelPricingRepriceJob | null;
+}
+
+/** The last reprice job, read from GET /settings/model-pricing/reprice (#6346). */
+export interface ModelPricingRepriceJob {
+  id: string;
+  state: "running" | "done" | "failed";
+  model: string | null;
+  enforce_effective_from: boolean;
+  started_by: string | null;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+  counts: {
+    traces_updated: number;
+    spans_updated: number;
+    traces_skipped_no_price: number;
+    days_reaggregated: number;
+  };
+  error: string | null;
 }
 
 export interface ModelPricingRow {

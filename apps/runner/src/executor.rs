@@ -121,7 +121,7 @@ impl Executor {
             "run_shell" => shell::execute(&payload, budget, Some(&cmd.id)).await,
             "shell_job" => jobs::handle(&payload).await,
             "host_facts" => CommandOutcome::completed(host_facts::collect_json().await),
-            "browser_control" => self.browser_control(&payload).await,
+            "browser_control" => self.browser_control(&payload, budget).await,
             "training" => match &self.training {
                 Some(training) => training.handle(&payload).await,
                 None => CommandOutcome::failed("training is not available on this runner"),
@@ -164,13 +164,18 @@ impl Executor {
         CommandOutcome::failed(HEADLESS_NO_DESKTOP)
     }
 
+    /// Each action is bounded inside the controller, under `budget`: a page
+    /// that stops answering fails its command and frees the turn well before
+    /// the outer ceiling.
     #[cfg(feature = "browser")]
-    async fn browser_control(&self, payload: &serde_json::Value) -> CommandOutcome {
-        self.browser.execute(payload).await
+    async fn browser_control(&self, payload: &serde_json::Value, budget: u64) -> CommandOutcome {
+        self.browser
+            .execute_within(payload, Duration::from_secs(budget))
+            .await
     }
 
     #[cfg(not(feature = "browser"))]
-    async fn browser_control(&self, _payload: &serde_json::Value) -> CommandOutcome {
+    async fn browser_control(&self, _payload: &serde_json::Value, _budget: u64) -> CommandOutcome {
         CommandOutcome::failed(
             "This runner was built without browser control. Use the full-desktop \
              screenshot capability, or install a runner build with the 'browser' feature.",

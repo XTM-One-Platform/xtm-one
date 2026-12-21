@@ -233,6 +233,10 @@ class ResolvedCommand:
     affected_always: tuple[str, ...] = ()
     #: With ``tests``: the patterns a test file's text matches to be selected as a source-scan gate.
     affected_scan_patterns: tuple[str, ...] = ()
+    #: With ``tests``: the source-scan gates an affected run keeps at most (``0``: all).
+    affected_scan_limit: int = 0
+    #: With ``tests``: the test files an affected run passes at most (``0``: the argv bound only).
+    affected_run_limit: int = 0
     #: The check declares ``affected_by_default`` and the call gave no args: it runs as ``affected=true``.
     affected_by_default: bool = False
     #: The check declares ``affected_narrows_args`` and the call gave args without ``--whole``: those args, the
@@ -1121,6 +1125,8 @@ async def _resolve(
         affected_globs=spec.affected_globs,
         affected_always=spec.affected_always,
         affected_scan_patterns=spec.affected_scan_patterns,
+        affected_scan_limit=spec.affected_scan_limit,
+        affected_run_limit=spec.affected_run_limit,
         affected_by_default=spec.affected_by_default and not extra_args(args or []),
         narrow_args=narrow,
         affected_whole_repository=spec.affected_whole_repository,

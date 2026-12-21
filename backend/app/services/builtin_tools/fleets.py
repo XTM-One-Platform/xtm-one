@@ -922,6 +922,7 @@ def build_fleet_tools(
         confirm: object = False,
         health_check: str | None = None,
         is_company_managed: object = None,
+        cost_department: str | None = None,
     ) -> str:
         from app.services.fleet_autonomy import (
             effective_level,
@@ -951,6 +952,7 @@ def build_fleet_tools(
                     ("instructions_position", instructions_position),
                     ("health_check", health_check),
                     ("is_company_managed", is_company_managed),
+                    ("cost_department_id", cost_department),
                 )
                 if value is not None
             }
@@ -1018,6 +1020,17 @@ def build_fleet_tools(
                 except FleetActionRefusedError as exc:
                     raise _RefusedError(exc.detail) from None
                 changed.append("health_check")
+            if cost_department is not None and str(cost_department).strip():
+                # The department the members' unattended usage counts for (#6349): admin only.
+                if not user.is_admin:
+                    raise _RefusedError("Only admins can set a fleet's cost department (cost_department).")
+                from app.services.departments import resolve_cost_department
+
+                try:
+                    fleet.cost_department_id = await resolve_cost_department(db, cost_department)
+                except ValueError as exc:
+                    raise _RefusedError(f"Invalid cost_department: {exc}.") from None
+                changed.append("cost_department_id")
             company, err, company_provided = _builder._parse_bool_arg(is_company_managed, "is_company_managed")
             if err:
                 raise _RefusedError(err)
@@ -1058,7 +1071,8 @@ def build_fleet_tools(
                     )
                 raise _RefusedError(
                     "Nothing to change: pass a name, description, workspace_id, orchestrator_agent_id, archived, "
-                    "member_defaults, health_check, is_company_managed, an autonomy_level or an instructions_position."
+                    "member_defaults, health_check, is_company_managed, cost_department, an autonomy_level or an "
+                    "instructions_position."
                 )
             await db.flush()
             await _audit(db, user, fleet, "update", f"Updated fleet '{fleet.name}'", fields=sorted(changed))
@@ -2506,6 +2520,10 @@ def build_fleet_tools(
                     "confirm": {"type": "boolean"},
                     "health_check": {"type": "string"},
                     "is_company_managed": {"type": "boolean", "description": "Admin only."},
+                    "cost_department": {
+                        "type": "string",
+                        "description": "Admin: department of unattended usage; 'none' clears.",
+                    },
                     "member_defaults": {
                         "type": "object",
                         "description": "Inherited unless a member sets its own.",

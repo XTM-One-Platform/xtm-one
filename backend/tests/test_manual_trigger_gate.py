@@ -416,7 +416,9 @@ _ROLE_GATES = {
     # the integration unless the caller is an admin, the REST rule (#11962).
     # The eighth: only the owner or an admin changes who the agent is shared
     # with and their tier, the REST update's rule (#4681).
-    ("services/builtin_tools/agent_builder.py", "_update_agent"): 8,
+    # The ninth: only an admin sets an agent's cost department, as
+    # PATCH /agents/{id} cost_department_id decides (#6349).
+    ("services/builtin_tools/agent_builder.py", "_update_agent"): 9,
     # The second: only an admin changes the company-managed status of an
     # integration, the REST update's rule (#12380).
     ("services/builtin_tools/agent_builder.py", "_update_integration"): 2,
@@ -464,8 +466,10 @@ _ROLE_GATES = {
     # a built-in fleet's seeded automations are paused or resumed by an admin only;
     # update_fleet sets the instructions position for an admin only (#10255);
     # share_fleet_workspace is for an administrator or the workspace owner (#24);
-    # reset_fleet factory-resets a built-in fleet for an administrator only (#2858).
-    ("services/builtin_tools/fleets.py", "_action"): 5,
+    # reset_fleet factory-resets a built-in fleet for an administrator only (#2858);
+    # update_fleet sets the cost department for an administrator only, as
+    # PATCH /fleets/{id} cost_department_id decides (#6349).
+    ("services/builtin_tools/fleets.py", "_action"): 6,
     # update_fleet raises the autonomy level for an administrator's chat agent
     # only, on confirmation (#10439): a permission gate on the caller's role.
     ("services/builtin_tools/fleets.py", "_check_autonomy_raise"): 1,

@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import any_, bindparam, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -76,10 +77,19 @@ def proven_hop(hop: Any) -> bool:
     A ``rule`` link with no version verified (a name, a CPE or a family met in the inventory, a
     hop recorded before ``version_verified`` existed) is a possible exposure: it stays in the
     decision record as context and is never one of the case's assets.
+
+    #6328: the link source proves the asset reaches its primary asset, never that it runs the
+    software: a hop whose software was met by a ``name`` match only (one word of the reference,
+    ``cc`` inside ``siemens desigo_cc 10.0``) with no version verified is a possible exposure on
+    every link source, ``manual`` and ``opencrq`` included, so it never makes a case member.
     """
-    return isinstance(hop, dict) and (
-        bool(hop.get("version_verified")) or str(hop.get("source") or "") in PROVEN_SOURCES
-    )
+    if not isinstance(hop, dict):
+        return False
+    if hop.get("version_verified"):
+        return True
+    if str(hop.get("match") or "") == "name":
+        return False
+    return str(hop.get("source") or "") in PROVEN_SOURCES
 
 
 def decision_assets(decision: Any) -> list[str]:
@@ -119,16 +129,32 @@ def decision_assets(decision: Any) -> list[str]:
     )
 
 
+#: #6306: an opaque device identifier (a UUID, braces allowed, or a 32 or 40 hex digit machine id): it names a
+#: device to the source that sent it, never a host a reader can recognise.
+_OPAQUE_ID = re.compile(
+    r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?|[0-9a-f]{32}|[0-9a-f]{40}", re.IGNORECASE
+)
+
+
+def is_opaque_identifier(value: object) -> bool:
+    """#6306: whether *value* is an opaque device identifier (a UUID, a 32 or 40 hex digit id), never a host name."""
+    return bool(_OPAQUE_ID.fullmatch(str(value or "").strip()))
+
+
 def decision_unmatched_assets(decision: Any) -> list[str]:
     """The hosts a gate decision's evidence named that the inventory lacks, each once, in order (#2890).
 
     Read from ``reconcile.unmatched_assets``, apart from :func:`decision_assets`: they are never
     counted as matched assets, only listed on the case as named in evidence, not in inventory.
+    #6306: an opaque identifier (a device's directory id an older decision recorded) is never a host:
+    left out at each view build, so the stored decisions need no backfill.
     """
     reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
     raw = reconcile.get("unmatched_assets") if isinstance(reconcile, dict) else None
     names = raw if isinstance(raw, list) else []
-    return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
+    return list(
+        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not is_opaque_identifier(n))
+    )
 
 
 def decision_unmatched_assets_more(decision: Any) -> int:
@@ -1262,6 +1288,9 @@ class PrimaryAssetIndex:
     loaded: bool = False
     reachers: list[Reacher] = field(default_factory=list)
     truncated: bool = False
+    #: #6247: why the index could not be read (a statement timeout, a session that did not open), else
+    #: None. An unread index reaches nothing, and the case list says so instead of a silent empty reach.
+    unread: str | None = None
     _cache: dict[str, frozenset[int]] = field(default_factory=dict, repr=False)
     _labels: tuple[ProductIndex, dict[str, set[int]]] | None = field(default=None, repr=False)
     _label_cache: dict[str, frozenset[str]] = field(default_factory=dict, repr=False)
@@ -2182,14 +2211,16 @@ async def load_index(
         grp, member = OrganizationAssetGroup, OrganizationAssetGroupMember
         group_rows = (
             await db.execute(
-                select(grp.id, grp.name).where(grp.organization_id == organization_id, grp.id.in_(list(group_links)))
+                select(grp.id, grp.name).where(
+                    grp.organization_id == organization_id, grp.id == any_(_ids_param("group_ids", group_links))
+                )
             )
         ).all()
         names: dict[uuid.UUID, str] = {gid: str(name) for gid, name in group_rows}
         members = (
             await db.execute(
                 select(member.group_id, member.record_id)
-                .where(member.group_id.in_(list(group_links)))
+                .where(member.group_id == any_(_ids_param("member_group_ids", group_links)))
                 .limit(MAX_MEMBERS + 1)
             )
         ).all()
@@ -2202,7 +2233,7 @@ async def load_index(
     records = (
         await db.execute(
             select(rec.id, rec.asset_id, rec.name, rec.external_id, rec.fields, rec.category).where(
-                rec.organization_id == organization_id, rec.id.in_(list(record_links))
+                rec.organization_id == organization_id, rec.id == any_(_ids_param("record_ids", record_links))
             )
         )
     ).all()
@@ -2214,26 +2245,71 @@ async def load_index(
     by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
     if asset_ids:
         soft = OrganizationAssetSoftware
-        scope = [soft.organization_id == organization_id, soft.asset_id.in_(asset_ids)]
+        # #6247: ONE array parameter, never an IN list of one bind per asset: on ctem.one the list held
+        # about 2,470 ids and the read hit the primary's statement timeout (57014). The array is read
+        # through ix_organization_asset_software_org_asset (organization_id, asset_id), which carries the
+        # read columns, so the index answers it alone.
+        scope = [soft.organization_id == organization_id, soft.asset_id == any_(_ids_param("asset_ids", asset_ids))]
         if software is not None:
             refs = ProductIndex((r for r in software if r), values_are_refs=True)
             products = (await db.execute(select(soft.product_key, soft.product).where(*scope).distinct())).all()
             wanted = sorted({str(key) for key, product in products if product and refs.any_match(str(product))})
-            scope.append(soft.product_key.in_(wanted))
-        installed = (
-            await db.execute(
-                select(soft.asset_id, soft.product_key, soft.product, soft.version)
-                .where(*scope)
-                .distinct()
-                .limit(MAX_SOFTWARE_ROWS + 1)
+            scope.append(
+                soft.product_key == any_(bindparam("product_keys", wanted, type_=ARRAY(soft.product_key.type)))
             )
-        ).all()
+        installed = await _installed_rows(db, organization_id, asset_ids, scope[2:])
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
         await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
         _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
+
+
+#: #6303: the assets one installed software statement reads at most. On ctem.one one statement over
+#: about 2,470 assets (a ``SELECT DISTINCT`` sorting every installed row) ran past the statement
+#: timeout; a batch is an index-only range scan of ``ix_organization_asset_software_org_asset``.
+SOFTWARE_ASSET_BATCH = 250
+
+
+async def _installed_rows(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID], extra: list[Any]
+) -> list[Any]:
+    """#6303: ``(asset_id, product_key, product, version)`` of *asset_ids*, read by batches of
+    :data:`SOFTWARE_ASSET_BATCH` assets, at most :data:`MAX_SOFTWARE_ROWS` + 1 rows in all.
+
+    No ``DISTINCT``: the rows differ only by vendor and :func:`_add_installed` folds them, so each
+    batch streams from the covering index instead of sorting the fleet's installed rows first. A
+    statement that fails raises: the caller says the index is unread, never a partial reach.
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware
+
+    soft = OrganizationAssetSoftware
+    out: list[Any] = []
+    for start in range(0, len(asset_ids), SOFTWARE_ASSET_BATCH):
+        left = MAX_SOFTWARE_ROWS + 1 - len(out)
+        if left <= 0:
+            break
+        batch = asset_ids[start : start + SOFTWARE_ASSET_BATCH]
+        rows = (
+            await db.execute(
+                select(soft.asset_id, soft.product_key, soft.product, soft.version)
+                .where(
+                    soft.organization_id == organization_id,
+                    soft.asset_id == any_(_ids_param("asset_ids", batch)),
+                    *extra,
+                )
+                .limit(left)
+            )
+        ).all()
+        out.extend(rows)
+    return out
+
+
+def _ids_param(name: str, ids: Iterable[uuid.UUID]) -> Any:
+    """#6247: *ids* as one ``uuid[]`` bind parameter (``= ANY(:name)``), so a statement carries one
+    parameter whatever the number of assets, groups or records it reads."""
+    return bindparam(name, list(ids), type_=ARRAY(UUID(as_uuid=True)))
 
 
 def _reachers_of_records(
@@ -2296,7 +2372,7 @@ async def _endpoint_finding_versions(
             select(ef.asset_id, ef.finding_key, ef.installed_version)
             .where(
                 ef.organization_id == organization_id,
-                ef.asset_id.in_(asset_ids),
+                ef.asset_id == any_(_ids_param("finding_asset_ids", asset_ids)),
                 ef.kind == "vulnerability",
                 ef.state == "open",
                 ef.source_provider.in_(sorted(endpoint_finding_providers())),

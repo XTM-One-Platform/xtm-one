@@ -55,12 +55,16 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use chromiumoxide::browser::Browser;
-use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
-use chromiumoxide::cdp::browser_protocol::page::{CaptureScreenshotFormat, NavigateParams};
+use chromiumoxide::cdp::browser_protocol::input::{
+    DispatchMouseEventParams, DispatchMouseEventType, InsertTextParams,
+};
+use chromiumoxide::cdp::browser_protocol::page::{
+    CaptureScreenshotFormat, HandleJavaScriptDialogParams, NavigateParams,
+};
 use chromiumoxide::cdp::browser_protocol::target::{
     CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
 };
-use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
+use chromiumoxide::cdp::js_protocol::runtime::{EvaluateParams, TerminateExecutionParams};
 use chromiumoxide::error::{CdpError, ChannelError};
 use chromiumoxide::layout::Point;
 use chromiumoxide::page::ScreenshotParams;
@@ -87,6 +91,21 @@ const EVALUATE_MAX_TIMEOUT_SECS: f64 = 120.0;
 const EVALUATE_MAX_CHARS: usize = 20_000;
 /// Locating a `click` / `type` target in the iframes the top document misses.
 const FRAME_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// The bound on one browser action inside the runner ([`action_bound`]), well
+/// under the platform's wait for the command: a page that stops answering
+/// fails the command on its own and frees the browser for the next one,
+/// instead of holding the runner's turn until the outer ceiling.
+const ACTION_BOUND: Duration = Duration::from_secs(30);
+/// `navigate`: the page load may take longer than a click.
+const NAVIGATE_BOUND: Duration = Duration::from_secs(60);
+/// `type`: its stages are bounded by [`TYPE_STAGE_TIMEOUT`] each.
+const TYPE_BOUND: Duration = Duration::from_secs(90);
+/// `evaluate`: the inner evaluation waits a little past the command's bound,
+/// so the bound fires first and the tab is freed ([`recover_after_stuck`]).
+const EVALUATE_MARGIN: Duration = Duration::from_secs(5);
+/// Each step that frees a tab after a stuck command (dismiss a dialog, stop
+/// the running script, check the tab answers, close it).
+const UNWEDGE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Find `__SELECTOR__` in the top document or the iframe `__FRAME__` (`null`:
 /// the top document), then their same-origin iframes breadth first; scroll it
@@ -339,14 +358,21 @@ impl BrowserController {
         }
     }
 
-    pub async fn execute(&self, payload: &Value) -> CommandOutcome {
-        match self.execute_inner(payload).await {
+    /// Run one command, each action bounded by its own time and by `budget`
+    /// (the command's budget from the platform).
+    pub async fn execute_within(&self, payload: &Value, budget: Duration) -> CommandOutcome {
+        match self.execute_inner(payload, budget).await {
             Ok(outcome) => outcome,
             Err(err) => CommandOutcome::failed(format!("browser_control failed: {err:#}")),
         }
     }
 
-    async fn execute_inner(&self, payload: &Value) -> Result<CommandOutcome> {
+    #[cfg(test)]
+    async fn execute(&self, payload: &Value) -> CommandOutcome {
+        self.execute_within(payload, Duration::from_secs(150)).await
+    }
+
+    async fn execute_inner(&self, payload: &Value, budget: Duration) -> Result<CommandOutcome> {
         let action = payload
             .get("action")
             .and_then(|v| v.as_str())
@@ -363,11 +389,8 @@ impl BrowserController {
         };
         let slot = &mut state.slots[at];
         slot.last_used = Instant::now();
-        let outcome = if action == "list_tabs" {
-            list_tabs(slot, &target).await
-        } else {
-            run(slot, &target, action, payload).await
-        };
+        let bound = action_bound(action, payload, budget);
+        let outcome = bounded(slot, &target, action, payload, bound).await;
         match outcome {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
@@ -396,7 +419,7 @@ impl BrowserController {
                     "browser_control: the CDP connection was lost ({err:#}); reconnecting \
                      and running '{action}' again"
                 );
-                run(slot, &target, action, payload)
+                bounded(slot, &target, action, payload, bound)
                     .await
                     .context("after reconnecting to the browser")
             }
@@ -606,6 +629,119 @@ async fn end_session(state: &mut Slot) {
     launched.end().await;
 }
 
+/// How long `action` may run inside the runner: its own bound, never past the
+/// command's `budget`. The executor's ceiling (budget plus its grace) leaves
+/// the time to free the tab after it ([`recover_after_stuck`]).
+fn action_bound(action: &str, payload: &Value, budget: Duration) -> Duration {
+    let own = match action {
+        "evaluate" => evaluate_timeout(payload),
+        "navigate" => NAVIGATE_BOUND,
+        "type" => TYPE_BOUND,
+        _ => ACTION_BOUND,
+    };
+    own.min(budget).max(Duration::from_secs(1))
+}
+
+/// Run `action` within `bound`. One that does not finish frees the tab, or
+/// resets the session when the tab no longer answers, and fails saying so: a
+/// stuck command never holds the browser, nor the runner's turn, for the next
+/// one.
+async fn bounded(
+    slot: &mut Slot,
+    target: &Target<'_>,
+    action: &str,
+    payload: &Value,
+    bound: Duration,
+) -> Result<CommandOutcome> {
+    // A reborrow the action holds alone: dropped with it at the bound, so the
+    // slot is free again to recover the tab.
+    let held = &mut *slot;
+    let work = async move {
+        if action == "list_tabs" {
+            list_tabs(held, target).await
+        } else {
+            run(held, target, action, payload).await
+        }
+    };
+    let finished = tokio::time::timeout(bound, work).await;
+    match finished {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            let recovery = recover_after_stuck(slot).await;
+            tracing::warn!(
+                "browser_control: '{action}' did not finish within {} s ({recovery:?})",
+                bound.as_secs()
+            );
+            Err(anyhow!(stuck_message(action, bound, &recovery)))
+        }
+    }
+}
+
+/// What freeing the tab after a stuck command did.
+#[derive(Debug, PartialEq)]
+enum Recovery {
+    /// The tab answers again; the steps that freed it.
+    Freed(Vec<&'static str>),
+    /// The tab did not answer: the session was dropped (a launched browser
+    /// ended, its profile kept), the next command starts a new one.
+    Reset,
+}
+
+/// Free the driven tab after a command outran its bound: dismiss a JavaScript
+/// dialog, stop the script running in the page, then check the tab answers
+/// within [`UNWEDGE_TIMEOUT`]. A tab that still does not answer ends the
+/// session, so the next command reconnects (attached browser) or opens the
+/// browser again on its profile, sign-ins kept (launched browser).
+async fn recover_after_stuck(slot: &mut Slot) -> Recovery {
+    let Some(page) = slot.session.as_ref().map(|session| session.page.clone()) else {
+        return Recovery::Reset;
+    };
+    let mut steps = Vec::new();
+    let dialog = page.execute(HandleJavaScriptDialogParams::new(false));
+    if matches!(
+        tokio::time::timeout(UNWEDGE_TIMEOUT, dialog).await,
+        Ok(Ok(_))
+    ) {
+        steps.push("dismissed a dialog");
+    }
+    let script = page.execute(TerminateExecutionParams::default());
+    if matches!(
+        tokio::time::timeout(UNWEDGE_TIMEOUT, script).await,
+        Ok(Ok(_))
+    ) {
+        steps.push("stopped the running script");
+    }
+    let answers = tokio::time::timeout(UNWEDGE_TIMEOUT, page.evaluate("1")).await;
+    if matches!(answers, Ok(Ok(_))) {
+        return Recovery::Freed(steps);
+    }
+    end_session(slot).await;
+    Recovery::Reset
+}
+
+/// The error of a command that outran its bound, with what was done about it.
+fn stuck_message(action: &str, bound: Duration, recovery: &Recovery) -> String {
+    let head = format!(
+        "session reset after stuck command: '{action}' did not finish within {} s",
+        bound.as_secs()
+    );
+    match recovery {
+        Recovery::Freed(steps) if steps.is_empty() => format!(
+            "{head}; the tab answers again. Check the page (screenshot) before running it again"
+        ),
+        Recovery::Freed(steps) => format!(
+            "{head}; the tab was freed ({}) and answers again. Check the page (screenshot) \
+             before running it again",
+            steps.join(", ")
+        ),
+        Recovery::Reset => format!(
+            "{head}; the tab stopped answering, so the browser session was dropped. The next \
+             command reconnects (a browser the runner launched opens again, signed in as \
+             before, without the earlier pages)"
+        ),
+    }
+}
+
 async fn run(
     state: &mut Slot,
     target: &Target<'_>,
@@ -654,6 +790,29 @@ async fn run(
             session.page.click(found.point).await.context("clicking")?;
             Ok(CommandOutcome::completed(json!({
                 "action": "click", "selector": selector, "frame": found.frame, "ok": true,
+            })))
+        }
+        "hover" => {
+            // The pointer moved over the element's centre, as a person's mouse:
+            // menus and tooltips that open on hover open.
+            let selector = payload
+                .get("selector")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("'hover' requires 'selector'"))?;
+            let frame = frame_selector(payload);
+            let found = locate_in_frames(&session.page, selector, frame, false).await?;
+            let moved = DispatchMouseEventParams::new(
+                DispatchMouseEventType::MouseMoved,
+                found.point.x,
+                found.point.y,
+            );
+            session
+                .page
+                .execute(moved)
+                .await
+                .context("moving the pointer")?;
+            Ok(CommandOutcome::completed(json!({
+                "action": "hover", "selector": selector, "frame": found.frame, "ok": true,
             })))
         }
         "type" => {
@@ -735,7 +894,9 @@ async fn run(
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| anyhow!("'evaluate' requires 'expression'"))?;
-            let timeout = evaluate_timeout(payload);
+            // Past the command's bound ([`action_bound`]): the bound fires
+            // first and frees the tab, a promise that never settles included.
+            let timeout = evaluate_timeout(payload) + EVALUATE_MARGIN;
             let (value, description) = evaluate_value(&session.page, expression, timeout).await?;
             let (result, truncated) = evaluation_text(value.as_ref(), description.as_deref());
             Ok(CommandOutcome::completed(json!({
@@ -1896,6 +2057,93 @@ mod tests {
         assert_eq!(frame_selector(&blade), Some("#blade"));
         assert_eq!(frame_selector(&json!({"frame": "  "})), None);
         assert_eq!(frame_selector(&json!({})), None);
+    }
+
+    #[test]
+    fn each_action_is_bounded_under_the_commands_budget() {
+        let budget = Duration::from_secs(150);
+        let click = json!({"action": "click"});
+        assert_eq!(action_bound("click", &click, budget), ACTION_BOUND);
+        assert_eq!(action_bound("hover", &click, budget), ACTION_BOUND);
+        assert_eq!(action_bound("list_tabs", &click, budget), ACTION_BOUND);
+        assert_eq!(action_bound("navigate", &click, budget), NAVIGATE_BOUND);
+        assert_eq!(action_bound("type", &click, budget), TYPE_BOUND);
+        let evaluate = json!({"action": "evaluate", "timeout": 12});
+        assert_eq!(
+            action_bound("evaluate", &evaluate, budget),
+            Duration::from_secs(12)
+        );
+        // Never past the command's own budget, never zero.
+        let short = Duration::from_secs(10);
+        assert_eq!(action_bound("navigate", &click, short), short);
+        assert_eq!(
+            action_bound("click", &click, Duration::ZERO),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn a_stuck_command_says_the_session_was_reset_and_what_was_done() {
+        let bound = Duration::from_secs(30);
+        let freed = stuck_message(
+            "click",
+            bound,
+            &Recovery::Freed(vec!["dismissed a dialog", "stopped the running script"]),
+        );
+        assert!(
+            freed.starts_with(
+                "session reset after stuck command: 'click' did not finish within 30 s"
+            ),
+            "{freed}"
+        );
+        assert!(
+            freed.contains("(dismissed a dialog, stopped the running script)"),
+            "{freed}"
+        );
+        let reset = stuck_message("evaluate", bound, &Recovery::Reset);
+        assert!(reset.contains("the browser session was dropped"), "{reset}");
+        let quiet = stuck_message("hover", bound, &Recovery::Freed(Vec::new()));
+        assert!(quiet.contains("the tab answers again"), "{quiet}");
+    }
+
+    /// Against a real browser (`XTM_RUNNER_E2E_CDP_URL`, `--ignored`): an
+    /// evaluate awaiting a promise that never settles fails within its timeout
+    /// and frees the tab, and the next `list_tabs` and screenshot answer within
+    /// 10 s.
+    #[tokio::test]
+    #[ignore = "needs a browser with a DevTools endpoint (XTM_RUNNER_E2E_CDP_URL)"]
+    async fn a_promise_that_never_settles_frees_the_tab_for_the_next_command() {
+        let Ok(cdp_url) = std::env::var("XTM_RUNNER_E2E_CDP_URL") else {
+            return;
+        };
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-tests"),
+            attach_url: Some(cdp_url),
+        });
+        let navigate = json!({"action": "navigate", "url": "data:text/html,<title>stuck</title>x"});
+        completed(&controller.execute(&navigate).await);
+
+        let started = std::time::Instant::now();
+        let hung = json!({
+            "action": "evaluate", "expression": "new Promise(() => {})", "timeout": 2,
+        });
+        let error = controller.execute(&hung).await.error.unwrap();
+        assert!(
+            error.contains("session reset after stuck command"),
+            "{error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(15), "{error}");
+
+        for next in [
+            json!({"action": "list_tabs"}),
+            json!({"action": "screenshot"}),
+        ] {
+            let started = std::time::Instant::now();
+            completed(&controller.execute(&next).await);
+            assert!(started.elapsed() < Duration::from_secs(10), "{next}");
+        }
+        let hover = json!({"action": "hover", "selector": "body"});
+        assert_eq!(completed(&controller.execute(&hover).await)["ok"], true);
     }
 
     #[tokio::test(start_paused = true)]

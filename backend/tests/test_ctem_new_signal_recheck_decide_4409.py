@@ -49,6 +49,10 @@ def _row(n: int) -> Any:
         decision=None,
         updated_at=NOW - timedelta(hours=2, seconds=-n),
         recorded_by=None,
+        # #6334: the real CtemSignal shape: source_provider and lens are NOT NULL, read by the lens re-settle.
+        source_provider="opencti",
+        lens="world",
+        evidence={"cve": "CVE-2026-0001"},
     )
 
 
@@ -259,4 +263,5 @@ async def test_evaluate_names_the_seconds_of_each_step(monkeypatch: pytest.Monke
         timings=timings,
     )
     assert timings["resolve"] == 7.0 and timings["related"] == 0.5
-    assert set(timings) == {"reads", "related", "resolve", "decide", "inventory"}
+    # #6221: the open-case joins are a named step too.
+    assert set(timings) == {"reads", "related", "resolve", "decide", "inventory", "join"}

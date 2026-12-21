@@ -91,6 +91,8 @@ _document_processing_semaphore: asyncio.Semaphore | None = None
 # ``run_evaluation_job`` / ``resume_evaluation_episode_job`` jobs and the
 # autonomous-scheduler recovery patchwork.
 _reconciler_task: asyncio.Task | None = None
+#: The worker's loop stalls logged from this lag up (#6288; the web keeps EVENT_LOOP_STALL_THRESHOLD_SECONDS).
+WORKER_STALL_THRESHOLD_SECONDS = 1.0
 
 # The platform branding (the name in system prompts, e-mails and tool results)
 # is a per-process snapshot: loaded at startup and kept current by this task,
@@ -238,6 +240,11 @@ async def startup(ctx: dict) -> None:
 
     register_value_checks()
 
+    # #6276: the LLM clients' shared TLS context is built in a thread, never by a run's provider build.
+    from app.llm.http_clients import warm_ssl_context
+
+    await warm_ssl_context()
+
     # Install a generously sized default ThreadPoolExecutor on the worker's
     # event loop FIRST — before the reconciler task or any job runs. asyncpg
     # resolves DNS for every new DB connection on the default executor, which
@@ -255,7 +262,12 @@ async def startup(ctx: dict) -> None:
     # wedges the reconciler heartbeat; log the blocking stack when it happens.
     from app.core.loop_watchdog import start_loop_watchdog
 
-    start_loop_watchdog("worker")
+    # #6288: every worker stall of 1 s or more is logged with the blocking stack.
+    start_loop_watchdog("worker", threshold_seconds=WORKER_STALL_THRESHOLD_SECONDS)
+    # #6288: the presence renewed from a thread of its own, so a saturated but live loop is never read as absent.
+    from app.services.worker_presence import start_keeper
+
+    start_keeper()
 
     # Garbage collection pauses bounded by what is new, not by the size of the
     # heap (#4152); the startup heap is frozen at the end of this hook.
@@ -398,10 +410,16 @@ async def startup(ctx: dict) -> None:
 
     # #4191: the heavy background work off the web event loop, once the reconciler runs.
     global _background_work_task
+    from app.services import background_process
     from app.services.background_role import in_worker_enabled, run_worker_loops
 
     if in_worker_enabled() and (_background_work_task is None or _background_work_task.done()):
-        _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
+        # #6221: in processes of their own when the container grants a second CPU, so it never shares this
+        # process's interpreter lock with the jobs; #6288 slice 2: split across children sized from the CPUs.
+        if background_process.wanted():
+            _background_work_task = asyncio.create_task(background_process.supervise_all(), name="background-work")
+        else:
+            _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
 
     # #4664: record this worker's build now and refresh it every TOUCH_INTERVAL_SECONDS, like every web process.
     global _build_seen_task
@@ -692,6 +710,12 @@ async def shutdown(ctx: dict) -> None:
     from app.core.gc_policy import stop_gc_policy
 
     stop_gc_policy()
+    try:
+        from app.services.worker_presence import stop_keeper
+
+        stop_keeper()
+    except Exception:
+        logger.debug("Presence keeper shutdown error on worker stop", exc_info=True)
     try:
         from app.core.loop_watchdog import stop_loop_watchdog
 

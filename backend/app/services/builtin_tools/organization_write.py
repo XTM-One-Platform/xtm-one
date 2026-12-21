@@ -642,7 +642,18 @@ def build_organization_context_write_tools(
             async with async_session() as db:
                 if await _admin(db) is None:
                     return REFUSAL
-                return json.dumps({"syncs": [_sync_dict(s) for s in await osync.all_syncs(db)]}, default=str)
+                listed = []
+                for s in await osync.all_syncs(db):
+                    # #6358: the run in progress and the queue, as the Syncs page shows them; never a lock alone.
+                    running = await osync.running_since(s.id)
+                    listed.append(
+                        {
+                            **_sync_dict(s),
+                            "running_since": running,
+                            "queued": osync.is_queued(s, running=running is not None),
+                        }
+                    )
+                return json.dumps({"syncs": listed}, default=str)
         except Exception:
             logger.warning("Organization syncs listing failed", exc_info=True)
             return "Error: the syncs could not be read right now. Say so."

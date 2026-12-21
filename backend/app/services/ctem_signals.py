@@ -18,10 +18,11 @@ calls and their agents' tool calls). A listener's signal (recorded by
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -76,73 +77,14 @@ def signal_path_label(path: str, lens: str | None) -> str:
     return PATH_LENS_LABELS.get((path, lens or "")) or PATH_CATALOG.get(path, ("", ""))[0]
 
 
-#: #4475: a CVE's inside signal (path 1) is "on a running version" only once reconcile matched an asset of
-#: inventory to its product. Before the gate decides it reads neutral; decided with no asset, it says so.
-INSIDE_VULNERABILITY_UNRECONCILED = "Vulnerability on a known product, not yet reconciled"
-INSIDE_VULNERABILITY_NOT_IN_INVENTORY = "Vulnerability on a product not found in inventory"
-#: Decided ``version_not_verified``: assets run the product, but no running version is proven vulnerable.
-INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED = "Vulnerability on a known product, version not verified"
+def signal_type_label(path: str) -> str:
+    """#6237: the Signal type a row or record shows: its path's catalog label, the Signal type filter's label.
 
-#: The reason code whose matched assets run the product without a proven vulnerable version.
-_VERSION_NOT_VERIFIED = "version_not_verified"
-
-
-def signal_row_label(
-    path: str, lens: str | None, *, decided: bool, asset_matched: bool, version_verified: bool = True
-) -> str:
-    """The label a signal row or record shows (#4475): :func:`signal_path_label`, except a CVE's inside
-    signal, labelled by what reconcile found: nothing decided yet (an incomplete decision included), a
-    running version matched, assets of the product whose version is not verified, or no asset.
+    One label per type, whatever the lens (the cell draws the lens icon) and whatever the gate decided: what
+    reconcile found is said by the state and its reason ("State and why", the loop trace), never repeated in the
+    type (the #4475 suffixes were removed, Sam, 19 Dec 2026), so filtering, grouping and sorting by type agree.
     """
-    if (path, lens or "") != ("new_vulnerability", "inside"):
-        return signal_path_label(path, lens)
-    if not decided:
-        return INSIDE_VULNERABILITY_UNRECONCILED
-    if not version_verified:
-        return INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
-    return signal_path_label(path, lens) if asset_matched else INSIDE_VULNERABILITY_NOT_IN_INVENTORY
-
-
-def _is_decided(reason_code: Any, outcome: Any, incomplete: Any) -> bool:
-    """Whether the gate decided the signal: a reason or an outcome, and the decision is not incomplete
-    (an incomplete decision is parked until OpenCTI answers, #4475).
-    """
-    return (reason_code is not None or outcome is not None) and str(incomplete).lower() != "true"
-
-
-#: The reconcile lists that place a subject in inventory (#4475 review): profile assets, asset groups,
-#: named primary assets, products, shipped repositories and owned domains. A CVE reached only through
-#: the inventory links leaves ``assets`` empty and fills ``primary_assets`` (``primary_assets_total``).
-RECONCILE_REACH_KEYS: tuple[str, ...] = (
-    "assets",
-    "asset_groups",
-    "primary_assets_named",
-    "products",
-    "repositories",
-    "hosted_under",
-)
-
-
-def reconcile_reached(reconcile: Any) -> bool:
-    """Whether reconcile placed the subject in inventory through any reach field (#4475 review)."""
-    if not isinstance(reconcile, dict):
-        return False
-    if any(isinstance(reconcile.get(key), list) and reconcile.get(key) for key in RECONCILE_REACH_KEYS):
-        return True
-    total = reconcile.get("primary_assets_total")
-    return isinstance(total, int) and total > 0
-
-
-def _decision_label(signal: CtemSignal) -> str:
-    """The :func:`signal_row_label` of a whole signal record, read from its decision."""
-    decision = signal.decision if isinstance(signal.decision, dict) else {}
-    return signal_row_label(
-        signal.trigger_path,
-        signal.lens,
-        decided=_is_decided(decision.get("reason_code"), decision.get("outcome"), decision.get("incomplete")),
-        asset_matched=reconcile_reached(decision.get("reconcile")),
-        version_verified=decision.get("reason_code") != _VERSION_NOT_VERIFIED,
-    )
+    return PATH_CATALOG.get(path, ("", ""))[0] or path
 
 
 #: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
@@ -193,6 +135,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "shodan": "Shodan",
     "censys": "Censys",
     "gti": "Google Threat Intelligence",
+    "intune": "Microsoft Intune",
     "manual": "Manual",
 }
 
@@ -249,6 +192,125 @@ def canonical_provider(value: str | None) -> str:
 #: #5629: the providers whose own rules key on their exact name; a vendor form never becomes one of them.
 MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq", "xtm_one"})
 
+#: #6238: the sources that are no integration: a person (``manual``), a configured webhook source, XTM One's
+#: own passes and agents (``xtm_one``), an uploaded CBOM (``cbom``).
+BUILT_IN_SOURCES: frozenset[str] = frozenset({"manual", "webhook", "xtm_one", "cbom"})
+#: #6238: the evidence key the free text a source was written as is kept under, when it named no source.
+SOURCE_WRITTEN_EVIDENCE = "source_written"
+#: #6238: the longest stored source (the column width); a joined source over it is refused, never cut.
+SOURCE_MAX_CHARS = 40
+_SOURCE_WORDS = re.compile(r"[^a-z0-9]+")
+
+
+@functools.cache
+def signal_source_keys() -> frozenset[str]:
+    """#6238: the closed set a signal's ``source_provider`` takes: every signal source and inventory source key.
+
+    The providers of :data:`ctem_signal_sources.PATH_SOURCES`, the endpoint and inventory sources
+    (``asset_identity.BUILTIN_SOURCE_CLASSES``: ``intune``, ``tanium``, ``gitlab``...), the providers
+    named in :data:`PROVIDER_NAMES` and :data:`BUILT_IN_SOURCES`. Pure.
+    """
+    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+
+    keys = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    return frozenset(keys | set(BUILTIN_SOURCE_CLASSES) | set(PROVIDER_NAMES) | BUILT_IN_SOURCES)
+
+
+def _one_source_key(part: str, *, cut: bool = False) -> str:
+    """The source key one written provider stands for, ``""`` when none (#6238, pure).
+
+    The key itself, a vendor or product form of a signal source (:func:`signal_provider_key`), else the
+    longest run of its words that spells a key ("Microsoft Intune" gives ``intune``, "xtm one" gives
+    ``xtm_one``). *cut*: the last word may be the start of a key's word (a value stored cut at 40
+    characters, "microsoft intun"), read by the upgrade repair only.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    keys = signal_source_keys()
+    if part in keys:
+        return part
+    key = signal_provider_key(part)
+    if key in keys:
+        return key
+    words = [w for w in _SOURCE_WORDS.split(part.lower()) if w]
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            run = words[start : start + size]
+            for candidate in ("_".join(run), "".join(run)):
+                if candidate in keys:
+                    return candidate
+    if cut and words and len(words[-1]) >= 4:
+        stem = words[-1]
+        found = sorted(k for k in keys if any(w.startswith(stem) for w in k.split("_")) or k.startswith(stem))
+        if len(found) == 1:
+            return found[0]
+    return ""
+
+
+def signal_source_key(value: str | None, *, cut: bool = False) -> str:
+    """#6238: the stored source of a written provider, ``""`` when one of its parts names no source (pure).
+
+    Each provider of a joined source (``shodan+censys``) is read on its own and every one must name a
+    key of :func:`signal_source_keys`. Never a free text: an agent names the integration whose data it
+    read, else ``xtm_one``; who recorded it goes to the evidence.
+    """
+    found: list[str] = []
+    for part in (p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)):
+        if not part:
+            continue
+        key = _one_source_key(part, cut=cut)
+        if not key:
+            return ""
+        if key not in found:
+            found.append(key)
+    return PROVIDER_SEPARATOR.join(found)
+
+
+def agent_source(value: object) -> tuple[str, str | None]:
+    """#6238: the source an AGENT's signal is stored under, and the text it wrote when that named no source.
+
+    An agent names the integration whose data it read (``defender``, "Microsoft Intune" gives ``intune``);
+    anything else (its own name, a run id, "read by ...", a CVE) is XTM One's own reasoning: ``xtm_one``,
+    the written text returned so it is kept in the evidence (:data:`SOURCE_WRITTEN_EVIDENCE`). A source
+    over the column width keeps its first providers. Only the agent tools call it: an API or webhook
+    caller keeps its free-text source as written. Pure.
+    """
+    full = " ".join(str(value or "").split()).lower()
+    if not full:
+        return "", None
+    key = signal_source_key(full)
+    if key and len(key) <= SOURCE_MAX_CHARS:
+        return key, (None if key == full else full[:300])
+    if key:
+        kept: list[str] = []
+        for part in key.split(PROVIDER_SEPARATOR):
+            if len(PROVIDER_SEPARATOR.join([*kept, part])) > SOURCE_MAX_CHARS:
+                break
+            kept.append(part)
+        return PROVIDER_SEPARATOR.join(kept), full[:300]
+    return "xtm_one", full[:300]
+
+
+def agent_signal(inp: SignalInput) -> SignalInput:
+    """#6238: *inp* as an agent tool records it: :func:`agent_source` for the source, its text in evidence.
+
+    The dedupe key is the one the written form gave before (unless the caller set one), so a signal an
+    agent records again after the change moves ``last_seen_at`` on the same row, never adds a second.
+    """
+    source, written = agent_source(inp.source_provider)
+    if not written:
+        return replace(inp, source_provider=source)
+    evidence = dict(inp.evidence or {})
+    evidence.setdefault(SOURCE_WRITTEN_EVIDENCE, written)
+    key = inp.dedupe_key
+    if not key:
+        try:
+            key = normalize(inp).dedupe_key
+        except SignalError:
+            key = None
+    return replace(inp, source_provider=source, evidence=evidence, dedupe_key=key)
+
 
 def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
     """The signals any of *providers* saw, alone or with others (#4013).
@@ -279,6 +341,13 @@ def stored_provider_keys(value: str | None) -> list[str]:
     keys: list[str] = []
     for part in provider_keys(value) or ([str(value)] if value else []):
         key = canonical_provider(part) or part
+        if key not in signal_source_keys():
+            # #6238: one Source option per integration: "microsoft intune" and a value stored cut at 40
+            # characters ("microsoft intun") read intune. A free text naming no integration reads as written,
+            # and a module form (opencti_feed) stays apart, its rules key on its exact name.
+            named = signal_source_key(part, cut=True)
+            if named and named not in MODULE_PROVIDERS:
+                key = named
         if key not in keys:
             keys.append(key)
     return keys
@@ -325,6 +394,13 @@ INTAKE_KEPT_DETAIL = (
     f"Signal intake is busy; the signal is kept and recorded automatically once intake reopens, "
     f"usually within {INTAKE_RETRY_AFTER_SECONDS} seconds: do not retry it (code {INTAKE_BUSY_CODE})."
 )
+
+
+class SignalPremiseRefusedError(SignalError):
+    """#4803: a ``blind_spot`` signal whose premise does not hold (the device is offline, not uncovered).
+
+    A verdict, not a failure (#6375): a side finding refused with it is never retried by the close guard.
+    """
 
 
 class SignalIntakePausedError(SignalError):
@@ -527,6 +603,13 @@ REPLAY_EVIDENCE = "xtm_replay"
 SOFTWARE_VERSIONS_EVIDENCE = "software_versions"
 SOFTWARE_VERSIONS_TOTAL_EVIDENCE = "software_versions_total"
 SOFTWARE_VERSIONS_KEPT = 50
+#: #6301: the products (``software``) that delivered a relationship signal's CVE, merged across sightings (one
+#: signal per CVE), ``software_total`` counting all. The scope gate decides a relationship signal on this list
+#: alone (#6309), so the bound is a row-size guard far above any advisory (127 families on the motivating CVE),
+#: never a working cap: a product past it would be left out of scope.
+SOFTWARE_PRODUCTS_EVIDENCE = "software"
+SOFTWARE_PRODUCTS_TOTAL_EVIDENCE = "software_total"
+SOFTWARE_PRODUCTS_KEPT = 2000
 
 
 def _pir_score(entry: Any) -> float:
@@ -583,6 +666,40 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
     beyond = max(0, incoming_total - len(incoming_kept))
     merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
     merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added) + beyond
+
+
+def _is_relationship(evidence: dict[str, Any]) -> bool:
+    return str(evidence.get("stix_type") or "").startswith("relationship:")
+
+
+def _merge_products(before: dict[str, Any], incoming: dict[str, Any], merged: dict[str, Any]) -> None:
+    """#6301: the products of both sightings of a relationship signal into *merged*, capped, with their total.
+
+    One signal per CVE: every product that delivered it stays in ``software`` (stored first, distinct), so
+    the scope gate decides on all of them, never on the latest one alone. The total counts the distinct
+    products the kept list saw plus every product past the cap a sighting brought (a floor, as the versions).
+    """
+
+    def _names(evidence: dict[str, Any]) -> list[str]:
+        values = evidence.get(SOFTWARE_PRODUCTS_EVIDENCE)
+        return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
+
+    stored_kept = _names(before)
+    if not stored_kept and not _names(incoming):
+        return
+    # Distinct regardless of case: a release named as its own family keeps OpenCTI's spelling.
+    seen = {v.lower() for v in stored_kept}
+    kept = list(stored_kept)
+    added: list[str] = []
+    for value in _names(incoming):
+        if value.lower() not in seen:
+            seen.add(value.lower())
+            kept.append(value)
+            added.append(value)
+    stored_total = before.get(SOFTWARE_PRODUCTS_TOTAL_EVIDENCE)
+    stored_total = stored_total if isinstance(stored_total, int) and not isinstance(stored_total, bool) else 0
+    merged[SOFTWARE_PRODUCTS_EVIDENCE] = kept[:SOFTWARE_PRODUCTS_KEPT]
+    merged[SOFTWARE_PRODUCTS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
 
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
@@ -644,6 +761,9 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged.pop(SOURCES_EVIDENCE, None)
     if SOFTWARE_VERSIONS_EVIDENCE in before or SOFTWARE_VERSIONS_EVIDENCE in incoming:
         _merge_versions(before, incoming, merged)
+    if _is_relationship(incoming):
+        # #6301: other signals keep the latest sighting's ``software`` (latest wins).
+        _merge_products(before, incoming, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -678,8 +798,13 @@ async def record_signal(
     now: datetime | None = None,
     recorded_by_agent_id: str | None = None,
     recorded_by_run_id: str | None = None,
+    check_premise: bool = False,
 ) -> tuple[CtemSignal, bool]:
     """Record *signal* once per recorder and dedupe key; ``(row, created)``. The caller commits.
+
+    #4803: a ``blind_spot`` signal recorded through a tool or the API whose premise fails is refused with
+    :class:`SignalPremiseRefusedError`; *check_premise* (#6375) applies the same check to a listener
+    intake that records a claim an agent or a person wrote (a case's side finding retried at close).
 
     *recorded_by_agent_id* and *recorded_by_run_id* name the agent and the run that recorded it
     through a tool (#2971): stored on the first sighting, never moved by a later one.
@@ -705,7 +830,7 @@ async def record_signal(
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
-    if recorded_via in ("tool", "api") and clean.trigger_path == "blind_spot":
+    if (check_premise or recorded_via in ("tool", "api")) and clean.trigger_path == "blind_spot":
         # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
         # question the stale-asset policy answers, never a coverage case: refused with the reason.
         from app.services.ctem_case_rescope import refused_premise
@@ -720,7 +845,7 @@ async def record_signal(
             now=now,
         )
         if why:
-            raise SignalError(f"blind_spot refused, its premise does not hold (#4803): {why}")
+            raise SignalPremiseRefusedError(f"blind_spot refused, its premise does not hold (#4803): {why}")
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused
@@ -790,14 +915,16 @@ async def record_signal(
             if found is not None:
                 break
             continue
-        changed = gate_fields_changed(stored[0], clean.evidence)
+        merged = merge_evidence(stored[0], clean.evidence)
+        # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
+        changed = gate_fields_changed(stored[0], merged)
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={
                 "last_seen_at": func.greatest(row.last_seen_at, insert.excluded.last_seen_at),
                 "observed_at": insert.excluded.observed_at,
                 "seen_count": row.seen_count + 1,
-                "evidence": merge_evidence(stored[0], clean.evidence),
+                "evidence": merged,
                 "subject_label": func.coalesce(insert.excluded.subject_label, row.subject_label),
                 "updated_at": insert.excluded.updated_at,
             },
@@ -920,7 +1047,7 @@ CASE_LOOP_STAGES: tuple[str, ...] = ("prioritize", "validate", "decide", "mobili
 STOP_RESOLUTIONS: frozenset[str] = frozenset({"accepted_risk", "dismissed", "not_relevant"})
 
 
-def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
+def case_progress(case: Any, events: list[Any], *, member: str | None = None) -> dict[str, Any]:
     """Where a signal's case stands in the loop stages after ``case opened`` (#4447), from its status and history.
 
     ``stage`` is the stage the case waits at (an open status) or ``close`` (a closed one); ``status`` is
@@ -931,6 +1058,11 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
 
     A stage is passed only when it ran (#5355): the case went past ``validate`` with no ``validation``
     event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
+
+    ``joined_at`` is when the signal *member* (``signal:<id>``) was attached to the case, from its
+    earliest ``signal`` event, and ``case_opened_at`` the case's own opening (#6305): a signal that
+    joined a case open for days tells the stages the case reached before it from the ones after.
+    Both are ``None`` when unknown (no member named, no ``signal`` event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
 
@@ -956,12 +1088,15 @@ def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
     if stage != "validate" and not validated:
         reached.pop("validate", None)
+    joins = sorted(e.at for e in events if member and e.kind == "signal" and e.issue == member and e.at)
     return {
         "stage": stage,
         "status": status,
         "case_state": state,
         "resolution_kind": resolution,
         "reached": {key: reached[key] for key in CASE_LOOP_STAGES if key in reached},
+        "joined_at": _iso(joins[0]) if joins else None,
+        "case_opened_at": _iso(getattr(case, "created_at", None)),
     }
 
 
@@ -975,21 +1110,26 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     if signal.case_id is None:
         return None
     from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services.ctem_case_loop import SIGNAL_SOURCE
 
     found = (await db.execute(select(CtemCase).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
     if found is None or (getattr(found, "demo", False) and not admin):
         return None
+    member = f"{SIGNAL_SOURCE}:{signal.id}"
     events = list(
         (
             await db.execute(
                 select(CtemCaseEvent).where(
                     CtemCaseEvent.case_id == found.id,
-                    CtemCaseEvent.kind.in_(("state", VALIDATION_EVENT_KIND)),
+                    or_(
+                        CtemCaseEvent.kind.in_(("state", VALIDATION_EVENT_KIND)),
+                        and_(CtemCaseEvent.kind == "signal", CtemCaseEvent.issue == member),
+                    ),
                 )
             )
         ).scalars()
     )
-    return case_progress(found, events)
+    return case_progress(found, events, member=member)
 
 
 def _state_condition(state: str) -> Any:
@@ -1213,35 +1353,19 @@ _ROW_SUMMARY: dict[str, Any] = {
     "reason_params": CtemSignal.decision["reason_params"],
     "decided_at": CtemSignal.decision["decided_at"].as_string(),
     "incomplete": CtemSignal.decision["incomplete"].as_string(),
-    "lookup_retry": CtemSignal.decision["lookup_retry"].as_string(),
     "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
     "software": CtemSignal.evidence[("software", 0)].as_string(),
-    # #4475: the first entry of each reconcile reach list and the primary asset count, so an inside CVE
-    # signal reads "on a running version" only once reconcile placed it in inventory (any reach field).
-    **{f"reach_{key}": CtemSignal.decision[("reconcile", key, 0)].as_string() for key in RECONCILE_REACH_KEYS},
-    "reach_primary_assets_total": CtemSignal.decision[("reconcile", "primary_assets_total")].as_string(),
 }
-
-
-def _row_reached(summary: dict[str, Any]) -> bool:
-    """Whether a list row's summary shows reconcile placed the subject in inventory (#4475 review)."""
-    if any(summary.get(f"reach_{key}") for key in RECONCILE_REACH_KEYS):
-        return True
-    total = summary.get("reach_primary_assets_total")
-    try:
-        return int(str(total)) > 0
-    except ValueError:
-        return False
 
 
 def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
     """The decision a list row carries (#3158): what the state chip and the reason sentence read, nothing else."""
     decision: dict[str, Any] = {}
-    for key in ("reason_code", "outcome", "decided_at", "lookup_retry"):
+    for key in ("reason_code", "outcome", "decided_at"):
         if summary.get(key) is not None:
             decision[key] = summary[key]
     params = summary.get("reason_params")
@@ -1280,13 +1404,7 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_row_label(
-            signal.trigger_path,
-            signal.lens,
-            decided=_is_decided(summary.get("reason_code"), summary.get("outcome"), summary.get("incomplete")),
-            asset_matched=_row_reached(summary),
-            version_verified=summary.get("reason_code") != _VERSION_NOT_VERIFIED,
-        ),
+        "trigger_path_label": signal_type_label(signal.trigger_path),
         "lens": signal.lens,
         "source": source,
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
@@ -1825,6 +1943,40 @@ async def get_signal(
     return (await db.execute(statement)).scalar_one_or_none()
 
 
+#: #6237: what a signal waiting for an OpenCTI read says it waits for (``ctem_scope_gate_store.WAITING_FOR_OPENCTI``).
+_WAITING_FOR_OPENCTI = "opencti"
+
+
+async def opencti_wait(db: AsyncSession, *, organization_id: uuid.UUID) -> dict[str, Any] | None:
+    """#6237: the ``new`` signals waiting for an OpenCTI read, and since when; ``None`` when none waits.
+
+    The Signals page says it once, at the page level ("OpenCTI not answering since <time>, N signals waiting"),
+    never on each row. ``since`` is the oldest ``waiting_since`` of the waiting rows; ``last_attempt`` the newest
+    retry. A failed count answers ``None`` (the page then says nothing rather than a wrong number).
+    """
+    decision = CtemSignal.decision
+    try:
+        async with db.begin_nested():
+            count, since, last = (
+                await db.execute(
+                    select(
+                        func.count(),
+                        func.min(decision["waiting_since"].as_string()),
+                        func.max(decision["attempted_at"].as_string()),
+                    ).where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.state == "new",
+                        decision["waiting_for"].as_string() == _WAITING_FOR_OPENCTI,
+                    )
+                )
+            ).one()
+    except Exception:
+        return None
+    if not count:
+        return None
+    return {"count": int(count), "since": since, "last_attempt": last}
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -1871,7 +2023,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": _decision_label(signal),
+        "trigger_path_label": signal_type_label(signal.trigger_path),
         "lens": signal.lens,
         "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},

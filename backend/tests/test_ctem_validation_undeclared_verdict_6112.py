@@ -66,31 +66,44 @@ def test_a_declared_edr_verdict_shows_the_verdict_line_and_no_unscored_lead() ->
     out = healthcheck.apply_errors(_LOOP_ASK, _COLLECTOR, payload={"verdict_source": "edr_direct"})
     assert healthcheck.VERDICT_LEAD in _context(out)
     assert healthcheck.UNDECLARED_LEAD not in _context(out)
-    assert not any(str(o["effect"]).startswith(healthcheck.UNSCORED_LEAD) for o in out["options"])
+    assert not any(healthcheck.UNSCORED_LEAD in str(o["effect"]) for o in out["options"])
     assert out["recommendation"] == "A"
 
 
-def test_an_undeclared_edr_verdict_gets_one_contradiction_line_not_both_sentences() -> None:
+def test_an_undeclared_edr_verdict_is_a_write_warning_not_card_prose() -> None:
+    # #6185: the contradiction is a lint for the filing agent; the person never reads it on the card.
+    healthcheck.take_warnings()
     out = healthcheck.apply_errors(_LOOP_ASK, _COLLECTOR)
     context = _context(out)
-    assert context.count(healthcheck.UNDECLARED_LEAD) == 1
-    assert context.startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.UNDECLARED_LEAD not in context
+    assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
+    assert healthcheck.HEALTHCHECK_LEAD in context
     # The claiming option is not also led by the unscored sentence.
-    assert not _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
     assert "Defender alert read" in _effect(out, "A")
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
 
-def test_the_contradiction_line_goes_when_the_agent_declares_the_source() -> None:
+def test_the_warning_goes_when_the_agent_declares_the_source() -> None:
     flagged = healthcheck.apply_errors(_LOOP_ASK, _COLLECTOR)
+    healthcheck.take_warnings()
     declared = healthcheck.apply_errors(flagged, _COLLECTOR, payload={"verdict_source": "edr_direct"})
-    assert healthcheck.UNDECLARED_LEAD not in _context(declared)
+    assert healthcheck.take_warnings() == []
     assert healthcheck.VERDICT_LEAD in _context(declared)
+
+
+def test_a_legacy_undeclared_line_is_removed_on_the_next_completion() -> None:
+    legacy = {
+        **_LOOP_ASK,
+        "context": f"{healthcheck.UNDECLARED_LEAD} the agent's text reads...\n{_LOOP_ASK['context']}",
+    }
+    out = healthcheck.apply_errors(legacy, _COLLECTOR)
+    assert healthcheck.UNDECLARED_LEAD not in str(out.get("context_full") or out["context"])
 
 
 def test_a_gate_without_a_claim_keeps_the_unscored_lead() -> None:
     out = healthcheck.apply_errors(_PLAIN_ASK, _COLLECTOR)
-    assert _effect(out, "A").startswith(healthcheck.UNSCORED_LEAD)
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert healthcheck.UNDECLARED_LEAD not in _context(out)
 
 

@@ -167,7 +167,9 @@ async def test_create_sends_the_rule_and_returns_its_id(monkeypatch):
     # travels as entityMappings, else the service drops it silently.
     assert "impactedAssets" not in template
     assert template["entityMappings"] == {"hosts": [{"deviceIdColumn": "DeviceId"}]}
-    assert body["detectionAction"]["responseActions"] == []
+    # responseActions was removed from the Graph resource on 2026-10-01 (#6378); no action, no set sent.
+    assert "responseActions" not in body["detectionAction"]
+    assert "automatedActions" not in body["detectionAction"]
 
 
 @pytest.mark.asyncio

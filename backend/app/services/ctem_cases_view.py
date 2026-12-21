@@ -172,6 +172,9 @@ class ViewerView:
     unserved_age_seconds: int | None = None
     #: The record of this viewer's failing background builds (#5984): ``{failures, cause, since}``.
     rebuild_failing: dict[str, Any] | None = None
+    #: #6247: why this view's build could not read the primary asset index (its rows then name no primary
+    #: asset the inventory reaches), else None. The next build reads it again.
+    primary_assets_unread: str | None = None
 
     def sees(self, member_id: str) -> bool:
         return member_id in self.issues or member_id in self.unavailable or member_id in self.signals
@@ -219,6 +222,8 @@ class ViewerView:
         if self.rebuild_failing:
             out["reason"] = "rebuild_failing"
             out["rebuild_failing"] = dict(self.rebuild_failing)
+        if self.primary_assets_unread:
+            out["primary_assets_unread"] = self.primary_assets_unread
         return out
 
     def to_json(self) -> str:
@@ -236,6 +241,7 @@ class ViewerView:
                 "openaev": self.openaev,
                 "judged": sorted(self.judged) if self.judged is not None else None,
                 "built_at": self.built_at.isoformat() if self.built_at else None,
+                "primary_assets_unread": self.primary_assets_unread,
             }
         )
 
@@ -260,6 +266,7 @@ class ViewerView:
             openaev=bool(data.get("openaev", False)),
             judged=set(judged) if isinstance(judged, list) else None,
             built_at=datetime.fromisoformat(built) if isinstance(built, str) and built else None,
+            primary_assets_unread=str(data["primary_assets_unread"]) if data.get("primary_assets_unread") else None,
         )
 
 
@@ -464,6 +471,10 @@ async def viewer_view(
     """
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
+    # #6227: the ticketing pass's lap the case tickets are read against (one Redis read at most every 30 s).
+    from app.services.ctem_ticketing import refresh_sync_lap
+
+    await refresh_sync_lap()
     if members:
         view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
@@ -1532,12 +1543,27 @@ def case_priority(severity: str | None, details: list[Any]) -> str:
     return rules.default_priority(details) if details else "low"
 
 
+def counts_for_facts(state: str | None, row: CtemCaseIssue) -> bool:
+    """Whether *row* is a member the case's CVE, KEV, CVSS and EPSS facts are computed on (#6304).
+
+    An open case counts its open members (a member closed at source no longer weighs on it). A
+    closed case counts every member: its rows read closed once the decision lands, and its facts
+    say what the case was about (audit, reopen), never a "0 KEV" with no score.
+    """
+    return state in CLOSED_STATES or bool(row.open)
+
+
 def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict[str, Any] | None:
     """The list row of *case* for this viewer, ``None`` when they see none of its issues."""
     visible = visible_members(rows, view)
     if not visible:
         return None
-    details = [view.issues[_member_id(r)] for r in visible if r.open and _member_id(r) in view.issues]
+    # The members the case's facts are computed on (#6304): the open ones of an open case; every member
+    # of a closed case, whose rows the decision or the source closed, so its CVE facts still read.
+    counted = [r for r in rows if counts_for_facts(case.state, r)]
+    details = [
+        view.issues[_member_id(r)] for r in visible if counts_for_facts(case.state, r) and _member_id(r) in view.issues
+    ]
     agg = rules.aggregates(details)
     # One KEV CVE is counted once, from its product member, when a signal names it too (#2041).
     agg["kev_count"] = kev_count(details)
@@ -1545,7 +1571,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # product that does not answer now): the detail aggregates would count only part of the case,
     # so they are null with a reason, never a silent 0 a reader takes for "none". Signal members
     # carry no issue details for anyone and never restrict them.
-    without_details = sum(1 for r in rows if r.open and r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues)
+    without_details = sum(1 for r in counted if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues)
     if without_details:
         agg = {**agg, **{key: None for key in DETAIL_AGGREGATES}}
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
@@ -1640,7 +1666,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
         "risk_currency": case.risk_currency if view.opencrq else None,
-        # #5415: a ticket the scheduled pass has not pulled for several cadences reads out of date, never in sync.
+        # #5415, #6227: a ticket the pass has not read in a full lap reads out of date with read_overdue.
         "tickets": _tickets_as_read(case),
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
@@ -1652,10 +1678,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
 
 
 def _tickets_as_read(case: CtemCase) -> list[Any]:
-    """#5415: the case's tickets, a managed one not pulled for several cadences marked out of date."""
-    from app.services.ctem_ticketing import with_staleness
+    """#5415, #6227: the case's tickets, a managed one not read in a full lap of the pass marked read overdue."""
+    from app.services.ctem_ticketing import with_read_age
 
-    return with_staleness(case)
+    return with_read_age(case)
 
 
 #: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).
@@ -1884,6 +1910,8 @@ def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, 
                 "kind": row.to_value,
                 "integration": row.from_value,
                 "ids": [str(i) for i in detail.get("ids") or []][:20],
+                # #6381: the ids of earlier changes this one replaced (removed on the platform).
+                "replaces": [str(i) for i in detail.get("replaces") or [] if str(i).strip()][:20],
                 "techniques": techniques,
                 "asset": str(detail.get("asset") or "").strip() or None,
                 "pushed": str(row.reason or "")[:300],
@@ -1894,18 +1922,101 @@ def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, 
     return out
 
 
+def _rule_ids(change: Mapping[str, Any]) -> frozenset[str]:
+    """The rule ids a deployed change carries, stripped (#6381). Pure."""
+    return frozenset(str(i).strip() for i in change.get("ids") or [] if str(i).strip())
+
+
+def _platform_of(change: Mapping[str, Any]) -> str:
+    """The integration that carries a change, lower-cased (#6381). Pure."""
+    return str(change.get("integration") or "").strip().lower()
+
+
+def retired_rule_ids(changes: list[dict[str, Any]]) -> dict[str, frozenset[str]]:
+    """The ids of each change a later change of the same integration replaced, by change identity (#6381). Pure.
+
+    A change lists in ``replaces`` the ids it replaced on its security platform (the rule deleted there):
+    from then on those ids are no longer deployed. Only a later change retires an id. A change with no
+    retired id is absent.
+    """
+    out: dict[str, frozenset[str]] = {}
+    for n, change in enumerate(changes):
+        ids = _rule_ids(change)
+        if not ids:
+            continue
+        gone = {
+            str(i).strip()
+            for later in changes[n + 1 :]
+            if _platform_of(later) == _platform_of(change)
+            for i in later.get("replaces") or []
+        } & ids
+        if gone:
+            out[_change_identity(change)] = frozenset(gone)
+    return out
+
+
+def _same_deployment_kind(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Whether two changes went through the same integration as the same kind (#6381). Pure."""
+    return _platform_of(a) == _platform_of(b) and a.get("kind") == b.get("kind")
+
+
+def deployed_rules(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One change per distinct deployment of *changes*, live only, oldest first (#6381). Pure.
+
+    A change whose ids are all carried by another change of the same integration and kind is the same
+    deployment recorded twice, never a duplicate of it: the same ids recorded again keep the oldest
+    record; a combined record (ids A, B, C) whose ids are all recorded again one by one gives way to the
+    per-rule records, which say which technique each rule detects; a per-rule record of a combined
+    record not itemised that way gives way to the combined one. Then a change with a rule a later
+    change replaced (:func:`retired_rule_ids`) is left out: that rule is gone from the platform, and
+    which technique it detected is not recorded apart, so the change is neither cover nor a duplicate
+    to remove. The structure is read on every change, replaced ones included.
+    """
+    kept: list[dict[str, Any]] = []
+    for n, change in enumerate(changes):
+        ids = _rule_ids(change)
+        if not ids:
+            kept.append(change)
+            continue
+        peers = [c for c in changes if c is not change and _same_deployment_kind(c, change) and _rule_ids(c)]
+        if any(_rule_ids(c) == ids for c in changes[:n] if c in peers):
+            continue
+        narrower = [c for c in peers if _rule_ids(c) < ids]
+        if narrower and frozenset().union(*(_rule_ids(c) for c in narrower)) >= ids:
+            continue
+        wider = [c for c in peers if ids < _rule_ids(c)]
+        itemised = [
+            w
+            for w in wider
+            if frozenset().union(
+                *(_rule_ids(c) for c in changes if _same_deployment_kind(c, w) and _rule_ids(c) < _rule_ids(w))
+            )
+            >= _rule_ids(w)
+        ]
+        if len(itemised) < len(wider):
+            continue
+        kept.append(change)
+    retired = retired_rule_ids(changes)
+    return [c for c in kept if not retired.get(_change_identity(c))]
+
+
 def covering_changes(changes: list[dict[str, Any]], technique: object, asset: object = "") -> list[dict[str, Any]]:
     """The deployed changes of *changes* on *technique* whose scope takes in *asset* (#6043). Pure.
 
     Same technique (normalised; a sub-technique change covers that sub-technique only, a parent
     change covers its sub-techniques) and an asset scope that is tenant-wide or the asset itself.
+    #6381: a change a rule of which a later change replaced covers nothing: which of its techniques the
+    replaced rule detected is not recorded, so none is claimed as still detected.
     """
     wanted = normalised_technique(str(technique or ""))
     if not _TECHNIQUE_ID.fullmatch(wanted):
         return []
     host = str(asset or "").strip().lower()
     found: list[dict[str, Any]] = []
+    retired = retired_rule_ids(changes)
     for change in changes:
+        if retired.get(_change_identity(change)):
+            continue
         same = any(t == wanted or wanted.startswith(f"{t}.") for t in change.get("techniques") or [])
         scope = str(change.get("asset") or "").strip().lower()
         if same and (not scope or not host or scope == host):
@@ -1924,9 +2035,11 @@ def overlap_groups(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ``{changes, techniques, scope}``: two or more changes (oldest first, as *changes* lists them) on the
     same techniques and asset scope (``None``: tenant-wide). A pair sharing four techniques is one group
     on the four, never four groups; a third change sharing two of them is a second group on those two.
+    #6381: the members are the distinct live deployments (:func:`deployed_rules`), never two records of
+    one rule and never a rule replaced since.
     """
     by_technique: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for change in changes:
+    for change in deployed_rules(changes):
         scope = str(change.get("asset") or "").strip().lower()
         for technique in change.get("techniques") or []:
             members = by_technique.setdefault((technique, scope), [])
@@ -1954,17 +2067,25 @@ def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, An
     return [group["changes"] for group in overlap_groups(changes)]
 
 
-def _uncovered_by_older(change: Mapping[str, Any], changes: list[dict[str, Any]]) -> list[str]:
+def _uncovered_by_older(
+    change: Mapping[str, Any],
+    changes: list[dict[str, Any]],
+    retired: Mapping[str, frozenset[str]] | None = None,
+) -> list[str]:
     """The techniques of *change* no older change of *changes* covers on its scope (#6111). Pure.
 
     An older change covers a technique when it names it or its parent, on the same asset scope or
-    tenant-wide. Removing *change* drops the detection of what this returns.
+    tenant-wide. Removing *change* drops the detection of what this returns. #6381: only an older
+    change whose every rule is still deployed covers: one with a rule replaced since (*retired*, by
+    change identity) no longer says which of its techniques stay detected.
     """
     identity = _change_identity(change)
     older: list[dict[str, Any]] = []
     for candidate in changes:
         if _change_identity(candidate) == identity:
             break
+        if (retired or {}).get(_change_identity(candidate)):
+            continue
         older.append(candidate)
     scope = str(change.get("asset") or "").strip().lower()
     out: list[str] = []
@@ -1989,6 +2110,9 @@ def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
+    # #6381: coverage is read on the distinct live deployments, never on every record of the case.
+    deployed = deployed_rules(changes)
+    retired = retired_rule_ids(changes)
     for group in overlap_groups(changes):
         first = group["changes"][0]
         for newer in group["changes"][1:]:
@@ -2002,7 +2126,7 @@ def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "first": first,
                     "techniques": group["techniques"],
                     "scope": group["scope"],
-                    "uncovered": _uncovered_by_older(newer, changes),
+                    "uncovered": _uncovered_by_older(newer, deployed, retired),
                 }
             )
     return out
@@ -2910,8 +3034,11 @@ def hydrate(
         # #5606: the CVEs the duplicate sweep re-keyed the case on, which its rows may not carry.
         "recorded_cves": _recorded_cves(events),
         "issues": issues,
-        # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
-        "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
+        # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
+        # then the hosts the case's own evidence requests were asked on (#6306).
+        "assets": case_assets.merged_assets(
+            issues, case_assets.attached_assets(case.validations), case_assets.decision_hosts(events)
+        ),
         # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
         "assets_not_in_inventory": case_assets.not_in_inventory(issues),
         # ...and how many more past the caps, so the list's total stays true (#2890).
@@ -2931,6 +3058,9 @@ def hydrate(
         # What the agent read for that verdict, the Exposure tile's panel (#5355).
         "exposure_read": exposure_read_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
+        # #6303: why the inventory's primary asset links could not be read for this view (None: read), so
+        # the case page says its primary assets are unknown instead of showing none.
+        "primary_assets_unread": view.primary_assets_unread,
     }
 
 

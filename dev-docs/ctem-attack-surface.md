@@ -436,6 +436,11 @@ signals an older rollback left `case_opened` on a closed case:
 `POST /api/v1/ctem-signals/attack-surface/repair-rolled-back-case-opened`
 (administrators, `dry_run` true by default; a second run lists none).
 
+Tombstone (#6360): the `rolled_back` evidence a rollback writes keeps the signal
+out of every recheck an inventory sync or a profile save runs
+(`ctem_scope_gate_store.not_rolled_back`), so a sync never decides it again;
+only a new sighting, whose evidence replaces the tombstone, does.
+
 Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
 (default 100; 0 or less: no cap) drift and new-exposure findings to the gate,
 ranked declared assets' new exposure first, then new hosts, then ports and crypto

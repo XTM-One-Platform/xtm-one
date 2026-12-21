@@ -44,7 +44,8 @@ export interface WaitingDecision {
   id: string;
   source_type: DecisionSourceType;
   source_id: string;
-  kind: "hitl" | "tool_approval" | "flow_ask" | "work_item";
+  /** `past_due`: the reader's ownerless work item open past its due date, nothing to answer: the row opens the item (#6243). */
+  kind: "hitl" | "tool_approval" | "flow_ask" | "work_item" | "past_due";
   question: string;
   ask: DecisionAsk;
   origin: string | null;

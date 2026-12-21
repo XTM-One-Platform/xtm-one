@@ -9,7 +9,7 @@ import { renderWithProviders } from "@/testing/providers";
 import { eventStatus, mergeActivity, signalActivity, type ActivityEvent } from "../activity-feed";
 import { ActivityFeed } from "../ActivityFeed";
 import { currentStage, LOOP_STAGES, signalLoop } from "./loop-stages";
-import { DecisionReason, decisionSentence, nextStepSentence } from "./DecisionReason";
+import { DecisionReason, decisionSentence, gateStep, nextStepSentence, signalStateLabel } from "./DecisionReason";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const t = (id: string) => id;
@@ -135,6 +135,80 @@ describe("signalLoop with the case's progress", () => {
   });
 });
 
+// #6305: a signal that joined a case open for days never shows the case's earlier stage dates as its own.
+describe("signalLoop of a signal that joined an older case", () => {
+  const joined = signal({
+    state: "case_opened",
+    case_id: "case-1",
+    first_seen_at: "2026-12-20T07:31:00Z",
+    decision: { outcome: "case", decided_at: "2026-12-20T07:32:00Z" },
+    case_progress: {
+      stage: "mobilize",
+      status: "current",
+      case_state: "remediating",
+      resolution_kind: null,
+      reached: { prioritize: "2026-12-14T09:00:00Z", validate: "2026-12-12T09:00:00Z", decide: "2026-12-12T10:00:00Z", mobilize: "2026-12-16T09:00:00Z" },
+      joined_at: "2026-12-20T07:32:00Z",
+      case_opened_at: "2026-12-10T09:00:00Z",
+    },
+  });
+
+  it("marks every stage the case finished before the join as the case's, never the signal's", () => {
+    const stages = signalLoop(joined);
+    const byKey = Object.fromEntries(stages.map((s) => [s.key, s]));
+    for (const key of ["prioritize", "validate", "decide"]) expect(byKey[key].beforeJoin).toBe(true);
+    expect(byKey.prioritize.at).toBe("2026-12-14T09:00:00Z");
+    const join = Date.parse("2026-12-20T07:32:00Z");
+    const ownEarlier = stages.slice(4).filter((s) => s.status === "passed" && !s.beforeJoin && s.at !== null && Date.parse(s.at) < join);
+    expect(ownEarlier).toEqual([]);
+  });
+
+  // #6317 UX round 1 B1: the case still waits at its current stage after the join, so that row stays the signal's.
+  it("the current stage reached before the join has no beforeJoin", () => {
+    const mobilize = signalLoop(joined).find((s) => s.key === "mobilize");
+    expect(mobilize).toMatchObject({ status: "current", at: "2026-12-16T09:00:00Z" });
+    expect(mobilize?.beforeJoin).toBeUndefined();
+  });
+
+  it("a stopped stage reached before the join has no beforeJoin", () => {
+    const close = signalLoop({
+      ...joined,
+      case_progress: { ...joined.case_progress!, stage: "close", status: "stopped", case_state: "accepted_risk", resolution_kind: "accepted_risk", reached: { ...joined.case_progress!.reached, close: "2026-12-18T09:00:00Z" } },
+    }).find((s) => s.key === "close");
+    expect(close?.status).toBe("stopped");
+    expect(close?.beforeJoin).toBeUndefined();
+  });
+
+  it("reads Joined the case at its own join time, the case's opening beside it", () => {
+    const caseStage = signalLoop(joined).find((s) => s.key === "case");
+    expect(caseStage).toMatchObject({ label: "Joined the case", status: "passed", at: "2026-12-20T07:32:00Z", caseOpenedAt: "2026-12-10T09:00:00Z" });
+  });
+
+  it("a stage the case reached after the join keeps its plain line", () => {
+    const later = signalLoop({
+      ...joined,
+      case_progress: { ...joined.case_progress!, reached: { ...joined.case_progress!.reached, mobilize: "2026-12-21T09:00:00Z" } },
+    }).find((s) => s.key === "mobilize");
+    expect(later).toMatchObject({ status: "current", at: "2026-12-21T09:00:00Z" });
+    expect(later?.beforeJoin).toBeUndefined();
+  });
+
+  it("a signal that opened its case renders exactly as before", () => {
+    const progress = {
+      stage: "decide" as const,
+      status: "current" as const,
+      case_state: "waiting_decision",
+      resolution_kind: null,
+      reached: { prioritize: "2026-11-21T08:06:00Z", validate: "2026-11-22T08:00:00Z", decide: "2026-11-23T08:00:00Z" },
+    };
+    const base = signal({ state: "case_opened", case_id: "case-1", decision: { outcome: "case", decided_at: "2026-11-21T08:06:00Z" } });
+    const before = signalLoop({ ...base, case_progress: progress });
+    const after = signalLoop({ ...base, case_progress: { ...progress, joined_at: "2026-11-21T08:06:00Z", case_opened_at: "2026-11-21T08:06:00Z" } });
+    expect(after).toEqual(before);
+    expect(after.some((s) => s.beforeJoin || s.caseOpenedAt)).toBe(false);
+  });
+});
+
 describe("decisionSentence", () => {
   it("never leaves the why empty", () => {
     expect(decisionSentence(null, t)).toBe("Waiting for reconcile");
@@ -233,6 +307,18 @@ describe("decided signals in the trace and the row", () => {
     expect(currentStage(signalLoop(toCase))).toMatchObject({ key: "case", status: "current" });
     // #1505: an unmatched signal is parked at reconcile, no fault, never "Stopped".
     expect(currentStage(signalLoop(decided("to_validate", "subject_unresolved")))).toMatchObject({ key: "reconcile", status: "parked" });
+  });
+
+  // #6328 UX round 1 B1: a signal the case step parked after the gate passed its reconcile and scope gate.
+  it.each(["upgrade_asset_not_running_product", "pir_desk_hits_no_case"])("parks a %s signal at the case step, never at reconcile", (code) => {
+    const stages = signalLoop(decided("to_validate", code));
+    expect(stages.find((s) => s.key === "reconcile")?.status).toBe("passed");
+    expect(stages.find((s) => s.key === "scope")?.status).toBe("passed");
+    expect(currentStage(stages)).toMatchObject({ key: "case", status: "parked" });
+    const step = gateStep("case", "parked", "to_validate", decided("to_validate", code).decision, t);
+    expect(step?.decision).toBe("Waiting for a case");
+    expect(step?.next).toBeTruthy();
+    expect(signalStateLabel("to_validate", decided("to_validate", code).decision)).toBe("Waiting for a case");
   });
 
   it("labels an unmatched signal as such, never as a task to validate (#1505)", () => {

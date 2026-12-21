@@ -34,12 +34,13 @@ Check                              Severity    Category       Fails when
 ``xtm_one.dependency_unreachable`` critical    availability   Redis or the object storage does not answer its probe within 4 s
 ``xtm_one.trace_backlog``          warning     capacity       over 1,000 traces wait in the tracing overflow queue
 ``xtm_one.worker_absent``          critical    availability   no worker says it is running, so queued runs, renders and indexing wait
+``xtm_one.worker_saturated``       warning     capacity       a worker is there but its event loop runs 1 s or more late (#6288)
 ``xtm_one.provider_error_rate``    warning     availability   over 5 % of a model's traces of the last hour failed (20 traces at least)
 ``xtm_one.maintenance_stalled``    warning     availability   the hourly maintenance (retention sweeps, purges) has not completed in two hours
 ``xtm_one.version_behind``         info/warn   configuration  a newer XTM One release is published (two or more: warning), read daily
 ``xtm_one.certificate_expiry``     warning     security       the TLS certificate of the public URL expires within 21 days or is refused, read daily
 ``xtm_one.ticketing_target``       warning     configuration  the CTEM ticketing project is missing or the integration may not create in it, read hourly
-``xtm_one.ctem_source_unresolved`` warning     availability   half or more of one source's CTEM signals of 24 h (5 at least) resolve to no asset (#5579)
+``xtm_one.ctem_source_unresolved`` warning     availability   half or more of one source's asset-naming CTEM signals of 24 h (5 at least) resolve to no asset (#5579, #6334)
 ``xtm_one.worker_restarts``        warning     availability   more than 3 worker starts in an hour, or one after a stop without shutdown (OOMKilled) (#5703)
 ``xtm_one.assignment_dispatch_lag`` warning    capacity       the oldest queued assignment run waits more than 10 minutes (#5703)
 ``xtm_one.worker_memory_high``     warning     capacity       a worker's working set stays at or above 80 % of its limit for 10 minutes (#5738)
@@ -134,6 +135,11 @@ UNRESOLVED_SOURCE_WINDOW = timedelta(hours=24)
 UNRESOLVED_SOURCE_RATIO = 0.5
 #: Fewer signals than this in the window are too few to judge a source.
 UNRESOLVED_SOURCE_MIN_SIGNALS = 5
+#: #6334: the causes the unresolved-source check can tell, and nothing else.
+CTEM_SOURCE_UNRESOLVED_RECOMMENDATION = (
+    "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names "
+    "its assets by an id the inventory does not know, or the asset sync that brings them in has not run."
+)
 #: The public release list of XTM One the version check reads.
 RELEASES_URL = "https://api.github.com/repos/XTM-One-Platform/xtm-one/releases"
 #: Newer releases from which being behind is a warning (one newer release is info).
@@ -671,6 +677,42 @@ async def worker_absent(db: AsyncSession, now: datetime) -> list[CheckResult]:
     ]
 
 
+async def worker_saturated(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """A worker is there but its event loop runs late: work waits behind a busy loop, it is not lost (#6288).
+
+    Read from the loop lag every worker's presence carries (``worker_presence.PresenceKeeper``): absent and
+    saturated are two findings, so a busy worker is never reported as gone.
+    """
+    from app.services import worker_presence
+
+    found = await worker_presence.present()
+    if found is None:  # Redis down is the dependency check's finding
+        return []
+    busy = [record for record in found if worker_presence.saturated(record)]
+    values: dict[str, Any] = {"workers": len(found), "saturated": len(busy)}
+    if busy:
+        values["loop_lag_seconds"] = round(
+            max(float(record.get("loop_lag_max_seconds") or record.get("loop_lag_seconds") or 0) for record in busy), 1
+        )
+    return [
+        _result(
+            "xtm_one.worker_saturated",
+            "warning",
+            "capacity",
+            bool(busy),
+            evidence={
+                "values": values,
+                "threshold": worker_presence.SATURATED_LAG_SECONDS,
+                "source": "worker presence",
+            },
+            recommendation=(
+                "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop "
+                "watchdog names: the worker is alive but its work waits behind a busy loop."
+            ),
+        )
+    ]
+
+
 #: Worker starts in the last hour past this count, or one start after an unclean stop, raise a warning (#5703).
 WORKER_RESTARTS_PER_HOUR = 3
 
@@ -992,13 +1034,47 @@ async def certificate_expiry(db: AsyncSession, now: datetime) -> list[CheckResul
     return results + await close_out(db, check_id, results)
 
 
-async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckResult]:
-    """One CTEM signal source drops its signals silently: most resolve to no asset (#5579).
+def _json_names_values(value: Any) -> Any:
+    """Whether a ``json`` member holds a value: a non-empty list or string (``json_typeof`` and
+    ``json_array_length`` read the stored text and never fail, ``core/json_sql.py``)."""
+    from sqlalchemy import case
 
-    Per source provider, the signals recorded in :data:`UNRESOLVED_SOURCE_WINDOW` and those of them
-    parked ``to_validate`` / ``subject_unresolved``; a source at :data:`UNRESOLVED_SOURCE_RATIO` or more
-    of at least :data:`UNRESOLVED_SOURCE_MIN_SIGNALS` signals fails. One result per source read; a
-    source with no signal in the window closes out.
+    return case(
+        (func.json_typeof(value) == "array", func.json_array_length(value) > 0),
+        (func.json_typeof(value) == "string", func.length(value.as_string()) > 0),
+        else_=False,
+    )
+
+
+def ctem_names_an_asset() -> Any:
+    """#6334: the CTEM signals whose subject names a concrete asset, host, address, repository or device id.
+
+    An ``asset`` or ``code`` subject, or an evidence naming assets (the scope gate's asset and identity keys)
+    or a source id the listener could not resolve (#5579). A CVE or threat subject naming none is world
+    intelligence: its software matching nothing of the organization is the expected outcome, never a sync
+    failure, so the unresolved-source check leaves it out of both counts.
+    """
+    from sqlalchemy import or_
+
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_scope_gate import ASSET_EVIDENCE_KEYS, IDENTITY_EVIDENCE_KEYS
+
+    keys = (*ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS, "unresolved_source_ids")
+    return or_(
+        CtemSignal.subject_kind.in_(("asset", "code")),
+        *(_json_names_values(CtemSignal.evidence[key]) for key in keys),
+    )
+
+
+async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """One CTEM signal source names assets the inventory does not know (#5579, #6334).
+
+    Per source provider, the signals recorded in :data:`UNRESOLVED_SOURCE_WINDOW` whose subject names an
+    asset (:func:`ctem_names_an_asset`) and those of them parked ``to_validate`` / ``subject_unresolved``; a
+    source at :data:`UNRESOLVED_SOURCE_RATIO` or more of at least :data:`UNRESOLVED_SOURCE_MIN_SIGNALS` such
+    signals fails. A CVE or threat with no asset named (OpenCTI world intelligence about products the
+    organization does not run) is never counted. One result per source read; a source with no such signal in
+    the window closes out.
     """
     from sqlalchemy import and_, case
 
@@ -1016,7 +1092,7 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
                 func.count(),
                 func.sum(case((unresolved, 1), else_=0)),
             )
-            .where(CtemSignal.created_at >= now - UNRESOLVED_SOURCE_WINDOW)
+            .where(CtemSignal.created_at >= now - UNRESOLVED_SOURCE_WINDOW, ctem_names_an_asset())
             .group_by(CtemSignal.source_provider)
         )
     ).all()
@@ -1032,11 +1108,7 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
                 failing,
                 subject={"source": str(provider)},
                 evidence={"values": {"source": str(provider), "signals": total, "unresolved": parked}},
-                recommendation=(
-                    "Open CTEM > Signals filtered on this source and read why the signals are not resolved: an "
-                    "asset sync that does not bring the source's assets in, or a source that names them by an "
-                    "id the inventory does not know."
-                ),
+                recommendation=CTEM_SOURCE_UNRESOLVED_RECOMMENDATION,
             )
         )
     return results + await close_out(db, check_id, results)
@@ -1102,6 +1174,7 @@ for _check_id, _run in (
     ("xtm_one.dependency_unreachable", dependency_unreachable),
     ("xtm_one.trace_backlog", trace_backlog),
     ("xtm_one.worker_absent", worker_absent),
+    ("xtm_one.worker_saturated", worker_saturated),
     ("xtm_one.worker_restarts", worker_restarts),
     ("xtm_one.worker_memory_high", worker_memory_high),
     ("xtm_one.runs_lost_unstarted", runs_lost_unstarted),

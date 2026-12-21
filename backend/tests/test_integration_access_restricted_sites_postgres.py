@@ -31,6 +31,7 @@ from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest, UpdateSyn
 from app.core.security import encrypt_value
 from app.models.agent import Agent
 from app.models.assignment import Assignment
+from app.models.department import Department
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
@@ -99,6 +100,8 @@ async def session():
         Workspace.__table__,
         KnowledgeBase.__table__,
         KBSyncSource.__table__,
+        # An agent's cost department (agents.cost_department_id) references departments.
+        Department.__table__,
         Agent.__table__,
         Assignment.__table__,
         IntegrationUserCredential.__table__,

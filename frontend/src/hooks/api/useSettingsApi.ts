@@ -41,6 +41,7 @@ import type {
   QuotaMonitoring,
   ModelPricingStatus,
   ModelPricingSyncResult,
+  ModelPricingRepriceJob,
   ModelPricingRepriceResult,
   ModelPricingRow,
   ModelPricingRowListResponse,
@@ -731,10 +732,29 @@ export function useRepriceNullCostTraces() {
     mutationFn: (body) => api.post("/settings/model-pricing/reprice", body ?? {}),
     onSuccess: (result) => {
       if (result.dry_run) return;
-      qc.invalidateQueries({ queryKey: ["model-pricing-unpriced-models"] });
-      qc.invalidateQueries({ queryKey: ["traces"] });
-      qc.invalidateQueries({ queryKey: ["traces", "analytics"] });
+      // A real run only starts the job: its status query follows it to its end.
+      qc.setQueryData(["model-pricing-reprice-job"], { job: result.job ?? null });
     },
+  });
+}
+
+const REPRICE_JOB_POLL_MS = 3000;
+
+/** The last reprice job (#6346), polled while it runs; its end refreshes what the costs feed. */
+export function useModelPricingRepriceJob() {
+  const qc = useQueryClient();
+  return useQuery<{ job: ModelPricingRepriceJob | null }>({
+    queryKey: ["model-pricing-reprice-job"],
+    queryFn: async () => {
+      const previous = qc.getQueryData<{ job: ModelPricingRepriceJob | null }>(["model-pricing-reprice-job"]);
+      const next = await api.get<{ job: ModelPricingRepriceJob | null }>("/settings/model-pricing/reprice");
+      if (previous?.job?.state === "running" && next.job && next.job.state !== "running") {
+        qc.invalidateQueries({ queryKey: ["model-pricing-unpriced-models"] });
+        qc.invalidateQueries({ queryKey: ["traces"] });
+      }
+      return next;
+    },
+    refetchInterval: (query) => (query.state.data?.job?.state === "running" ? REPRICE_JOB_POLL_MS : false),
   });
 }
 

@@ -36,12 +36,15 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import Date, Text, cast, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import InstrumentedAttribute, load_only
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.utils import format_exception_message
 from app.models.llm_trace import LLMSpan, LLMTrace
@@ -55,6 +58,9 @@ from app.services.tracing.cost_calculator import (
 logger = logging.getLogger(__name__)
 
 _BATCH_SIZE = 500
+
+#: Awaited after each batch with the running totals (committed batches only on a real run).
+BatchCallback = Callable[["RepriceNullCostsResult"], Awaitable[None]]
 
 # Days rebuilt INLINE, newest first, before the request returns: the bound
 # the refresh always had. An older affected day keeps its stale rollup,
@@ -212,6 +218,7 @@ async def _reprice_traces(
     enforce_effective_from: bool,
     dry_run: bool,
     window: _RollupWindow,
+    on_batch: BatchCallback | None = None,
 ) -> None:
     last_id: uuid.UUID | None = None
     while True:
@@ -269,6 +276,8 @@ async def _reprice_traces(
             await _mark_stale_rollups(db, batch.affected_dates, window)
             await db.commit()
         result.absorb(batch)
+        if on_batch is not None:
+            await on_batch(result)
 
 
 async def _reprice_spans(
@@ -279,6 +288,7 @@ async def _reprice_spans(
     model: str | None,
     enforce_effective_from: bool,
     dry_run: bool,
+    on_batch: BatchCallback | None = None,
 ) -> None:
     last_id: uuid.UUID | None = None
     while True:
@@ -339,6 +349,8 @@ async def _reprice_spans(
             # backlog is never one unbounded transaction.
             await db.commit()
         result.absorb(batch)
+        if on_batch is not None:
+            await on_batch(result)
 
 
 async def _mark_stale_rollups(db: AsyncSession, dates: set[date], window: _RollupWindow) -> None:
@@ -405,12 +417,154 @@ async def _refresh_daily_stats(affected_dates: set[date], window: _RollupWindow)
     return rebuilt
 
 
+_PROVIDER_KEYS = ("provider", "llm_provider", "model_provider")
+# The JSON texts Python reads as falsy (the usage test of _usage_or_none).
+_FALSY_JSON = ("null", "{}", "[]", '""', "false", "0")
+
+
+def _provider_columns(metadata_column: InstrumentedAttribute[dict[str, Any] | None]) -> list[ColumnElement[Any]]:
+    """Each provider key of the metadata as (its JSON type, its text): what _metadata_provider reads."""
+    columns: list[ColumnElement[Any]] = []
+    for key in _PROVIDER_KEYS:
+        columns.append(func.jsonb_typeof(metadata_column[key]))
+        columns.append(metadata_column[key].astext)
+    return columns
+
+
+def _provider_of(values: tuple[Any, ...]) -> str | None:
+    """The provider of a grouped row, rebuilt from :func:`_provider_columns`."""
+    metadata = {key: values[2 * index + 1] for index, key in enumerate(_PROVIDER_KEYS) if values[2 * index] == "string"}
+    return _metadata_provider(metadata)
+
+
+def _utc_day(column: InstrumentedAttribute[datetime]) -> ColumnElement[date]:
+    return cast(func.timezone("UTC", column), Date)
+
+
+# Grouped by position: an expression carrying bound parameters (a JSON key, a
+# literal) is a different placeholder in SELECT and GROUP BY, which Postgres
+# would not match. Model, six provider columns, usage, day.
+_GROUP_BY_POSITIONS: tuple[ColumnElement[Any], ...] = tuple(literal_column(str(position)) for position in range(1, 10))
+
+
+async def _count_group(
+    memo: _PriceMemo,
+    *,
+    effective_model: str | None,
+    provider: str | None,
+    has_usage: bool,
+    day: date,
+    enforce_effective_from: bool,
+) -> str:
+    """What the reprice does with the rows of one group: the counter it adds them to."""
+    if not effective_model:
+        return "no_price"
+    if not has_usage:
+        return "no_usage"
+    price = await memo.resolve(effective_model, provider)
+    if price is None:
+        return "no_price"
+    if enforce_effective_from and day < price.effective_from:
+        return "effective_from"
+    return "updated"
+
+
+async def _count_null_costs(
+    db: AsyncSession, *, model: str | None, enforce_effective_from: bool
+) -> RepriceNullCostsResult:
+    """The dry run: the counts a reprice would apply, read in one grouped pass per table.
+
+    The real run walks NULL-cost rows in keyset batches, which is the right
+    shape for writing but scans the tables again for every batch; on a
+    backlog of thousands of rows the preview outlived the request limit and
+    the confirmation never opened (#6346). The rows are grouped by what
+    decides their fate (model, provider keys, usage, UTC day), and each
+    group is judged once with the same price resolution as the real run.
+    """
+    result = RepriceNullCostsResult()
+    memo = _PriceMemo(db)
+
+    trace_has_usage = or_(func.coalesce(LLMTrace.input_tokens, 0) != 0, func.coalesce(LLMTrace.output_tokens, 0) != 0)
+    trace_day = _utc_day(LLMTrace.started_at)
+    trace_providers = _provider_columns(LLMTrace.metadata_json)
+    trace_stmt = (
+        select(LLMTrace.model, *trace_providers, trace_has_usage, trace_day, func.count())
+        .where(LLMTrace.total_cost.is_(None), LLMTrace.model.is_not(None))
+        .group_by(*_GROUP_BY_POSITIONS)
+    )
+    if model:
+        trace_stmt = trace_stmt.where(LLMTrace.model == model)
+    for row in (await db.execute(trace_stmt)).all():
+        outcome = await _count_group(
+            memo,
+            effective_model=row[0],
+            provider=_provider_of(tuple(row[1:7])),
+            has_usage=bool(row[7]),
+            day=row[8],
+            enforce_effective_from=enforce_effective_from,
+        )
+        count = int(row[9])
+        if outcome == "updated":
+            result.traces_updated += count
+        else:
+            name = f"traces_skipped_{outcome}"
+            setattr(result, name, getattr(result, name) + count)
+
+    # ``span.model or trace_model``: an empty span model falls back too.
+    span_model = func.coalesce(func.nullif(LLMSpan.model, ""), LLMTrace.model)
+    # _usage_or_none: a truthy usage_details, else a non-zero token column.
+    span_has_usage = or_(
+        func.coalesce(cast(LLMSpan.usage_details, Text), "null").not_in(_FALSY_JSON),
+        func.coalesce(LLMSpan.input_tokens, 0) != 0,
+        func.coalesce(LLMSpan.output_tokens, 0) != 0,
+    )
+    span_day = _utc_day(LLMSpan.started_at)
+    span_providers = _provider_columns(LLMTrace.metadata_json)
+    span_stmt = (
+        select(span_model, *span_providers, span_has_usage, span_day, func.count())
+        .select_from(LLMSpan)
+        .join(LLMTrace, LLMSpan.trace_id == LLMTrace.id)
+        .where(
+            LLMSpan.total_cost.is_(None),
+            or_(LLMSpan.model.is_not(None), LLMTrace.model.is_not(None)),
+        )
+        .group_by(*_GROUP_BY_POSITIONS)
+    )
+    if model:
+        span_stmt = span_stmt.where(
+            or_(
+                LLMSpan.model == model,
+                (LLMSpan.model.is_(None)) & (LLMTrace.model == model),
+            )
+        )
+    for row in (await db.execute(span_stmt)).all():
+        outcome = await _count_group(
+            memo,
+            effective_model=row[0],
+            provider=_provider_of(tuple(row[1:7])),
+            has_usage=bool(row[7]),
+            day=row[8],
+            enforce_effective_from=enforce_effective_from,
+        )
+        count = int(row[9])
+        if outcome == "updated":
+            result.spans_updated += count
+        else:
+            name = f"spans_skipped_{outcome}"
+            setattr(result, name, getattr(result, name) + count)
+
+    # Nothing was written: the rollback only closes the reads.
+    await db.rollback()
+    return result
+
+
 async def reprice_null_costs(
     db: AsyncSession,
     *,
     model: str | None = None,
     enforce_effective_from: bool = False,
     dry_run: bool = False,
+    on_batch: BatchCallback | None = None,
 ) -> RepriceNullCostsResult:
     """Fill in costs for traces/spans whose ``total_cost`` is NULL.
 
@@ -419,8 +573,12 @@ async def reprice_null_costs(
 
     Every batch commits on its own, so a failure part-way through leaves the
     earlier batches applied and raises :class:`RepriceInterruptedError`, which
-    counts them.
+    counts them. *on_batch*, when given, is awaited after each batch with the
+    running totals (the background job's progress, #6346).
     """
+    if dry_run:
+        return await _count_null_costs(db, model=model, enforce_effective_from=enforce_effective_from)
+
     result = RepriceNullCostsResult()
     memo = _PriceMemo(db)
     window = await _rollup_window(db, datetime.now(UTC))
@@ -434,9 +592,16 @@ async def reprice_null_costs(
             enforce_effective_from=enforce_effective_from,
             dry_run=dry_run,
             window=window,
+            on_batch=on_batch,
         )
         await _reprice_spans(
-            db, memo, result, model=model, enforce_effective_from=enforce_effective_from, dry_run=dry_run
+            db,
+            memo,
+            result,
+            model=model,
+            enforce_effective_from=enforce_effective_from,
+            dry_run=dry_run,
+            on_batch=on_batch,
         )
         if dry_run:
             # Keyset pagination on `total_cost IS NULL` assumes updated rows leave

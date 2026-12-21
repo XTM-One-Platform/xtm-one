@@ -153,7 +153,7 @@ async def test_the_recheck_halves_its_batch_on_a_statement_timeout(monkeypatch) 
     batches: list[int] = []
 
     async def recheck_held(
-        _db: Any, *, organization_id: Any, since: Any, batch: int, prefetched: bool
+        _db: Any, *, organization_id: Any, since: Any, batch: int, prefetched: bool, open_budget: Any = None
     ) -> dict[str, int]:
         # #2781: the sync took the batch's OpenCTI reads before the savepoint.
         assert prefetched

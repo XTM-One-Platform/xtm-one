@@ -332,24 +332,103 @@ async def test_a_source_off_path_1_is_read_when_a_destination_asks(monkeypatch: 
 
 
 class _CountDb(_Db):
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+    def __init__(self, *answers: list[tuple[Any, ...]]) -> None:
         super().__init__()
-        self._rows = rows
+        self._answers = list(answers)
 
     async def execute(self, stmt: Any) -> Any:
         self.statements.append(stmt)
-        return SimpleNamespace(all=lambda: self._rows)
+        rows = self._answers.pop(0) if self._answers else []
+        return SimpleNamespace(all=lambda: rows)
 
 
 async def test_intake_counts_are_open_findings_of_30_days_per_integration() -> None:
     from datetime import UTC, datetime
 
-    at = datetime(2026, 12, 10, 11, 0, tzinfo=UTC)
-    db = _CountDb([("I-1", 4, at), (None, 2, at), ("i-2", 0, None)])
+    day = datetime(2026, 12, 10, tzinfo=UTC).date()
+    edge_at = datetime(2026, 11, 20, 11, 0, tzinfo=UTC)
+    latest = datetime(2026, 12, 10, 17, 42, tzinfo=UTC)
+    db = _CountDb(
+        [("I-1", 4, day), (None, 2, day), ("i-2", 0, None)],
+        [("I-1", 3, edge_at), (None, 2, edge_at)],
+        [("I-1", latest)],
+    )
     counts = await ef.intake_counts(cast(AsyncSession, db), ORG)
+    # #6248: the counts kept on write and the partial first day are added; the last sighting is read from the
+    # findings (a same-day sighting does not move the counts), never from the counts.
     assert counts == {
-        "i-1": {"findings_30d": 4, "last_seen_at": at.isoformat()},
+        "i-1": {"findings_30d": 7, "last_seen_at": latest.isoformat()},
         "i-2": {"findings_30d": 0, "last_seen_at": None},
     }
-    sql = str(db.statements[0])
-    assert "GROUP BY exposure_findings.integration_id" in sql and "exposure_findings.state =" in sql
+    counted, edge, newest = (str(s) for s in db.statements)
+    assert "ORDER BY exposure_findings.last_seen_at DESC" in newest and "LIMIT" in newest
+    assert "FROM exposure_finding_counts" in counted and "GROUP BY exposure_finding_counts.integration_id" in counted
+    assert "GROUP BY exposure_findings.integration_id" in edge and "exposure_findings.state =" in edge
+    assert "exposure_findings.last_seen_at <" in edge
+
+
+class _TimedOutDb(_CountDb):
+    """Answers the counted rows, then cancels the next statement as PostgreSQL's statement timeout does."""
+
+    def __init__(self, error: BaseException) -> None:
+        from datetime import date
+
+        super().__init__([("I-1", 4, date(2026, 12, 10))])
+        self._error = error
+
+    async def execute(self, stmt: Any) -> Any:
+        if self.statements:
+            self.statements.append(stmt)
+            raise self._error
+        return await super().execute(stmt)
+
+
+class QueryCanceledError(Exception):
+    """Named as asyncpg's, the shape ``is_statement_timeout`` recognises."""
+
+    sqlstate = "57014"
+
+
+async def test_a_timed_out_intake_count_is_an_error_never_zero_findings() -> None:
+    """#6303: a cancelled read raises, so the Sources tab shows an error state instead of every source at 0."""
+    db = _TimedOutDb(QueryCanceledError("canceling statement due to statement timeout"))
+    with pytest.raises(ef.IntakeCountsUnavailableError) as raised:
+        await ef.intake_counts(cast(AsyncSession, db), ORG)
+    assert raised.value.code == "intake_counts_unavailable"
+
+
+async def test_another_database_error_of_the_intake_count_is_raised_as_is() -> None:
+    db = _TimedOutDb(RuntimeError("connection lost"))
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await ef.intake_counts(cast(AsyncSession, db), ORG)
+
+
+async def test_the_intake_route_answers_503_when_the_counts_time_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    from app.api.v1 import exposure_findings as route
+
+    async def _timed_out(*_a: Any, **_k: Any) -> Any:
+        raise ef.IntakeCountsUnavailableError("The intake counts could not be read in time")
+
+    async def _none(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {}
+
+    async def _primary(*_a: Any, **_k: Any) -> Any:
+        return SimpleNamespace(id=ORG)
+
+    class _Rows:
+        async def execute(self, _stmt: Any) -> Any:
+            return SimpleNamespace(all=lambda: [])
+
+    from app.services import exposure_finding_inventory
+
+    monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
+    monkeypatch.setattr(ef, "intake_counts", _timed_out)
+    monkeypatch.setattr(ef, "intake_states", _none)
+    monkeypatch.setattr(exposure_finding_inventory, "modes", _none)
+    monkeypatch.setattr(route, "get_primary", _primary)
+    with pytest.raises(HTTPException) as raised:
+        await route.list_exposure_intake(db=cast(AsyncSession, _Rows()), user=cast(Any, None))
+    assert raised.value.status_code == 503
+    assert cast(dict[str, Any], raised.value.detail)["code"] == "intake_counts_unavailable"

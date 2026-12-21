@@ -2742,7 +2742,8 @@ def test_the_tripwire_suites_are_a_declared_check():
     """The repository-wide tripwires run in the sandbox, every suite the check names exists."""
     root = Path(__file__).resolve().parents[2]
     spec = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))["backend-tripwires"]
-    assert spec.argv[:3] == ("python", "-m", "pytest")
+    # In batches of 4 per pytest process: the 7 suites in one process pass the sandbox's 4 GiB (#6190).
+    assert spec.argv[:5] == ("python", "-m", "scripts.batch_pytest", "--batch", "4")
     assert spec.image == "python-dev" and spec.report == "junit" and spec.report_path == ".xtm/tripwires.xml"
     suites = [arg for arg in spec.argv if arg.startswith("tests/")]
     assert "tests/test_agent_facing_placeholders.py" in suites and "tests/test_no_workarounds.py" in suites
