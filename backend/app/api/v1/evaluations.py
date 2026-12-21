@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile, status
@@ -98,6 +98,10 @@ from app.api.v1.schemas.evaluation import (
     FamilyInfoResponse,
     ImportAnswersRequest,
     ImportedAgentSettings,
+    LaunchEstimateRequest,
+    LaunchEstimateResponse,
+    LaunchEstimateSkip,
+    LaunchEstimateVariant,
     MetricCatalogEntry,
     MetricResponse,
     PackagedDependencies,
@@ -210,7 +214,9 @@ from app.services.evaluation.launch import (
     check_runs_subjects_visible,
     family_gate_error,
     hidden_subjects,
+    launch_cells,
     name_hidden_subjects,
+    placebo_ordered_runs,
     plan_launch,
 )
 from app.services.evaluation.launch_key import launch_key_sql
@@ -281,6 +287,9 @@ from app.services.evaluation_placebo import (
     placebo_mode_error,
 )
 from app.services.file_storage import objects_deleted_on_failure
+
+if TYPE_CHECKING:
+    from app.services.evaluation.variants.launch import VariantLaunch
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -976,6 +985,8 @@ async def _build_run_response(
         "placebo_target": run.placebo_target,
         "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
         "launch_id": str(run.launch_id) if run.launch_id else None,
+        "variant_id": str(run.variant_id) if run.variant_id else None,
+        "variant_snapshot": run.variant_snapshot,
     }
 
 
@@ -5202,6 +5213,42 @@ async def _placebo_launch_or_refusal(
     return placebo
 
 
+def _write_tools_launch_refusal(sources: dict[str, list[str]]) -> str:
+    listed = "; ".join(f"{agent}: {', '.join(found)}" for agent, found in sorted(sources.items()))
+    return (
+        "This launch repeats, for every variant and trial, the calls of tools this evaluation runs "
+        f"without approval ({listed}). Send confirm_write_tools to launch it."
+    )
+
+
+async def _variant_launch_or_refusal(
+    db: AsyncSession, evaluation: Evaluation, plan: LaunchPlan, body: TriggerEvaluationRequest
+) -> "VariantLaunch | None":
+    """The variant launch of a trigger (``None`` for an ordinary one), or its refusal as a 422.
+
+    A placebo comparison runs its own arms and trials: naming variants or
+    trials beside it is refused, and its launch runs no variant.
+    """
+    from app.services.evaluation.variants.launch import plan_variant_launch
+
+    if body.placebo:
+        if body.trials is not None or (body.variants != "enabled" and body.variants):
+            raise HTTPException(
+                status_code=422, detail="A placebo comparison runs its own arms and trials: it takes no variants"
+            )
+        return None
+    launch = await plan_variant_launch(
+        db, evaluation, plan, variants=body.variants, trials=body.trials, seed=uuid.uuid4().hex
+    )
+    if launch is None:
+        return None
+    if launch.refusals:
+        raise HTTPException(status_code=422, detail="; ".join(launch.refusals))
+    if launch.write_tool_sources and not body.confirm_write_tools:
+        raise HTTPException(status_code=422, detail=_write_tools_launch_refusal(launch.write_tool_sources))
+    return launch
+
+
 @router.post("/{evaluation_id}/trigger", response_model=list[EvaluationRunResponse])
 async def trigger_evaluation(
     evaluation_id: str,
@@ -5241,6 +5288,9 @@ async def trigger_evaluation(
     # A placebo comparison: its arms x trials instead of one run per
     # agent x model, refused here as a whole before anything is written.
     placebo = await _placebo_launch_or_refusal(db, evaluation, plan, body) if body and body.placebo else None
+    # Variants and trials: each agent x model cell with its variants, every
+    # cell run per trial, interleaved; refused as a whole before anything is written.
+    variant_launch = await _variant_launch_or_refusal(db, evaluation, plan, body or TriggerEvaluationRequest())
     # Reserved keys stripped, as on every other tag write path.
     trigger_tags = strip_reserved_keys(body.tags if body else None)
     # Stage the execution in the same transaction as the runs, and own
@@ -5249,16 +5299,24 @@ async def trigger_evaluation(
     from app.services.evaluation_engine import stage_evaluation_execution
     from app.services.orchestration_engine import notify_orchestration_wake
 
-    execution = await stage_evaluation_execution(
-        db, str(evaluation.id), waves=placebo.waves(_launch_concurrency(evaluation)) if placebo else 1
-    )
+    # The deadline scales with the dispatch waves a comparison or a variant launch takes (D12).
+    multiplied = placebo or variant_launch
+    waves = multiplied.waves(_launch_concurrency(evaluation)) if multiplied is not None else 1
+    execution = await stage_evaluation_execution(db, str(evaluation.id), waves=waves)
     comparison = None
+    ordered = None
     if placebo is not None:
         from app.services.evaluation.placebo_launch import new_comparison
 
         comparison = new_comparison(evaluation, placebo, created_by=user.id)
         db.add(comparison)
         await db.flush()
+        try:
+            ordered = placebo_ordered_runs(plan, comparison, placebo.plan.runs)
+        except LaunchRefusedError as refused:
+            raise _http_refusal(refused) from None
+    elif variant_launch is not None:
+        ordered = variant_launch.runs
     runs = await add_launch_runs(
         db,
         evaluation,
@@ -5266,7 +5324,7 @@ async def trigger_evaluation(
         trigger_reason="manual",
         owner_execution_id=execution.id,
         tags=trigger_tags or None,
-        comparison=(comparison, placebo.plan.runs) if comparison is not None and placebo is not None else None,
+        ordered=ordered,
     )
 
     evaluation.last_triggered_at = datetime.now(UTC)
@@ -5305,8 +5363,9 @@ async def trigger_evaluation(
         from app.services.evaluation import params as run_params
 
         await run_params.capture_params_for_runs(db, [r.id for r in runs], {"reuse": reuse_override}, "manual")
-    if comparison is not None:
-        # Recorded as the runs execute: a comparison's runs never reuse.
+    if comparison is not None or variant_launch is not None:
+        # Recorded as the runs execute: neither a comparison's runs nor a
+        # variant launch's ever reuse (dev-docs/evaluation-variants.md, D10).
         from app.services.evaluation import params as run_params
 
         await run_params.capture_params_for_runs(db, [r.id for r in runs], {"reuse": "off"}, "manual")
@@ -5321,7 +5380,12 @@ async def trigger_evaluation(
         summary=(
             f"Triggered a placebo comparison of {len(runs)} evaluation runs"
             if comparison is not None
-            else f"Triggered {len(runs)} evaluation runs"
+            else (
+                f"Triggered {len(runs)} evaluation runs: {len(variant_launch.variants)} variant(s), "
+                f"{variant_launch.trials} trial(s)"
+                if variant_launch is not None
+                else f"Triggered {len(runs)} evaluation runs"
+            )
         ),
     )
     await db.commit()
@@ -5333,6 +5397,57 @@ async def trigger_evaluation(
     # ``resolve_run_snapshot_overrides()``, keeping the response at O(runs)
     # DB calls.
     return [await _build_run_response(db, r, missing_snapshots=[]) for r in runs]
+
+
+@router.post("/{evaluation_id}/estimate", response_model=LaunchEstimateResponse)
+async def estimate_evaluation_launch(
+    evaluation_id: str,
+    body: LaunchEstimateRequest | None = None,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> LaunchEstimateResponse:
+    """What a launch with these models, variants and trials would run, and what would refuse it (D12).
+
+    Writes nothing. Runs the trigger's preflight first, so it never estimates a
+    launch the trigger refuses; the models resolve as the trigger resolves
+    them, without adding an extra model to the evaluation.
+    """
+    from app.services.evaluation.placebo_arms import MAX_COMPARISON_EXECUTIONS
+    from app.services.evaluation.placebo_launch import estimate_tokens
+    from app.services.evaluation.variants.launch import plan_variant_launch
+
+    body = body or LaunchEstimateRequest()
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    await _require_launchable(db, evaluation)
+    selection = await _launch_model_selection(db, evaluation, body.model_ids, include_default=body.include_default)
+    try:
+        plan = await plan_launch(
+            db, evaluation, model_ids=selection.model_ids, use_default=selection.use_default, routing=selection.routing
+        )
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+    launch = await plan_variant_launch(
+        db, evaluation, plan, variants=body.variants, trials=body.trials, seed=uuid.uuid4().hex
+    )
+    runs = launch.runs if launch is not None else launch_cells(plan)
+    executions = len(runs) * plan.entry_count
+    return LaunchEstimateResponse(
+        runs=len(runs),
+        trials=launch.trials if launch is not None else 1,
+        variants=[
+            LaunchEstimateVariant(id=str(variant.id), name=variant.name, agent_id=str(variant.agent_id))
+            for variant in (launch.variants if launch is not None else [])
+        ],
+        agent_executions=executions,
+        judge_calls=executions if judge_enabled(evaluation.scorer_selection) else 0,
+        estimated_tokens=await estimate_tokens(db, evaluation, runs, plan.entry_count),
+        execution_cap=MAX_COMPARISON_EXECUTIONS,
+        write_tool_sources=launch.write_tool_sources if launch is not None else {},
+        warnings=launch.warnings if launch is not None else [],
+        refusals=launch.refusals if launch is not None else [],
+        skipped=[LaunchEstimateSkip(**skip) for skip in (launch.skipped if launch is not None else [])],
+    )
 
 
 @router.post("/{evaluation_id}/placebo/estimate", response_model=PlaceboEstimateResponse)

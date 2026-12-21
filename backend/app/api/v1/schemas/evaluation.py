@@ -180,7 +180,7 @@ class ExtractorSampleResultResponse(BaseModel):
 from app.api.v1.schemas.column_limits import column_length_validator, lone_surrogate_validator
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.services.evaluation.settings import PENALTY_FACTOR_MAX, SubScoreWeights
-from app.services.evaluation_placebo import PlaceboConfig, placebo_mode_error
+from app.services.evaluation_placebo import MAX_TRIALS_PER_ENTRY, PlaceboConfig, placebo_mode_error
 
 _EVALUATION_COLUMN_FIELDS = ("name", "execution_mode", "run_mode", "evaluator_model", "quality_source")
 
@@ -882,6 +882,11 @@ class EvaluationRunResponse(BaseModel):
     # The launch that created the run; null on a run stored before
     # launches were recorded, listed by the minute it was created instead.
     launch_id: str | None = None
+    # The variant the run ran (dev-docs/evaluation-variants.md, D7): its id and
+    # its name, revision and changes as they were when the run was created;
+    # null on the agent as configured.
+    variant_id: str | None = None
+    variant_snapshot: dict | None = None
 
     model_config = {"from_attributes": True}
 
@@ -1032,6 +1037,10 @@ class AddAgentsRequest(BaseModel):
     agent_ids: list[str]
 
 
+#: The variant ids a launch may list: an evaluation's agents hold at most 20 each.
+MAX_LAUNCH_VARIANTS = 200
+
+
 class TriggerEvaluationRequest(BaseModel):
     model_ids: list[str] | None = None
     include_default: bool = False
@@ -1048,6 +1057,56 @@ class TriggerEvaluationRequest(BaseModel):
     # The seed a placebo estimate returned: the launch builds the placebos it
     # checked. A fresh one when absent.
     placebo_seed: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    # The variants run beside the agent as configured: every enabled one, the
+    # listed ids, or none (dev-docs/evaluation-variants.md, 6.2). A placebo
+    # comparison runs none.
+    variants: Literal["enabled"] | Annotated[list[str], Field(max_length=MAX_LAUNCH_VARIANTS)] = "enabled"
+    # Runs per subject x model x variant; 5 when variants run, else 1 (D8).
+    trials: int | None = Field(default=None, ge=1, le=MAX_TRIALS_PER_ENTRY)
+
+
+class LaunchEstimateRequest(BaseModel):
+    """What a launch would run (``TriggerEvaluationRequest``'s models, variants and trials)."""
+
+    model_ids: list[str] | None = None
+    include_default: bool = False
+    variants: Literal["enabled"] | Annotated[list[str], Field(max_length=MAX_LAUNCH_VARIANTS)] = "enabled"
+    trials: int | None = Field(default=None, ge=1, le=MAX_TRIALS_PER_ENTRY)
+
+
+class LaunchEstimateVariant(BaseModel):
+    id: str
+    name: str
+    agent_id: str
+
+
+class LaunchEstimateSkip(BaseModel):
+    variant_id: str
+    model_id: str
+    reason: str
+
+
+class LaunchEstimateResponse(BaseModel):
+    """The size of a launch, and what would refuse or hold it (D12). Writes nothing."""
+
+    runs: int
+    trials: int
+    #: The variants the launch runs, each beside its agent as configured.
+    variants: list[LaunchEstimateVariant] = []
+    agent_executions: int
+    #: One judge call per execution when the judge is on, else 0.
+    judge_calls: int
+    #: Agent tokens, from each subject x model's latest measured reference run; null while one was never measured.
+    estimated_tokens: int | None = None
+    #: The most agent executions a launch with variants or trials may run.
+    execution_cap: int
+    #: Agent name -> tool sources whose calls the launch repeats unapproved.
+    write_tool_sources: dict[str, list[str]] = {}
+    warnings: list[str] = []
+    #: Why the launch would be refused; empty when it can launch.
+    refusals: list[str] = []
+    #: The variant x model cells that get no run, each with its reason (a parameter the model does not take).
+    skipped: list[LaunchEstimateSkip] = []
 
 
 class PlaceboEstimateRequest(BaseModel):

@@ -3520,6 +3520,25 @@ async def execute_evaluation_run(
                 await db.commit()
                 return
 
+        # A variant's run: its changes overlay the snapshot overrides, from the
+        # variant as it was when the run was created, never from its row
+        # (dev-docs/evaluation-variants.md, D7, 6.3).
+        if run.variant_snapshot:
+            from app.services.evaluation.variants.apply import VariantUnavailableError, variant_overrides
+
+            try:
+                if agent is None:
+                    raise VariantUnavailableError("A variant applies to an agent only")
+                evaluation_overrides = await variant_overrides(
+                    db, run, agent, evaluation_overrides, run.variant_snapshot
+                )
+            except VariantUnavailableError as variant_err:
+                run.status = "failed"
+                run.error = f"Variant '{run.variant_snapshot.get('name')}' cannot run: {variant_err}"
+                run.completed_at = datetime.now(UTC)
+                await db.commit()
+                return
+
         entries, entry_records = await _run_entry_records(db, run, evaluation)
 
         result_objects: list[EvaluationResult] = []
@@ -3764,6 +3783,10 @@ async def execute_evaluation_run(
             if run.placebo_comparison_id is not None and run.arm != ARM_REAL
             else None
         )
+        # A variant's answer is never another configuration's reuse source (D10).
+        from app.services.evaluation.variants.apply import fingerprint_part as variant_fingerprint_part
+
+        variant_fingerprint = variant_fingerprint_part(run.variant_snapshot)
 
         # The evaluation's idle budget: how long it may go without finishing an
         # entry. Read once: a failed entry's rollback expires ``evaluation``.
@@ -3850,6 +3873,7 @@ async def execute_evaluation_run(
                     output_format=run_output_format,
                     output_schema=run_output_schema,
                     placebo=placebo_fingerprint,
+                    variant=variant_fingerprint,
                 )
                 reused_from_id = None
                 reused_output = None

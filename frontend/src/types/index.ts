@@ -8973,6 +8973,17 @@ export interface EvaluationRun {
   // The launch that created the run; null on a run stored before
   // launches were recorded, listed by the minute it was created instead.
   launch_id?: string | null;
+  // The variant the run ran, and the variant as it was when the run was
+  // created (name, revision, changes); null on the agent as configured.
+  variant_id?: string | null;
+  variant_snapshot?: EvaluationVariantSnapshot | null;
+}
+
+/** A variant as a run stores it (`variant_snapshot`, dev-docs/evaluation-variants.md, D7). */
+interface EvaluationVariantSnapshot {
+  name: string;
+  revision: number;
+  changes: { op: "set" | "pin" | "remove"; target: string; value?: unknown; name?: string; description?: string }[];
 }
 
 /** One launch of an evaluation and its runs, newest first (`GET /evaluations/{id}/launches`). */

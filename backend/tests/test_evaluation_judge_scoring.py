@@ -861,6 +861,7 @@ def test_fresh_scoring_judges_confirmation_seeking_and_skips_transient_error(
         skill_versions=None,
         placebo_comparison_id=None,
         arm="real",
+        variant_snapshot=None,
         agent_config_versions=None,
         started_at=None,
         completed_at=None,

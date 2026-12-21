@@ -141,7 +141,7 @@ async def test_a_launch_gives_a_flow_one_model_independent_run():
 @pytest.mark.integration
 async def test_a_placebo_launch_with_a_flow_is_refused():
     import app.models  # noqa: F401
-    from app.services.evaluation.launch import LaunchRefusedError, add_launch_runs, plan_launch
+    from app.services.evaluation.launch import LaunchRefusedError, placebo_ordered_runs, plan_launch
     from tests.scratch_database import ALL_TABLES, scratch_database
 
     async with (
@@ -151,14 +151,7 @@ async def test_a_placebo_launch_with_a_flow_is_refused():
         evaluation, _flow, _agent = await _seed(s)
         plan = await plan_launch(s, evaluation, model_ids=["gpt-x"], use_default=False)
         with pytest.raises(LaunchRefusedError) as refused:
-            await add_launch_runs(
-                s,
-                evaluation,
-                plan,
-                trigger_reason="manual",
-                owner_execution_id=uuid.uuid4(),
-                comparison=(SimpleNamespace(id=uuid.uuid4()), []),  # type: ignore[arg-type]
-            )
+            placebo_ordered_runs(plan, SimpleNamespace(id=uuid.uuid4()), [])  # type: ignore[arg-type]
 
     assert refused.value.detail == "A placebo comparison applies to agents only."
 

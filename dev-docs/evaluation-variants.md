@@ -81,8 +81,8 @@ A variant may hold several changes (a lower temperature without one tool). Refus
 
 - Refused at save, from the agent alone: a `set` whose effective value is the reference's. The comparison is on the value the run would use, not the one written. Both sides of `set max_iterations` resolve through the evaluated turn's own cap resolution: the agent's cap, else its home fleet's (`home_fleet_defaults`, `member_max_iterations`, `NO_FLEET` for a pre-existing member), else the platform's, then the clamp and the chat floor (`chat_loop_max_iterations`, `CHAT_MIN_LOOP_ITERATIONS`). Phase 1 makes that resolution one function, shared by `run_agent_chat` and the validator, so the two cannot drift. An agent whose own or fleet cap is 10 already runs at 15, so `set max_iterations 15`, or any value up to 15, is refused. The same holds for any `set` equal to the agent's current value.
 - Refused at save, every op on an agent whose turn takes the pipeline fast path (`skip_llm`, or a decision agent: `is_decision_agent`). That path returns before the turn reads any override (persona, guardrails, temperature, reasoning effort, iteration cap, Prompts, skills), and the decision agent reads the stored persona, so every variant there would run the reference (`plan_launch` already runs such an agent once, model-independent). A shared variant skips such an agent in the plan, with its reason.
-- Checked again in the plan, since the reference can change after the save (the agent's, its home fleet's or the platform's cap, a persona edit): a change that resolves to no change is skipped with its reason, as below. A shared variant is checked per agent there.
-- Skipped in the plan, per model: `set temperature` on a model that drops the parameter (`omit_temperature`, `llm/MODEL_CAPABILITIES.md`), and any op whose parameter the model does not take. The (variant, subject, model) cell gets no run and the launch response lists it with its reason, as `plan_comparison` lists a placebo target an agent lacks (`ComparisonPlan.skipped`, `target_skipped`). A shared variant is checked per agent the same way.
+- Checked again in the plan, since the reference can change after the save (the agent's, its home fleet's or the platform's cap, a persona edit): a variant with a change that no longer applies refuses the launch (422), naming the variant and the change, before anything is written. The admin edits or disables it; a variant left out silently would read as measured. A shared variant is checked per agent there.
+- Skipped in the plan, per model: `set temperature` on a model that drops the parameter (`omit_temperature`, `llm/MODEL_CAPABILITIES.md`), and `set reasoning_effort` on a model that takes no effort at that level or below (`supported_effort` is `None`). The (variant, subject, model) cell gets no run, and the estimate lists it with its reason (`skipped`), as `plan_comparison` lists a placebo target an agent lacks (`ComparisonPlan.skipped`, `target_skipped`): `model_skip_reason`, `services/evaluation/variants/launch.py`. A shared variant is checked per agent the same way.
 
 ### D4. What stays fixed is on the evaluation (Q2)
 
@@ -132,7 +132,7 @@ The engine builds the run's overrides from `variant_snapshot`, never from the va
 - **Multiplicity**: Holm over {quality, cost} x the variants of one subject x model. One family per subject x model because that is the question a reader acts on ("does this change help this agent on this model"); a family across models would make a variant's significance on one model depend on how many other models the launch happened to include. Today's placebo statistics correct across the targets of one agent x model, quality and tokens separately, and leave no-target uncorrected; the generalisation corrects every comparison it reports.
 - **Practical significance**: an outcome moves only when it is significant **and** its point estimate exceeds a minimum effect: 2 points of Overall Quality on its 0-100 scale (Platform Health's margin), 5% of cost. A significant 0.3-point change on 200 entries is "no meaningful difference", not an improvement. The informational rows use the same rule, 10% for duration, which follows provider load as much as the variant.
 - **Verdicts**, per variant and subject x model: `better`, `worse`, `trade_off` (quality and cost move in opposite meaningful directions), `no_meaningful_difference`, `not_computable` (fewer than 3 paired entries, a failed run). The placebo wording (`beats_placebo`, `no_better_than_placebo`...) becomes a presentation of the same result when the variant's change is a `placebo`, with the reference and variant roles swapped; the preset's verdict rests on cost where today's rests on tokens, a change its card states.
-- **One trial**: allowed and labelled: the interval then covers entry sampling only, not the model's run-to-run noise. The default is 3 trials; a launch with fewer shows the note on its card.
+- **One trial**: allowed and labelled: the interval then covers entry sampling only, not the model's run-to-run noise. The default is 5 trials, the placebo's (`DEFAULT_TRIALS_WITH_VARIANTS`); a launch with fewer shows the note on its card.
 
 ### D9. Fairness (Q6)
 
@@ -228,13 +228,15 @@ The validator resolves every target against the agent as the evaluation's owner 
 
 ### 6.2 Launching
 
-`POST /evaluations/{id}/trigger` gains `variants` (`"enabled"` by default, a list of ids, or `[]`) and `trials` (default 1 without variants, 3 with). `POST /evaluations/{id}/estimate` answers D12 for the same body. The plan is `plan_launch`'s, multiplied: for each subject x model, the reference plus each applicable variant (a shared variant on each agent; an agent's variant on that agent; none on a flow or external subject), times the trials, in the seeded interleaved order. `add_launch_runs` loses its placebo-specific `comparison` argument in favour of a list of planned `(subject, model, variant, trial)`; every run of the call shares one `launch_id` (#3286).
+`POST /evaluations/{id}/trigger` gains `variants` (`"enabled"` by default, a list of ids, or `[]`) and `trials` (default 1 without variants, 5 with). `POST /evaluations/{id}/estimate` answers D12 for the same body. The plan is `plan_launch`'s, multiplied (`plan_variant_launch`, `services/evaluation/variants/launch.py`): for each subject x model, the reference plus each applicable variant (a shared variant on each agent; an agent's variant on that agent; none on a flow or external subject), times the trials, in the seeded interleaved order. `add_launch_runs` loses its placebo-specific `comparison` argument in favour of a list of planned runs (`OrderedRun`: subject, model, trial and the run's own columns, a variant's or a placebo arm's); every run of the call shares one `launch_id` (#3286).
+
+A launch with variants or trials is refused (422, nothing written) for: an id that is not one of the evaluation's variants, callback mode (an external system would have to answer every variant and trial), a placebo comparison in the same body, a variant its agent no longer accepts (D3), the execution cap (D12); a Full Loop launch whose agents hold tools that run unapproved asks for `confirm_write_tools` (D9). The agent tool `trigger_evaluation` launches the reference only until phase 2 (section 6.6).
 
 The schedule and Platform Health launch the reference only unless their configuration names variants (a scheduled regression check stays one run per subject x model).
 
 ### 6.3 Applying a variant in the turn
 
-At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog. Several ops write the same key, so the merge is per entry, never per key:
+At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog (`variant_overrides`, `services/evaluation/variants/apply.py`). A `pin` whose version no longer exists fails the run, naming the variant and the version. Several ops write the same key, so the merge is per entry, never per key:
 
 - map keys (`skill_versions`, `skill_substitutes`) merge entry by entry over the snapshot's: `pin skill:A` changes A's pin and leaves every other skill on its snapshot version;
 - list keys (`skill_ids_removed`) take the union;
@@ -295,12 +297,12 @@ Each phase ships alone and leaves chat and assignments unchanged.
 | Evaluated turn differs from chat on provider and prompt order, so a model or temperature effect measures something chat does not do | #3282, independent of this design; the card states the evaluation's execution conditions |
 | One Platform Health copy serves both arms, so each arm's write warning counts the other's writes | Counted by the arm's run ids, not by copy (section 6.7) |
 | A target removed or renamed between saving and running | Resolved again at run start; the run fails with the reason (D3) |
-| A paid run measures a change the model or agent ignores | Applicability per op: refused at save or skipped in the plan with its reason (D3) |
+| A paid run measures a change the model or agent ignores | Applicability per op: refused at save, refused at launch when the agent changed since, skipped per model with its reason (D3) |
 | A lone variant run re-run with no reference to compare | Replay refuses every run of a variant launch; trigger-from-runs takes it only with its whole launch; resume keeps its launch (D6) |
 
 ## 9. Open questions for review
 
 1. Shared variants (`set` ops on every agent): in the first delivery, or per-agent variants only? Built so far: per-agent only (#4966, `agent_id` NOT NULL). Shared variants would add a nullable `agent_id` without changing the per-agent ones; awaiting product confirmation.
-2. Default trials with variants: 3 (proposed) or the placebo's 5?
+2. ~~Default trials with variants: 3 (proposed) or the placebo's 5?~~ Decided: 5, the placebo's (#6193).
 3. Should a scheduled evaluation be allowed to run variants, or stay a reference-only regression check?
 4. Phase 5 (Platform Health) before or after phase 4 (placebo)?

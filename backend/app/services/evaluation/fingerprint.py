@@ -121,6 +121,7 @@ def compute_input_fingerprint(
     output_format: str | None = None,
     output_schema: dict | None = None,
     placebo: dict | None = None,
+    variant: list[dict[str, object]] | None = None,
     flow_id: Any = None,
     flow_version: int | None = None,
     external_subject: dict | None = None,
@@ -156,6 +157,11 @@ def compute_input_fingerprint(
 
     ``placebo`` is a placebo comparison's control arm: its arm, trial and
     placebo snapshot. Left out for every other run, whose fingerprint is unchanged.
+
+    ``variant`` is the changes a variant run applies (dev-docs/evaluation-variants.md,
+    D10): a variant carries the reference's version snapshot, so without them
+    its answer would be stored under the reference's fingerprint. Left out for
+    the agent as configured, whose fingerprint is unchanged.
 
     ``flow_id`` and ``flow_version`` name a flow subject (#8257) in place of the
     agent: every save of a flow writes a new version. Left out for an agent,
@@ -195,6 +201,8 @@ def compute_input_fingerprint(
             payload["require_tool_approval"] = True
     if placebo is not None:
         payload["placebo"] = _canonical(placebo)
+    if variant:
+        payload["variant"] = _canonical(variant)
     if output_format == "json":
         payload["output_contract"] = {
             "format": "json",
