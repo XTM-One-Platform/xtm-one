@@ -1249,6 +1249,7 @@ microsoft:list_microsoft_chat_messages
 microsoft:list_microsoft_chats
 microsoft:list_microsoft_document_comments
 microsoft:list_microsoft_drive_files
+microsoft:list_microsoft_drive_item_permissions
 microsoft:list_microsoft_emails
 microsoft:list_microsoft_event_occurrences
 microsoft:list_microsoft_flagged_emails
