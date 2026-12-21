@@ -86,6 +86,39 @@ class IntuneIntegration(BaseIntegration):
 # ---------------------------------------------------------------------------
 
 
+#: The managedDevices properties ``_fmt_device`` prints, sent as ``$select`` by the
+#: device read and list: Graph leaves ``wiFiMacAddress`` (and other properties)
+#: null in a managedDevices response unless ``$select`` names them.
+_DEVICE_SELECT = ",".join(
+    (
+        "id",
+        "deviceName",
+        "operatingSystem",
+        "osVersion",
+        "manufacturer",
+        "model",
+        "serialNumber",
+        "complianceState",
+        "managementAgent",
+        "userPrincipalName",
+        "enrolledDateTime",
+        "lastSyncDateTime",
+        "azureADDeviceId",
+        "wiFiMacAddress",
+        "ethernetMacAddress",
+    )
+)
+
+_NOT_REPORTED = "not reported"
+
+
+def _reported(d: dict[str, Any], key: str) -> str:
+    """The property's value, or "not reported" when Graph returns it null or empty."""
+    value = d.get(key)
+    text = str(value).strip() if value is not None else ""
+    return text or _NOT_REPORTED
+
+
 def _fmt_device(d: dict[str, Any]) -> str:
     name = d.get("deviceName", "Unknown")
     os = d.get("operatingSystem", "?")
@@ -103,7 +136,10 @@ def _fmt_device(d: dict[str, Any]) -> str:
         f"• {name} (ID: {device_id})\n"
         f"  OS: {os} {os_ver} | Model: {manufacturer} {model} | Serial: {serial}\n"
         f"  Compliance: {compliance} | Management: {mgmt}\n"
-        f"  Owner: {owner} | Enrolled: {enrolled} | Last sync: {last_sync}"
+        f"  Owner: {owner} | Enrolled: {enrolled} | Last sync: {last_sync}\n"
+        f"  Entra device id: {_reported(d, 'azureADDeviceId')} | "
+        f"Wi-Fi MAC: {_reported(d, 'wiFiMacAddress')} | "
+        f"Ethernet MAC: {_reported(d, 'ethernetMacAddress')}"
     )
 
 
@@ -268,7 +304,7 @@ def build_tools(
         device_name: str = "",
         user_principal_name: str = "",
     ) -> str:
-        params: dict[str, Any] = {"$top": max(1, min(top, 100))}
+        params: dict[str, Any] = {"$top": max(1, min(top, 100)), "$select": _DEVICE_SELECT}
         odata_filter = _device_filter(
             odata_filter=filter.strip(),
             search=search.strip(),
@@ -308,6 +344,7 @@ def build_tools(
                 f"{_BASE_URL}/deviceManagement/managedDevices/{device_id}",
                 _PROVIDER,
                 "get device details",
+                params={"$select": _DEVICE_SELECT},
             )
             if err:
                 return err
@@ -571,7 +608,7 @@ def build_tools(
     device_tools = [
         ToolDefinition(
             name="intune_list_devices",
-            description="List managed devices in Microsoft Intune. Filter by device name, owner, compliance state, OS, or search. Returns device name, OS, compliance status, owner, and last sync time.",
+            description='List managed devices in Microsoft Intune. Filter by device name, owner, compliance state, OS, or search. Returns device name, OS, compliance status, owner, last sync time, Entra device id and Wi-Fi / Ethernet MACs ("not reported" when the device has not sent them, often on macOS).',
             input_schema={
                 "type": "object",
                 "properties": {
@@ -620,7 +657,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_get_device",
-            description="Get detailed information about a specific managed device by its ID. Returns full device properties including hardware info, compliance state, and enrollment details.",
+            description='Get detailed information about a specific managed device by its ID. Returns hardware info, compliance state, enrollment details, Entra device id (azureADDeviceId) and Wi-Fi / Ethernet MACs; a MAC is often "not reported" on macOS when the device has not sent it, it is never hidden by the tool.',
             input_schema={
                 "type": "object",
                 "properties": {

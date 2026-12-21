@@ -129,6 +129,8 @@ _DRIFT_ASSET = "surface_drift:openaev:"
 SENSOR_REPORTING = "sensor_reporting"
 AGENT_REPORTING = "agent_reporting"
 STILL_UNCOVERED = "still_uncovered"
+#: #6395: a ``no_sensor`` device whose possible match (kept apart by the identity engine) has an active sensor.
+SENSOR_ON_POSSIBLE_MATCH = "sensor_on_possible_match"
 #: #4815: a ``blind_spot`` naming a signal source as a missing inventory source: never a coverage gap.
 SIGNAL_SOURCE_NOT_INVENTORY = "signal_source_not_inventory"
 _SENSOR_GAP = "blind_spot:xtm_one:"
@@ -204,6 +206,7 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         SYNC_RESTORED,
         SUPERSEDED_BY_LIVE_RECORD,
         SENSOR_REPORTING,
+        SENSOR_ON_POSSIBLE_MATCH,
         AGENT_REPORTING,
         SIGNAL_SOURCE_NOT_INVENTORY,
         DECLARED,
@@ -284,6 +287,9 @@ class CoverageContext:
     #: #6375: inventory source -> its freshest sighting of any device of the organization. A source with
     #: nothing fresher than a device's own sighting has stopped syncing, so its silence proves nothing.
     source_alive: dict[str, datetime] = dc_field(default_factory=dict)
+    #: #6395: device key (``asset:<id>``) of a ``no_sensor`` gap -> its possible matches holding an EDR record
+    #: (``ctem_sensor_coverage.match_sensors``): a match with an active sensor ends the gap.
+    sensor_matches: dict[str, list[dict[str, Any]]] = dc_field(default_factory=dict)
 
 
 def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[str, ...]) -> dict[str, datetime]:
@@ -407,7 +413,7 @@ def _sensor_device(key: str) -> tuple[str, str]:
     if not key.startswith(_SENSOR_GAP):
         return "", ""
     detail, _, device = key[len(_SENSOR_GAP) :].partition(":")
-    if detail not in ("no_sensor", "sensor_silent") or not device.startswith(("asset:", "record:")):
+    if detail not in ("no_sensor", "sensor_silent", "merge_candidate") or not device.startswith(("asset:", "record:")):
         return "", ""
     return detail, device
 
@@ -484,6 +490,24 @@ def _decide_blind_spot(
 ) -> Verdict:
     detail, device = _sensor_device(key)
     if detail:
+        if detail == "merge_candidate" and device in coverage.sensor_seen:
+            # #6395: the two assets were merged since (or the device's own sensor reports): reconciled.
+            return Verdict(False, SENSOR_REPORTING, f"device {device}: an EDR sensor now reports it")
+        if detail != "sensor_silent" and device not in coverage.sensor_seen:
+            # #6395: not merged is not uncovered: a possible match of the device with an active sensor.
+            from app.services.ctem_sensor_coverage import active_match
+
+            match = active_match(coverage.sensor_matches.get(device), limit)
+            if detail == "merge_candidate":
+                # The reconciliation holds while the match still reports and the two assets stay apart.
+                return Verdict(True, STILL_UNCOVERED) if match is not None else Verdict(True, NOT_READABLE)
+            if match is not None:
+                return Verdict(
+                    False,
+                    SENSOR_ON_POSSIBLE_MATCH,
+                    f"device {device}: an EDR sensor reports its possible match asset:{match.get('asset_id')} "
+                    f"(same {match.get('kind')}), kept apart by the inventory",
+                )
         if device not in coverage.sensor_seen:
             # No EDR record of the device: still a no_sensor gap; a silent sensor whose record is gone holds too.
             return Verdict(True, STILL_UNCOVERED if detail == "no_sensor" else NOT_READABLE)
@@ -1171,6 +1195,17 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     except Exception:
         logger.warning("CTEM re-scope: the coverage records of %s are unreadable", organization_id, exc_info=True)
         return None
+    sensor_matches: dict[str, list[dict[str, Any]]] = {}
+    unsensored = [uuid.UUID(d[len("asset:") :]) for d in devices if d.startswith("asset:") and d not in sensor_seen]
+    if unsensored:
+        # #6395: the possible matches of the gaps' assets no EDR record of their own reports. Unreadable:
+        # none, so every gap is judged on its own asset as before (never a close on a doubt).
+        from app.services.ctem_sensor_coverage import match_sensors
+
+        try:
+            sensor_matches = await match_sensors(db, organization_id, unsensored)
+        except Exception:
+            logger.warning("CTEM re-scope: the possible matches of %s are unreadable", organization_id, exc_info=True)
     mode = ExecutorMode()
     edr_by_host: dict[str, datetime | None] = {}
     if agent_ids or hosts:
@@ -1189,6 +1224,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         device_seen=device_seen,
         host_assets=host_assets,
         source_alive=source_alive,
+        sensor_matches=sensor_matches,
     )
 
 

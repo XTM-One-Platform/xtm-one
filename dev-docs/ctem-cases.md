@@ -2058,7 +2058,15 @@ and names those later than the write plus 60 s. Nothing is refused: the text is
 stored, a system `note` event names the times on the case history, and the
 answer carries `time_after_write` and `time_note` so the agent corrects them in
 the same run. A time after a future-facing word (expires, due, scheduled, next,
-deadline, valid) is a plan and is not read. The task-result readers
+deadline, valid, SLA, target, review date, "by" right before the time) is a
+plan and is not read; a deadline noun followed by an observation verb ("target
+host read at") is still judged. A time inside a quoted span of its line is a
+quotation and is not read. A time equal, to the minute, to a planned field of
+the case (`sla_due_at`, `due_at`, `accepted_until`) or to the due time of a
+timer the writing run armed is a plan (#6390). The shared-state writer runs the
+same text rules through `value_times_after`, which also skips the leaves under
+a planned key (`due_at`, `next_check_at`); it ties to no object and passes no
+planned times. Work item notes are not checked. The task-result readers
 (`get_task_result`, `get_full_task_result`) run the same check on a delegated
 answer against the task's `completed_at` and add one `[platform]` line naming
 the times, so an orchestrator never relays them as observed.
