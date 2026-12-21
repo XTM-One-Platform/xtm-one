@@ -45,6 +45,16 @@ def reference_run() -> ColumnElement[bool]:
     )
 
 
+def outside_placebo_comparison() -> ColumnElement[bool]:
+    """Every run but a stored placebo comparison's: the agent as configured and its variant launches, every trial.
+
+    What the evaluation package carries (dev-docs/reference/evaluations.md §11): a
+    variant's run and a trial carry their variant and trial index; a comparison's
+    arms have no place in it.
+    """
+    return EvaluationRun.placebo_comparison_id.is_(None)
+
+
 def configured_agent_run() -> ColumnElement[bool]:
     """The agent as configured, any trial, a stored placebo comparison's real arm included."""
     return and_(EvaluationRun.arm == "real", EvaluationRun.variant_id.is_(None))

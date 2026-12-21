@@ -61,7 +61,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `arm`, `trial_index`, `placebo_*` | Placebo only; `real`, 0, NULL outside a comparison. |
 | `variant_id`, `variant_snapshot` | The variant the run ran, NULL for the agent as configured. No FK, no index, as `placebo_comparison_id`. `variant_snapshot` (JSONB) is the variant as resolved at creation: name, revision, the changes with the names and versions they resolved to; the run's overrides are built from it, never from the variant's row (`variant_overrides`, `services/evaluation/variants/apply.py`), so editing or deleting the variant leaves its runs as they ran. Written by a variant launch (§3, `POST /{id}/trigger`) and served on the run. |
 
-**The reference's runs**: the reads that rank or summarise the agent as configured keep `placebo_comparison_id IS NULL AND variant_id IS NULL AND trial_index = 0` (`reference_run()`, `services/evaluation/reference_runs.py`): `GET /{id}/runs?exclude_comparisons=true`, the chart, Overall Performance's basis (§6), persona improvement's baseline run, the placebo estimate's mean tokens, the export (§11). The cross-evaluation comparison keeps every trial of the agent as configured (`configured_agent_run()`: `arm = real`, `variant_id IS NULL`). No other module spells either condition (`tests/test_evaluation_reference_runs.py`).
+**The reference's runs**: the reads that rank or summarise the agent as configured keep `placebo_comparison_id IS NULL AND variant_id IS NULL AND trial_index = 0` (`reference_run()`, `services/evaluation/reference_runs.py`): `GET /{id}/runs?exclude_comparisons=true`, the chart, Overall Performance's basis (§6), persona improvement's baseline run, the placebo estimate's mean tokens. The export (§11) keeps every run but a placebo comparison's (`outside_placebo_comparison()`), each with its trial and variant. The cross-evaluation comparison keeps every trial of the agent as configured (`configured_agent_run()`: `arm = real`, `variant_id IS NULL`). No other module spells either condition (`tests/test_evaluation_reference_runs.py`).
 
 **Run states**
 
@@ -739,7 +739,10 @@ evaluation-<slug>.zip
                         persona_version_number, prompt_versions, agent_config_versions, skill_versions,
                         metric_suite_version, scorer_selection, score,
                         f1_score, duration_seconds, completed_entries, total_entries, error,
-                        started_at, completed_at, created_at, launch_id }] }
+                        started_at, completed_at, created_at, launch_id,
+                        trial_index, variant_index, variant_snapshot }],
+  "variants": [{ index, agent_index, name, changes, enabled, position }
+               | { index, agent_index, name, deleted: true }] }
 ```
 
 ### `evaluation_runs/run-<i>.json`
@@ -757,7 +760,8 @@ evaluation-<slug>.zip
 - **Format version**: `version` is exactly `1`. A key is added without a bump and is optional on both sides; a bump would make every deployed server refuse every package. The embedded dataset package has its own version and reader (§2).
 - **`launch_id`**: the runs sharing one in the package are one launch of the import, under an id drawn by the import, so two imports of one package are two launches; a run without one (an older package) gets none.
 - **`entry_ref`**: a result names its entry by dataset index and position, never by id. A result whose entry was deleted or unlinked still counts toward its run's headlines and is exported with `entry_ref: null`.
-- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, and the runs outside the reference (§1): a placebo comparison's, a variant's, a repeated trial (the package carries no arm, variant or trial). An evaluation with a flow or a bare-model subject is refused (422): a package carries agents.
+- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, a placebo comparison's runs (the package carries no arm), and a variant's `revision` (an imported variant starts at 1). An evaluation with a flow or a bare-model subject is refused (422): a package carries agents.
+- **Variants** ([variants](../evaluation-variants.md), section 5; `services/evaluation/variants/package.py`): each variant of an exported agent, by its agent's `index`; a variant run carries its trial, `variant_index` and `variant_snapshot`. A deleted variant whose runs the package carries is a `deleted` entry (name from a run's snapshot): on import its runs share one fresh `variant_id` and no variant is created. On import, a change naming an element of the exporting instance (`prompt:<id>`, `skill:<id>`, `pin persona`: versions do not travel) is dropped, then each other change is checked against the imported agent as saving checks it (`check_against_agent`) and dropped when refused; every drop is a line of the response's `warnings`, and a variant left with no change is not created. An imported run keeps `variant_snapshot` as it ran: readable, never replayed (replay and trigger-from-runs refuse a variant launch's runs).
 - **Every setting**: `EVALUATION_SETTINGS` and `EVALUATION_AGENT_SETTINGS` (`services/evaluation/settings.py`) are the lists create, copy, export and import read; `tests/test_evaluation_settings.py` fails on a model column in no list.
 
 ### Import refusals
@@ -768,7 +772,7 @@ evaluation-<slug>.zip
 |---|---|
 | 413 | upload over 500 MB; members declaring over 2 GB uncompressed, or expanding past it; `evaluation.json` or an agent bundle over 32 MB, a results file over 256 MB uncompressed |
 | 400 | not a ZIP; no `evaluation.json` (exact, `./`-stripped or shallowest suffix match, so a wrapping folder is accepted) or not JSON; `version` ≠ 1; `export_type` ≠ `evaluation_package` |
-| 400 | a wrong type, range or column length in `evaluation.json` or a results file (the detail names file and field); two agents or datasets on one `index`, two datasets on one `position`; an embedded agent bundle missing or not an `ImportAgentRequest`; an embedded dataset missing; an `entry_ref` naming no entry of the package |
+| 400 | a wrong type, range or column length in `evaluation.json` or a results file (the detail names file and field); two agents, datasets or variants on one `index`, two datasets on one `position`; a variant saving would refuse whatever the agent (an op or target outside the catalog, a bad value, two changes on one target, a blank name or the reference's label, two names of one agent equal ignoring case, more than 20 per agent, an op LLM Only cannot apply on an LLM Only evaluation); a run's `variant_index` without its `variant_snapshot` or the reverse, or naming no variant of its agent; a `trial_index` outside 0-29; an embedded agent bundle missing or not an `ImportAgentRequest`; an embedded dataset missing; an `entry_ref` naming no entry of the package |
 | as the dataset import | its refusals, prefixed with the embedded path (`dependencies/datasets/dataset-0.zip: …`), including 422 for a position tie on a position a result names |
 | 422 | `execution_mode` other than `llm_only`/`full_loop`; a setting create refuses; an agent's settings or extractor invalid for the family |
 

@@ -178,8 +178,10 @@ class ExtractorSampleResultResponse(BaseModel):
 
 
 from app.api.v1.schemas.column_limits import column_length_validator, lone_surrogate_validator
-from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun, EvaluationVariant
 from app.services.evaluation.settings import PENALTY_FACTOR_MAX, SubScoreWeights
+from app.services.evaluation.variants.ops import MAX_CHANGES_PER_VARIANT, ChangeRefusedError, check_changes, check_name
+from app.services.evaluation.variants.store import MAX_VARIANTS_PER_AGENT
 from app.services.evaluation_placebo import MAX_TRIALS_PER_ENTRY, PlaceboConfig, placebo_mode_error
 
 _EVALUATION_COLUMN_FIELDS = ("name", "execution_mode", "run_mode", "evaluator_model", "quality_source")
@@ -1256,6 +1258,54 @@ class PackagedRunResults(BaseModel):
     results: list[PackagedResult] | None = None
 
 
+def _checked_changes(changes: list[dict[str, object]]) -> None:
+    try:
+        check_changes(changes)
+    except ChangeRefusedError as refused:
+        raise ValueError(str(refused)) from None
+
+
+class PackagedVariantSnapshot(BaseModel):
+    """A variant run's ``variant_snapshot``: the variant as it ran, kept as sent, read, never replayed."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(min_length=1, max_length=100)
+    revision: PackageInt = 1
+    changes: list[dict[str, object]] = Field(max_length=MAX_CHANGES_PER_VARIANT)
+
+    @model_validator(mode="after")
+    def _changes_of_the_catalog(self) -> "PackagedVariantSnapshot":
+        _checked_changes(self.changes)
+        return self
+
+
+class PackagedVariant(BaseModel):
+    """A variant of the evaluation (``variants``), on the agent at ``agent_index`` in ``dependencies.agents``."""
+
+    index: PackageInt
+    agent_index: PackageInt
+    name: str = Field(min_length=1, max_length=100)
+    changes: list[dict[str, object]] = Field(default_factory=list, max_length=MAX_CHANGES_PER_VARIANT)
+    enabled: bool = True
+    position: PackageInt | None = None
+    #: Deleted on the exporting instance; the package carries its runs. No variant is created.
+    deleted: bool = False
+
+    _fit_columns = column_length_validator(EvaluationVariant, "name", stripped=True)
+
+    @model_validator(mode="after")
+    def _a_variant_as_saved(self) -> "PackagedVariant":
+        if self.deleted:
+            return self
+        try:
+            self.name = check_name(self.name)
+        except ChangeRefusedError as refused:
+            raise ValueError(str(refused)) from None
+        _checked_changes(self.changes)
+        return self
+
+
 class PackagedRun(BaseModel):
     #: The ``index`` of its agent in ``dependencies.agents``; skipped when it names none.
     agent_index: PackageInt | None = None
@@ -1287,6 +1337,11 @@ class PackagedRun(BaseModel):
     #: The source run's launch; the runs sharing one get one launch of their own
     #: on import. Absent in older packages.
     launch_id: str | None = None
+    #: Its trial in its launch; 0 when absent.
+    trial_index: Annotated[int, Field(ge=0, lt=MAX_TRIALS_PER_ENTRY)] = 0
+    #: A variant's run: the ``index`` of its variant in ``variants``, with the variant as it ran.
+    variant_index: PackageInt | None = None
+    variant_snapshot: PackagedVariantSnapshot | None = None
 
     _fit_columns = column_length_validator(EvaluationRun, "model_id", "trigger_reason", "metric_suite_version")
     _no_lone_surrogates = lone_surrogate_validator(EvaluationRun)
@@ -1353,6 +1408,37 @@ class EvaluationPackage(BaseModel):
     evaluation_runs: list[PackagedRun] | None = None
     #: The name older packages give ``evaluation_runs``.
     runs: list[PackagedRun] | None = None
+    #: The evaluation's variants; absent in older packages.
+    variants: list[PackagedVariant] | None = None
+
+    @model_validator(mode="after")
+    def _variants_as_saved_and_named_by_their_runs(self) -> "EvaluationPackage":
+        variants = self.variants or []
+        by_index: dict[int, PackagedVariant] = {}
+        for variant in variants:
+            if variant.index in by_index:
+                raise ValueError(f"variants: index {variant.index} is used twice")
+            by_index[variant.index] = variant
+        live: dict[int, list[str]] = {}
+        for variant in variants:
+            if variant.deleted:
+                continue
+            names = live.setdefault(variant.agent_index, [])
+            if variant.name.casefold() in names:
+                raise ValueError(f"variants: agent {variant.agent_index} has two variants named '{variant.name}'")
+            names.append(variant.name.casefold())
+            if len(names) > MAX_VARIANTS_PER_AGENT:
+                raise ValueError(f"variants: agent {variant.agent_index} has more than {MAX_VARIANTS_PER_AGENT}")
+        for position, run in enumerate(self.evaluation_runs if self.evaluation_runs is not None else self.runs or []):
+            where = f"evaluation_runs.{position}"
+            if (run.variant_index is None) != (run.variant_snapshot is None):
+                raise ValueError(f"{where}: a variant's run carries both variant_index and variant_snapshot")
+            if run.variant_index is None:
+                continue
+            named = by_index.get(run.variant_index)
+            if named is None or named.agent_index != run.agent_index:
+                raise ValueError(f"{where}: variant_index {run.variant_index} names no variant of its agent")
+        return self
 
 
 # ---------------------------------------------------------------------------

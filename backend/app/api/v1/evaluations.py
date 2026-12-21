@@ -237,7 +237,7 @@ from app.services.evaluation.ownership import (
     transfer_evaluation_module_entity,
     transfer_response,
 )
-from app.services.evaluation.reference_runs import any_in_variant_launch, reference_run
+from app.services.evaluation.reference_runs import any_in_variant_launch, outside_placebo_comparison, reference_run
 from app.services.evaluation.resume_secret import (
     RESUME_SECRET_KEY,
     resume_secret,
@@ -274,7 +274,7 @@ from app.services.evaluation.tags import (
 from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
 from app.services.evaluation.training.dataset_use import training_datasets
 from app.services.evaluation.variants import store as variant_store
-from app.services.evaluation.variants.ops import ChangeRefusedError
+from app.services.evaluation.variants.ops import ChangeRefusedError, check_changes
 from app.services.evaluation_continuation import (
     TERMINAL_RUN_STATUSES,
     CallbackOutcome,
@@ -1097,16 +1097,18 @@ async def _build_evaluation_export_bundle(
             }
         )
 
-    # 3) Runs + results for this evaluation. A placebo comparison's runs, a
-    # variant's and a launch's repeated trials stay out: the bundle carries no
-    # arm, variant or trial (#4616), so an import would turn them into the
-    # agent's own configurations.
+    # 3) Runs + results for this evaluation, each with its trial and its
+    # variant. A placebo comparison's runs stay out: the package carries no arm,
+    # so an import would turn them into the agent's own configurations.
     runs_result = await db.execute(
         select(EvaluationRun)
-        .where(EvaluationRun.evaluation_id == evaluation.id, reference_run())
+        .where(EvaluationRun.evaluation_id == evaluation.id, outside_placebo_comparison())
         .order_by(EvaluationRun.created_at)
     )
     runs = runs_result.scalars().all()
+    from app.services.evaluation.variants.package import exported_variants
+
+    variants = await exported_variants(db, evaluation.id, agent_index_by_id, runs)
 
     runs_definition: list[dict] = []
     run_result_files: list[dict] = []
@@ -1210,6 +1212,13 @@ async def _build_evaluation_export_bundle(
                 # Which runs were launched together; null on a run
                 # stored before launches were recorded.
                 "launch_id": str(run.launch_id) if run.launch_id else None,
+                "trial_index": run.trial_index or 0,
+                # A variant's run: its variant in ``variants`` and the variant as it ran.
+                **(
+                    {"variant_index": variants.index_by_id[run.variant_id], "variant_snapshot": run.variant_snapshot}
+                    if run.variant_id in variants.index_by_id and run.variant_snapshot
+                    else {"variant_index": None, "variant_snapshot": None}
+                ),
             }
         )
         run_result_files.append(
@@ -1247,6 +1256,7 @@ async def _build_evaluation_export_bundle(
             "datasets": datasets_bundle,
         },
         "evaluation_runs": runs_definition,
+        "variants": variants.entries,
     }
 
     return {
@@ -3704,6 +3714,17 @@ async def import_evaluation(
 
     dependencies = package.dependencies or PackagedDependencies()
     agent_deps = sorted(dependencies.agents or [], key=lambda d: d.index)
+    # A variant LLM Only cannot apply, as saving it on this evaluation would be refused.
+    packaged_variants = package.variants or []
+    for position, packaged_variant in enumerate(packaged_variants):
+        if packaged_variant.deleted:
+            continue
+        try:
+            check_changes(packaged_variant.changes, llm_only=imported_execution_mode != "full_loop")
+        except ChangeRefusedError as refused:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid evaluation.json: variants.{position}: {refused}"
+            ) from None
     agent_settings = _imported_agent_settings([d.model_dump() for d in agent_deps], imported_settings["family"])
     # Each embedded agent bundle is read and created as the agent import does it.
     from app.api.v1.agent_import import create_agent_from_bundle
@@ -3850,6 +3871,19 @@ async def import_evaluation(
                 )
             )
 
+        # The variants, on the imported agents: what names the exporting
+        # instance, or what the imported agent refuses, is dropped and said.
+        from app.services.evaluation.variants.package import import_variants
+
+        imported_variants = await import_variants(
+            db,
+            evaluation_id=evaluation.id,
+            variants=packaged_variants,
+            agent_ids_by_index=imported_agent_ids_by_index,
+            llm_only=imported_execution_mode != "full_loop",
+            created_by=user.id,
+        )
+
         # Each source launch becomes one launch of this import: its
         # runs stay together, under an id of their own here. A run without one
         # (an older package) stays without one, grouped by its minute.
@@ -3904,6 +3938,16 @@ async def import_evaluation(
                 created_at=_parse_optional_datetime(run_bundle.created_at) or datetime.now(UTC),
                 launch_id=(
                     imported_launch_ids.setdefault(run_bundle.launch_id, uuid.uuid4()) if run_bundle.launch_id else None
+                ),
+                trial_index=run_bundle.trial_index,
+                # Readable as it ran, never replayed: a variant launch's runs are not re-run alone.
+                variant_id=(
+                    imported_variants.id_by_index.get(run_bundle.variant_index)
+                    if run_bundle.variant_index is not None
+                    else None
+                ),
+                variant_snapshot=(
+                    run_bundle.variant_snapshot.model_dump(mode="json") if run_bundle.variant_snapshot else None
                 ),
             )
             db.add(run)
@@ -4038,6 +4082,8 @@ async def import_evaluation(
                 "dataset_count": len(imported_dataset_ids_by_index),
                 "run_count": len(run_definitions),
                 "placebo_targets_dropped": dropped_placebo_targets,
+                "variant_count": imported_variants.created,
+                "variant_warnings": imported_variants.warnings,
             },
             request=request,
         )
@@ -4064,6 +4110,7 @@ async def import_evaluation(
             f"Placebo target {key} was dropped: it names a skill of the exporting instance"
             for key in dropped_placebo_targets
         ),
+        *imported_variants.warnings,
         *_unavailable_model_warnings(response),
     ]
     return response
