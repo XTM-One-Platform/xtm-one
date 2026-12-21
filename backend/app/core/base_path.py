@@ -165,6 +165,7 @@ SPA_FIRST_SEGMENTS: frozenset[str] = frozenset(
         "profile",
         "prompts",
         "public",
+        "redirect",
         "register",
         "reports",
         "reset-password",
