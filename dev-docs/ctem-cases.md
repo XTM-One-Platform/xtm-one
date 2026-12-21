@@ -1770,8 +1770,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `blockers`, `decision`: what a person decides when no path closes it).
   `open_at_source` counts the rows a source still reports open (accepted rows
   apart), and `with_head_counts` makes it the head's `open_at_source_count` on
-  every case, open or resolved, on the page and in `get_ctem_case`; the member
-  issues' own count stays served as `open_at_source_issue_count`. A row whose
+  every case, open or resolved, on the page and in both `get_ctem_case`
+  handlers (`ctem_cases.case_answer`, once per answer); the member issues' own
+  count stays served as `open_at_source_issue_count`. A row whose
   state is fixed, not affected or accepted is never counted affected, a retest
   newer than an open source included; the live read gives the silent-device
   rule its clock.
