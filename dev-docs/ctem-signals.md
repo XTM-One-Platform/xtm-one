@@ -389,6 +389,20 @@ in `evidence.assets`. Nothing is evaluated while no record of an EDR source
 exists (`skipped: no_edr_source`): without a sensor fleet every host would
 read as a blind spot.
 
+A person's decision and an offline device are never re-raised (#6397). A
+finding is not recorded when the device's record carries a lifecycle tag, or
+when (`no_sensor`) its EDR record was excluded from its sync by a person
+(counted `retired`); nor when the device's latest case on any trigger path was
+closed `not_relevant` and no record has seen the device since that close
+(counted `closed_not_relevant`; a sighting after the close raises again). Every
+finding, `no_sensor` included, goes through the #4803 premise check: a
+`no_sensor` device whose dated device-reported sources (an identity provider's
+sign-in never counts) were all last seen past the threshold is handed to the
+stale-asset path (counted `no_sensor_offline`), and a silent sensor whose EDR
+record is the device's only dated source is `handed_to_stale` too, never held
+as a coverage gap. A device with no dated source keeps the gap (never a refusal
+on a doubt).
+
 The sensor causes roll up per cause (#6393), as `version_unknown` and
 `no_source` do (#5587): `ctem_case_loop.coverage_cause` reads the cause of a
 `sensor_coverage_gap` finding from `evidence.detail`, so every `no_sensor`
