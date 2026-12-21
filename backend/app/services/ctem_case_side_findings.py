@@ -20,6 +20,10 @@ evidence, the CVE ids its evidence text names are read into ``evidence.cves`` wh
 none, and a device finding of a vulnerability path written on a CVE case inherits that case's CVEs.
 Without a CVE the loop keyed the device on its own ``patch:asset/<device>`` case, one per device.
 
+#6416: the key also holds what was found (``ctem_signals.finding_discriminator``: ATT&CK technique ids, else a
+hash of the title), so two findings on one subject are two signals; a finding that joins a signal already
+recorded is answered with that signal's case and state (``joined_case``) so the agent can record it apart.
+
 A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED`,
 :data:`UNRECORDED` or :data:`REFUSED_PREMISE`, ``issue`` the signal when recorded, ``reason`` the finding
 as JSON, ``evidence`` why it is not recorded.
@@ -263,22 +267,23 @@ def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
     if written and written != source:
         evidence.setdefault(signals.SOURCE_WRITTEN_EVIDENCE, written[:300])
     subject = " ".join(finding.subject.split())[:300]
+    key: str | None = None
+    legacy: str | None = None
+    if subject:
+        parts = (finding.trigger_path, written[: signals.SOURCE_MAX_CHARS], None, finding.subject_kind, subject)
+        cves = signals.evidence_cves(evidence)
+        # #6416: what was found joins the key (a technique id, else the title), so two findings on one
+        # subject are two signals; the key without it is kept as the legacy one, met for the same finding.
+        key = signals.default_dedupe_key(*parts, cves, signals.finding_discriminator(evidence))
+        legacy = signals.default_dedupe_key(*parts, cves)
     return signals.SignalInput(
         trigger_path=finding.trigger_path,
         source_provider=source,
         subject_kind=finding.subject_kind,
         subject_ref=finding.subject,
         evidence=evidence,
-        dedupe_key=signals.default_dedupe_key(
-            finding.trigger_path,
-            written[: signals.SOURCE_MAX_CHARS],
-            None,
-            finding.subject_kind,
-            subject,
-            signals.evidence_cves(evidence),
-        )
-        if subject
-        else None,
+        dedupe_key=key,
+        legacy_dedupe_key=legacy if legacy != key else None,
     )
 
 
@@ -343,6 +348,7 @@ async def record(
     why: str | None = None
     ref: str | None = None
     opened: Any = None
+    joined: dict[str, Any] | None = None
     refused = False
     # #5572: a device finding of a vulnerability path keeps the CVE of the case it was found on.
     finding = inherited(finding, case)
@@ -361,6 +367,8 @@ async def record(
                 check_premise=True,
             )
             ref = f"{SIGNAL_REF}:{row.id}"
+            # #6416: a re-sighting names the case it joined (read before the gate moves it), so the agent can split it.
+            joined = None if created else (getattr(row, "joined_case", None) or await _joined_case(db, row))
             outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
             opened = getattr(row, "case_id", None)
             if pending is not None:
@@ -381,14 +389,44 @@ async def record(
         event = _event(case.id, actor, finding, now=now, ref=ref, why=why, refused=refused)
         db.add(event)
     if report is not None:
-        report.append(outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused))
+        report.append(outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined))
     return event, why
 
 
+async def _joined_case(db: AsyncSession, row: Any) -> dict[str, Any]:
+    """#6416: the case a re-seen signal belongs to and its state (``None`` both when it is in none)."""
+    from app.models.ctem_case import CtemCase
+
+    case_id = getattr(row, "case_id", None)
+    case_row = await db.get(CtemCase, case_id) if case_id is not None else None
+    if case_row is None:
+        return {"case_id": None, "case_state": None, "back_to_gate": False}
+    return {"case_id": str(case_row.id), "case_state": case_row.state, "back_to_gate": False}
+
+
+#: #6416: what a case write answers for a side finding that joined a signal already recorded.
+JOINED_NOTE = (
+    "this finding joined a signal already recorded on the same subject{case}; if it is a different finding, "
+    "record it again with its ATT&CK technique id (evidence.technique) or its own evidence.title"
+)
+#: #6416: added when that signal's case was closed and the signal went back to the scope gate.
+BACK_TO_GATE_NOTE = "; its case was closed, so the signal went back to the scope gate"
+
+
 def outcome_of(
-    finding: SideFinding, *, ref: str | None, case_id: Any = None, why: str | None = None, refused: bool = False
+    finding: SideFinding,
+    *,
+    ref: str | None,
+    case_id: Any = None,
+    why: str | None = None,
+    refused: bool = False,
+    joined: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """#6375: one side finding's outcome as a case write answers it: subject, recorded, signal, case, reason."""
+    """#6375: one side finding's outcome as a case write answers it: subject, recorded, signal, case, reason.
+
+    #6416: a finding that joined a signal already recorded says so (``joined_existing_signal``), names the
+    case that signal was in and its state (``joined_case``), and how to record a different finding apart.
+    """
     out: dict[str, Any] = {
         "subject": finding.subject,
         "trigger_path": finding.trigger_path,
@@ -397,6 +435,11 @@ def outcome_of(
     }
     if case_id:
         out["case_id"] = str(case_id)
+    if joined is not None and not why:
+        out["joined_existing_signal"] = True
+        out["joined_case"] = joined
+        named = f" and its case {joined['case_id']} ({joined['case_state']})" if joined.get("case_id") else ""
+        out["note"] = JOINED_NOTE.format(case=named) + (BACK_TO_GATE_NOTE if joined.get("back_to_gate") else "")
     if why:
         out["status"] = REFUSED_PREMISE if refused else UNRECORDED
         out["why"] = why
