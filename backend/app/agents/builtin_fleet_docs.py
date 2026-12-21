@@ -73,6 +73,8 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "its SLA; one loop per case, on every trigger path (a use-case fleet takes the cases of its paths only while its own case automation is on). Cases opened before the fleet was enabled are taken on enable and on the hourly case sweep.\n"
         "- **Gate answered**: a person answers a gate a case waits on; the loop goes on from that step, "
         "or stops on a rejection.\n"
+        "- **Work item released**: a loop item waiting on another item (a hold, another member's decision, "
+        "a cancelled gate) is free again; its run carries out the step it holds, or closes it with why.\n"
         "- **Loop reminder due**: a reminder the loop set on a case is due; the person a gate still waits "
         "on is reminded once, else the step the reminder carries is carried out and the loop goes on.\n"
         "- **Fleet run failed or orphaned**: a member's run failed or ended without finishing; the "
@@ -147,6 +149,8 @@ CTEM_THREAT_RESPONSE_DOC: dict[str, str] = {
         "re-test, or past its SLA, unless an active use-case fleet owns its path; the case is the record of the loop.\n"
         "- **Gate answered**: a person answers a gate the case waits on; the decision is written on the "
         "case and the loop goes on, or stops on a rejection.\n"
+        "- **Work item released**: a case item waiting on another item (a hold, another member's decision, "
+        "a cancelled gate) is free again; its run carries out the step it holds, or closes it with why.\n"
         "- **Loop reminder due**: a reminder set on a case is due; the person a gate still waits on is "
         "reminded once, else the step the reminder carries is carried out and the loop goes on."
     ),
@@ -193,7 +197,9 @@ CTEM_VULN_PRIORITIZATION_DOC: dict[str, str] = {
         "- **Analyst review mark**: listens to OpenCTI with no run of its own; when the review gate "
         "waits, the analyst's label on the drafted Grouping approves its coverage request and resumes the run.\n"
         "- **Gate answered**: a person answers a gate the case waits on; the decision is written on the "
-        "case and the loop goes on, or stops on a rejection."
+        "case and the loop goes on, or stops on a rejection.\n"
+        "- **Work item released**: a case item waiting on another item (a hold, another member's decision, "
+        "a cancelled gate) is free again; its run carries out the step it holds, or closes it with why."
     ),
     "flow": (
         "1. Asset match from the organization context: no matching asset closes the case, with the reason.\n"

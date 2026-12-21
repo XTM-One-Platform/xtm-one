@@ -33,6 +33,9 @@ _FLEET_ASSIGNMENTS = {
     # A gate answer resumes the case (#1388): seeded off, takes the case listener's switch.
     ("ctem-threat-response-orchestrator", "Gate answered"),
     ("ctem-vuln-prioritization-orchestrator", "Gate answered"),
+    # An item a dependency release reopened is worked by its own run (#6433): same switch.
+    ("ctem-threat-response-orchestrator", "Work item released"),
+    ("ctem-vuln-prioritization-orchestrator", "Work item released"),
     # The loop's own timer.due listener (#1574): seeded off, takes the case listener's switch.
     ("ctem-threat-response-orchestrator", "Loop reminder due"),
     # The loop hears its members' failed and orphaned runs (#1837): seeded off, the case listener's switch.
@@ -107,6 +110,8 @@ _SEEDED_AFTER_C9160 = {
     ("ctem-vuln-prioritization-orchestrator", "Case opened or reopened"),
     ("ctem-threat-response-orchestrator", "Gate answered"),
     ("ctem-vuln-prioritization-orchestrator", "Gate answered"),
+    ("ctem-threat-response-orchestrator", "Work item released"),
+    ("ctem-vuln-prioritization-orchestrator", "Work item released"),
     ("ctem-threat-response-orchestrator", "Loop reminder due"),
     ("ctem-threat-response-orchestrator", "Fleet run failed or orphaned"),
     ("ctem-threat-response-orchestrator", "Fleet run left frictions undisposed"),

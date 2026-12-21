@@ -185,6 +185,8 @@ _WORK_ITEM_KEYS = (
     # true on the status change a person's answer made (answer_work_item):
     # a decision listener hears the answer, not another release of the item.
     "answered",
+    # The CTEM case the item is about, from its key or payload (null for any other item).
+    "ctem_case_id",
 )
 _FRICTION_KEYS = (
     "friction_id",
@@ -1065,7 +1067,23 @@ def work_item_data(
         ),
         # A workspace item reaches only assignments whose owner can read the workspace.
         "workspace_id": _str(getattr(item, "workspace_id", None)),
+        # The CTEM case the item is about (#6433): a listener orders one case's items by it.
+        "ctem_case_id": _ctem_case_id(item),
     }
+
+
+def _ctem_case_id(item: Any) -> str | None:
+    """The CTEM case *item* names (``work_item_ctem_case.case_id_of``), ``None`` for any other item.
+
+    Read from the key and the payload only, no query; never raises.
+    """
+    try:
+        from app.services.work_item_ctem_case import case_id_of
+
+        found = case_id_of(getattr(item, "correlation_key", None), getattr(item, "payload", None))
+    except Exception:
+        return None
+    return str(found) if found is not None else None
 
 
 def _blocker_data(item: Any) -> dict[str, Any]:

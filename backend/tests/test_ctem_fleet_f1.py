@@ -151,6 +151,8 @@ def test_the_spec_assignments_live_on_the_orchestrator() -> None:
         "Re-test due",
         "Case opened or reopened",
         "Gate answered",
+        # A loop item released by a dependency is worked by its own run (#6433).
+        "Work item released",
         "Loop reminder due",
         "Fleet run failed or orphaned",
         "Fleet run left frictions undisposed",
