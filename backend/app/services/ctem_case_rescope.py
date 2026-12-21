@@ -460,6 +460,56 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
     return offline or Verdict(True, STILL_UNCOVERED)
 
 
+def _offline_no_sensor(
+    signal: Any, device: str, coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict | None:
+    """#6397 (pure): ``handed_to_stale`` for a ``no_sensor`` device whose device-reported sources were all last
+    seen before *limit*, else ``None`` (the gap holds).
+
+    The device must be read (an entry in ``device_seen``) and carry at least one dated device-reported source:
+    a device the inventory does not date, or one an identity provider alone dates, keeps the gap (never a
+    refusal on a doubt). An undated source never counts as a sighting.
+    """
+    if device not in coverage.device_seen:
+        return None
+    dated = _device_reported(_other_sources(coverage, [device], ()))
+    if not dated:
+        return None
+    freshest = max(dated.values())
+    if freshest >= limit:
+        return None
+    days = max(0, (limit + timedelta(days=stale_days) - freshest).days)
+    sources = ", ".join(f"{name}: {at.isoformat()}" for name, at in sorted(dated.items()))
+    tail = f"; signal {signal.id}" if getattr(signal, "id", None) else ""
+    return Verdict(
+        False,
+        HANDED_TO_STALE,
+        f"device {device}: no EDR sensor; every device-reported source silent since {freshest.isoformat()} "
+        f"({days} days), past the {stale_days}-day threshold ({sources}): the device is offline, not "
+        f"uncovered, the stale-asset path owns it{tail}",
+    )
+
+
+def _edr_only_stale(
+    signal: Any, device: str, seen: datetime, coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict | None:
+    """#6397 (pure): ``handed_to_stale`` for a sensor silent past the threshold (*seen* before *limit*) when no
+    source of the device other than its EDR records is dated, else ``None`` (the #4803 rule decided)."""
+    from app.services.ctem_sensor_coverage import EDR_SOURCES
+
+    if _other_sources(coverage, [device], EDR_SOURCES):
+        return None
+    days = max(0, (limit + timedelta(days=stale_days) - seen).days)
+    tail = f"; signal {signal.id}" if getattr(signal, "id", None) else ""
+    return Verdict(
+        False,
+        HANDED_TO_STALE,
+        f"device {device}: sensor {_sensor_source(coverage, [device], EDR_SOURCES, 'EDR')} last seen "
+        f"{seen.isoformat()} ({days} days), past the {stale_days}-day threshold, and no other source dates the "
+        f"device: the device is offline, the stale-asset path owns it{tail}",
+    )
+
+
 def _agent_refs(key: str, evidence: dict[str, Any]) -> tuple[list[str], str]:
     """The OpenAEV asset ids and the host an OpenAEV agent gap names; ``([], "")`` for another gap."""
     ids = [str(evidence.get(f) or "").strip() for f in _AGENT_ID_FIELDS]
@@ -485,8 +535,11 @@ def _decide_blind_spot(
     detail, device = _sensor_device(key)
     if detail:
         if device not in coverage.sensor_seen:
-            # No EDR record of the device: still a no_sensor gap; a silent sensor whose record is gone holds too.
-            return Verdict(True, STILL_UNCOVERED if detail == "no_sensor" else NOT_READABLE)
+            if detail == "no_sensor":
+                # #6397: a device no source has reported within the threshold is offline, not uncovered.
+                return _offline_no_sensor(signal, device, coverage, limit, stale_days) or Verdict(True, STILL_UNCOVERED)
+            # A silent sensor whose record is gone holds.
+            return Verdict(True, NOT_READABLE)
         seen = _utc(coverage.sensor_seen[device])
         if detail == "no_sensor":
             when = f", last seen {seen.isoformat()}" if seen else ""
@@ -507,6 +560,10 @@ def _decide_blind_spot(
                 signal_id=getattr(signal, "id", None),
                 sensor_source=_sensor_source(coverage, [device], EDR_SOURCES, "EDR"),
             )
+            if offline is None and device in coverage.device_seen:
+                # #6397: the EDR record is the device's only dated source and it is past the threshold:
+                # a staleness question the stale-asset path owns, never a coverage gap held open.
+                offline = _edr_only_stale(signal, device, seen, coverage, limit, stale_days)
             return offline or Verdict(True, STILL_STALE)
         before = _instant(evidence.get("sensor_last_seen_at"))
         return Verdict(

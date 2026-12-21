@@ -17,6 +17,11 @@ organization with no EDR source connected would read every host as a blind spot.
 source ``xtm_one:pass`` of path 12 is off by default (new after #2436, it mirrors no
 default-on source): it records nothing until an administrator includes it.
 
+#6397: a finding is not recorded when a person already settled the device (``retired``: a lifecycle tag, or
+its EDR record excluded from its sync; ``closed_not_relevant``: its latest case on any path was closed
+``not_relevant`` and no source has seen it since), nor when every device-reported source of a ``no_sensor``
+device is past the threshold (``no_sensor_offline``: the stale-asset path owns it).
+
 Each finding goes through ``ctem_signals.record_signal`` like every other source; the
 dedupe key is the canonical asset (or the record when the identity engine did not match
 it yet), so several records of one device raise one signal.
@@ -24,12 +29,15 @@ it yet), so several records of one device raise one signal.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 #: The source of this evaluation in ``ctem_signal_sources.PATH_SOURCES``.
 PROVIDER = "xtm_one"
@@ -219,6 +227,143 @@ async def _sensor_seen(db: AsyncSession, organization_id: uuid.UUID, records: li
     return {key: (SILENT if key in silent else at) for key, at in latest.items()}
 
 
+#: #6397: the resolution a person gave a device's case that a later pass must not undo on unchanged facts.
+NOT_RELEVANT = "not_relevant"
+#: #6397: subjects read per query when the pass looks up the devices' earlier cases.
+_SETTLED_CHUNK = 500
+
+
+def settled_reason(
+    record: Any,
+    detail: str,
+    *,
+    closed_at: datetime | None,
+    freshest: datetime | None,
+    excluded_edr: bool,
+) -> str | None:
+    """#6397 (pure): why a finding on *record* is not recorded, else ``None``.
+
+    ``retired``: the record carries a lifecycle tag, or (``no_sensor`` only) the device's EDR record was
+    excluded from its sync by a person (*excluded_edr*): the device is retired for coverage, never "no sensor".
+    ``closed_not_relevant``: the device's latest case on any path was closed ``not_relevant`` at *closed_at*
+    and no source has seen the device since (*freshest*, its freshest sighting, not after the close). A new
+    sighting after the close raises again.
+    """
+    from app.services.ctem_inventory_staleness import _lifecycle_ended
+
+    if _lifecycle_ended(record):
+        return "retired"
+    if detail == "no_sensor" and excluded_edr:
+        return "retired"
+    close = _aware(closed_at)
+    if close is None:
+        return None
+    seen = _aware(freshest)
+    if seen is None or seen <= close:
+        return "closed_not_relevant"
+    return None
+
+
+async def _settled(
+    db: AsyncSession, organization_id: uuid.UUID, found: list[tuple[Any, str, dict[str, Any]]]
+) -> dict[str, str]:
+    """#6397: device key -> :func:`settled_reason` of the findings a person already settled.
+
+    Reads the cases of the devices' names (subject ``asset``, any trigger path), the devices' freshest
+    sighting across every record, and the EDR syncs' exclusions. An unreadable read settles nothing.
+    """
+    if not found:
+        return {}
+    from app.models.ctem_case import CLOSED_STATES, CtemCase
+    from app.models.ctem_signal import CtemSignal
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory.rows import name_key
+
+    names = sorted({name_key(r.name) for r, _d, _e in found if r.name})
+    try:
+        latest: dict[str, tuple[datetime, bool]] = {}
+        edr_refs: dict[str, set[tuple[str, str]]] = {}
+        for start in range(0, len(names), _SETTLED_CHUNK):
+            chunk = names[start : start + _SETTLED_CHUNK]
+            rows = await db.execute(
+                select(
+                    func.lower(CtemSignal.subject_ref),
+                    CtemSignal.evidence,
+                    CtemCase.state,
+                    CtemCase.resolution_kind,
+                    CtemCase.state_since,
+                )
+                .outerjoin(CtemCase, CtemCase.id == CtemSignal.case_id)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.subject_kind == "asset",
+                    func.lower(CtemSignal.subject_ref).in_(chunk),
+                )
+            )
+            for ref, evidence, state, resolution, since in rows.all():
+                subject = name_key(ref)
+                facts = evidence if isinstance(evidence, dict) else {}
+                source = str(facts.get("source") or "").lower()
+                if source in EDR_SOURCES and facts.get("record_id"):
+                    edr_refs.setdefault(subject, set()).add((source, str(facts["record_id"])))
+                at = _aware(since)
+                if state is None or at is None:
+                    continue
+                closed = state in CLOSED_STATES and resolution == NOT_RELEVANT
+                if subject not in latest or at > latest[subject][0]:
+                    latest[subject] = (at, closed)
+        asset_ids = list({r.asset_id for r, _d, _e in found if r.asset_id})
+        freshest: dict[str, datetime | None] = {}
+        for start in range(0, len(asset_ids), _SETTLED_CHUNK):
+            rows = await db.execute(
+                select(Rec.asset_id, func.max(Rec.last_seen_at))
+                .where(
+                    Rec.organization_id == organization_id, Rec.asset_id.in_(asset_ids[start : start + _SETTLED_CHUNK])
+                )
+                .group_by(Rec.asset_id)
+            )
+            for asset_id, seen in rows.all():
+                freshest[f"asset:{asset_id}"] = seen
+        excluded_sources: set[str] = set()
+        gone: set[str] = set()
+        wanted = {rid for refs in edr_refs.values() for _s, rid in refs}
+        if wanted:
+            syncs = await db.execute(
+                select(OrganizationContextSync.source, OrganizationContextSync.excluded_external_ids)
+            )
+            excluded_sources = {str(s or "").lower() for s, ids in syncs.all() if ids}
+            ids = []
+            for rid in wanted:
+                try:
+                    ids.append(uuid.UUID(rid))
+                except ValueError:
+                    continue
+            present = (
+                {str(i) for (i,) in (await db.execute(select(Rec.id).where(Rec.id.in_(ids)))).all()} if ids else set()
+            )
+            gone = wanted - present
+    except Exception:
+        logger.warning("CTEM sensor coverage: the earlier cases of %s are unreadable", organization_id, exc_info=True)
+        return {}
+    out: dict[str, str] = {}
+    for record, detail, _evidence in found:
+        key = device_key(record)
+        subject = name_key(record.name)
+        close = latest.get(subject)
+        excluded = any(src in excluded_sources and rid in gone for src, rid in edr_refs.get(subject, ()))
+        why = settled_reason(
+            record,
+            detail,
+            closed_at=close[0] if close and close[1] else None,
+            freshest=freshest.get(key, record.last_seen_at),
+            excluded_edr=excluded,
+        )
+        if why:
+            out[key] = why
+    return out
+
+
 async def evaluate(
     db: AsyncSession,
     *,
@@ -238,7 +383,16 @@ async def evaluate(
         return {"recorded": 0, "skipped": "no_edr_source"}
     from app.services.ctem_case_rescope import refused_premises
 
-    counts = {"devices": 0, "no_sensor": 0, "sensor_silent": 0, "silent_everywhere": 0, "recorded": 0}
+    counts = {
+        "devices": 0,
+        "no_sensor": 0,
+        "sensor_silent": 0,
+        "silent_everywhere": 0,
+        "no_sensor_offline": 0,
+        "closed_not_relevant": 0,
+        "retired": 0,
+        "recorded": 0,
+    }
     done: set[str] = set()
     after: uuid.UUID | None = None
     truncated = False
@@ -252,14 +406,17 @@ async def evaluate(
             break
         counts["devices"] += len(page)
         found = findings(page, await _sensor_seen(db, organization_id, page), now=at, stale_days=stale_days, done=done)
-        # #4803: a silent sensor whose device every other source stopped seeing too is not a coverage gap.
+        # #6397: a device a person retired or closed not_relevant, unseen since, is not raised again.
+        settled = await _settled(db, organization_id, found)
+        # #4803: a silent sensor whose device every other source stopped seeing too is not a coverage gap;
+        # #6397: neither is a no_sensor device every device-reported source stopped seeing past the threshold.
         refused = await refused_premises(
             db,
             organization_id,
             [
                 (f"{PATH}:{PROVIDER}:{detail}:{device_key(record)}", evidence, at)
                 for record, detail, evidence in found
-                if detail == "sensor_silent"
+                if device_key(record) not in settled
             ],
             now=at,
             stale_days=stale_days,
@@ -267,8 +424,11 @@ async def evaluate(
         pending = ctem_case_loop.PendingEvents()
         for record, detail, evidence in found:
             key = device_key(record)
+            if key in settled:
+                counts[settled[key]] += 1
+                continue
             if f"{PATH}:{PROVIDER}:{detail}:{key}" in refused:
-                counts["silent_everywhere"] += 1
+                counts["silent_everywhere" if detail == "sensor_silent" else "no_sensor_offline"] += 1
                 continue
             counts[detail] += 1
             signal, created = await ctem_signals.record_signal(
