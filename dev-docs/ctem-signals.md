@@ -400,6 +400,26 @@ the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
 action sets its waiting blind spots aside under either key layout.
 
+Not merged is not uncovered (#6395): before raising `no_sensor` for a
+canonical asset, the pass reads its `possible_matches`. When a matched asset
+holds an EDR record whose sensor is active within the threshold, the device is
+one endpoint the identity engine kept as two assets (an Intune record and a
+Defender record with different Entra device ids, or an OpenAEV record with no
+device id): the pass records `merge_candidate` instead, naming both asset ids
+and the kind and value that matched (`own_asset_id`, `matched_asset_id`,
+`matched_kind`, `matched_value`). A strong-key match a more reliable key
+refused counts alone; an IP or name hint counts only when both assets carry the
+same name. Every `merge_candidate` rolls up under one reconciliation case keyed
+`restore_coverage:cause/xtm_one/merge_candidate`, never a per-device coverage
+case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
+whose possible match now reports (`sensor_on_possible_match`) and a
+`merge_candidate` whose two assets were merged since; a match whose sensor is
+silent or stale leaves `no_sensor` as it was. The other coverage passes judged
+for the same assumption: `ctem_case_rescope` (fixed here), `ctem_evidence_health`
+(`no_source` / `version_unknown` read a source's own report of an asset, not an
+EDR presence), `ctem_control_source_members` (reads the EDR's own machines,
+never the inventory merge).
+
 Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
 `control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
 cites is kept as context (`decision.inputs.related_cves`): the gate never
