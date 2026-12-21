@@ -901,7 +901,10 @@ def build_sub_agent_tools(
             _merge_item(data)
 
         for tid in ids:
-            text = await get_task_result_by_id(tid)
+            # The acting user's tasks only, as ``get_task_result`` reads them:
+            # a full id of an earlier run's task is collected, another
+            # user's task is not (#6383).
+            text = await get_task_result_by_id(tid, user_id=user_id)
             if not text:
                 continue
             task_count += 1
@@ -1296,7 +1299,7 @@ def _register_task_result_readers(
         if session_vars is None or "$collected" in session_vars:
             return
         with contextlib.suppress(Exception):
-            text = await get_task_result_by_id(task_id)
+            text = await get_task_result_by_id(task_id, user_id=user_id)
             parsed = _json.loads(text) if isinstance(text, str) else text
             fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
             fields.update(long_text_fields(parsed))

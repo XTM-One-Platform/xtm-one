@@ -1586,26 +1586,29 @@ async def get_task_result(
     }
 
 
-async def get_task_result_by_id(task_id: str) -> str | None:
-    """Get the raw result string of a task by ID only (no user filter).
+async def get_task_result_by_id(task_id: str, *, user_id: str | None = None) -> str | None:
+    """Get the raw result string of a completed task by ID.
 
     Used internally by integration tools (e.g. ``import_opencti_dashboard``)
     that run within an authenticated agent loop but don't have the user_id
     in scope.  Returns the result text or *None*.
+
+    With *user_id*, only a task of that user is read: the ownership rule of
+    ``get_task_result``, so ``collect_task_results`` given the full id of a
+    task of an earlier run reads it only under the same acting user (#6383).
     """
     from app.core.database import async_session
 
     try:
         tid = uuid.UUID(task_id)
+        owner = uuid.UUID(user_id) if user_id is not None else None
     except (ValueError, AttributeError, TypeError):
         return None
+    clauses = [SubAgentTask.id == tid, SubAgentTask.status == "completed"]
+    if owner is not None:
+        clauses.append(SubAgentTask.user_id == owner)
     async with async_session() as own_db:
-        row = await own_db.execute(
-            select(SubAgentTask).where(
-                SubAgentTask.id == tid,
-                SubAgentTask.status == "completed",
-            )
-        )
+        row = await own_db.execute(select(SubAgentTask).where(*clauses))
         task = row.scalar_one_or_none()
     return task.result if task else None
 

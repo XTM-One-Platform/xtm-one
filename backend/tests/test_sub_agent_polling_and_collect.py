@@ -225,7 +225,7 @@ async def _collect_results(results: list[object], **kwargs: str) -> tuple[dict[s
     sv, collect = _build_collect()  # type: ignore[no-untyped-call]
     texts = {str(uuid.uuid4()): json.dumps(r) for r in results}
 
-    async def _result(tid: str) -> str:
+    async def _result(tid: str, **_kwargs: object) -> str:
         return texts[tid]
 
     with patch.object(sub_agent, "get_task_result_by_id", new=_result):
