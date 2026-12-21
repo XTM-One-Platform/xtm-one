@@ -1236,13 +1236,13 @@ def test_create_work_item_description_lists_roster():
 
 
 def test_create_work_item_description_no_roster_is_accurate():
-    """With no roster, owner_agent_id is unvalidated (back-compatible), so the
-    description must NOT imply a hard "backlog only" restriction - it states the
-    field is optional / not validated, matching the permissive _resolve_owner."""
+    """With no roster, owner_agent_id is not checked against a peer list, so the
+    description must NOT imply a hard "backlog only" restriction; it states the
+    one bound the database holds: any agent of this instance (#6419)."""
     defs, _ = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
     create_def = next(d for d in defs if d.name == "create_work_item")
     assert "No peer roster" in create_def.description
-    assert "not validated" in create_def.description
+    assert "owner_agent_id is any agent of this instance" in create_def.description
 
 
 def test_coordination_prompt_gates_each_bullet_independently():

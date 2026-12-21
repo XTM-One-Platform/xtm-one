@@ -1299,6 +1299,82 @@ class OwnerAgentUnreachableError(ValueError):
     """A work item handed to an agent its owner runs could never read (#858)."""
 
 
+class WorkItemReferenceRefusedError(ValueError):
+    """The insert names a row the instance does not hold (#6419): permanent, nothing stored."""
+
+
+class WorkItemNotStoredError(ValueError):
+    """The insert failed before its commit and was rolled back (#6419): a retry is safe."""
+
+
+_REFUSED_KEY = re.compile(r"Key \((\w+)\)=")
+_REFUSED_CONSTRAINT = re.compile(r"work_items_(\w+)_fkey")
+
+
+def refused_reference_column(exc: BaseException) -> str | None:
+    """The ``work_items`` column whose foreign key refused an insert, read off
+    the driver's error (its DETAIL ``Key (col)=``, else the constraint name),
+    or ``None`` when it names no foreign key column of the table."""
+    columns = {c.name for c in WorkItem.__table__.columns if c.foreign_keys}
+    texts: list[str] = []
+    seen: BaseException | None = exc
+    for _ in range(4):
+        if seen is None:
+            break
+        texts.extend(
+            str(part) for part in (seen, getattr(seen, "detail", None), getattr(seen, "constraint_name", None)) if part
+        )
+        seen = getattr(seen, "orig", None) or seen.__cause__
+    text = "\n".join(texts)
+    for pattern in (_REFUSED_KEY, _REFUSED_CONSTRAINT):
+        for found in pattern.findall(text):
+            if found in columns:
+                return str(found)
+    return None
+
+
+def _reference_refusal(column: str | None, item: WorkItem) -> WorkItemReferenceRefusedError:
+    """The words of a refused reference: the column and its value, no SQL."""
+    if column == "owner_agent_id":
+        return WorkItemReferenceRefusedError(
+            f"owner_agent_id {item.owner_agent_id} is not an agent on this instance (work items never "
+            "cross instances; an agent of another fleet of this instance is fine): use an agent id from "
+            "list_agents. Nothing was created; a retry with the same id is refused the same way"
+        )
+    if column:
+        return WorkItemReferenceRefusedError(
+            f"{column} {getattr(item, column, None)} names nothing on this instance. Nothing was "
+            "created; a retry with the same value is refused the same way"
+        )
+    return WorkItemReferenceRefusedError(
+        "the database refused the work item (a value breaks one of its constraints). Nothing was "
+        "created; a retry with the same arguments is refused the same way"
+    )
+
+
+async def _flush_new_item(db: Any, item: WorkItem) -> None:
+    """Write the new row before its commit, so a refusal is named (#6419).
+
+    A foreign key or other constraint the row breaks is a permanent refusal
+    naming the column; any other database fault at this point leaves the
+    transaction uncommitted and rolled back, so the caller is told a retry is
+    safe. A fault of the commit itself is not caught here: whether it landed
+    is unknown.
+    """
+    from sqlalchemy.exc import DBAPIError, IntegrityError
+
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _reference_refusal(refused_reference_column(exc), item) from exc
+    except DBAPIError as exc:
+        await db.rollback()
+        raise WorkItemNotStoredError(
+            "the work item could not be stored (transient backend error); nothing was created, a retry is safe"
+        ) from exc
+
+
 async def _creator_is_company_agent(writer: CompanyManagedWriter, created_by_agent_id: str | None) -> bool:
     """Whether the item is filed by a company-managed agent acting as itself (#1499).
 
@@ -2791,6 +2867,7 @@ async def create_work_item(
         db.add(item)
         if needs_human and key and grouped is None:
             await _absorb_case_cards(db, item, now)
+        await _flush_new_item(db, item)
         await db.commit()
         await db.refresh(item)
         item_id = str(item.id)
