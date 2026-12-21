@@ -281,6 +281,9 @@ class CoverageContext:
     #: #5622: host name key of a ``blind_spot:asset:<host>`` gap -> the canonical asset keys (``asset:<id>``)
     #: of the inventory records of that name (several: devices sharing a name, never decided on).
     host_assets: dict[str, tuple[str, ...]] = dc_field(default_factory=dict)
+    #: #6375: inventory source -> its freshest sighting of any device of the organization. A source with
+    #: nothing fresher than a device's own sighting has stopped syncing, so its silence proves nothing.
+    source_alive: dict[str, datetime] = dc_field(default_factory=dict)
 
 
 def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[str, ...]) -> dict[str, datetime]:
@@ -324,6 +327,7 @@ def silent_everywhere(
     subject: str,
     signal_id: Any = None,
     sensor_source: str = "",
+    alive: dict[str, datetime] | None = None,
 ) -> Verdict | None:
     """#4803 (pure): the verdict of a coverage gap whose sensor stopped with every other source, else ``None``.
 
@@ -333,12 +337,18 @@ def silent_everywhere(
     offline, not uncovered: under ``stale_after_days`` the gap no longer holds (``silent_everywhere``), past it
     the stale-asset path owns the device (``handed_to_stale``). The evidence names the sensor's source and
     date first, then every other source (#4991).
+
+    #6375: *alive* (source -> its freshest sighting of any device of the organization) answers ``None`` too
+    when a compared source saw no device later than this one by :data:`SILENT_TOLERANCE`: that source's
+    inventory stopped syncing, so the device's silence there is a sync lag, never a refusal on a doubt.
     """
     sensor = _utc(sensor_seen)
     if sensor is None or not others:
         return None
     freshest = max(others.values())
     if freshest > sensor + SILENT_TOLERANCE:
+        return None
+    if alive and sync_lagging(others, alive):
         return None
     days = max(0, (now - freshest).days)
     sources = ", ".join(f"{name}: {at.isoformat()}" for name, at in sorted(others.items()))
@@ -362,6 +372,17 @@ def silent_everywhere(
         f"{head}; every source silent since {freshest.isoformat()} ({days} days), past the {stale_days}-day "
         f"threshold since {handover.isoformat()}: the device is offline, the stale-asset path owns it{tail}",
     )
+
+
+def sync_lagging(others: dict[str, datetime], alive: dict[str, datetime]) -> list[str]:
+    """#6375 (pure): the sources of *others* whose inventory saw no device later than this one's sighting by
+    :data:`SILENT_TOLERANCE` (their sync stopped); a source *alive* does not know is never counted."""
+    out: list[str] = []
+    for name, seen in sorted(others.items()):
+        latest = _utc(alive.get(name))
+        if latest is not None and latest <= seen + SILENT_TOLERANCE:
+            out.append(name)
+    return out
 
 
 def _record_keys(record: Any, host: str = "") -> list[str]:
@@ -430,6 +451,7 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
         seen,
         dated,
         now=limit + timedelta(days=stale_days),
+        alive=coverage.source_alive,
         stale_days=stale_days,
         subject=f"asset {host}",
         signal_id=getattr(signal, "id", None),
@@ -479,6 +501,7 @@ def _decide_blind_spot(
                 seen,
                 _other_sources(coverage, [device], EDR_SOURCES),
                 now=limit + timedelta(days=stale_days),
+                alive=coverage.source_alive,
                 stale_days=stale_days,
                 subject=f"device {device}",
                 signal_id=getattr(signal, "id", None),
@@ -529,6 +552,7 @@ def _decide_blind_spot(
             seen,
             _other_sources(coverage, _record_keys(record, host), (_OPENAEV_SOURCE,)),
             now=limit + timedelta(days=stale_days),
+            alive=coverage.source_alive,
             stale_days=stale_days,
             subject=f"asset {(ids[0] if ids else '') or getattr(record, 'external_id', '') or host}",
             signal_id=getattr(signal, "id", None),
@@ -608,6 +632,7 @@ def _decide_by_executor(
             seen,
             _other_sources(coverage, device_keys, exclude),
             now=limit + timedelta(days=stale_days),
+            alive=coverage.source_alive,
             stale_days=stale_days,
             subject=f"asset {(ids[0] if ids else '') or label}",
             signal_id=signal_id,
@@ -1142,6 +1167,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             hosts | asset_hosts,
             agents,
         )
+        source_alive = await _source_alive(db, organization_id) if device_seen else {}
     except Exception:
         logger.warning("CTEM re-scope: the coverage records of %s are unreadable", organization_id, exc_info=True)
         return None
@@ -1162,7 +1188,25 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         edr_by_host=edr_by_host,
         device_seen=device_seen,
         host_assets=host_assets,
+        source_alive=source_alive,
     )
+
+
+async def _source_alive(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, datetime]:
+    """#6375: inventory source -> its freshest ``last_seen_at`` over every record of the organization."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    rows = await db.execute(
+        select(Rec.source, func.max(Rec.last_seen_at))
+        .where(Rec.organization_id == organization_id, Rec.last_seen_at.is_not(None))
+        .group_by(Rec.source)
+    )
+    out: dict[str, datetime] = {}
+    for source, seen in rows.all():
+        name, at = str(source or "").strip().lower(), _utc(seen)
+        if name and at is not None and (name not in out or at > out[name]):
+            out[name] = at
+    return out
 
 
 async def _device_seen(

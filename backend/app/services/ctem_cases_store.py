@@ -755,6 +755,7 @@ async def update_case(
     acceptance_answered: bool = False,
     acting_agent: str | None = None,
     decided_in_words_by: str | None = None,
+    side_report: list[dict[str, Any]] | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -867,7 +868,8 @@ async def update_case(
             from app.services import ctem_case_side_findings as side
 
             # #4994: the side findings of the case become signals before any close; one that cannot
-            # be recorded holds the close, with the reason.
+            # be recorded holds the close, with the reason. #6375: through the closer's own intake (an
+            # agent's tool, a person's API), each outcome in *side_report* for the close's response.
             outcomes: list[Any] = []
             failed = await side.record_pending_before_close(
                 db,
@@ -877,6 +879,8 @@ async def update_case(
                 pending=outcomes,
                 recorded_by=recorded_for,
                 agent_id=(acting_agent or actor) if actor_kind == "agent" and recorded_for else None,
+                recorded_via=side.CLOSER_INTAKE.get(actor_kind, "listener"),
+                report=side_report,
             )
             if failed:
                 raise rules.CaseRuleError(side.held_close_message(failed))
