@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from typing import Any
 
-from sqlalchemy import any_, bindparam, select
+from sqlalchemy import any_, bindparam, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -2361,29 +2361,42 @@ def endpoint_finding_providers() -> frozenset[str]:
 async def _endpoint_finding_versions(
     db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
 ) -> list[Any]:
-    """#5700: ``(asset_id, cve, installed_version)`` of the open endpoint CVE findings on *asset_ids*."""
+    """#5700: ``(asset_id, cve, installed_version)`` of the open endpoint CVE findings on *asset_ids*.
+
+    #6303: read by batches of :data:`SOFTWARE_ASSET_BATCH` assets with no ``DISTINCT``
+    (:func:`_add_finding_versions` folds the rows). The batch and its share of the cap bound each statement;
+    ``ix_exposure_findings_open_versions`` answers it, from the index alone where VACUUM has passed since the
+    last sync (a sync rewrites every open row, whose versions are then read in the table).
+    One ``DISTINCT`` over about 2,470 assets read every finding of the fleet's devices and hit the
+    statement timeout on ctem.one. The cap is shared out: a batch takes at most an equal part of what
+    is left, so a capped read holds some versions of every batch, never all of the first assets' alone.
+    """
     from app.models.exposure_finding import ExposureFinding
 
-    if not asset_ids:
-        return []
     ef = ExposureFinding
-    rows = (
-        await db.execute(
-            select(ef.asset_id, ef.finding_key, ef.installed_version)
-            .where(
-                ef.organization_id == organization_id,
-                ef.asset_id == any_(_ids_param("finding_asset_ids", asset_ids)),
-                ef.kind == "vulnerability",
-                ef.state == "open",
-                ef.source_provider.in_(sorted(endpoint_finding_providers())),
-                ef.installed_version.is_not(None),
-                ef.finding_key.like("CVE-%"),
+    providers = sorted(endpoint_finding_providers())
+    batches = [asset_ids[i : i + SOFTWARE_ASSET_BATCH] for i in range(0, len(asset_ids), SOFTWARE_ASSET_BATCH)]
+    out: list[Any] = []
+    for done, batch in enumerate(batches):
+        share = -(-(MAX_FINDING_VERSIONS - len(out)) // (len(batches) - done))
+        rows = (
+            await db.execute(
+                select(ef.asset_id, ef.finding_key, ef.installed_version)
+                .where(
+                    ef.organization_id == organization_id,
+                    ef.asset_id == any_(_ids_param("finding_asset_ids", batch)),
+                    # Written in the statement, never bound: the partial index serves a generic plan too.
+                    ef.kind == literal("vulnerability", literal_execute=True),
+                    ef.state == literal("open", literal_execute=True),
+                    ef.source_provider.in_(providers),
+                    ef.installed_version.is_not(None),
+                    ef.finding_key.like("CVE-%"),
+                )
+                .limit(share)
             )
-            .distinct()
-            .limit(MAX_FINDING_VERSIONS)
-        )
-    ).all()
-    return list(rows)
+        ).all()
+        out.extend(rows)
+    return out
 
 
 def _add_finding_versions(by_asset: dict[Any, Reacher], rows: list[Any]) -> None:

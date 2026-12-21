@@ -1170,6 +1170,24 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
 CASE_MATCH_BATCH = 500
 
 
+def of_signals(pairs: Iterable[tuple[str, str]]) -> list[Any]:
+    """The clauses matching the findings of signals named by ``(lower-case provider, source_external_id)`` *pairs*.
+
+    #6303: the source ids are bound by themselves too, so ``ix_exposure_findings_org_external`` answers. On the
+    pair alone (``lower(source_provider)`` leads it) no index served, and every open of a case with signals read
+    each finding of the organization: 3.5 to 14 s on ctem.one.
+    """
+    from sqlalchemy import tuple_
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    wanted = list(dict.fromkeys(pairs))
+    return [
+        F.external_id.in_(list(dict.fromkeys(external_id for _provider, external_id in wanted))),
+        tuple_(func.lower(F.source_provider), F.external_id).in_(wanted),
+    ]
+
+
 async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]) -> set[str]:
     """The ids of *findings* whose signal passed the scope gate and joined a case (#5062 gate filter).
 
@@ -1366,6 +1384,24 @@ def _row_dict(row: Any) -> dict[str, Any]:
     }
 
 
+def after_cursor(cursor: tuple[datetime, uuid.UUID]) -> Any:
+    """The clause keeping the findings after *cursor* in ``(last_seen_at, id)`` descending order.
+
+    #6303: a row comparison, which ``ix_exposure_findings_org_last_seen`` starts from. Written as ``a < x OR
+    (a = x AND b < y)`` it was only a filter: page N of a destination push walked the N - 1 pages before it again,
+    and the OpenCTI push of ctem.one held one transaction 20 minutes before its page hit the statement timeout.
+    """
+    from sqlalchemy import DateTime, tuple_
+    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    at, last = cursor
+    return tuple_(F.last_seen_at, F.id) < tuple_(
+        literal(at, DateTime(timezone=True)), literal(last, PG_UUID(as_uuid=True))
+    )
+
+
 async def list_findings(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1387,8 +1423,7 @@ async def list_findings(
     clauses = filter_clauses(organization_id, flt)
     page = select(F).where(*clauses)
     if cursor is not None:
-        at, last = cursor
-        page = page.where(or_(F.last_seen_at < at, and_(F.last_seen_at == at, F.id < last)))
+        page = page.where(after_cursor(cursor))
     rows = list((await db.execute(page.order_by(F.last_seen_at.desc(), F.id.desc()).limit(limit + 1))).scalars().all())
     more = len(rows) > limit
     rows = rows[:limit]
@@ -1437,8 +1472,7 @@ async def count_after(
 
     query = select(func.count()).select_from(F).where(*filter_clauses(organization_id, flt))
     if cursor is not None:
-        at, last = cursor
-        query = query.where(or_(F.last_seen_at < at, and_(F.last_seen_at == at, F.id < last)))
+        query = query.where(after_cursor(cursor))
     return int((await db.execute(query)).scalar() or 0)
 
 
@@ -1625,8 +1659,6 @@ async def findings_of_case(
     #5820: only findings on an asset (:func:`on_an_asset`): a row an older build wrote with its CVE as asset is not
     listed.
     """
-    from sqlalchemy import tuple_
-
     from app.models.ctem_signal import CtemSignal as S
     from app.models.exposure_finding import ExposureFinding as F
 
@@ -1652,7 +1684,7 @@ async def findings_of_case(
                 await db.execute(
                     select(F).where(
                         F.organization_id == organization_id,
-                        tuple_(func.lower(F.source_provider), F.external_id).in_(batch),
+                        *of_signals(batch),
                         on_an_asset(),
                     )
                 )

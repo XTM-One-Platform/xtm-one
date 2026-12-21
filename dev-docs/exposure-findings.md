@@ -96,7 +96,9 @@ asset group pages draw them, with the open cases of the asset or group from
 
 `GET /api/v1/exposure-findings` (administrators, XTM One mode): one page,
 newest sighting first, keyset cursor `<last_seen_at>|<id>`, the total of the
-filter. `GET /intake` lists each finding-source integration with its switch,
+filter. The cursor is a row comparison (`after_cursor`), where the scan of
+`ix_exposure_findings_org_last_seen` starts: this list and every destination push
+read page N without walking the pages before it (#6303). `GET /intake` lists each finding-source integration with its switch,
 its status, the finding kinds and trigger paths its provider feeds, its open
 findings seen in 30 days and its last sighting (`intake_counts`: the counts
 kept on write in `exposure_finding_counts`, #6248, and the newest sighting of

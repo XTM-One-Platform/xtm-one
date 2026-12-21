@@ -80,11 +80,12 @@ async def _read(monkeypatch: pytest.MonkeyPatch, n: int) -> _RecordingSession:
 
 
 async def test_the_statement_count_does_not_follow_the_number_of_assets(monkeypatch: pytest.MonkeyPatch) -> None:
-    # #6303: only the installed software read is batched, one statement per SOFTWARE_ASSET_BATCH assets.
+    # #6303: only the installed software and the endpoint finding versions are batched, each one statement per
+    # SOFTWARE_ASSET_BATCH assets.
     small = await _read(monkeypatch, 3)
     large = await _read(monkeypatch, 2500)
     batches = -(-2500 // pa.SOFTWARE_ASSET_BATCH)
-    assert len(large.statements) == len(small.statements) + batches - 1
+    assert len(large.statements) == len(small.statements) + 2 * (batches - 1)
 
 
 async def test_no_statement_carries_one_parameter_per_asset(monkeypatch: pytest.MonkeyPatch) -> None:

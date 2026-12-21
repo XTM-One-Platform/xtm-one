@@ -33,7 +33,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -881,7 +881,7 @@ async def _findings_of(
                 await db.execute(
                     select(F).where(
                         F.organization_id == organization_id,
-                        tuple_(func.lower(F.source_provider), F.external_id).in_(batch),
+                        *ef.of_signals(batch),
                         ef.on_an_asset(),
                     )
                 )

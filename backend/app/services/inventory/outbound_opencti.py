@@ -590,11 +590,11 @@ def finding_pages(
     start: Any = None,
 ) -> Any:
     """The open vulnerabilities the push's filters keep, :data:`FINDINGS_PAGE` at a time from *start* (#5592)."""
-    from sqlalchemy import and_, or_, select
+    from sqlalchemy import select
 
     from app.models.exposure_finding import ExposureFinding
     from app.services.exposure_distribution import FindingPager
-    from app.services.exposure_findings import count_after, filter_clauses
+    from app.services.exposure_findings import after_cursor, count_after, filter_clauses
 
     f = ExposureFinding
     flt = finding_filter(filters)
@@ -616,8 +616,7 @@ def finding_pages(
             f.last_seen_at,
         ).where(*clauses)
         if cursor is not None:
-            at, last = cursor
-            page = page.where(or_(f.last_seen_at < at, and_(f.last_seen_at == at, f.id < last)))
+            page = page.where(after_cursor(cursor))
         rows = (await db.execute(page.order_by(f.last_seen_at.desc(), f.id.desc()).limit(FINDINGS_PAGE))).all()
         # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
         out: list[dict[str, Any]] = []

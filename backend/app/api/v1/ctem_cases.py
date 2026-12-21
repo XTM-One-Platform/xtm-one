@@ -1573,7 +1573,10 @@ async def get_ctem_case(
         body["decision_route"] = {"via": route.via, "recipient": route.recipient}
         body[decision_routing.OWNER_CANNOT_DECIDE] = route.owner_cannot_decide
         body["owner_pinned"] = decision_routing.owner_pinned(events)
-    response.headers["Server-Timing"] = view_of.server_timing(phases)
+    timing = view_of.server_timing(phases)
+    response.headers["Server-Timing"] = timing
+    # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase.
+    logger.info("CTEM cases: case page of %s: %s", case.id, timing)
     return body
 
 
@@ -1694,11 +1697,14 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         if any(not i.get("restricted") and not i.get("assets") for i in issues):
             # Copies, so a cached view is never changed in place.
             issues = [dict(i) for i in issues]
-            if case_versions.attribute_assets(issues, await case_versions.running_asset_names(db, case)):
+            async with view_of.timed("inventory-names"):
+                names = await case_versions.running_asset_names(db, case)
+            if case_versions.attribute_assets(issues, names):
                 rendered["issues"] = issues
         # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
         # its own session), never a second read of the same inventory on this request's connection.
-        running = await version_match.shared_for_case(case)
+        async with view_of.timed("inventory-versions"):
+            running = await version_match.shared_for_case(case)
         # The asset count agrees with the running versions this read serves (#2225).
         version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
         # Copies (a cached view is never changed in place) of the issue-named assets, enriched in the
@@ -1706,7 +1712,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         from app.services import ctem_case_asset_table
 
         assets = [dict(a) for a in rendered.get("assets") or []]
-        affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
+        async with view_of.timed("inventory-affected"):
+            affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
         # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
         not_held = await case_assets.drop_ambiguous_names(
             db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
@@ -1714,9 +1721,10 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         crypto = await _crypto_of(db, case, assets, rendered)
         # #6307: one row per asset (inventory version, live state per source) and the signals per source, read
         # with a fixed number of statements whatever the case holds; the page's single table and short provenance.
-        table = await ctem_case_asset_table.read(
-            db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
-        )
+        async with view_of.timed("inventory-table"):
+            table = await ctem_case_asset_table.read(
+                db, case, affected, sources_unread=rendered.get("details_unavailable") or ()
+            )
         return {
             **table,
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).

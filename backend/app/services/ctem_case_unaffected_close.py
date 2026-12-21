@@ -283,11 +283,10 @@ async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[
     The finding a signal came from (``source_provider``, ``source_external_id``) is read in the exposure
     findings store; an open one means the source reports the vulnerability on that device today.
     """
-    from sqlalchemy import tuple_
-
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.exposure_findings import of_signals
 
     by_pair: dict[tuple[str, str], list[Any]] = {}
     for signal in signals:
@@ -302,7 +301,7 @@ async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[
             select(func.lower(F.source_provider), F.external_id, F.source_provider).where(
                 F.organization_id == organization_id,
                 F.state == "open",
-                tuple_(func.lower(F.source_provider), F.external_id).in_(list(by_pair)),
+                *of_signals(by_pair),
             )
         )
     ).all()
