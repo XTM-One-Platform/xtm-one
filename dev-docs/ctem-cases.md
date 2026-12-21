@@ -1791,6 +1791,18 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `joined` from the inventory below the fix, `joined_from` inventory) apart from
   `member_count` (the devices the case's signals name, the scope its running
   versions count).
+- No device is never "fixed" (#6414): a table with no row, no device known by
+  id only and none past the cap gets `closable` false, the blocker "no device
+  on the case" and a `decision`; it never says "Every device is fixed". When
+  the case's issues, validations and findings name no device (a software
+  subject), `affected_for_case` reads the scope gate's decision of each of the
+  case's signals (`gate_assets`: `reconcile.assets` and every hop's asset,
+  name matches included) into `inferred_assets`, resolved in the same lookups;
+  `fold` carries them only into an otherwise empty table, each row `inferred`
+  and `no_data` ("matched by name by the scope gate, not confirmed by an
+  owner") until a source reads it, counted in `inferred_count`.
+  `with_head_counts` then serves an unknown `asset_count` as the table's total
+  with `asset_count_source` `gate_inferred`.
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,

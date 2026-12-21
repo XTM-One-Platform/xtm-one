@@ -121,6 +121,9 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "accepted": False,
         # #6338: a device the case's signals do not name, joined from the inventory below the fix.
         "joined": False,
+        # #6414: a device the scope gate matched for the case's signals (a name match, not confirmed by an
+        # owner), carried when nothing else names a device of the case: never a silent empty table.
+        "inferred": False,
         "reading_at": None,
         "state": None,
         "state_reason": None,
@@ -352,11 +355,25 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
         # #6386: tested before "not in the inventory": the name is in the inventory, carried by several records.
         return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if not row.get("in_inventory"):
-        return "no_data", "not in the inventory and no source reports it", None
+        # #6414: a gate name match the inventory does not resolve to one device: a person confirms the device.
+        reason = INFERRED_REASON if row.get("inferred") else "not in the inventory and no source reports it"
+        return "no_data", reason, None
     silent = _silent_since(row, now)
     if silent:
         return "no_data", f"no source has read the device since {silent[:10]}", silent
+    if row.get("inferred"):
+        return "no_data", INFERRED_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+#: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
+INFERRED_REASON = "matched by name by the scope gate, not confirmed by an owner; no source reports it"
+#: #6414: the blocker and the decision of a case whose table names no device at all.
+NO_DEVICE_BLOCKER = "no device on the case"
+NO_DEVICE_DECISION = (
+    "name the devices of the case (the devices the scope gate matched, or the ones a source reports), "
+    "or set the case apart or accept the risk"
+)
 
 
 def ambiguous_reason(matches: Any) -> str:
@@ -458,8 +475,14 @@ def closing(
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
     if past_cap:
         blockers.append(past_cap_blocker)
-    closable = not counts["fix_unknown"] and not no_data and not ambiguous and not past_cap
-    if not parts and not blockers:
+    # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
+    empty = not rows and not no_data and not past_cap
+    if empty:
+        blockers.append(NO_DEVICE_BLOCKER)
+    closable = not counts["fix_unknown"] and not no_data and not ambiguous and not past_cap and not empty
+    if empty:
+        text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
+    elif not parts and not blockers:
         text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
         text = "Closes when " + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
@@ -479,6 +502,8 @@ def closing(
         decision = "; ".join(decisions)
     elif past_cap:
         decision = "review the devices past the cap (split the case or read them), or set them apart"
+    elif empty:
+        decision = NO_DEVICE_DECISION
     return {
         "counts": counts,
         "closable": closable,
@@ -688,6 +713,29 @@ def fold(
             _index(key, [name])
         _with_source(rows[key], finding, product_names)
 
+    # #6414: a case whose issues, validations and findings name no device (a software-subject signal) keeps the
+    # devices the scope gate matched for its signals, each flagged inferred, never an empty table read as fixed.
+    if not rows and not ids_only and not int((affected or {}).get("more_assets") or 0):
+        for asset in (affected or {}).get("inferred_assets") or []:
+            name = str(asset.get("name") or "").strip()
+            if not name or is_raw_id(name):
+                continue
+            asset_id = str(asset["asset_id"]) if asset.get("asset_id") else None
+            key = f"id:{asset_id}" if asset_id else f"name:{_key(name)}"
+            if key in rows or _key(name) in by_name:
+                continue
+            row = rows.setdefault(key, _new_row(name, asset_id))
+            row["in_inventory"] = asset_id is not None
+            row["inferred"] = True
+            if asset_id is None and asset.get("ambiguous"):
+                row["ambiguous"] = True
+                matches = _num(asset.get("inventory_matches"))
+                row["inventory_matches"] = int(matches) if matches else None
+                row["inventory_candidates"] = [str(c) for c in asset.get("inventory_candidates") or () if c][
+                    :AMBIGUOUS_IDS_CAP
+                ]
+            _index(key, [name])
+
     validated = _validated_by_asset(validations, product_names, fix, fix_keys if per_product else None)
     for key, row in rows.items():
         if per_product:
@@ -802,6 +850,8 @@ def fold(
         "member_count": total - joined,
         # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
         "ambiguous_count": ambiguous,
+        # #6414: the rows carried from the scope gate's name matches (not confirmed by an owner).
+        "inferred_count": sum(1 for r in ordered if r.get("inferred")),
     }
 
 
@@ -962,6 +1012,13 @@ async def affected_for_case(
         case_assets.attached_assets(getattr(case, "validations", None)),
     )
     rows = [*(also or []), *(affected.get("assets") or [])]
+    if not rows:
+        # #6414: nothing names a device of the case: the devices the scope gate matched for its signals, resolved
+        # in the same lookups below; :func:`fold` carries them only when nothing else names a device.
+        inferred = [{"name": name, "inferred": True} for name in await _gate_assets_of(db, case)]
+        if inferred:
+            affected["inferred_assets"] = inferred
+            rows = list(inferred)
     # The module ids of each attached host, rows stored before #2448 included: asset_id is the inventory id.
     await case_assets.enrich_source_ids(db, rows)
     # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
@@ -974,6 +1031,7 @@ async def affected_for_case(
     )
     # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
     case_assets.mark_inventory_rows(affected.get("assets"))
+    case_assets.mark_inventory_rows(affected.get("inferred_assets"))
     if getattr(case, "remediation_kind", None) == "patch":
         # #4331: a member no affected product runs on is set apart, out of the exposed count;
         # a row with no product reading says when each source last saw the asset.
@@ -983,6 +1041,72 @@ async def affected_for_case(
         # #5772: the members still affected, so a header can say "N members, 0 affected".
         affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
     return affected
+
+
+#: #6414: the most signals of one case whose gate decision the table reads for its inferred devices.
+_GATE_SIGNALS_READ_LIMIT = 50
+#: #6414: the most inferred devices one table carries (the inventory read's own cap).
+_GATE_ASSETS_CAP = 200
+
+
+def gate_assets(decision: Any) -> list[str]:
+    """Every asset the scope gate matched in *decision*, proven or not, each name once, in order (#6414, pure).
+
+    The assets the reconcile resolved the subject to (``reconcile.assets``), then the asset of each hop that
+    reached a primary asset (``reconcile.primary_assets`` and each scope source's ``chain``). A name match is
+    kept: the table flags it inferred and its state stays ``no_data`` until a source reads the device.
+    """
+    from app.services.ctem_primary_assets import is_opaque_identifier
+    from app.services.ctem_signals import finding_ref_id
+
+    if not isinstance(decision, Mapping):
+        return []
+    raw_reconcile, raw_scope = decision.get("reconcile"), decision.get("scope")
+    reconcile: Mapping[str, Any] = raw_reconcile if isinstance(raw_reconcile, Mapping) else {}
+    scope: Mapping[str, Any] = raw_scope if isinstance(raw_scope, Mapping) else {}
+    raw = reconcile.get("assets")
+    names: list[Any] = list(raw) if isinstance(raw, list) else []
+    reached = reconcile.get("primary_assets")
+    hops: list[Any] = list(reached) if isinstance(reached, list) else []
+    sources = scope.get("sources")
+    for entry in sources if isinstance(sources, list) else []:
+        if isinstance(entry, Mapping) and isinstance(entry.get("chain"), list):
+            hops += entry["chain"]
+    names += [hop.get("asset") for hop in hops if isinstance(hop, Mapping)]
+    return list(
+        dict.fromkeys(
+            str(n).strip()
+            for n in names
+            if isinstance(n, str) and n.strip() and not finding_ref_id(n) and not is_opaque_identifier(n)
+        )
+    )
+
+
+async def _gate_assets_of(db: AsyncSession, case: Any) -> list[str]:
+    """The assets the scope gate matched for *case*'s signals (#6414): one statement, names only, bounded.
+
+    A store that cannot be read answers none: the table then says no device is named, never "fixed".
+    """
+    from app.models.ctem_signal import CtemSignal as S
+
+    organization_id, case_id = getattr(case, "organization_id", None), getattr(case, "id", None)
+    if organization_id is None or case_id is None:
+        return []
+    try:
+        async with db.begin_nested():
+            found = await db.execute(
+                select(S.decision)
+                .where(S.organization_id == organization_id, S.case_id == case_id)
+                .limit(_GATE_SIGNALS_READ_LIMIT)
+            )
+            decisions = [d for (d,) in found.all()]
+    except Exception:  # an unread decision leaves the table empty, which closing() never reads as fixed
+        logger.info("CTEM case asset table: gate assets unread for case %s", case_id, exc_info=True)
+        return []
+    names: list[str] = []
+    for decision in decisions:
+        names += gate_assets(decision)
+    return list(dict.fromkeys(names))[:_GATE_ASSETS_CAP]
 
 
 def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
@@ -1000,6 +1124,11 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
     if "open_at_source_count" in body:
         body["open_at_source_issue_count"] = body["open_at_source_count"]
     body["open_at_source_count"] = int(table.get("open_at_source") or 0)
+    # #6414: an unknown count over the scope gate's inferred devices is their count, never null beside N rows.
+    if body.get("asset_count") is None and int(table.get("inferred_count") or 0) > 0:
+        body["asset_count"] = int(table.get("total") or 0)
+        body["asset_count_source"] = "gate_inferred"
+        body.pop("asset_count_reason", None)
     return body
 
 
