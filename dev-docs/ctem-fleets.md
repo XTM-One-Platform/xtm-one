@@ -2266,7 +2266,13 @@ A discarded hits signal joins nothing. The desk counts a case under `cases_updat
 the `record_ctem_signal` answer names its `case_id`. The desk's own triage of the hits (#5525,
 when the hits triage gate runs without approval) is one more signal keyed
 `pir-desk:hits:<rule id>:triage`, which joins the same case the same way; its evidence names
-what was hit under `hostnames`, `ips`, `urls` and `accounts`. A `pir-desk:` key the gate does
+what was hit under `hostnames`, `ips`, `urls` and `accounts`. A triage verdict covers only the
+rows reviewed (#6413): both signals carry `rows_total`, `rows_reviewed` and `rows_not_reviewed`;
+rows left unreviewed after a re-query make the verdict `verdict_scope: partial` and keep the
+rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
+while it or the rule's hits signal names rows not reviewed
+(`ctem_signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
+message). A `pir-desk:` key the gate does
 not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
