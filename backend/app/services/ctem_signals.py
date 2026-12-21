@@ -396,6 +396,13 @@ INTAKE_KEPT_DETAIL = (
 )
 
 
+class SignalPremiseRefusedError(SignalError):
+    """#4803: a ``blind_spot`` signal whose premise does not hold (the device is offline, not uncovered).
+
+    A verdict, not a failure (#6375): a side finding refused with it is never retried by the close guard.
+    """
+
+
 class SignalIntakePausedError(SignalError):
     """Intake is briefly paused (#2528, the destructive step of a purge): nothing is recorded, retry later.
 
@@ -791,8 +798,13 @@ async def record_signal(
     now: datetime | None = None,
     recorded_by_agent_id: str | None = None,
     recorded_by_run_id: str | None = None,
+    check_premise: bool = False,
 ) -> tuple[CtemSignal, bool]:
     """Record *signal* once per recorder and dedupe key; ``(row, created)``. The caller commits.
+
+    #4803: a ``blind_spot`` signal recorded through a tool or the API whose premise fails is refused with
+    :class:`SignalPremiseRefusedError`; *check_premise* (#6375) applies the same check to a listener
+    intake that records a claim an agent or a person wrote (a case's side finding retried at close).
 
     *recorded_by_agent_id* and *recorded_by_run_id* name the agent and the run that recorded it
     through a tool (#2971): stored on the first sighting, never moved by a later one.
@@ -818,7 +830,7 @@ async def record_signal(
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
-    if recorded_via in ("tool", "api") and clean.trigger_path == "blind_spot":
+    if (check_premise or recorded_via in ("tool", "api")) and clean.trigger_path == "blind_spot":
         # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
         # question the stale-asset policy answers, never a coverage case: refused with the reason.
         from app.services.ctem_case_rescope import refused_premise
@@ -833,7 +845,7 @@ async def record_signal(
             now=now,
         )
         if why:
-            raise SignalError(f"blind_spot refused, its premise does not hold (#4803): {why}")
+            raise SignalPremiseRefusedError(f"blind_spot refused, its premise does not hold (#4803): {why}")
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused

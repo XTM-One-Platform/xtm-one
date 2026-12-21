@@ -1892,7 +1892,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []
                     for finding in findings:
-                        event, refused = await side.record(
+                        # #6375: each outcome (recorded, signal, case opened, refusal and its reason) answered.
+                        await side.record(
                             db,
                             case,
                             finding,
@@ -1902,14 +1903,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             agent_id=agent_id,
                             recorded_by=str(scope) if scope else None,
                             pending=outcomes,
-                        )
-                        side_written.append(
-                            {
-                                "subject": finding.subject,
-                                "signal": getattr(event, "issue", None),
-                                "recorded": refused is None,
-                                "why": refused,
-                            }
+                            report=side_written,
                         )
                     side.merge_pending(owner_events, outcomes)
                     await db.flush()
@@ -1937,6 +1931,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     recorded_for=str(scope) if scope else None,
                     acceptance_answered=accepting,
                     acting_agent=agent_id,
+                    # #6375: the close guard's side findings are answered with this call's own.
+                    side_report=side_written,
                 )
                 if title and not await case_title.set_case_title(
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
