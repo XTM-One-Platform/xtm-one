@@ -1783,6 +1783,7 @@ def build_ctem_case_tools(
                     evidence_request = {**evidence_request, "what": answered_what}
                 known = {e.id for e in before}
                 unchanged: list[str] = []
+                not_read_parts: list[str] = []
                 unchanged_why: dict[str, str] = {}
                 # #6126: True once a reason sent alone edited the accepted reason (listed in changed).
                 reason_edited = False
@@ -2026,8 +2027,12 @@ def build_ctem_case_tools(
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id, gated=gated)
                 if evidence_request is not None:
+                    from app.services.ctem_case_assets import evidence_host_parts
+
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
+                    # #6430: the assets parts not read as hosts are answered, never dropped silently.
+                    not_read_parts = evidence_host_parts(evidence_request.get("assets"))[1]
                     if (
                         str(evidence_request.get("status") or "").strip() == "answered"
                         and case.state == "waiting_decision"
@@ -2164,6 +2169,8 @@ def build_ctem_case_tools(
                             "unchanged": unchanged,
                             **({"unchanged_why": unchanged_why} if unchanged_why else {}),
                             "history_written": written,
+                            # #6430: the request's asset parts not read as hosts, never dropped silently.
+                            **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
                             **({"side_findings": side_written} if side_written else {}),
                             **({"cves_recorded": mapped_written} if mapped_written else {}),
                             **({"fixed_versions": case.fixed_versions} if fixes_written else {}),
@@ -5204,7 +5211,10 @@ def build_ctem_case_tools(
                         "properties": {
                             "what": {"type": "string"},
                             "id": {"type": "string"},
-                            "assets": {"type": "string"},
+                            "assets": {
+                                "type": "string",
+                                "description": "Host names only, separated by , ; or newline; a part with words is not read",
+                            },
                             "status": {"type": "string", "enum": ["open", "answered"]},
                             "reader": {"type": "string", "enum": ["person", "agent", "none"]},
                             "agent": {"type": "string"},

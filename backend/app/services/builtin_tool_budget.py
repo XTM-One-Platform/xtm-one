@@ -205,7 +205,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: on 20 Dec 2026).
 #: Raised to 516_100 for ``replaces`` on ``update_ctem_case`` applied_change (#6381: the rule ids a change
 #: replaced on its platform stop counting as deployed coverage; total under it on 21 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 516_100
+#: Raised to 516_200 for the description of ``update_ctem_case`` evidence_request.assets (#6430: host names
+#: only, a part with words is reported as not read, never dropped silently; total 516,172 on 21 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 516_200
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

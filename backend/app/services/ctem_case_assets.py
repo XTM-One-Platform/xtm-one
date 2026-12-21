@@ -565,29 +565,62 @@ _HOST_SPLIT = re.compile(r"[,;\n]+|\s+and\s+")
 MAX_DECISION_HOSTS = 10
 
 
-def decision_hosts(events: Iterable[Any]) -> list[str]:
-    """The hosts the case's evidence requests were asked on, oldest first, each once (#6306, pure).
+def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
+    """The host names one evidence request's ``assets`` text gives, and the parts not read as hosts (#6430, pure).
 
-    *events* are the case events in any order (``kind``, ``to_value``, ``evidence``, ``at``). Each
-    ``open`` request's ``evidence`` (the assets the fact is confirmed on, free text) is split on commas,
-    semicolons, new lines and "and"; a part kept is one host name (no space), never an opaque device
-    id (``ctem_primary_assets.is_opaque_identifier``). A sentence is never read as a host: never guessed.
+    The text is split on commas, semicolons, new lines and "and"; a part kept is one host name (no space),
+    never an opaque device id (``ctem_primary_assets.is_opaque_identifier``, left out as #6306 decided). A
+    part with words (``developer laptops host-a``, ``all developer laptops``) is never read as a host, never
+    guessed: it is returned in the second list so the caller is told and can rewrite it, never dropped silently.
     """
     from app.services.ctem_primary_assets import is_opaque_identifier
 
+    hosts: list[str] = []
+    not_read: list[str] = []
+    for part in _HOST_SPLIT.split(str(text or "")):
+        name = part.strip().strip(".")
+        if not name:
+            continue
+        if not _HOST_SHAPE.fullmatch(name):
+            not_read.append(" ".join(name.split())[:200])
+            continue
+        if not is_opaque_identifier(name):
+            hosts.append(name)
+    return hosts, not_read
+
+
+def _open_requests(events: Iterable[Any]) -> list[Any]:
+    """The case's evidence requests not answered, oldest first (#6306, pure)."""
     asked = [
         e
         for e in events
         if getattr(e, "kind", None) == "evidence_request" and getattr(e, "to_value", None) != "answered"
     ]
     asked.sort(key=lambda e: str(getattr(e, "at", "") or ""))
+    return asked
+
+
+def decision_hosts(events: Iterable[Any]) -> list[str]:
+    """The hosts the case's evidence requests were asked on, oldest first, each once (#6306, pure).
+
+    *events* are the case events in any order (``kind``, ``to_value``, ``evidence``, ``at``). Each
+    ``open`` request's ``evidence`` (the assets the fact is confirmed on, free text) is read by
+    :func:`evidence_host_parts`; a sentence is never read as a host: never guessed, and
+    :func:`decision_parts_not_read` names it (#6430).
+    """
     out: dict[str, str] = {}
-    for event in asked:
-        for part in _HOST_SPLIT.split(str(getattr(event, "evidence", "") or "")):
-            name = part.strip().strip(".")
-            if not _HOST_SHAPE.fullmatch(name) or is_opaque_identifier(name):
-                continue
+    for event in _open_requests(events):
+        for name in evidence_host_parts(getattr(event, "evidence", ""))[0]:
             out.setdefault(asset_key(name), name)
+    return list(out.values())[:MAX_DECISION_HOSTS]
+
+
+def decision_parts_not_read(events: Iterable[Any]) -> list[str]:
+    """The parts of the open evidence requests' assets not read as hosts, oldest first, each once (#6430, pure)."""
+    out: dict[str, str] = {}
+    for event in _open_requests(events):
+        for part in evidence_host_parts(getattr(event, "evidence", ""))[1]:
+            out.setdefault(part.lower(), part)
     return list(out.values())[:MAX_DECISION_HOSTS]
 
 

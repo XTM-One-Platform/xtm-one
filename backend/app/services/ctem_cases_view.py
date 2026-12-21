@@ -3048,6 +3048,8 @@ def hydrate(
         "assets_not_in_inventory": case_assets.not_in_inventory(issues),
         # ...and how many more past the caps, so the list's total stays true (#2890).
         "more_assets_not_in_inventory": case_assets.more_not_in_inventory(issues),
+        # #6430: the parts of the open evidence requests' assets not read as hosts, until rewritten.
+        **({"evidence_assets_not_read": not_read} if (not_read := case_assets.decision_parts_not_read(events)) else {}),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
         "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),
