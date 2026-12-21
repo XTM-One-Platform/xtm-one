@@ -403,6 +403,80 @@ class SignalPremiseRefusedError(SignalError):
     """
 
 
+class SignalCoverageRefusedError(SignalError):
+    """#6413: a PIR desk hits triage verdict claiming every row while rows of the rule were never reviewed.
+
+    A verdict over a sample is recorded partial (``verdict_scope`` partial) or the rest is reviewed first.
+    """
+
+
+#: #6413: the suffix of a PIR desk triage signal's dedupe key, after ``pir-desk:hits:`` and the rule's id.
+PIR_DESK_TRIAGE_SUFFIX = ":triage"
+#: #6413: the hits dedupe key prefix (``ctem_scope_gate.PIR_DESK_HITS_PREFIX``), kept here to avoid an import cycle.
+_PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
+#: #6413: the evidence value of a triage verdict that covers only the rows reviewed.
+PARTIAL_VERDICT_SCOPE = "partial"
+
+
+def _row_count(value: object) -> int | None:
+    """A non-negative whole count read from evidence (an int or a string of digits), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    text = str(value or "").strip()
+    return int(text) if text.isdigit() else None
+
+
+def _rows_not_reviewed(evidence: object) -> tuple[int | None, int | None, int | None]:
+    """``(rows_total, rows_reviewed, rows_not_reviewed)`` a hits or triage evidence names, each None when absent."""
+    if not isinstance(evidence, dict):
+        return None, None, None
+    total = _row_count(evidence.get("rows_total"))
+    if total is None:
+        total = _row_count(evidence.get("row_count"))
+    reviewed = _row_count(evidence.get("rows_reviewed"))
+    missing = _row_count(evidence.get("rows_not_reviewed"))
+    if missing is None and total is not None and reviewed is not None:
+        missing = max(total - reviewed, 0)
+    return total, reviewed, missing
+
+
+def pir_desk_triage_rule_key(dedupe_key: object) -> str | None:
+    """#6413: the hits dedupe key a PIR desk triage key belongs to (its ``:triage`` suffix dropped), else None."""
+    key = str(dedupe_key or "").strip()
+    if not key.startswith(_PIR_DESK_HITS_PREFIX) or not key.endswith(PIR_DESK_TRIAGE_SUFFIX):
+        return None
+    rule = key[: -len(PIR_DESK_TRIAGE_SUFFIX)]
+    return rule if len(rule) > len(_PIR_DESK_HITS_PREFIX) else None
+
+
+def triage_coverage_refusal(triage_evidence: object, hits_evidence: object) -> str | None:
+    """#6413: why a PIR desk triage verdict may not be recorded as written, else None (pure).
+
+    A verdict covers only the rows reviewed: when the triage or the rule's hits signal names rows not
+    reviewed, the triage must say ``verdict_scope`` partial; a full verdict over a sample is refused with
+    the counts. A fully reviewed result, or one that names no counts, records as before.
+    """
+    triage = triage_evidence if isinstance(triage_evidence, dict) else {}
+    if str(triage.get("verdict_scope") or "").strip().lower() == PARTIAL_VERDICT_SCOPE:
+        return None
+    total, reviewed, missing = _rows_not_reviewed(triage)
+    if not missing:
+        # The triage names no rows left: the rule's hits signal decides, unless the triage reviewed them all.
+        hits_total, hits_reviewed, hits_missing = _rows_not_reviewed(hits_evidence)
+        if not hits_missing or (reviewed is not None and hits_total is not None and reviewed >= hits_total):
+            return None
+        total, reviewed, missing = hits_total, hits_reviewed, hits_missing
+    counted = f"{reviewed} of {total} rows reviewed, " if reviewed is not None and total is not None else ""
+    return (
+        f"a triage verdict covers only the rows reviewed (#6413): {counted}{missing} rows not reviewed. "
+        "Review the rest first (next page, or a narrower or aggregated query), or record this verdict with "
+        f"verdict_scope {PARTIAL_VERDICT_SCOPE}, rows_reviewed, rows_total and rows_not_reviewed, and open "
+        "the rule's hits item for the rows left."
+    )
+
+
 class SignalIntakePausedError(SignalError):
     """Intake is briefly paused (#2528, the destructive step of a purge): nothing is recorded, retry later.
 
@@ -846,6 +920,21 @@ async def record_signal(
         )
         if why:
             raise SignalPremiseRefusedError(f"blind_spot refused, its premise does not hold (#4803): {why}")
+    hits_key = pir_desk_triage_rule_key(clean.dedupe_key) if recorded_via in ("tool", "api") else None
+    if hits_key is not None:
+        # #6413: a triage verdict never claims rows its rule's hits signal says were not reviewed.
+        hits = (
+            await db.execute(
+                select(CtemSignal.evidence).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.recorded_by == (_clean(recorded_by, 64) or SYSTEM_ACTOR),
+                    CtemSignal.dedupe_key == hits_key,
+                )
+            )
+        ).first()
+        why = triage_coverage_refusal(clean.evidence, hits[0] if hits is not None else None)
+        if why:
+            raise SignalCoverageRefusedError(why)
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused

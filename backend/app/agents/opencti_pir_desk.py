@@ -398,6 +398,23 @@ _HITS = (
     "only in missing_context or on a draft approval card."
 )
 
+#: #6413: a verdict over a sample was recorded as "benign: all rows" while most rows were never read.
+#: A triage verdict covers only the rows reviewed; the rest is reviewed or left open on the rule's
+#: hits item. ``record_ctem_signal`` refuses a full verdict the counts contradict
+#: (``ctem_signals.triage_coverage_refusal``).
+_HITS_COVERAGE = (
+    " A triage verdict covers only the rows you reviewed. On the hits signal and on the triage "
+    "signal write rows_total, rows_reviewed and rows_not_reviewed. When a result was cut (a page, a "
+    "display cap, a summary), first review the rest: the next page, or a narrower or aggregated "
+    "query (counts by file name and folder path, or each leg filtered on the hunted IOC). When rows "
+    "are still not reviewed, record the triage with verdict_scope partial and those counts, then "
+    "take the waiting path above for that rule (one needs_human item keyed "
+    f"{HITS_PREFIX} followed by the rule's OpenCTI id, the rows not reviewed as its reason), "
+    "whatever the gate level. Never write all rows, none of the rows or absent in every leg from a "
+    "sample: record_ctem_signal refuses a full verdict when rows were not reviewed."
+)
+_HITS = _HITS + _HITS_COVERAGE
+
 #: #5024: the hits card is deduped per rule (#4762) and the case per threat (#4968), so two rules
 #: of two threats hitting one host raised two open gates on one device, for two approvers who
 #: could decide opposite things. Every desk gate names its assets on the first line of its
