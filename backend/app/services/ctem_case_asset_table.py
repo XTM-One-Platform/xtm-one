@@ -83,6 +83,8 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
     return {"by_source": by_source, "total": sum(counts.values())}
 
 
+#: #6386: the candidate ids an ambiguous row keeps, the cap of ``ctem_case_assets.AMBIGUOUS_IDS_CAP``.
+AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
 STATES = ("exposed", "fix_unknown", "no_data", "accepted", "fixed", "not_affected")
 #: #6338: a device no source has read for this long is silent: its row says since when, never a guess.
@@ -95,6 +97,11 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "name": name,
         "asset_id": asset_id,
         "in_inventory": asset_id is not None,
+        # #6386: a name several inventory assets carry (#4417), its match count and a bounded sample of their ids:
+        # the row is in the inventory, only the device is not picked; never read as "not in the inventory".
+        "ambiguous": False,
+        "inventory_matches": None,
+        "inventory_candidates": [],
         "running_versions": [],
         "fixed_version": None,
         "version_status": "not_read",
@@ -341,12 +348,26 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
+    if row.get("ambiguous") and not row.get("asset_id"):
+        # #6386: tested before "not in the inventory": the name is in the inventory, carried by several records.
+        return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if not row.get("in_inventory"):
         return "no_data", "not in the inventory and no source reports it", None
     silent = _silent_since(row, now)
     if silent:
         return "no_data", f"no source has read the device since {silent[:10]}", silent
     return "no_data", "no source reports this product on the device", None
+
+
+def ambiguous_reason(matches: Any) -> str:
+    """The reason of a row whose name several inventory assets carry (#6386, pure): never a guessed device."""
+    count = _num(matches)
+    carried = f"{int(count)} inventory assets" if count and count > 1 else "several inventory assets"
+    return f"name carried by {carried}: a person picks the device"
+
+
+def _is_ambiguous(row: Mapping[str, Any]) -> bool:
+    return row.get("state") == "no_data" and bool(row.get("ambiguous")) and not row.get("asset_id")
 
 
 def closing(
@@ -404,7 +425,9 @@ def closing(
                 by_source += 1
             else:
                 below += 1
-    no_data = counts["no_data"] + ids_only
+    # #6386: a device whose name several inventory records carry is counted apart from the devices with no data.
+    ambiguous = sum(1 for row in rows if _is_ambiguous(row))
+    no_data = counts["no_data"] - ambiguous + ids_only
     parts: list[str] = []
     if below:
         target = f"at or above {fix_label}" if fix_label else "at or above the fix"
@@ -414,9 +437,11 @@ def closing(
     blockers: list[str] = []
     if counts["fix_unknown"]:
         blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
+    if ambiguous:
+        blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
     if no_data:
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
-    closable = not counts["fix_unknown"] and not no_data
+    closable = not counts["fix_unknown"] and not no_data and not ambiguous
     if not parts and not blockers:
         text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
@@ -426,8 +451,15 @@ def closing(
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
-    elif no_data:
-        decision = "read those devices (inventory sync or a retest), or set them apart"
+    elif ambiguous or no_data:
+        decisions = []
+        if ambiguous:
+            decisions.append(
+                "pick the device among the matching records, merge the same-name records, or set the row apart"
+            )
+        if no_data:
+            decisions.append("read those devices (inventory sync or a retest), or set them apart")
+        decision = "; ".join(decisions)
     return {
         "counts": counts,
         "closable": closable,
@@ -578,6 +610,13 @@ def fold(
         key = f"id:{asset_id}" if asset_id else f"name:{_key(name)}"
         row = rows.setdefault(key, _new_row(name, asset_id))
         row["in_inventory"] = bool(asset.get("in_inventory", asset_id is not None))
+        if asset_id is None and asset.get("ambiguous"):
+            # #6386: carried from the named-row resolution (#4417), never dropped on the way to the table.
+            row["ambiguous"] = True
+            matches = _num(asset.get("inventory_matches"))
+            row["inventory_matches"] = int(matches) if matches else None
+            candidates = [str(c) for c in asset.get("inventory_candidates") or () if c]
+            row["inventory_candidates"] = candidates[:AMBIGUOUS_IDS_CAP]
         label = product_names[0] if len(product_names) == 1 else None
         if asset.get("versions"):
             inventory_read.add(key)
@@ -703,6 +742,7 @@ def fold(
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
     joined = sum(1 for r in ordered if r.get("joined"))
+    ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
     return {
         "rows": ordered[:MAX_ROWS],
         "total": len(ordered),
@@ -729,6 +769,8 @@ def fold(
         # the fix: the table counts them, the case's running versions (its members) do not.
         "joined_count": joined,
         "member_count": len(ordered) - joined,
+        # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
+        "ambiguous_count": ambiguous,
     }
 
 

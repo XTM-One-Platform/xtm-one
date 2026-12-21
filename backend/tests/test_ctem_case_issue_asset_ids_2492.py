@@ -88,7 +88,10 @@ async def test_a_name_matching_two_assets_or_none_stays_name_only() -> None:
         "resolved": False,
         "ambiguous": True,
         "inventory_matches": 2,
+        "inventory_candidates": twin["inventory_candidates"],
     }
+    # #6386: the sample of the two records, never one picked.
+    assert len(twin["inventory_candidates"]) == 2
     assert ghost == {"name": "ghost.example", "provenance": "inventory", "resolved": False}
 
 
