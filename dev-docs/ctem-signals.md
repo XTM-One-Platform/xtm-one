@@ -389,20 +389,6 @@ in `evidence.assets`. Nothing is evaluated while no record of an EDR source
 exists (`skipped: no_edr_source`): without a sensor fleet every host would
 read as a blind spot.
 
-A person's decision and an offline device are never re-raised (#6397). A
-finding is not recorded when the device's record carries a lifecycle tag, or
-when (`no_sensor`) its EDR record was excluded from its sync by a person
-(counted `retired`); nor when the device's latest case on any trigger path was
-closed `not_relevant` and no record has seen the device since that close
-(counted `closed_not_relevant`; a sighting after the close raises again). Every
-finding, `no_sensor` included, goes through the #4803 premise check: a
-`no_sensor` device whose dated device-reported sources (an identity provider's
-sign-in never counts) were all last seen past the threshold is handed to the
-stale-asset path (counted `no_sensor_offline`), and a silent sensor whose EDR
-record is the device's only dated source is `handed_to_stale` too, never held
-as a coverage gap. A device with no dated source keeps the gap (never a refusal
-on a doubt).
-
 The sensor causes roll up per cause (#6393), as `version_unknown` and
 `no_source` do (#5587): `ctem_case_loop.coverage_cause` reads the cause of a
 `sensor_coverage_gap` finding from `evidence.detail`, so every `no_sensor`
@@ -413,6 +399,26 @@ never one case per device. The coverage sweep (`merge_coverage_cases`) folds
 the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
 action sets its waiting blind spots aside under either key layout.
+
+Not merged is not uncovered (#6395): before raising `no_sensor` for a
+canonical asset, the pass reads its `possible_matches`. When a matched asset
+holds an EDR record whose sensor is active within the threshold, the device is
+one endpoint the identity engine kept as two assets (an Intune record and a
+Defender record with different Entra device ids, or an OpenAEV record with no
+device id): the pass records `merge_candidate` instead, naming both asset ids
+and the kind and value that matched (`own_asset_id`, `matched_asset_id`,
+`matched_kind`, `matched_value`). A strong-key match a more reliable key
+refused counts alone; an IP or name hint counts only when both assets carry the
+same name. Every `merge_candidate` rolls up under one reconciliation case keyed
+`restore_coverage:cause/xtm_one/merge_candidate`, never a per-device coverage
+case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
+whose possible match now reports (`sensor_on_possible_match`) and a
+`merge_candidate` whose two assets were merged since; a match whose sensor is
+silent or stale leaves `no_sensor` as it was. The other coverage passes judged
+for the same assumption: `ctem_case_rescope` (fixed here), `ctem_evidence_health`
+(`no_source` / `version_unknown` read a source's own report of an asset, not an
+EDR presence), `ctem_control_source_members` (reads the EDR's own machines,
+never the inventory merge).
 
 Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
 `control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
