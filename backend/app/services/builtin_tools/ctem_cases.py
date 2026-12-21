@@ -5156,6 +5156,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             },
                             "pushed": {"type": "string"},
                             "ids": {"type": "array", "items": {"type": "string"}},
+                            "replaces": {"type": "array", "items": {"type": "string"}},
                             "rollback": {"type": "string"},
                         },
                         "required": ["integration", "kind", "pushed", "ids", "rollback"],

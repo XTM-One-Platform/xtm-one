@@ -4153,6 +4153,13 @@ def record_applied_change(
     asset = str(change.get("asset") or "").strip()[:120]
     if asset:
         detail["asset"] = asset
+    # #6381: the ids this change replaced on its platform (removed there): no longer deployed coverage.
+    raw_replaces = change.get("replaces") or []
+    if not isinstance(raw_replaces, list):
+        raise rules.CaseRuleError("applied_change.replaces must be the list of rule ids this change replaced")
+    replaces = [str(i).strip()[:200] for i in raw_replaces if str(i).strip() and str(i).strip() not in ids][:200]
+    if replaces:
+        detail["replaces"] = replaces
     db.add(
         _event(
             case.id,

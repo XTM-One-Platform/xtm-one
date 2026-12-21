@@ -203,7 +203,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 516_050 for the cost department of an agent and a fleet (#6349: cost_department on
 #: create_agent, update_agent and update_fleet, plus reattribute_llm_usage, admin only; total 516,011
 #: on 20 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 516_050
+#: Raised to 516_100 for ``replaces`` on ``update_ctem_case`` applied_change (#6381: the rule ids a change
+#: replaced on its platform stop counting as deployed coverage; total under it on 21 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 516_100
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
