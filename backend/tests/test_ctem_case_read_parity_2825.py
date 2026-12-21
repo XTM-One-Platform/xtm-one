@@ -26,7 +26,9 @@ from typing import Any
 
 import pytest
 
+from app.services import ctem_case_asset_table as asset_table
 from app.services import ctem_case_routing as routing
+from app.services import ctem_case_version_history as version_history
 from app.services import work_item as work_item_service
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_case_whole_history_2429 import busy  # noqa: F401 (fixture)
@@ -94,3 +96,38 @@ async def test_both_handlers_answer_the_same_keys_apart_from_the_enriched_ones(d
     assert set(group) - _ENRICHED == set(tools) - _ENRICHED
     assert {"version_match", "pending_decisions"} <= set(group)
     assert group["pending_decisions"] == tools["pending_decisions"]
+
+
+def _serve_table(monkeypatch: pytest.MonkeyPatch, **counts: int) -> None:
+    async def _agent_read(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {"asset_table": {"rows": [], **counts}, "provenance": None}
+
+    monkeypatch.setattr(asset_table, "agent_read", _agent_read)
+
+
+@pytest.mark.parametrize("handler", ["read", "call"])
+async def test_both_handlers_take_the_open_at_source_count_from_the_table(
+    decided: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, handler: str
+) -> None:
+    """#6338: an open case's head says the devices its table counts, the member issues' count kept apart."""
+    _serve_table(monkeypatch, total=8, open_at_source=6, inferred_count=0)
+    body = json.loads(await getattr(decided, handler)("get_ctem_case", case_id=str(decided.case.id)))
+    assert body["open_at_source_count"] == body["asset_table"]["open_at_source"] == 6
+    # The members' count of an open case is 0 (#2675): a second pass would write the table's 6 here.
+    assert body["open_at_source_issue_count"] == 0
+
+
+@pytest.mark.parametrize("handler", ["read", "call"])
+async def test_both_handlers_serve_an_unknown_asset_count_as_the_inferred_devices(
+    decided: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, handler: str
+) -> None:
+    """#6414: an unknown asset count over the scope gate's inferred devices is their count, never null."""
+
+    def _unknown(row: dict[str, Any], _events: Any) -> None:
+        row.update(asset_count=None, asset_count_source="unknown", asset_count_reason="no count")
+
+    monkeypatch.setattr(version_history, "with_asset_count", _unknown)
+    _serve_table(monkeypatch, total=4, open_at_source=0, inferred_count=4)
+    body = json.loads(await getattr(decided, handler)("get_ctem_case", case_id=str(decided.case.id)))
+    assert body["asset_count"] == 4 and body["asset_count_source"] == "gate_inferred"
+    assert "asset_count_reason" not in body

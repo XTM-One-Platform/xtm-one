@@ -56,6 +56,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "signal inbox",
         "paced case opening",
         "case sweep",
+        "score recheck",
         "dropped case catch-up",
         "atomic test watch",
         "coverage watchdog",

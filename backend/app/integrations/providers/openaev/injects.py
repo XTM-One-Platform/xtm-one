@@ -271,14 +271,9 @@ _LIST_PAGE_DEFAULT = 20
 _LIST_PAGE_MAX = 50
 
 
-def _contract_filter(injector_contract_id: str) -> dict[str, Any] | None:
-    """The ``inject_injector_contract`` filter of the OpenAEV inject list UI (#5728)."""
-    if not injector_contract_id:
-        return None
-    return {
-        "mode": "and",
-        "filters": [{"key": "inject_injector_contract", "operator": "eq", "values": [injector_contract_id]}],
-    }
+#: Page size of the read that looks for the injects of one action, and the rows it reads at most.
+_CONTRACT_SCAN_PAGE = 100
+_CONTRACT_SCAN_MAX = 5000
 
 
 async def _list_page(
@@ -288,7 +283,6 @@ async def _list_page(
     search: str,
     page: int,
     size: int,
-    filter_group: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int | None, str | None]:
     """One page of the inject search: (rows, totalElements when given, error)."""
     resp, err = await _api(
@@ -297,7 +291,7 @@ async def _list_page(
         "post",
         path,
         "list injects",
-        json=_search_body(page=page, size=size, filter_group=filter_group, text_search=search),
+        json=_search_body(page=page, size=size, text_search=search),
     )
     if err or resp is None:
         return [], None, err or "list injects: no answer"
@@ -306,6 +300,35 @@ async def _list_page(
     rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     total = data.get("totalElements") if isinstance(data, dict) else None
     return rows, total if isinstance(total, int) else None, None
+
+
+async def _injects_on_contract(
+    base_url: str, headers: dict[str, str], path: str, search: str, injector_contract_id: str
+) -> tuple[list[dict[str, Any]], str]:
+    """Every inject whose own contract is *injector_contract_id*, and why the read is incomplete ('' when whole).
+
+    OpenAEV has no filter for it: its ``inject_injector_contract`` key compares with the
+    INJECTOR id (``Inject.java``, ``path = "injector.id"``), so every page is read and the
+    contract each row carries is compared here (#5728). The search joins the dependencies, so
+    one inject can fill several rows: rows are kept once per id, and only a short page ends the
+    read, never the total, which counts injects.
+    """
+    kept: dict[str, dict[str, Any]] = {}
+    read = page = 0
+    while read < _CONTRACT_SCAN_MAX:
+        rows, total, err = await _list_page(base_url, headers, path, search, page, _CONTRACT_SCAN_PAGE)
+        if err:
+            return list(kept.values()), f"page {page + 1} not read ({err}), {read} row(s) checked before it"
+        read += len(rows)
+        for row in rows:
+            if _contract_id(row.get("inject_injector_contract")) == injector_contract_id:
+                kept.setdefault(str(row.get("inject_id")), row)
+        if len(rows) < _CONTRACT_SCAN_PAGE:
+            if total is not None and read < total:
+                return list(kept.values()), f"{read} of {total} row(s) checked"
+            return list(kept.values()), ""
+        page += 1
+    return list(kept.values()), f"stopped after {read} row(s); narrow it with search"
 
 
 #: Full inject reads a list window runs at once to find the retired rows (#5478).
@@ -347,27 +370,41 @@ async def _list_injects(
     """A window (offset, limit up to 50) of the injects, headed by the window and the total.
 
     With *detail_base* the disabled rows are read whole to name ``superseded_by`` (#5478).
-    With *injector_contract_id* only the injects running that action are listed (#5728).
+    With *injector_contract_id* only the injects running that action are listed (#5728),
+    offset, limit and total counting them alone; a read that is not whole heads the answer.
     """
-    group = _contract_filter(injector_contract_id)
+    injector_contract_id = injector_contract_id.strip()
     size = max(1, min(limit or _LIST_PAGE_DEFAULT, _LIST_PAGE_MAX))
     offset = max(0, int(offset or 0))
-    page, skip = divmod(offset, size)
-    rows, total, err = await _list_page(base_url, headers, path, search, page, size, group)
-    if err:
-        return err
-    window = rows[skip:]
-    if skip and len(rows) == size and (total is None or offset + len(window) < total):
-        more, more_total, err = await _list_page(base_url, headers, path, search, page + 1, size, group)
+    warning: list[str] = []
+    total: int | None
+    if injector_contract_id:
+        kept, gap = await _injects_on_contract(base_url, headers, path, search, injector_contract_id)
+        window, total = kept[offset : offset + size], len(kept)
+        if gap:
+            warning = [
+                f"INCOMPLETE: {gap}. Other injects here may run the action {injector_contract_id}; "
+                f"{total} found so far."
+            ]
+    else:
+        page, skip = divmod(offset, size)
+        rows, total, err = await _list_page(base_url, headers, path, search, page, size)
         if err:
             return err
-        window += more[: size - len(window)]
-        total = total if total is not None else more_total
+        window = rows[skip:]
+        if skip and len(rows) == size and (total is None or offset + len(window) < total):
+            more, more_total, err = await _list_page(base_url, headers, path, search, page + 1, size)
+            if err:
+                return err
+            window += more[: size - len(window)]
+            total = total if total is not None else more_total
     if not window:
+        if warning:
+            return warning[0]
+        if injector_contract_id and not total:
+            return f"No injects run the action {injector_contract_id} here."
         if offset and total is not None:
             return f"offset {offset} is past the last inject: {total} inject(s) in all."
-        if group and not offset:
-            return f"No injects run the action {injector_contract_id} here."
         return "No injects found." if not offset else f"No injects at offset {offset}."
     last = offset + len(window)
     head = f"Injects {offset + 1}-{last}"
@@ -376,7 +413,7 @@ async def _list_injects(
         head += f", offset={last} for the next page:" if last < total else ":"
     else:
         head += f", offset={last} for the next page:" if len(window) == size else ":"
-    lines = [head]
+    lines = [*warning, head]
     retired_ids = await _retired_in_window(base_url, headers, detail_base, window) if detail_base else {}
     for i in window:
         retired = retired_ids.get(str(i.get("inject_id"))) or superseded_by(i)

@@ -127,9 +127,9 @@ def empty_sections(
 def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any]:
     """The enriched ``get_ctem_case`` of the ``ctem`` group, acting for *user_id*: its definition and handler."""
     from .ctem_cases import (
-        _bounded_issues,
         _uuid,
         build_ctem_case_tools,
+        case_answer,
         case_read_extra,
         issue_page_options,
         missing_case_answer,
@@ -234,7 +234,8 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 }
                 # A page of issues under the answer budget, as the case tools (#2092, #2103, #2681):
                 # the page is cut by size as well as by count, so heavy rows never pass the tool cap.
-                return _dump(_bounded_issues(rendered, issues_offset, limit=limit, fields=fields, extra=extra))
+                # The head counts come from the table there too (#6338, #6414).
+                return _dump(case_answer(rendered, issues_offset, limit=limit, fields=fields, extra=extra))
         except Exception as exc:
             from .ctem_cases import CASE_READ_FAILED, case_read_failed
 

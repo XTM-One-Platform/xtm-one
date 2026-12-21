@@ -1028,6 +1028,20 @@ def _bounded_issues(
     }
 
 
+def case_answer(
+    rendered: dict[str, Any], offset: int, *, limit: int, fields: str, extra: dict[str, Any]
+) -> dict[str, Any]:
+    """The body every ``get_ctem_case`` handler answers: one bounded page, its head counts from its table (#6338).
+
+    The case tools' read and the ``ctem`` group's enriched read (``ctem_read.build_case_read``) both end
+    here, so the head and ``asset_table`` agree whatever group serves the tool. The head counts are taken
+    once per answer: a second pass would overwrite ``open_at_source_issue_count`` with the table's count.
+    """
+    from app.services.ctem_case_asset_table import with_head_counts
+
+    return with_head_counts(_bounded_issues(rendered, offset, limit=limit, fields=fields, extra=extra))
+
+
 def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     """Whether the newest ``gate`` event of this gate key already records this decision (#2092).
 
@@ -1579,12 +1593,8 @@ def build_ctem_case_tools(
                     running = {**running, "history": version_history.history_of(events)}
                 # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
                 extra = await case_read_extra(db, shown[0], shown[2], running, user_id=str(scope))
-                # One page under the answer budget (#2681), whatever the size of each row.
-                rendered = _bounded_issues(shown[2], issues_offset, limit=limit, fields=fields, extra=extra)
-                # #6338: the head's open-at-source count is the table's, as the case page reads it.
-                from app.services.ctem_case_asset_table import with_head_counts
-
-                with_head_counts(rendered)
+                # One page under the answer budget (#2681), whatever the size of each row; head counts from the table.
+                rendered = case_answer(shown[2], issues_offset, limit=limit, fields=fields, extra=extra)
                 elapsed = time.perf_counter() - started
                 if elapsed > _SLOW_READ_SECONDS:
                     logger.info(
