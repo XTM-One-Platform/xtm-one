@@ -356,6 +356,8 @@ def closing(
     fix_label: str | None = None,
     case_state: str | None = None,
     accepted_until: Any = None,
+    not_listed: int = 0,
+    cap: int | None = None,
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
@@ -363,8 +365,17 @@ def closing(
     source reads, keeps it open until a person decides; ``decision`` names that decision. A case whose
     risk a person accepted (*case_state* ``accepted_risk``) does not close at its next check: the sentence
     says until when the acceptance holds and that the case reopens then (``accepted`` true).
+
+    #6385: *not_listed* devices the case names past the inventory read's *cap* have no row; the sentence
+    names them, ``closable`` stays false while any is left, so a count never reads as the whole case.
     """
     rows = list(rows)
+    past_cap = max(0, int(not_listed or 0))
+    past_cap_blocker = (
+        f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the {cap}-device cap"
+        if past_cap and cap
+        else f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the cap"
+    )
     if case_state == "accepted_risk":
         until = str(accepted_until or "")[:10] or None
         counts = {s: sum(1 for r in rows if r["state"] == s) for s in STATES}
@@ -384,6 +395,9 @@ def closing(
             blockers.append(blocker)
             covers = "it" if outside == 1 else "them"
             text += f" {blocker[0].upper()}{blocker[1:]}: the acceptance does not cover {covers}."
+        if past_cap:
+            blockers.append(past_cap_blocker)
+            text += f" {past_cap_blocker[0].upper()}{past_cap_blocker[1:]}: not listed in this table."
         return {
             "counts": counts,
             "closable": False,
@@ -392,6 +406,7 @@ def closing(
             "decision": None,
             "accepted": True,
             "accepted_until": until,
+            "not_listed": past_cap,
         }
     counts = {s: 0 for s in STATES}
     below = by_source = 0
@@ -416,7 +431,9 @@ def closing(
         blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
     if no_data:
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
-    closable = not counts["fix_unknown"] and not no_data
+    if past_cap:
+        blockers.append(past_cap_blocker)
+    closable = not counts["fix_unknown"] and not no_data and not past_cap
     if not parts and not blockers:
         text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
@@ -428,6 +445,8 @@ def closing(
         decision = "set the fixed version of the product, or accept the risk on those devices"
     elif no_data:
         decision = "read those devices (inventory sync or a retest), or set them apart"
+    elif past_cap:
+        decision = "review the devices past the cap (split the case or read them), or set them apart"
     return {
         "counts": counts,
         "closable": closable,
@@ -436,6 +455,7 @@ def closing(
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
+        "not_listed": past_cap,
     }
 
 
@@ -703,10 +723,19 @@ def fold(
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
     joined = sum(1 for r in ordered if r.get("joined"))
+    # #6385: the inventory read answers at most its cap of rows and counts the rest in ``more_assets``; those
+    # devices have no row here, so every total carries them and the closing sentence names them.
+    not_listed = max(0, int((affected or {}).get("more_assets") or 0))
+    from app.services import ctem_case_versions as case_versions
+
+    cap = case_versions.MAX_ASSETS if not_listed else None
+    total = len(ordered) + not_listed
     return {
         "rows": ordered[:MAX_ROWS],
-        "total": len(ordered),
-        "more": max(0, len(ordered) - MAX_ROWS),
+        "total": total,
+        "more": max(0, total - MAX_ROWS),
+        "not_listed": not_listed,
+        "cap": cap,
         "affected_count": sum(1 for r in ordered if r["affected"]),
         "not_affected_count": sum(1 for r in ordered if not r["affected"]),
         "ids_only": {
@@ -724,11 +753,13 @@ def fold(
             fix_label=fix_label,
             case_state=case_state,
             accepted_until=accepted_until,
+            not_listed=not_listed,
+            cap=cap,
         ),
         # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
         # the fix: the table counts them, the case's running versions (its members) do not.
         "joined_count": joined,
-        "member_count": len(ordered) - joined,
+        "member_count": total - joined,
     }
 
 
@@ -931,7 +962,11 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def for_agents(answer: Mapping[str, Any]) -> dict[str, Any]:
-    """*answer* (:func:`read`) with at most :data:`AGENT_ROWS` rows, the rest counted in ``more`` (pure)."""
+    """*answer* (:func:`read`) with at most :data:`AGENT_ROWS` rows, the rest counted in ``more`` (pure).
+
+    #6385: ``more`` counts from ``total``, which carries the devices past the inventory read's cap, and
+    ``not_listed`` / ``cap`` stay in the answer, so the cap is never paged away.
+    """
     table = dict(answer.get("asset_table") or {})
     rows = list(table.get("rows") or [])
     if len(rows) > AGENT_ROWS:
