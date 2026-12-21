@@ -469,6 +469,8 @@ async def resolve_named_rows(
             if several is not None:
                 row["ambiguous"] = True
                 row["inventory_matches"] = int(several["count"])
+                # #6386: a bounded sample of the matching records, so the page can link them (never a pick).
+                row["inventory_candidates"] = [str(a) for a in several.get("asset_ids") or ()][:AMBIGUOUS_IDS_CAP]
             continue
         row["asset_id"] = hit["asset_id"]
         row["id_space"] = ID_SPACE
