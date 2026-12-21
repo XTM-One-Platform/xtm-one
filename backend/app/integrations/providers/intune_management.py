@@ -82,7 +82,10 @@ _SETTING_VALUE_CHARS = 500
 #: Intune reports API: per-device install status and the per-app overview counts.
 #: ``mobileApps/{id}/deviceStatuses`` is not served on most app types ("Resource not
 #: found for the segment 'deviceStatuses'"), the reports are, for every type.
-_INSTALL_REPORT = f"{_BETA}/deviceManagement/reports/getDeviceInstallStatusReport"
+#: ``getDeviceInstallStatusReport`` left the Graph metadata (v1.0 and beta): its served
+#: successor is ``retrieveDeviceAppInstallationStatusReport`` (v1.0), the same body and
+#: the columns of the ``DeviceInstallStatusByApp`` export report.
+_INSTALL_REPORT = f"{_V1}/deviceManagement/reports/microsoft.graph.retrieveDeviceAppInstallationStatusReport"
 _APP_OVERVIEW_REPORT = f"{_BETA}/deviceManagement/reports/getAppStatusOverviewReport"
 #: Per-device status of a settings catalog policy or an Administrative Templates
 #: profile: the report the Intune portal reads (``configurationPolicies`` and
@@ -526,6 +529,17 @@ def _report_rows(report: Any) -> tuple[list[dict[str, Any]], int | None]:
         rows.append(row)
     total = report.get("TotalRowCount")
     return rows, total if isinstance(total, int) else None
+
+
+def _unserved_report_error(error: str, url: str) -> str:
+    """*error*, naming the report and the alternatives when Graph no longer serves its segment."""
+    if "Resource not found for the segment" not in error:
+        return error
+    return (
+        f"{error} Microsoft Graph does not serve the report {url.rsplit('/', 1)[-1]} on this tenant. "
+        "Read the installed software instead: intune_list_detected_app_devices (Intune detected "
+        "apps), or the Defender software inventory of the devices."
+    )
 
 
 def _fmt_install_row(r: dict[str, Any]) -> str:
@@ -1467,20 +1481,23 @@ def management_tools(
         skip = max(0, skip)
         app_filter = f"(ApplicationId eq '{_odata_quote(app)}')"
         async with client_factory() as client:
-            report = await _graph(
-                client,
-                "post",
-                _INSTALL_REPORT,
-                "read the app install status",
-                SCOPE_APPS_READ,
-                json={
-                    "filter": app_filter,
-                    "select": list(_INSTALL_COLUMNS),
-                    "orderBy": ["DeviceName"],
-                    "top": top,
-                    "skip": skip,
-                },
-            )
+            try:
+                report = await _graph(
+                    client,
+                    "post",
+                    _INSTALL_REPORT,
+                    "read the app install status",
+                    SCOPE_APPS_READ,
+                    json={
+                        "filter": app_filter,
+                        "select": list(_INSTALL_COLUMNS),
+                        "orderBy": ["DeviceName"],
+                        "top": top,
+                        "skip": skip,
+                    },
+                )
+            except _ToolError as exc:
+                raise _ToolError(_unserved_report_error(str(exc), _INSTALL_REPORT)) from exc
             summary = ""
             if skip == 0:
                 try:
