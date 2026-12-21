@@ -83,8 +83,6 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
     return {"by_source": by_source, "total": sum(counts.values())}
 
 
-#: #6386: the candidate ids an ambiguous row keeps, the cap of ``ctem_case_assets.AMBIGUOUS_IDS_CAP``.
-AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
 STATES = ("exposed", "fix_unknown", "no_data", "accepted", "fixed", "not_affected")
 #: #6338: a device no source has read for this long is silent: its row says since when, never a guess.
@@ -97,11 +95,6 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "name": name,
         "asset_id": asset_id,
         "in_inventory": asset_id is not None,
-        # #6386: a name several inventory assets carry (#4417), its match count and a bounded sample of their ids:
-        # the row is in the inventory, only the device is not picked; never read as "not in the inventory".
-        "ambiguous": False,
-        "inventory_matches": None,
-        "inventory_candidates": [],
         "running_versions": [],
         "fixed_version": None,
         "version_status": "not_read",
@@ -348,26 +341,12 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
-    if row.get("ambiguous") and not row.get("asset_id"):
-        # #6386: tested before "not in the inventory": the name is in the inventory, carried by several records.
-        return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if not row.get("in_inventory"):
         return "no_data", "not in the inventory and no source reports it", None
     silent = _silent_since(row, now)
     if silent:
         return "no_data", f"no source has read the device since {silent[:10]}", silent
     return "no_data", "no source reports this product on the device", None
-
-
-def ambiguous_reason(matches: Any) -> str:
-    """The reason of a row whose name several inventory assets carry (#6386, pure): never a guessed device."""
-    count = _num(matches)
-    carried = f"{int(count)} inventory assets" if count and count > 1 else "several inventory assets"
-    return f"name carried by {carried}: a person picks the device"
-
-
-def _is_ambiguous(row: Mapping[str, Any]) -> bool:
-    return row.get("state") == "no_data" and bool(row.get("ambiguous")) and not row.get("asset_id")
 
 
 def closing(
@@ -377,6 +356,8 @@ def closing(
     fix_label: str | None = None,
     case_state: str | None = None,
     accepted_until: Any = None,
+    not_listed: int = 0,
+    cap: int | None = None,
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
@@ -384,8 +365,17 @@ def closing(
     source reads, keeps it open until a person decides; ``decision`` names that decision. A case whose
     risk a person accepted (*case_state* ``accepted_risk``) does not close at its next check: the sentence
     says until when the acceptance holds and that the case reopens then (``accepted`` true).
+
+    #6385: *not_listed* devices the case names past the inventory read's *cap* have no row; the sentence
+    names them, ``closable`` stays false while any is left, so a count never reads as the whole case.
     """
     rows = list(rows)
+    past_cap = max(0, int(not_listed or 0))
+    past_cap_blocker = (
+        f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the {cap}-device cap"
+        if past_cap and cap
+        else f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the cap"
+    )
     if case_state == "accepted_risk":
         until = str(accepted_until or "")[:10] or None
         counts = {s: sum(1 for r in rows if r["state"] == s) for s in STATES}
@@ -405,6 +395,9 @@ def closing(
             blockers.append(blocker)
             covers = "it" if outside == 1 else "them"
             text += f" {blocker[0].upper()}{blocker[1:]}: the acceptance does not cover {covers}."
+        if past_cap:
+            blockers.append(past_cap_blocker)
+            text += f" {past_cap_blocker[0].upper()}{past_cap_blocker[1:]}: not listed in this table."
         return {
             "counts": counts,
             "closable": False,
@@ -413,6 +406,7 @@ def closing(
             "decision": None,
             "accepted": True,
             "accepted_until": until,
+            "not_listed": past_cap,
         }
     counts = {s: 0 for s in STATES}
     below = by_source = 0
@@ -425,9 +419,7 @@ def closing(
                 by_source += 1
             else:
                 below += 1
-    # #6386: a device whose name several inventory records carry is counted apart from the devices with no data.
-    ambiguous = sum(1 for row in rows if _is_ambiguous(row))
-    no_data = counts["no_data"] - ambiguous + ids_only
+    no_data = counts["no_data"] + ids_only
     parts: list[str] = []
     if below:
         target = f"at or above {fix_label}" if fix_label else "at or above the fix"
@@ -437,11 +429,11 @@ def closing(
     blockers: list[str] = []
     if counts["fix_unknown"]:
         blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
-    if ambiguous:
-        blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
     if no_data:
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
-    closable = not counts["fix_unknown"] and not no_data and not ambiguous
+    if past_cap:
+        blockers.append(past_cap_blocker)
+    closable = not counts["fix_unknown"] and not no_data and not past_cap
     if not parts and not blockers:
         text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
@@ -451,15 +443,10 @@ def closing(
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
-    elif ambiguous or no_data:
-        decisions = []
-        if ambiguous:
-            decisions.append(
-                "pick the device among the matching records, merge the same-name records, or set the row apart"
-            )
-        if no_data:
-            decisions.append("read those devices (inventory sync or a retest), or set them apart")
-        decision = "; ".join(decisions)
+    elif no_data:
+        decision = "read those devices (inventory sync or a retest), or set them apart"
+    elif past_cap:
+        decision = "review the devices past the cap (split the case or read them), or set them apart"
     return {
         "counts": counts,
         "closable": closable,
@@ -468,6 +455,7 @@ def closing(
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
+        "not_listed": past_cap,
     }
 
 
@@ -610,13 +598,6 @@ def fold(
         key = f"id:{asset_id}" if asset_id else f"name:{_key(name)}"
         row = rows.setdefault(key, _new_row(name, asset_id))
         row["in_inventory"] = bool(asset.get("in_inventory", asset_id is not None))
-        if asset_id is None and asset.get("ambiguous"):
-            # #6386: carried from the named-row resolution (#4417), never dropped on the way to the table.
-            row["ambiguous"] = True
-            matches = _num(asset.get("inventory_matches"))
-            row["inventory_matches"] = int(matches) if matches else None
-            candidates = [str(c) for c in asset.get("inventory_candidates") or () if c]
-            row["inventory_candidates"] = candidates[:AMBIGUOUS_IDS_CAP]
         label = product_names[0] if len(product_names) == 1 else None
         if asset.get("versions"):
             inventory_read.add(key)
@@ -742,11 +723,19 @@ def fold(
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
     joined = sum(1 for r in ordered if r.get("joined"))
-    ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
+    # #6385: the inventory read answers at most its cap of rows and counts the rest in ``more_assets``; those
+    # devices have no row here, so every total carries them and the closing sentence names them.
+    not_listed = max(0, int((affected or {}).get("more_assets") or 0))
+    from app.services import ctem_case_versions as case_versions
+
+    cap = case_versions.MAX_ASSETS if not_listed else None
+    total = len(ordered) + not_listed
     return {
         "rows": ordered[:MAX_ROWS],
-        "total": len(ordered),
-        "more": max(0, len(ordered) - MAX_ROWS),
+        "total": total,
+        "more": max(0, total - MAX_ROWS),
+        "not_listed": not_listed,
+        "cap": cap,
         "affected_count": sum(1 for r in ordered if r["affected"]),
         "not_affected_count": sum(1 for r in ordered if not r["affected"]),
         "ids_only": {
@@ -764,13 +753,13 @@ def fold(
             fix_label=fix_label,
             case_state=case_state,
             accepted_until=accepted_until,
+            not_listed=not_listed,
+            cap=cap,
         ),
         # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
         # the fix: the table counts them, the case's running versions (its members) do not.
         "joined_count": joined,
-        "member_count": len(ordered) - joined,
-        # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
-        "ambiguous_count": ambiguous,
+        "member_count": total - joined,
     }
 
 
@@ -973,7 +962,11 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def for_agents(answer: Mapping[str, Any]) -> dict[str, Any]:
-    """*answer* (:func:`read`) with at most :data:`AGENT_ROWS` rows, the rest counted in ``more`` (pure)."""
+    """*answer* (:func:`read`) with at most :data:`AGENT_ROWS` rows, the rest counted in ``more`` (pure).
+
+    #6385: ``more`` counts from ``total``, which carries the devices past the inventory read's cap, and
+    ``not_listed`` / ``cap`` stay in the answer, so the cap is never paged away.
+    """
     table = dict(answer.get("asset_table") or {})
     rows = list(table.get("rows") or [])
     if len(rows) > AGENT_ROWS:
