@@ -198,6 +198,8 @@ COVERAGE_CAUSES: dict[str, tuple[str, str]] = {
     # #6393: the sensor-coverage pass of the inventory evaluation (``ctem_sensor_coverage``).
     "no_sensor": ("no sensor reports", "device"),
     "sensor_silent": ("sensor silent", "device"),
+    # #6395: a device whose sensor reports under a possible match the inventory kept apart: one reconciliation case.
+    "merge_candidate": ("sensor on an unmerged duplicate asset", "device"),
 }
 #: The display name of a source in a coverage roll-up title.
 _COVERAGE_SOURCE_NAMES: dict[str, str] = {"opencrq": "OpenCRQ", "xtm_one": "EDR"}
