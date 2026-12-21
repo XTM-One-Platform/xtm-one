@@ -264,7 +264,7 @@ export function XtmHubExperienceCard() {
                     {registration.registered_at && <ValueChip>{formatDate(registration.registered_at)}</ValueChip>}
                   </ExperienceDetailRow>
                 )}
-                <ExperienceDetailRow label={t_i18n("Last check")}>
+                <ExperienceDetailRow label={t_i18n("Last successful check")}>
                   {registration.last_check_at && <ValueChip>{formatDateTime(registration.last_check_at)}</ValueChip>}
                 </ExperienceDetailRow>
                 {state === "connected" && (

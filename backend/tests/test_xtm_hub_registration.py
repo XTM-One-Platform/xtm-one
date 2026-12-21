@@ -810,7 +810,7 @@ async def test_a_check_now_drops_the_kept_answer_of_its_hub(monkeypatch):
         return "active"
 
     async def applied(*_args):
-        return True, "registered"
+        return True, "registered", None
 
     monkeypatch.setattr(registration, "load_registration", load)
     monkeypatch.setattr(registration, "current_platform_id", platform_id)

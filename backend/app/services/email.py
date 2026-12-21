@@ -23,7 +23,10 @@ is owned by each caller, not by this module:
 
 A caller that must tell a refused recipient from a transient SMTP failure
 (the model catalog announcements) uses :func:`deliver_email`, which
-raises :class:`EmailDeliveryError` instead of returning ``False``.
+raises :class:`EmailDeliveryError` instead of returning ``False``. It can also
+send one message to many recipients in BCC (``bcc=``): the addresses go to the
+SMTP envelope only, no ``Bcc`` header is written and ``To`` reads
+``undisclosed-recipients:;``, so no recipient sees another one.
 """
 
 from __future__ import annotations
@@ -101,13 +104,17 @@ class _UncertainDeliveryError(Exception):
     """The link broke inside ``send_message``, after the data may have gone."""
 
 
+#: The ``To`` header of an email whose recipients are all blind (RFC 5322 group with no member).
+UNDISCLOSED_RECIPIENTS = "undisclosed-recipients:;"
+
+
 def _from_header() -> str:
     addr = settings.smtp_from or settings.smtp_username or "no-reply@localhost"
     name = settings.smtp_from_name.strip()
     return formataddr((name, addr)) if name else addr
 
 
-def _send_sync(msg: EmailMessage) -> None:
+def _send_sync(msg: EmailMessage, envelope_recipients: Sequence[str] | None = None) -> None:
     if settings.smtp_use_tls:
         server: smtplib.SMTP = smtplib.SMTP_SSL(settings.smtp_hostname, settings.smtp_port, timeout=15)
     else:
@@ -120,7 +127,11 @@ def _send_sync(msg: EmailMessage) -> None:
         if settings.smtp_username:
             server.login(settings.smtp_username, settings.smtp_password)
         try:
-            server.send_message(msg)
+            if envelope_recipients:
+                # A BCC send: the envelope is explicit, the headers name nobody.
+                server.send_message(msg, to_addrs=list(envelope_recipients))
+            else:
+                server.send_message(msg)
         except smtplib.SMTPServerDisconnected as exc:
             raise _UncertainDeliveryError(format_exception_message(exc)) from exc
         except smtplib.SMTPException:
@@ -246,19 +257,38 @@ async def deliver_email(
     text: str | None = None,
     headers: dict[str, str] | None = None,
     attachments: Sequence[EmailAttachment] = (),
+    bcc: Sequence[str] = (),
 ) -> None:
-    """Send one email (with its *attachments*) or raise :class:`EmailDeliveryError`."""
+    """Send one email (with its *attachments*) or raise :class:`EmailDeliveryError`.
+
+    *bcc* are blind recipients of that one message: they are the SMTP
+    envelope's, never a header, and when *to* is empty the ``To`` header reads
+    ``undisclosed-recipients:;``.
+    """
     if not is_email_configured():
         raise EmailDeliveryError("SMTP is not configured (SMTP_HOSTNAME empty)", permanent=False)
     try:
-        msg = _build_message(to=to, subject=subject, html=html, text=text, headers=headers, attachments=attachments)
+        if any(("\r" in address or "\n" in address) for address in bcc):
+            raise ValueError("a blind recipient's address holds a line break")
+        msg = _build_message(
+            to=to if to or not bcc else UNDISCLOSED_RECIPIENTS,
+            subject=subject,
+            html=html,
+            text=text,
+            headers=headers,
+            attachments=attachments,
+        )
     except ValueError as exc:
         # A CR / LF in the address, files too large: the same failure on every attempt.
         raise EmailDeliveryError(format_exception_message(exc), permanent=True) from exc
     except Exception as exc:
         raise EmailDeliveryError(format_exception_message(exc), permanent=False) from exc
     try:
-        await asyncio.to_thread(_send_sync, msg)
+        if bcc:
+            # An explicit envelope: the blind recipients, plus *to* when there is one.
+            await asyncio.to_thread(_send_sync, msg, [*([to] if to else []), *bcc])
+        else:
+            await asyncio.to_thread(_send_sync, msg)
     except smtplib.SMTPRecipientsRefused as exc:
         raise EmailDeliveryError(
             format_exception_message(exc),
@@ -270,7 +300,7 @@ async def deliver_email(
         raise EmailDeliveryError(str(exc), permanent=False, uncertain=True) from exc
     except Exception as exc:
         raise EmailDeliveryError(format_exception_message(exc), permanent=False) from exc
-    logger.info("Sent email to %s (subject=%r)", to, subject)
+    logger.info("Sent email to %s (subject=%r)", to or f"{len(bcc)} blind recipient(s)", subject)
 
 
 async def send_email(

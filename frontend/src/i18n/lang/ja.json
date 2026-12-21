@@ -3581,6 +3581,7 @@
   "Last purge result:": "前回の削除結果：",
   "Last refreshed {time}": "最終更新 {time}",
   "Last run {time}": "最終実行 {time}",
+  "Last successful check": "最後に成功した確認",
   "Last successful run: {time}.": "最後に成功した実行：{time}。",
   "Last sync: {time}": "最終同期：{time}",
   "Last synced {timeAgo}": "最終同期 {timeAgo}",

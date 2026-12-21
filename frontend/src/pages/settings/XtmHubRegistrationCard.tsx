@@ -153,7 +153,7 @@ export function XtmHubRegistrationCard() {
             )}
             {registration?.last_check_at && (
               <>
-                <dt className="text-default-secondary">{t_i18n("Last check")}</dt>
+                <dt className="text-default-secondary">{t_i18n("Last successful check")}</dt>
                 <dd>{formatDateTime(registration.last_check_at)}</dd>
               </>
             )}

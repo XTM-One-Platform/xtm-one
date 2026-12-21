@@ -241,6 +241,7 @@ backend/
 │   │   ├── user_memory_maintenance.py ← Hourly user-memory sweep (TTL expiry, profile split)
 │   │   ├── notify.py        ← Notification system
 │   │   ├── xtm_hub_registration.py ← XTM Hub registration: token verified before it is stored, hourly heartbeat compare-and-set on `generation`, platform-id change ⇒ `needs_reregistration`
+│   │   ├── xtm_hub_connectivity_email.py ← The connectivity-loss email: one BCC message to the administrators when the registration has had no successful check for 24 h, claimed once through the armed flag (XTM One mode)
 │   │   ├── token_refresh.py ← OAuth token refresh
 │   │   ├── mcp_oauth_discovery.py ← Outbound MCP OAuth onboarding: RFC 9728 → RFC 8414 discovery, RFC 7591 dynamic client registration, PKCE (`MCP_OUTBOUND_DCR_ENABLED`); the inbound side is `api/v1/mcp_oauth.py`
 │   │   ├── mcp_oauth_tokens.py ← A remote MCP server's OAuth token kept fresh while a connection uses it (`StoredMCPOAuthToken`, the `httpx.Auth` hook of `build_mcp_runtime()`, refreshed through `token_refresh.current_mcp_access_token()`)

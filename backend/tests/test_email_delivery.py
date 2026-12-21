@@ -194,6 +194,53 @@ async def test_deliver_email_says_whether_the_server_refused_the_address_itself(
 
 
 @pytest.mark.asyncio
+async def test_blind_recipients_share_one_message_and_are_named_nowhere_in_it(smtp, monkeypatch):
+    sent = []
+
+    class _Recording(_FakeSMTP):
+        def send_message(self, msg, from_addr=None, to_addrs=None, **kwargs) -> None:
+            sent.append((msg, to_addrs))
+
+    connections = []
+
+    class _Counting(_Recording):
+        def __init__(self, *args, **kwargs) -> None:
+            connections.append(args)
+
+    monkeypatch.setattr(smtplib, "SMTP", _Counting)
+
+    await deliver_email(subject="Hello", html="<p>Hi</p>", text="Hi", to="", bcc=["ann@acme.test", "bob@acme.test"])
+
+    assert len(connections) == 1
+    [(msg, envelope)] = sent
+    assert envelope == ["ann@acme.test", "bob@acme.test"]
+    assert msg["To"] == "undisclosed-recipients:;"
+    assert msg["Bcc"] is None
+    assert "ann@acme.test" not in msg.as_string() and "bob@acme.test" not in msg.as_string()
+
+
+@pytest.mark.asyncio
+async def test_an_email_without_blind_recipients_reads_its_envelope_from_the_headers(smtp, monkeypatch):
+    sent = []
+
+    class _Recording(_FakeSMTP):
+        def send_message(self, msg) -> None:
+            sent.append(msg["To"])
+
+    monkeypatch.setattr(smtplib, "SMTP", _Recording)
+
+    await deliver_email(to="ann@acme.test", subject="Hello", html="<p>Hi</p>")
+
+    assert sent == ["ann@acme.test"]
+
+
+@pytest.mark.asyncio
+async def test_a_blind_address_that_cannot_be_an_smtp_argument_is_permanent(smtp, monkeypatch):
+    error = await _delivery_error(monkeypatch, to="", bcc=["ann@acme.test\r\nRCPT TO:<x@evil.test>"])
+    assert (error.permanent, error.uncertain) == (True, False)
+
+
+@pytest.mark.asyncio
 async def test_an_address_that_cannot_be_a_header_is_permanent(smtp, monkeypatch):
     error = await _delivery_error(monkeypatch, to="ann@acme.test\r\nBcc: someone@evil.test")
     assert (error.permanent, error.uncertain) == (True, False)
