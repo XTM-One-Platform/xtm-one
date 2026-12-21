@@ -816,7 +816,7 @@ describe("XtmHubExperienceCard Authorize dialog, landing from the Hub's Connect 
     // The reason is shown, and where to remove the registration.
     expect(within(dialog()).getByText("The XTM Hub address on record cannot be used for a connection.")).toBeInTheDocument();
     expect(
-      within(dialog()).getByText("Use Forget locally on Settings > Parameters to remove the registration, then connect again."),
+      within(dialog()).getByText("Use Forget locally on Settings > Platform to remove the registration, then connect again."),
     ).toBeInTheDocument();
     fireEvent.click(confirm);
     expect(open).not.toHaveBeenCalled();

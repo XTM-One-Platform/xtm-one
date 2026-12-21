@@ -24238,7 +24238,7 @@
   "Only an administrator can connect XTM One to the XTM Hub. Ask your administrator to connect this platform from Administration > Filigran Experience.": "Solo un administrador puede conectar XTM One al XTM Hub. Pida a su administrador que conecte esta plataforma desde Administración > Filigran Experience.",
   "Connecting is unavailable until the XTM Hub can be reached.": "La conexión no está disponible hasta que se pueda conectar con XTM Hub.",
   "The XTM Hub address on record cannot be used for a connection.": "La dirección de XTM Hub registrada no se puede usar para una conexión.",
-  "Use Forget locally on Settings > Parameters to remove the registration, then connect again.": "Use Olvidar localmente en Configuración > Parámetros para eliminar el registro y vuelva a conectar.",
+  "Use Forget locally on Settings > Platform to remove the registration, then connect again.": "Use Olvidar localmente en Configuración > Plataforma para eliminar el registro y vuelva a conectar.",
   "Disconnect from the XTM Hub?": "¿Desconectar del XTM Hub?",
   "XTM One opens the XTM Hub in a new tab to remove this platform there. Once the XTM Hub confirms, XTM One forgets the connection: the stored token, who connected it and the workspace. Nothing changes if you cancel or close the tab.": "XTM One abre el XTM Hub en una pestaña nueva para quitar allí esta plataforma. Cuando el XTM Hub lo confirma, XTM One olvida la conexión: el token guardado, quién la conectó y el espacio de trabajo. No cambia nada si cancela o cierra la pestaña.",
   "XTM Hub disconnection failed": "La desconexión del XTM Hub ha fallado",

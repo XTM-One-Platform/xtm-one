@@ -247,7 +247,7 @@ export function XtmHubExperienceCard({
             severity="warning"
             title={t_i18n("The XTM Hub address on record cannot be used for a connection.")}
             description={t_i18n(
-              "Use Forget locally on Settings > Parameters to remove the registration, then connect again.",
+              "Use Forget locally on Settings > Platform to remove the registration, then connect again.",
             )}
           />
         )}
