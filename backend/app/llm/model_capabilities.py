@@ -231,10 +231,24 @@ MODEL_PARAMETER_RULES = (
         ),
         effort_levels=(),
     ),
-    # Claude 5.x: the 5.5 rules come before the 5.0 prefixes they share, since
-    # each 5.5 model refuses a thinking-off form its 5.0 namesake accepts.
+    # Claude 5.x: the 5.6 and 5.5 rules come before the 5.0 prefixes they share,
+    # since each refuses a thinking-off form its 5.0 namesake accepts.
     # A declined request goes to the previous Sonnet, then to Opus 4.8, the
     # model Anthropic routes cyber declines of Opus 5.x and Fable 5.x to.
+    # Sonnet 5.6 takes adaptive thinking only (no ``disabled``, no
+    # ``between_tools``) and refuses a forced ``tool_choice``; Opus 5.6 keeps
+    # Opus 5.5's settings (Anthropic's 5.6 migration guides, 21 Dec 2026).
+    ModelParameterRule(
+        prefixes=("claude-sonnet-5-6",),
+        omit_temperature=True,
+        adaptive_thinking=True,
+        thinking_always_on=True,
+        summarized_thinking_opt_in=True,
+        in_place_system_messages=True,
+        effort_levels=EFFORT_LEVELS,
+        refuses_forced_tool_choice=True,
+        decline_fallback_models=("claude-sonnet-5-5", "claude-opus-4-8"),
+    ),
     ModelParameterRule(
         prefixes=("claude-sonnet-5-5",),
         omit_temperature=True,
@@ -249,7 +263,7 @@ MODEL_PARAMETER_RULES = (
         decline_fallback_models=("claude-sonnet-5", "claude-opus-4-8"),
     ),
     ModelParameterRule(
-        prefixes=("claude-opus-5-5", "claude-fable-5"),
+        prefixes=("claude-opus-5-6", "claude-opus-5-5", "claude-fable-5"),
         omit_temperature=True,
         adaptive_thinking=True,
         thinking_always_on=True,

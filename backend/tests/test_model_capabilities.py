@@ -364,6 +364,20 @@ def test_forced_tool_choice_and_bedrock_structured_outputs(model: str | None, so
 
 
 @pytest.mark.parametrize(
+    "model",
+    ["claude-sonnet-5-6", "global.anthropic.claude-sonnet-5-6", "anthropic/claude-sonnet-5.6", "claude-opus-5-6"],
+)
+def test_claude_5_6_thinks_always_and_never_takes_the_5_0_rule(model: str):
+    """Sonnet 5.6 and Opus 5.6 accept adaptive thinking only, so neither may
+    fall under the Sonnet 5 / Opus 5 rule that turns thinking off with
+    ``disabled``; Sonnet 5.6 also refuses a forced ``tool_choice``."""
+    assert between_tools_thinking_off(model) is False
+    assert thinking_off_max_effort(model) is None
+    assert omit_temperature(model) is True
+    assert refuses_forced_tool_choice(model) is ("sonnet" in model)
+
+
+@pytest.mark.parametrize(
     ("model", "requested", "sent"),
     [
         ("claude-opus-5-5", "max", "max"),

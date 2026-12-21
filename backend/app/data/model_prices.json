@@ -22,6 +22,15 @@
     },
     {
       "provider": "anthropic",
+      "model_id": "claude-opus-5-6",
+      "model_pattern": "^claude-opus-5-6(-.*)?$",
+      "input_price_per_1m": 4.0,
+      "output_price_per_1m": 20.0,
+      "cache_read_price_per_1m": 0.2,
+      "cache_write_price_per_1m": 5.0
+    },
+    {
+      "provider": "anthropic",
       "model_id": "claude-opus-5-5",
       "model_pattern": "^claude-opus-5-5(-.*)?$",
       "input_price_per_1m": 4.0,
@@ -32,7 +41,7 @@
     {
       "provider": "anthropic",
       "model_id": "claude-opus-5",
-      "model_pattern": "^claude-opus-5(?!-5)(-.*)?$",
+      "model_pattern": "^claude-opus-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 5.0,
       "output_price_per_1m": 25.0,
       "cache_read_price_per_1m": 0.5,
@@ -58,17 +67,26 @@
     },
     {
       "provider": "anthropic",
+      "model_id": "claude-sonnet-5-6",
+      "model_pattern": "^claude-sonnet-5-6(-.*)?$",
+      "input_price_per_1m": 2.0,
+      "output_price_per_1m": 10.0,
+      "cache_read_price_per_1m": 0.1,
+      "cache_write_price_per_1m": 2.5
+    },
+    {
+      "provider": "anthropic",
       "model_id": "claude-sonnet-5-5",
       "model_pattern": "^claude-sonnet-5-5(-.*)?$",
       "input_price_per_1m": 2.0,
       "output_price_per_1m": 10.0,
-      "cache_read_price_per_1m": 0.2,
+      "cache_read_price_per_1m": 0.1,
       "cache_write_price_per_1m": 2.5
     },
     {
       "provider": "anthropic",
       "model_id": "claude-sonnet-5",
-      "model_pattern": "^claude-sonnet-5(?!-5)(-.*)?$",
+      "model_pattern": "^claude-sonnet-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 2.0,
       "output_price_per_1m": 10.0,
       "cache_read_price_per_1m": 0.2,
@@ -737,6 +755,24 @@
     },
     {
       "provider": "bedrock",
+      "model_id": "global.anthropic.claude-opus-5-6",
+      "model_pattern": "^global\\.anthropic\\.claude-opus-5-6(-.*)?$",
+      "input_price_per_1m": 4.0,
+      "output_price_per_1m": 20.0,
+      "cache_read_price_per_1m": 0.2,
+      "cache_write_price_per_1m": 5.0
+    },
+    {
+      "provider": "bedrock",
+      "model_id": "anthropic.claude-opus-5-6",
+      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-opus-5-6(-.*)?$",
+      "input_price_per_1m": 4.4,
+      "output_price_per_1m": 22.0,
+      "cache_read_price_per_1m": 0.22,
+      "cache_write_price_per_1m": 5.5
+    },
+    {
+      "provider": "bedrock",
       "model_id": "global.anthropic.claude-opus-5-5",
       "model_pattern": "^global\\.anthropic\\.claude-opus-5-5(-.*)?$",
       "input_price_per_1m": 4.0,
@@ -756,7 +792,7 @@
     {
       "provider": "bedrock",
       "model_id": "global.anthropic.claude-opus-5",
-      "model_pattern": "^global\\.anthropic\\.claude-opus-5(?!-5)(-.*)?$",
+      "model_pattern": "^global\\.anthropic\\.claude-opus-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 5.0,
       "output_price_per_1m": 25.0,
       "cache_read_price_per_1m": 0.5,
@@ -765,7 +801,7 @@
     {
       "provider": "bedrock",
       "model_id": "anthropic.claude-opus-5",
-      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-opus-5(?!-5)(-.*)?$",
+      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-opus-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 5.5,
       "output_price_per_1m": 27.5,
       "cache_read_price_per_1m": 0.55,
@@ -809,11 +845,29 @@
     },
     {
       "provider": "bedrock",
+      "model_id": "global.anthropic.claude-sonnet-5-6",
+      "model_pattern": "^global\\.anthropic\\.claude-sonnet-5-6(-.*)?$",
+      "input_price_per_1m": 2.0,
+      "output_price_per_1m": 10.0,
+      "cache_read_price_per_1m": 0.1,
+      "cache_write_price_per_1m": 2.5
+    },
+    {
+      "provider": "bedrock",
+      "model_id": "anthropic.claude-sonnet-5-6",
+      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-sonnet-5-6(-.*)?$",
+      "input_price_per_1m": 2.2,
+      "output_price_per_1m": 11.0,
+      "cache_read_price_per_1m": 0.11,
+      "cache_write_price_per_1m": 2.75
+    },
+    {
+      "provider": "bedrock",
       "model_id": "global.anthropic.claude-sonnet-5-5",
       "model_pattern": "^global\\.anthropic\\.claude-sonnet-5-5(-.*)?$",
       "input_price_per_1m": 2.0,
       "output_price_per_1m": 10.0,
-      "cache_read_price_per_1m": 0.2,
+      "cache_read_price_per_1m": 0.1,
       "cache_write_price_per_1m": 2.5
     },
     {
@@ -822,13 +876,13 @@
       "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-sonnet-5-5(-.*)?$",
       "input_price_per_1m": 2.2,
       "output_price_per_1m": 11.0,
-      "cache_read_price_per_1m": 0.22,
+      "cache_read_price_per_1m": 0.11,
       "cache_write_price_per_1m": 2.75
     },
     {
       "provider": "bedrock",
       "model_id": "global.anthropic.claude-sonnet-5",
-      "model_pattern": "^global\\.anthropic\\.claude-sonnet-5(?!-5)(-.*)?$",
+      "model_pattern": "^global\\.anthropic\\.claude-sonnet-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 2.0,
       "output_price_per_1m": 10.0,
       "cache_read_price_per_1m": 0.2,
@@ -837,7 +891,7 @@
     {
       "provider": "bedrock",
       "model_id": "anthropic.claude-sonnet-5",
-      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-sonnet-5(?!-5)(-.*)?$",
+      "model_pattern": "^(?!global\\.)(?:[a-z]+(?:-[a-z]+)?\\.)?anthropic\\.claude-sonnet-5(?!-[56](?:-|$))(-.*)?$",
       "input_price_per_1m": 2.2,
       "output_price_per_1m": 11.0,
       "cache_read_price_per_1m": 0.22,

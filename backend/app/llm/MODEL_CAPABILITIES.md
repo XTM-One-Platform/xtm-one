@@ -81,7 +81,7 @@ utility calls") and `summarized_thinking_opt_in` (the model hides its thinking t
 default, so a streaming call with a reasoning consumer asks for
 `display: "summarized"`; see `dev-docs/reference/backend-llm-thinking-and-caching.md` >
 "Streaming reasoning text").
-Claude Mythos, Opus 5.5 and Fable 5 / 5.1 set all three. Two more shape the
+Claude Mythos, Opus 5.5 / 5.6, Sonnet 5.6 and Fable 5 / 5.1 set all three. Two more shape the
 thinking-off request: `between_tools_thinking_off` (Sonnet 5.5, whose lowest
 setting is `thinking: {"type": "between_tools"}`) and `thinking_off_max_effort`
 (the highest effort that form is accepted at: `high` for Sonnet 5.5 and
@@ -198,7 +198,7 @@ Mistral answers a reasoning request with a `content` list of `thinking` and
 `text` chunks instead of a string; `openai_compat.openai_content_parts()`
 splits it, so the reasoning reaches `on_thinking` and the answer stays clean.
 
-Two more fields are set on Claude Sonnet 5.5 alone.
+Two more fields are set on Claude Sonnet 5.5 (Sonnet 5.6 sets the first only).
 `refuses_forced_tool_choice` (`refuses_forced_tool_choice()`): the model
 refuses a `tool_choice` of type `any` or `tool` with HTTP 400, so the LLM
 proxy sends a client's forced tool call as `auto`; the platform's own
@@ -209,8 +209,8 @@ prompt-based schema enforcement carries the schema alone.
 
 `decline_fallback_models` names the models the same provider is asked, in
 order, when the model declines a request in a category another model may answer
-(`cyber`, `frontier_llm`): Sonnet 5.5 -> Sonnet 5, then Opus 4.8; Sonnet 5,
-Opus 5 / 5.5 and Fable 5.x -> Opus 4.8. A model that declares some gets the
+(`cyber`, `frontier_llm`): Sonnet 5.6 -> Sonnet 5.5, then Opus 4.8; Sonnet 5.5
+-> Sonnet 5, then Opus 4.8; Sonnet 5, Opus 5 / 5.5 / 5.6 and Fable 5.x -> Opus 4.8. A model that declares some gets the
 failover wrapper even with no other provider configured
 (`dev-docs/reference/backend-llm-routing-and-models.md` > "Key Design Decisions").
 
