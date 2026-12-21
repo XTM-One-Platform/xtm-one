@@ -255,10 +255,14 @@ async def test_nova_inference_profiles_resolve(model_id, expected):
 
 
 # Anthropic's official list prices, https://docs.anthropic.com/en/docs/about-claude/pricing
-# (read 2026-09-27; Sonnet 5.5 read 2026-09-29): input, output, cache hits,
-# 5-minute cache writes per 1M.
+# (read 2026-09-27; Sonnet 5.5 read 2026-09-29; Opus / Sonnet 5.6 and the
+# Sonnet 5.5 cache hit of $0.10 read 2026-12-21 on
+# https://platform.claude.com/docs/en/about-claude/pricing): input, output,
+# cache hits, 5-minute cache writes per 1M.
 _OFFICIAL = {
-    "claude-sonnet-5-5": ("2", "10", "0.2", "2.5"),
+    "claude-sonnet-5-6": ("2", "10", "0.1", "2.5"),
+    "claude-opus-5-6": ("4", "20", "0.2", "5"),
+    "claude-sonnet-5-5": ("2", "10", "0.1", "2.5"),
     "claude-sonnet-5": ("2", "10", "0.2", "2.5"),
     "claude-opus-5-5": ("4", "20", "0.2", "5"),
     "claude-opus-5": ("5", "25", "0.5", "6.25"),
@@ -276,6 +280,12 @@ def _official(model: str) -> tuple:
 @pytest.mark.parametrize(
     ("model_id", "model", "regional"),
     [
+        ("claude-sonnet-5-6", "claude-sonnet-5-6", False),
+        ("claude-opus-5-6", "claude-opus-5-6", False),
+        ("global.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6", False),
+        ("us.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6", True),
+        ("global.anthropic.claude-opus-5-6", "claude-opus-5-6", False),
+        ("eu.anthropic.claude-opus-5-6", "claude-opus-5-6", True),
         ("claude-sonnet-5-5", "claude-sonnet-5-5", False),
         ("claude-sonnet-5-5-20260928", "claude-sonnet-5-5", False),
         ("claude-sonnet-5", "claude-sonnet-5", False),
@@ -311,6 +321,9 @@ def test_current_claude_models_carry_the_official_list_price(model_id, model, re
 @pytest.mark.parametrize(
     ("model_id", "row_id"),
     [
+        ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+        ("claude-opus-5-6", "claude-opus-5-6"),
+        ("claude-opus-5", "claude-opus-5"),
         ("claude-sonnet-5-5", "claude-sonnet-5-5"),
         ("claude-sonnet-5-5-20260928", "claude-sonnet-5-5"),
         ("claude-sonnet-5", "claude-sonnet-5"),
