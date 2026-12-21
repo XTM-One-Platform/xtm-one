@@ -400,6 +400,24 @@ the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
 action sets its waiting blind spots aside under either key layout.
 
+A coverage gap joins the open case of its scope (#6400,
+`ctem_scoped_join.scoped_case`): a `blind_spot` or `control_decay` signal
+whose key matches no open case, and whose primary asset (the
+`primary_asset` sources of its gate decision) or inventory asset group is
+already held by an open `restore_control` or `restore_coverage` case (the
+union of its linked signals' scopes), joins that case as an issue. No case
+opens and no `ctem_case.opened` event is raised, so no Loop run starts; the
+signal's `decision.joined_case` carries `reason_code` `joined_scoped_case`
+with the case id, key and what they share. Precedence: a key match first
+(the signal's own fix, an open per-cause roll-up included); then the scoped
+join, a shared primary asset before a shared group, the oldest case first;
+then a new case, a new per-cause roll-up included. An open scoped case so
+wins over OPENING a cause roll-up: one team already works that asset, and
+the gap is one more issue of its case, never a second case the Loop merges
+later. Roll-up cases (`restore_coverage:cause/`,
+`restore_control:first_measurement/`) are never a scoped target, and a
+group holding more than 500 records never makes a match.
+
 Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
 `control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
 cites is kept as context (`decision.inputs.related_cves`): the gate never
