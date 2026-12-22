@@ -3442,18 +3442,21 @@ async def update_work_item(
             )
 
         if recipient is not None or (human and not stored_human):
+            writer_agent = safe_uuid(str(writer.agent_id)) if getattr(writer, "agent_id", None) else None
             # Who the decision waits for, resolved before anything is written (#11893).
             item.waits_for_user_id, item.waits_for_group_ids = await _resolved_recipients(
                 db,
                 needs_human=bool(human),
                 recipient=recipient,
                 acting_user_id=uid,
-                agent_id=safe_uuid(str(writer.agent_id)) if getattr(writer, "agent_id", None) else None,
+                agent_id=writer_agent,
                 item_user_id=item.user_id,
                 is_company_managed=bool(item.is_company_managed),
                 workspace_id=item.workspace_id,
                 run_person_id=getattr(writer, "run_person_id", None),
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
+                # The stored owner: an agent taking the item in this same write is not it yet (#6514).
+                writer_owns_item=writer_agent is not None and writer_agent == item.owner_agent_id,
             )
             # A case gate waits for the case's decision route, never a person the agent picked (#6033).
             routed = await _case_gate_route(
@@ -7928,6 +7931,7 @@ async def _resolved_recipient_and_groups(
     workspace_id: uuid.UUID | None,
     run_person_id: uuid.UUID | None = None,
     run_person_chosen: bool = False,
+    writer_owns_item: bool = False,
 ) -> tuple[uuid.UUID | None, list[str] | None]:
     """The person and the groups :func:`resolve_recipient` names, as stored.
 
@@ -7948,6 +7952,7 @@ async def _resolved_recipient_and_groups(
         workspace_id=workspace_id,
         run_person_id=run_person_id,
         run_person_chosen=run_person_chosen,
+        writer_owns_item=writer_owns_item,
     )
     if found.group_ids:
         return None, list(found.group_ids)
@@ -8009,6 +8014,7 @@ async def _resolved_recipients(
     workspace_id: uuid.UUID | None,
     run_person_id: uuid.UUID | None = None,
     run_person_chosen: bool = False,
+    writer_owns_item: bool = False,
 ) -> tuple[uuid.UUID | None, list[str] | None]:
     """``(waits_for_user_id, waits_for_group_ids)`` a write stores (#11893, #1748).
 
@@ -8047,6 +8053,7 @@ async def _resolved_recipients(
         workspace_id=workspace_id,
         run_person_id=run_person_id,
         run_person_chosen=run_person_chosen,
+        writer_owns_item=writer_owns_item,
     )
 
 
