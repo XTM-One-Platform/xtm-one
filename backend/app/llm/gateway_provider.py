@@ -47,8 +47,9 @@ import openai
 
 from app.core.utils import format_exception_message
 from app.core.xtm_auth import _normalize_url, issue_xtm_jwt
+from app.llm import tool_references
 from app.llm.anthropic_provider import build_cache_control
-from app.llm.base import ChatMessage, ModelRetirement
+from app.llm.base import ChatMessage, ModelRetirement, tool_results_in_call_order
 from app.llm.decisions import DECISIONS_OPENAI
 from app.llm.elevenlabs_provider import (
     PHONEME_MODELS,
@@ -69,6 +70,7 @@ from app.llm.music import (
     status_error,
 )
 from app.llm.openai_compat import (
+    BlocksReplay,
     Endpoint,
     OpenAICompatibleProvider,
     declared_model_types,
@@ -86,6 +88,7 @@ from app.llm.speech import (
     pick_voice,
 )
 from app.llm.system_prompt_split import split_system_prompt
+from app.tools.base import ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -345,6 +348,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # Image models the gateway declares it edits with (``"image_edit": true``, XTM-One-Platform/ai-gateway#358),
         # to whether it lists them taking a mask (``image_mask``, XTM-One-Platform/ai-gateway#369); None when unsaid.
         self._image_edit_masks: dict[str, bool | None] = {}
+        # Chat models the gateway carries deferred tools and ``tool_reference`` parts for
+        # (``"tool_references": true``, XTM-One-Platform/ai-gateway#538).
+        self._tool_reference_models: frozenset[str] = frozenset()
         # Per type, the model the listing marks default, the models it retires, and until when that listing holds.
         self._listed_defaults: dict[str, str] = {}
         self._listed_retirements: dict[str, ModelRetirement] = {}
@@ -386,8 +392,29 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _shape_request(self, params: dict, kwargs: dict) -> None:
         if await self._upstream_of(params["model"]) == "anthropic":
             if tools := params.get("tools"):
-                params["tools"] = stream_document_tool_inputs(tools, params["model"])
+                wire_tools = stream_document_tool_inputs(tools, params["model"]) or tools
+                params["tools"] = tool_references.defer_referenced_tools(wire_tools, params["messages"])
             mark_claude_cache_breakpoints(params, build_cache_control(kwargs.get("prompt_cache")))
+
+    async def _prepare_messages(
+        self, messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None, kwargs: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], BlocksReplay | None]:
+        oai_messages, replay = await super()._prepare_messages(messages, model, tools, kwargs)
+        references = tool_references.plan_references(messages, tools, "gateway", model)
+        # The listing is read only for a request that has something to reference.
+        if references and await self._carries_tool_references(model):
+            ordered = tool_results_in_call_order(messages)
+            oai_messages = tool_references.reference_openai_results(oai_messages, ordered, references)
+        return oai_messages, replay
+
+    async def _carries_tool_references(self, model: str) -> bool:
+        """Whether the listing marks *model*. An older gateway marks none: it drops the
+        flag and refuses the part. Waits only for the first listing."""
+        if not self._listing_read:
+            await self._read_stale_listing()
+        elif self._listing_refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._start_listing_refresh()
+        return model in self._tool_reference_models
 
     async def _upstream_of(self, model: str) -> str | None:
         """Anthropic or Gemini by model name, else the pinned target, else the gateway's listed owner (an alias such as ``default``)."""
@@ -482,6 +509,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         self._listed_defaults = defaults
         self._listed_retirements = {m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated}
         self._image_edit_masks = edit_masks
+        self._tool_reference_models = frozenset(
+            m.id for m in response.data if getattr(m, "tool_references", None) is True
+        )
         self._listed_decline_fallbacks = {
             category: tuple(model for _, _, model in sorted(marks)) for category, marks in decline_marks.items()
         }
@@ -912,7 +942,7 @@ def _may_refuse_dimensions(exc: openai.APIStatusError) -> bool:
 
 
 def mark_claude_cache_breakpoints(params: dict, cache_control: dict | None) -> None:
-    """The Anthropic provider's prompt-cache breakpoints, in OpenAI format: last tool, stable system prefix, conversation.
+    """The Anthropic provider's prompt-cache breakpoints, in OpenAI format: last tool not deferred, stable system prefix, conversation.
 
     The conversation tail is the top-level ``cache_control`` (Anthropic's automatic
     caching), not a marked part: the tail is usually a tool result, which the gateway
@@ -921,7 +951,7 @@ def mark_claude_cache_breakpoints(params: dict, cache_control: dict | None) -> N
     if cache_control is None:
         return
     if tools := params.get("tools"):
-        tools[-1] = {**tools[-1], "cache_control": cache_control}
+        tool_references.mark_last_loaded_tool(tools, cache_control)
     messages = params["messages"]
     # The last of the leading system messages: a later one is a per-turn nudge.
     lead = 0
