@@ -127,6 +127,7 @@ def empty_sections(
 def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any]:
     """The enriched ``get_ctem_case`` of the ``ctem`` group, acting for *user_id*: its definition and handler."""
     from .ctem_cases import (
+        _ANSWER_BUDGET,
         _uuid,
         build_ctem_case_tools,
         case_answer,
@@ -139,9 +140,19 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
     case_defs, _case_exec = build_ctem_case_tools(user_id=user_id, agent_id=agent_id)
     scope = _uuid(user_id)
 
-    async def _get(case_id: str = "", issues_offset: int = 0, issues_limit: int = 0, issue_fields: str = "") -> str:
+    async def _get(
+        case_id: str = "",
+        issues_offset: int = 0,
+        issues_limit: int = 0,
+        issue_fields: str = "",
+        history_offset: int = 0,
+        history_limit: int = 0,
+        history_kind: str = "",
+        history_id: str = "",
+    ) -> str:
         from app.core.database import async_session
         from app.models.user import User
+        from app.services import ctem_case_history as case_history
         from app.services import ctem_case_versions as case_versions
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
@@ -153,6 +164,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
         if scope is None:
             return f"No case {case_id}."
         limit, fields, bad = issue_page_options(issues_limit, issue_fields)
+        if bad:
+            return bad
+        history, bad = case_history.history_options(history_offset, history_limit, history_kind, history_id)
         if bad:
             return bad
         try:
@@ -186,6 +200,11 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
                 if rendered is None:
                     return f"No case {case_id}."
+                if history is not None:
+                    # The history alone (#6473), as the case tools answer it.
+                    answer = case_history.history_answer(case, events, view, history, budget=_ANSWER_BUDGET)
+                    return answer if isinstance(answer, str) else _dump(answer)
+                rendered.update(case_history.first_page_facts(events, _HISTORY_PAGE))
                 from app.services import ctem_case_version_history as version_history
 
                 # The list's asset-count rule on the single read (#1704): list and case read agree.
@@ -228,7 +247,6 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 extra = {
                     **base,
                     "opened_by": opened_by(events),
-                    "history_total": len(events),
                     "empty_sections": empty_sections(rendered, served, sources, software_assets),
                     "scope": await case_signal_scope(db, scope, view.signals, case_id=case.id),
                 }
