@@ -48,6 +48,7 @@ from app.models.user import User
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
+from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform, platform_name
 
 logger = logging.getLogger(__name__)
@@ -1723,6 +1724,12 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
             "grouping_id": None if hidden else row.to_value,
             "coverage_id": None if hidden else row.from_value,
         }
+    reason = row.reason
+    origin = merged_from(row)
+    if origin is not None:
+        # #6450: a verdict a merge brought in names the case it was written on, so no reader takes it as this one's.
+        named["merged_from"] = origin
+        reason = f"From a case merged into this one: {reason}" if reason else reason
     return {
         **named,
         "at": row.at.isoformat() if row.at else None,
@@ -1731,9 +1738,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
         "issue": issue,
         "issue_label": label,
         "issue_path_label": path_label,
-        "from": None if hidden else row.from_value,
+        "from": None if hidden or origin is not None else row.from_value,
         "to": None if hidden else row.to_value,
-        "reason": None if hidden else row.reason,
+        "reason": None if hidden else reason,
         "evidence": None if hidden else row.evidence,
     }
 
@@ -2635,7 +2642,8 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
 
-    The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
+    The verdict from the case's current ``Verdict scoping:`` note (its own newest, never a folded case's
+    over it: ``ctem_case_scoping_origin.current_scoping``, #6450); the score and bar from the ``relevance``
     event written with it, at the same instant (#5329): the analyst's structured figures, never the
     note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
     relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
@@ -2645,12 +2653,14 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """
     from app.services import ctem_case_loop as loop
 
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest = max(notes, key=lambda row: _aware(row.at), default=None)
-    if newest is None:
+    current = current_scoping(row for row in events if row.at is not None)
+    if current is None:
         return None
+    newest, written = current
     at = _aware(newest.at)
-    records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
+    records = [
+        row for row in written if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at
+    ]
     relevance = loop.relevance_of(records[-1].evidence) if records else None
     headline = loop.scoping_headline(newest.reason, relevance)
     if not headline:
@@ -2814,20 +2824,21 @@ async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
 def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the agent read for the newest exposure verdict (#5355): ``{recorded, sources, unreadable, at}``.
 
-    The ``exposure_read`` event written with the newest ``Verdict scoping:`` note, at the same
-    instant. A verdict with no such record (a case scoped before #5355) serves ``recorded`` false and
-    empty lists: the panel says the sources were not recorded, never reads them from the note.
+    The ``exposure_read`` event written with the case's current ``Verdict scoping:`` note (the one
+    :func:`scoping_of` serves), at the same instant. A verdict with no such record (a case scoped before
+    #5355) serves ``recorded`` false and empty lists: the panel says the sources were not recorded, never
+    reads them from the note.
     ``None`` before any scoping verdict. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest = max(notes, key=lambda row: _aware(row.at), default=None)
-    if newest is None:
+    current = current_scoping(row for row in events if row.at is not None)
+    if current is None:
         return None
+    newest, written = current
     at = _aware(newest.at)
     records = [
-        row for row in events if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
+        row for row in written if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
     ]
     record = loop.exposure_read_of(records[-1].evidence) if records else None
     if record is None:
