@@ -34,7 +34,7 @@ from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_case_whole_history_2429 import busy  # noqa: F401 (fixture)
 
 # The keys only the enriched read of the ctem group adds.
-_ENRICHED = {"opened_by", "history_total", "empty_sections", "scope"}
+_ENRICHED = {"opened_by", "empty_sections", "scope"}
 
 
 def _items(case_id: str) -> list[dict[str, Any]]:
