@@ -26,24 +26,12 @@ from tests.test_ctem_exposure_rescan_4301 import HOST, INTEGRATION, NOW, _case, 
 # --- Acceptance 1: the plan prescribes a UDP-capable check -----------------------
 
 
-def test_the_proof_rule_prescribes_a_udp_capable_check_and_the_ticket_fallback() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert "Nmap -sU -p and the port number, or a service-specific UDP probe, never a TCP connect" in rule
-    assert "a TCP-only recurring scan never covers a UDP port" in rule
-    assert "control.ports" in rule and "recorded inconclusive" in rule
-    assert "no UDP-capable inject contract" in rule and "ticket_instead" in rule
-    # Still one constant, read once by the case listener and once by the reminder (#4306).
-    assert ba.CTEM_F1_CASE_ASSIGNMENT["prompt"].count(rule) == 1
-
-
-def test_the_loop_persona_states_the_protocol_rule() -> None:
+def test_a_udp_port_needs_a_udp_check() -> None:
     from pathlib import Path
 
-    persona = (
-        Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
-    ).read_text(encoding="utf-8")
-    assert "The protocol of each port is carried (#4623)" in persona
-    assert "`-sU -p` with the port number" in persona and "ticket instead" in persona
+    skill = Path(ba.__file__).parent / "seed_data" / "skill_content" / "ctem-proof-know-how.md"
+    assert "A UDP port needs a UDP check" in skill.read_text(encoding="utf-8")
+    assert "over its own protocol, or is inconclusive" in ba.CTEM_EXPOSURE_PROOF_RULE
 
 
 # --- Acceptance 2: a TCP-only recurring scan never covers a UDP port -------------

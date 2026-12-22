@@ -212,9 +212,7 @@ def test_the_tool_offers_the_control_and_never_writes_a_dead_one():
 
 def test_the_persona_closes_a_port_only_on_an_active_open_read():
     text = _PERSONA.read_text()
-    assert "recommended only when an active check read the port open" in text
-    assert "recommend first a re-run with a working scanner" in text
-    assert "an ownership or DNS confirmation, never a port closure" in text
+    assert "offered only for the ports an active check read open" in text
     assert "`validation_reachability_controls`" in text
     assert "a scanner egress fault, never a case result" in text
     assert "No control declared: derive one in the same run" in text

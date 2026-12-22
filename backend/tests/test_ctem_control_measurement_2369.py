@@ -36,83 +36,24 @@ def _rule_section() -> tuple[str, str]:
     return section, _section(section, "### What measures a control in OpenCRQ")
 
 
-def test_the_persona_chooses_from_the_asset_and_the_live_integrations_permanent_first() -> None:
-    section, rule = _rule_section()
-    assert "from the asset type and the integrations the tenant has connected, read at decision time" in rule
-    assert "never from a fixed recipe" in rule
-    assert "A permanent control (recurring, running without a person) always comes before a one-off test" in rule
-    order = [rule.index("(1) a permanent control an integration"), rule.index("(2) A permanent control in OpenAEV")]
-    order.append(rule.index("(3) A one-off test, only when (1) and (2) are impossible"))
-    assert order == sorted(order)
-    # Reuse (#2368) counts only a covering scenario; a port-only scan is exposure.
-    assert "a recurring port-only scan is cited as exposure, not as a measurement" in rule
-    assert "Several options can be offered, the recommended one first" in rule
-    assert "whether it is permanent or one-off" in rule and "what it will not (other controls" in rule
-    # expired re-tests keep their behaviour under the same rule.
-    assert "re-test or measure it as before, under the measurement rule below" in section
-
-
-# The five mocked cases of the issue comment (25 Nov 2026 21:46Z). The choice itself is agent
-# behaviour (the model reads the live integrations), so each case is a text test: the rule the
-# persona and the case prompt give the agent names the input of the case and the proposal it gets.
-_CASES = {
-    "repository + Aikido": ("a repository with Aikido connected", "enabling Aikido scanning on that repository"),
-    "IP + vulnerability scanner": (
-        "an IP or host with a vulnerability scanner connected (Tenable, Qualys, Rapid7, Wiz)",
-        "permanent vulnerability scanning of the asset in that scanner",
-    ),
-    "IP, no scanner": ("(2) A permanent control in OpenAEV", "OpenAEV generic vulnerability scanning"),
-    "no permanent path": ("only when (1) and (2) are impossible", "the decision says why no permanent control fits"),
-    "nothing at all": ("no integration for the asset type and no OpenAEV path", '"no measuring source connected"'),
-}
-_PROMPT_CASES = {
-    "repository + Aikido": ("a repository with Aikido connected", "enable Aikido scanning on it"),
-    "IP + vulnerability scanner": ("an IP or host with a vulnerability scanner", "permanent scanning of the asset"),
-    "IP, no scanner": ("(2) a recurring OpenAEV scenario", "OpenAEV generic vulnerability scanning"),
-    "no permanent path": ("only when (1) and (2) are impossible", "why no permanent control fits"),
-    "nothing at all": ("no integration and no OpenAEV path", "no measuring source connected"),
-}
-
-
-@pytest.mark.parametrize("case", sorted(_CASES))
-def test_each_mocked_case_gets_its_proposal_in_the_persona(case: str) -> None:
-    _section_text, rule = _rule_section()
-    given, proposed = _CASES[case]
-    assert given in rule and proposed in rule
-
-
-@pytest.mark.parametrize("case", sorted(_PROMPT_CASES))
-def test_each_mocked_case_gets_its_proposal_in_the_case_prompt(case: str) -> None:
-    given, proposed = _PROMPT_CASES[case]
-    rule = ba.CTEM_CONTROL_MEASUREMENT_RULE
-    assert given in rule and proposed in rule
-    assert rule.index(given) <= rule.index(proposed)
-
-
-def test_the_validation_step_of_the_loop_applies_the_rule_on_a_control_decay_case() -> None:
-    persona = _PERSONA.read_text(encoding="utf-8")
-    step = persona[persona.index("3. **Validation.**") : persona.index("4. **Risk.**")]
-    assert "On a `control_decay` case" in step and "a permanent control an integration offers comes first" in step
-    assert "never a port-only scan as the measurement" in step
-
-
-def test_the_case_prompt_carries_the_measurement_rule() -> None:
+def test_the_rule_says_what_measures_a_control_and_leaves_the_route_to_the_agent() -> None:
+    _section_text, persona = _rule_section()
     rule = ba.CTEM_CONTROL_MEASUREMENT_RULE
     assert rule in ba.CTEM_CONTROL_DECAY_RECONCILE
     assert ba.CTEM_CONTROL_DECAY_RECONCILE in ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-    for words in (
-        "read at decision time",
-        "never from a fixed recipe",
-        "DETECTION or PREVENTION expectations on a technique the control",
-        "A port-only scan with no expectation and no CVE output is exposure, never",
-        "never counted as reusable evidence",
-        "at a period below",
-        "the recommended one first",
-        "whether it is permanent or one-off",
-        "no measuring source connected",
-        "no scan",
-    ):
-        assert words in rule
+    for text in (persona, rule):
+        for words in (
+            "DETECTION or PREVENTION expectation result on a technique it covers",
+            "a recorded organization decision on the route wins",
+            "permanent or one-off",
+            "no measuring source connected",
+            "ctem-proof-know-how",
+        ):
+            assert words in text, words
+    # The routes by asset type, vendors included, are know-how, not a rule.
+    skill = (_PERSONA.parent.parent / "skill_content" / "ctem-proof-know-how.md").read_text(encoding="utf-8")
+    for vendor in ("Aikido", "Wiz", "Zscaler"):
+        assert vendor in skill and vendor not in rule and vendor not in persona
 
 
 @pytest.mark.parametrize("days", [1, 2, 7, 8, 30, 45, 3650])

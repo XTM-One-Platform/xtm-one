@@ -72,31 +72,11 @@ def test_the_title_tail_matches_the_platform_title_of_a_never_measured_case() ->
     assert not measurement.is_never_measured(other)
 
 
-def test_the_case_prompt_asks_each_option_for_its_closing_outcome() -> None:
+def test_the_rule_asks_each_option_for_its_closing_outcome() -> None:
     rule = ba.CTEM_CONTROL_MEASUREMENT_RULE
-    for words in (
-        "compare what a pass of each option proves",
-        f"'{measurement.CLOSES_WORDS}'",
-        f"'{measurement.NOT_CLOSING_WORDS}'",
-        "a clean unauthenticated scan gives it nothing to book",
-        "is never the recommended one",
-        "the first and only decision is the structural one",
-        "never as a gate of its own before it",
-        "OpenCRQ never takes an OpenAEV result written back",
-    ):
-        assert words in rule, words
-    assert rule in ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-
-
-def test_the_persona_carries_the_same_rule() -> None:
-    persona = _PERSONA.read_text(encoding="utf-8")
-    for words in (
-        '"closes the case" or "does not close the case"',
-        "An option whose pass does not close the case is never the recommended one",
-        "the first and only decision is the structural one",
-        "never as a separate gate before it",
-    ):
-        assert words in persona, words
+    assert f"'{measurement.CLOSES_WORDS}'" in rule and f"'{measurement.NOT_CLOSING_WORDS}'" in rule
+    assert "a clean unauthenticated scan" in rule
+    assert '"closes the case" or "does not close the case"' in _PERSONA.read_text(encoding="utf-8")
 
 
 def test_the_card_line_says_what_closes_a_never_measured_case() -> None:
