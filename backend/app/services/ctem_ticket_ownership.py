@@ -130,7 +130,7 @@ def _is_known(line: str, known: Collection[str]) -> bool:
 
 
 def _kept_in(line: str, known: Collection[str], pieces: Collection[str]) -> bool:
-    if line in pieces or _is_known(line, known) or any(pattern.fullmatch(line) for pattern in _OWN_LINES):
+    if _is_known(line, known) or any(pattern.fullmatch(line) for pattern in _OWN_LINES):
         return True
     if line.startswith("ctem case: "):
         return line.removeprefix("ctem case: ") in known
