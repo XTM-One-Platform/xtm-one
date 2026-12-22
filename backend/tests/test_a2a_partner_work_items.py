@@ -26,7 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.services.work_item as wi_service
 from app.a2a import partner_fleet
 from app.a2a.partner_runs import partner_fleet_work_items_clause, partner_work_items_clause
-from app.a2a.partner_scope import PartnerPrincipal, current_partner, partner_task_scope
+from app.a2a.partner_scope import (
+    PartnerPrincipal,
+    current_partner,
+    partner_scoped_payload,
+    partner_task_scope,
+    queued_partner_principal,
+    queued_partner_task,
+)
 from app.services import coordination_scope
 from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
@@ -157,6 +164,17 @@ class TestTheAnswerStatesThePartnerLimit:
         assert "every item your user can see" not in line
         assert self.scopes[0] is not None
         assert _sql(partner_work_items_clause(PARTNER)) in _sql(self.scopes[0])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("lookup", [{"correlation_key": "loop:1"}, {"correlation_key_prefix": "loop:"}])
+    async def test_a_key_lookup_in_a_task_spawned_from_the_partner_task(self, lookup: dict[str, str]) -> None:
+        """The worker reopens the scope from the queued payload, as the sub-agent adapter does."""
+        with partner_task_scope(principal=PARTNER):
+            payload = partner_scoped_payload({"task": "check the tickets"})
+        assert current_partner() is None
+        with partner_task_scope(queued_partner_task(payload), principal=queued_partner_principal(payload)):
+            line = await self._first_line(scope="all", **lookup)
+        assert line == f"No work items match those filters. Scope all. {LIMIT}"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("shape", ["empty", "list", "grouped"])
