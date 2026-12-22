@@ -127,6 +127,7 @@ def test_the_ctem_roles_the_brief_names_have_their_slots() -> None:
         "edr_xdr",
         "siem",
         "device_management",
+        "identity_provider",
         "search_engine",
     )
     assert {"edr_xdr", "scanner", "easm"} <= set(slots.slots_for_role("Validation"))
@@ -153,16 +154,16 @@ def test_the_web_research_roles_hold_the_search_engine_slot() -> None:
         assert "search_engine" not in slots.slots_for_role(role), role
 
 
-def test_the_ctem_loop_shows_twelve_capability_types() -> None:
-    """#2728, #4771: CTEM loop > Members > Capabilities reads 12 types, Search engine and Device management among them.
+def test_the_ctem_loop_shows_thirteen_capability_types() -> None:
+    """#2728, #4771, #6465: CTEM loop > Members > Capabilities reads 13 types, Identity provider among them.
 
     Slots are read from the role label at request time, so a fleet instantiated
     before the upgrade gains the type with no migration and no binding change.
     """
     loop = next(f for f in BUILTIN_FLEETS if f["slug"] == "ctem-loop")
     caps = {c for m in loop["members"] for c in slots.slots_for_role(m.get("role_label"))}
-    assert len(caps) == 12
-    assert {"search_engine", "device_management"} <= caps
+    assert len(caps) == 13
+    assert {"search_engine", "device_management", "identity_provider"} <= caps
 
 
 def test_an_empty_search_engine_slot_is_optional() -> None:
@@ -542,6 +543,53 @@ def test_the_mobilization_persona_reads_policies_through_device_management() -> 
     assert "configuration and compliance policies" in text
     assert "state both counts with their source" in text
     assert "Fleet sources block" in text
+
+
+def test_the_mobilization_role_holds_an_identity_provider_slot_entra_and_okta_fill() -> None:
+    """#6465: typed iam / directory, so an A2A trust or a secrets manager typed ``identity`` is never offered."""
+    assert "identity_provider" in slots.slots_for_role("Mobilization")
+    assert slots.slots_for_role("Orchestrator") == ()
+    assert slots.CAPABILITIES["identity_provider"]["label"] == "Identity provider"
+    assert slots.providers_for("identity_provider", PROVIDER_CATALOG) == {"entra", "okta"}
+    assert slots.builtin_for("identity_provider") is None
+    entra = _ref("e1", "entra")
+    states = {
+        s.capability: s
+        for s in slots.slot_states("Mobilization", {}, [entra], PROVIDER_CATALOG, company_managed_only=True)
+    }
+    assert states["identity_provider"].state == slots.SLOT_EMPTY
+    assert [c.integration_id for c in states["identity_provider"].candidates] == ["e1"]
+    bound = slots.bindings_with(
+        "Mobilization", "identity_provider", {}, entra, PROVIDER_CATALOG, company_managed_only=True
+    )
+    assert bound == {"entra": ["e1"]}
+
+
+def test_an_identity_provider_bind_is_read_only_and_an_unbind_drops_the_mark() -> None:
+    """#6465: resetting a password or changing a group's members stays an explicit choice of the operator."""
+    from types import SimpleNamespace
+
+    from app.services.integration_read_only import read_only_integration_ids
+
+    iid = "22222222-2222-4222-8222-222222222222"
+    marked = slots.read_only_after_bind("identity_provider", None, [_ref(iid, "entra")])
+    assert marked == {"entra": [iid]}
+    agent = SimpleNamespace(integration_bindings={"entra": [iid]}, integration_read_only=marked)
+    assert read_only_integration_ids(agent) == frozenset({iid})
+    kept = {"intune": ["i1"]}
+    assert slots.read_only_after_unbind("identity_provider", {"entra": [iid], **kept}, [iid]) == kept
+
+
+def test_the_mobilization_persona_reads_the_group_members_before_a_group_targeted_change() -> None:
+    """#6465: step 4 names the pre-check, the nested groups, the conflicting policy and the stop without a source."""
+    from app.agents.seed import SEED_DATA_DIR
+
+    text = (SEED_DATA_DIR / "agent_persona" / "ctem-remediation-coordinator.md").read_text(encoding="utf-8")
+    assert "Identity provider capability" in text
+    assert "list the members of the target group" in text
+    assert "nested groups included" in text
+    assert "conflicting policy" in text
+    assert "stop at the pre-check" in text
 
 
 def test_the_mobilization_role_notifies_in_app_when_no_external_channel_is_bound() -> None:

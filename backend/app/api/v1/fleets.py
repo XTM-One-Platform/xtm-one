@@ -1322,7 +1322,7 @@ async def unbind_fleet_member_slot(
 def _apply_slot_read_only(agent: Agent, capability: str, before: Any, after: Any) -> None:
     """Mark what a slot write newly bound read-only, and drop the mark of what it unbound (#4771).
 
-    Only a capability declared ``read_only_by_default`` (Device management)
+    Only a capability declared ``read_only_by_default`` (Device management, Identity provider)
     moves the mark; a binding already held keeps the operator's choice.
     """
     from app.services.fleet_capability_slots import (
