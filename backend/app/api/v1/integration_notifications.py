@@ -364,7 +364,7 @@ async def microsoft_graph_notification(request: Request):
                 if run_id is None:
                     # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                     # event has no poller to fetch it again, so it is queued, past
-                    # the cap if need be; off, the skip stands.
+                    # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                     run_id = await queue_busy_pushed_event(
                         wf, agent, payload, db=db, trigger_context=graph_trigger_context
                     )
@@ -754,7 +754,7 @@ async def linkedin_social_action_notification(request: Request):
                     if run_id is None:
                         # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                         # event has no poller to fetch it again, so it is queued, past
-                        # the cap if need be; off, the skip stands.
+                        # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                         run_id = await queue_busy_pushed_event(
                             wf, agent, payload, db=db, trigger_context=linkedin_trigger_context
                         )

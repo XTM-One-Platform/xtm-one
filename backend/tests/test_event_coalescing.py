@@ -120,6 +120,42 @@ def test_the_executor_rereads_a_coalesced_payload_under_the_row_lock_before_it_s
     assert reread < source.index('run.status = "running"')
 
 
+def _openaev(*resources: str, event: str = "simulation_finished") -> dict[str, Any]:
+    return {
+        "content": [{"events": [{"resource_id": resource}]} for resource in resources],
+        "_openaev_event": {"event_type": event, "resource_id": resources[0]},
+    }
+
+
+def test_a_pushed_delivery_is_keyed_by_the_one_entity_it_is_about() -> None:
+    """#6507: one key per entity and integration; none when the entity is unknown or there are several."""
+    key = event_coalescing.pushed_entity_key
+    octi = {"type": "webhook", "provider": "opencti", "integration_id": "i1"}
+    aev = {**octi, "provider": "openaev"}
+
+    def facts(event_type: str, stix_id: str = "report--a") -> dict[str, Any]:
+        return {"_opencti_event": {"event_type": event_type, "stix_id": stix_id}}
+
+    created = key(octi, facts("create"))
+    assert created is not None and created == key(octi, facts("update"))
+    others = [
+        key(octi, facts("delete")),
+        key(octi, facts("create", "report--b")),
+        key({**octi, "integration_id": "i2"}, facts("create")),
+        key(aev, _openaev("s1")),
+        key(aev, _openaev("s1", event="finding_changed")),
+    ]
+    assert None not in others and len({created, *others}) == 6
+    assert key(aev, _openaev("s1", "s1")) == key(aev, _openaev("s1"))
+
+    assert key(aev, _openaev("s1", "s2")) is None, "a delivery about two resources keeps its own run"
+    assert key(octi, facts("create", "")) is None
+    assert key(octi, {"_opencti_event": "x"}) is None
+    assert key({**octi, "provider": "github"}, facts("create")) is None
+    assert key({**octi, "type": "integration_event"}, facts("create")) is None
+    assert key(None, facts("create")) is None and key(octi, None) is None
+
+
 _T0 = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)
 
 

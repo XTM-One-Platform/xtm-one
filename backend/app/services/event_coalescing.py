@@ -53,6 +53,12 @@ folds into the held run and moves its start (:func:`hold_seconds`). The
 hold is the run row and its orchestration execution, both in PostgreSQL, so
 a worker restart neither loses nor doubles a held burst. An event without
 the declaration is dispatched as before.
+
+Pushed events (#6507). A webhook delivery declares nothing: the engine keys
+those of a built-in event assignment by the entity they are about
+(:func:`pushed_entity_key`, stored under :data:`ENTITY_CONTEXT_KEY`). A later
+event of the same entity replaces the payload of its run still waiting: the
+delivery carries the entity as it is now, so nothing is merged.
 """
 
 from __future__ import annotations
@@ -66,6 +72,10 @@ from typing import Any
 PAYLOAD_KEY = "coalesce_key"
 #: Trigger-context key the dispatcher copies it to (read under the trigger lock).
 CONTEXT_KEY = "coalesce_key"
+#: Trigger-context key of a pushed event's entity (:func:`pushed_entity_key`).
+ENTITY_CONTEXT_KEY = "entity_coalesce_key"
+#: Longest entity id a key is made of; a longer one coalesces nothing.
+_ENTITY_ID_MAX_CHARS = 200
 #: Most runs a merged payload lists in ``covers``; ``run_count`` keeps the total.
 MAX_COVERED = 50
 #: Event payload key holding the poller's merge spec (``union``, ``by_key``, ``count_at_least``).
@@ -99,6 +109,57 @@ def context_key(trigger_context: Mapping[str, Any] | None) -> str | None:
         return None
     key = trigger_context.get(CONTEXT_KEY)
     return key if isinstance(key, str) and key else None
+
+
+def entity_context_key(trigger_context: Mapping[str, Any] | None) -> str | None:
+    """The entity key a pushed event's run carries, or ``None``."""
+    key = trigger_context.get(ENTITY_CONTEXT_KEY) if isinstance(trigger_context, Mapping) else None
+    return key if isinstance(key, str) and key else None
+
+
+def _entity_id(value: Any) -> str | None:
+    return value if isinstance(value, str) and 0 < len(value) <= _ENTITY_ID_MAX_CHARS else None
+
+
+def _openaev_resource(payload: Mapping[str, Any]) -> str | None:
+    """The one resource every event of an OpenAEV delivery is about; ``None`` when it groups several."""
+    groups = payload.get("content")
+    found: set[str | None] = set()
+    for group in groups if isinstance(groups, list) else []:
+        events = group.get("events") if isinstance(group, Mapping) else None
+        for event in events if isinstance(events, list) else []:
+            found.add(_entity_id(event.get("resource_id")) if isinstance(event, Mapping) else None)
+    return found.pop() if len(found) == 1 else None
+
+
+def pushed_entity_key(trigger_context: Mapping[str, Any] | None, payload: Mapping[str, Any] | None) -> str | None:
+    """The key of the one entity a pushed OpenCTI or OpenAEV delivery is about, or ``None``.
+
+    Read from the facts the receiver normalized (``_opencti_event``,
+    ``_openaev_event``), scoped to the integration that received it. The creation
+    and the updates of an OpenCTI entity share a key, its deletion has its own;
+    an OpenAEV key names the event too, each stating a different fact.
+    A delivery naming no entity, or several, has none: it keeps a run of its own.
+    """
+    if not isinstance(trigger_context, Mapping) or trigger_context.get("type") != "webhook":
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    provider = trigger_context.get("provider")
+    if provider not in ("opencti", "openaev"):
+        return None
+    facts = payload.get(f"_{provider}_event")
+    if not isinstance(facts, Mapping):
+        return None
+    event = str(facts.get("event_type") or "")
+    if provider == "opencti":
+        entity = _entity_id(facts.get("stix_id")) or _entity_id(facts.get("entity_id"))
+        event = "delete" if event == "delete" else "state"
+    else:
+        entity = _openaev_resource(payload)
+    if entity is None:
+        return None
+    return f"{provider}:{trigger_context.get('integration_id') or ''}:{event}:{entity}"
 
 
 def now() -> datetime:
