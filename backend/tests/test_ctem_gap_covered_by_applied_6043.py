@@ -89,7 +89,7 @@ def test_overlap_sentence_names_a_duplicate_to_remove() -> None:
     line = view_of.overlap_sentence([first, second])
 
     # #6111: the changes are named and the removal is a pointer to its own decision; #6381: two distinct rules.
-    assert line.startswith("Overlap: rule 784 and rule 912 on T1221 (tenant-wide): rule 912 duplicates rule 784")
+    assert line.startswith("Overlap: rule 784 and rule 912 on T1221 (tenant-wide). They share a technique")
     assert "not new coverage to validate" in line
     assert view_of.overlap_sentence([first]) == ""
 

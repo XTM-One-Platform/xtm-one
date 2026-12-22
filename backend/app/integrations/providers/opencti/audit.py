@@ -1,8 +1,9 @@
 """OpenCTI activity / history audit query tool (read-only).
 
-Queries the platform audit indices via ``audits`` / ``auditsNumber``
-(``src/resolvers/log.js``), which need one of SETTINGS_SETACCESSES /
-SETTINGS_SECURITYACTIVITY / VIRTUAL_ORGANIZATION_ADMIN whatever the stream.
+Queries the platform audit indices via ``audits`` / ``auditsNumber`` /
+``auditsDistribution`` (``src/resolvers/log.js``), which need one of
+SETTINGS_SETACCESSES / SETTINGS_SECURITYACTIVITY / VIRTUAL_ORGANIZATION_ADMIN
+whatever the stream.
 Two streams, each with its own capability on top:
 
 * ``History``  - knowledge / entity change history (KNOWLEDGE capability)
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any, Final
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -39,13 +41,58 @@ def _normalize_mode(mode: str | None) -> str:
     return (mode or "list").strip().lower()
 
 
-#: The ``event_status`` values OpenCTI writes on an audit entry; ``unauthorized`` is an
-#: authorization denial (403 FORBIDDEN_ACCESS), never a platform error.
+#: The outcomes the tools report. OpenCTI writes only ``success`` and ``error`` in
+#: ``event_status``; an authorization denial (403 FORBIDDEN_ACCESS) is written with
+#: ``event_scope`` ``unauthorized`` and ``event_status`` ``error``, and is never a
+#: platform error.
 EVENT_STATUSES = ("success", "error", "unauthorized")
+
+#: The entries one page of a list reads, and the pages a list by outcome reads at most.
+_PAGE_SIZE: Final = 200
+_MAX_PAGES: Final = 10
+
+#: ``event_status`` is not filterable in OpenCTI (enforced from 7.261215.0), so a count
+#: by status reads the distribution of the field.
+STATUS_DISTRIBUTION_QUERY: Final = (
+    "query AuditsStatusDistribution($types: [String], $startDate: DateTime, $endDate: DateTime,"
+    " $filters: FilterGroup, $search: String) {"
+    ' auditsDistribution(field: "event_status", operation: count, types: $types, startDate: $startDate,'
+    " endDate: $endDate, filters: $filters, search: $search) { label value } }"
+)
 
 
 def _normalize_event_status(event_status: str | None) -> str:
     return (event_status or "").strip().lower()
+
+
+def outcome_filters(status: str, group: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """*group* narrowed to what OpenCTI can filter of the outcome *status*: denials only, or none of them."""
+    if status not in ("error", "unauthorized"):
+        return group
+    operator = "eq" if status == "unauthorized" else "not_eq"
+    return {
+        "mode": "and",
+        "filters": [{"key": ["event_scope"], "values": ["unauthorized"], "operator": operator}],
+        "filterGroups": [group] if group else [],
+    }
+
+
+def status_count(distribution: Any, status: str) -> int:
+    """The entries of *status* in an ``event_status`` distribution.
+
+    OpenCTI capitalizes the labels, and counts under ``Unknown`` the entries stored
+    without a status (knowledge history), which it reads as ``success`` everywhere else.
+    """
+    labels = {"success", "unknown"} if status == "success" else {status}
+    rows = [row for row in (distribution or []) if isinstance(row, dict)]
+    return sum(int(row.get("value") or 0) for row in rows if str(row.get("label") or "").lower() in labels)
+
+
+def entry_outcome(node: dict[str, Any]) -> str:
+    """The outcome of an audit entry: ``unauthorized`` for a denial, else its ``event_status``."""
+    if str(node.get("event_scope") or "").lower() == "unauthorized":
+        return "unauthorized"
+    return node.get("event_status") or "unknown"
 
 
 def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
@@ -94,14 +141,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             parsed.setdefault("mode", "and")
             base_filters = parsed
 
-        if status:
-            # The status narrows whatever the caller asked: an outer AND around its group.
-            status_filter = {"key": "event_status", "values": [status], "operator": "eq"}
-            base_filters = {
-                "mode": "and",
-                "filters": [status_filter],
-                "filterGroups": [base_filters] if base_filters else [],
-            }
+        base_filters = outcome_filters(status, base_filters)
 
         def _with_dates() -> dict | None:
             date_filters: list[dict] = []
@@ -130,6 +170,22 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 return caller_group
             return None
 
+        if mode == "count" and status in ("success", "error"):
+            data, err = await _gql(
+                STATUS_DISTRIBUTION_QUERY,
+                {
+                    "types": [stream],
+                    "startDate": start_date or None,
+                    "endDate": end_date or None,
+                    "filters": base_filters,
+                    "search": search or None,
+                },
+            )
+            if err:
+                return err
+            count = status_count(data.get("auditsDistribution"), status)
+            return f"{stream} audit count: {count} in period (outcome {status})."
+
         if mode == "count":
             query = (
                 "query AuditsNumber($types: [String], $startDate: DateTime,"
@@ -154,36 +210,62 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             return f"{stream} audit count: {num.get('count')} in period (total {num.get('total')})."
 
         query = (
-            "query Audits($first: Int, $types: [String!], $filters: FilterGroup,"
+            "query Audits($first: Int, $after: ID, $types: [String!], $filters: FilterGroup,"
             " $search: String, $orderBy: LogsOrdering, $orderMode: OrderingMode) {"
-            "  audits(first: $first, types: $types, filters: $filters,"
+            "  audits(first: $first, after: $after, types: $types, filters: $filters,"
             "    search: $search, orderBy: $orderBy, orderMode: $orderMode) {"
             "    edges { node { id event_type event_scope event_status timestamp"
-            "      user { name } context_data { entity_name entity_type message } } } }"
+            "      user { name } context_data { entity_name entity_type message } } }"
+            "    pageInfo { hasNextPage endCursor } }"
             "}"
         )
-        data, err = await _gql(
-            query,
-            {
-                "first": min(max(limit, 1), 200),
-                "types": [stream],
-                "filters": _with_dates(),
-                "search": search or None,
-                "orderBy": "timestamp",
-                "orderMode": "desc",
-            },
-        )
-        if err:
-            return err
-        nodes = _edges(data, "audits")
+        wanted = min(max(limit, 1), _PAGE_SIZE)
+        # The status is matched on the entries read, so a list by status reads page after page.
+        matched_here = status in ("success", "error")
+        nodes: list[dict[str, Any]] = []
+        read = 0
+        cursor: str | None = None
+        for _ in range(_MAX_PAGES if matched_here else 1):
+            data, err = await _gql(
+                query,
+                {
+                    "first": _PAGE_SIZE if matched_here else wanted,
+                    "after": cursor,
+                    "types": [stream],
+                    "filters": _with_dates(),
+                    "search": search or None,
+                    "orderBy": "timestamp",
+                    "orderMode": "desc",
+                },
+            )
+            if err:
+                return err
+            page = _edges(data, "audits")
+            read += len(page)
+            nodes.extend(n for n in page if not matched_here or entry_outcome(n) == status)
+            page_info = (data.get("audits") or {}).get("pageInfo") or {}
+            cursor = page_info.get("endCursor") if page_info.get("hasNextPage") else None
+            if cursor is None or len(nodes) >= wanted:
+                break
+        cut = ""
+        if len(nodes) > wanted or (cursor and len(nodes) == wanted):
+            cut = f"Cut at the newest {wanted} entries: older ones may match. Narrow the dates, or use mode='count'."
+        elif cursor:
+            cut = (
+                f"Read cut: only the newest {read} entries of the period were checked, older ones may match."
+                " Narrow the dates, or use mode='count'."
+            )
+        nodes = nodes[:wanted]
         if not nodes:
-            return f"No {stream} audit entries found for the given criteria."
+            return cut or f"No {stream} audit entries found for the given criteria."
         tally: dict[str, int] = {}
         for n in nodes:
-            key = n.get("event_status") or "unknown"
+            key = entry_outcome(n)
             tally[key] = tally.get(key, 0) + 1
-        by_status = ", ".join(f"{name} {count}" for name, count in sorted(tally.items()))
-        lines = [f"{stream} audit entries ({len(nodes)}; by event_status: {by_status}):"]
+        by_outcome = ", ".join(f"{name} {count}" for name, count in sorted(tally.items()))
+        lines = [f"{stream} audit entries ({len(nodes)}; by outcome: {by_outcome}):"]
+        if cut:
+            lines.append(cut)
         for n in nodes:
             ts = n.get("timestamp", "?")
             user = (n.get("user") or {}).get("name", "system")
@@ -193,7 +275,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             ctx = n.get("context_data") or {}
             msg = ctx.get("message") or ""
             target = ctx.get("entity_name") or ""
-            line = f"- [{ts}] {user} {action} [{n.get('event_status') or 'unknown'}]"
+            line = f"- [{ts}] {user} {action} [{entry_outcome(n)}]"
             if target:
                 line += f" on '{target}'"
             if msg:

@@ -88,6 +88,10 @@ production change of that control (#6052), under another key. Now the item re-fi
 (``refiled_from_decision``) settles each gap it decides, whatever its scope, by its own gap key or a
 ``changes[].gap_item_key`` (:func:`refile_links`); a production change joined to an open decision settles
 the gaps its ``changes`` name when it was filed after the entry's item.
+
+#6449: the persona never named its closed-by-retest counter, so runs split it over four keys. The prompts
+now name ``counters.gaps_closed_by_retest`` alone, and the pass adds what the three old keys hold to it and
+removes them (:func:`fold_closure_counters`); once they are gone it changes nothing.
 """
 
 from __future__ import annotations
@@ -105,7 +109,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.openaev_detection_desk import (
     ABANDONED_GAPS,
     ABANDONED_KEEP_LAST,
+    CLOSED_BY_RETEST,
     CONFIGURATION_PREFIX,
+    COUNTERS,
     GAP_KEY_SHAPE,
     OPEN_GAPS,
     RETEST_UNAVAILABLE,
@@ -141,6 +147,11 @@ DECLINE_OPTION = "declined"
 #: #6130: the reasons a settled gap carries.
 ACCEPTED_REASON = "accepted as residual risk"
 DECLINED_REASON = "remediation declined"
+
+#: #6449: the keys runs counted closures on before the prompts named one: at the top of the state, and
+#: under ``counters``.
+OLD_CLOSURE_KEYS: tuple[str, ...] = ("closed_by_retest_count", "closed_by_retest")
+OLD_CLOSURE_COUNTERS: tuple[str, ...] = ("closed_by_retest",)
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 #: The field names the old shapes used, in the order they are read.
@@ -528,6 +539,35 @@ def with_item_id(entry: dict[str, Any], item: str) -> dict[str, Any]:
     return out
 
 
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def fold_closure_counters(state: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """The state with its closures on ``counters.gaps_closed_by_retest`` alone; how many keys were folded (#6449). Pure.
+
+    Each old key holding a number is added to the counter and removed, so a second call changes nothing.
+    A value that is not a number is left as it is: it is no count, and dropping it would lose it.
+    """
+    value = dict(state or {})
+    stored = value.get(COUNTERS)
+    if stored is not None and not isinstance(stored, dict):
+        return value, 0
+    counters = dict(stored or {})
+    total = counters.get(CLOSED_BY_RETEST, 0)
+    if not _is_count(total):
+        return value, 0
+    folded = 0
+    for holder, names in ((value, OLD_CLOSURE_KEYS), (counters, OLD_CLOSURE_COUNTERS)):
+        for name in names:
+            if _is_count(holder.get(name)):
+                total += holder.pop(name)
+                folded += 1
+    if folded:
+        value[COUNTERS] = {**counters, CLOSED_BY_RETEST: total}
+    return value, folded
+
+
 def split_archive(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """The state without its gaps that left for good, and those gaps by archive list (#5107). Pure.
 
@@ -803,6 +843,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         "remediated": 0,
         "accepted": 0,
         "archived": 0,
+        "counters_folded": 0,
     }
     if not rows:
         return out
@@ -863,6 +904,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
             change_items=change_items,
         )
         value, moved = split_archive(value)
+        value, counters_folded = fold_closure_counters(value)
         if value == row.value:
             continue
         out["rows_changed"] += 1
@@ -872,6 +914,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         out["remediated"] += counts["remediated"]
         out["accepted"] += counts["accepted"]
         out["archived"] += sum(len(rows_) for rows_ in moved.values())
+        out["counters_folded"] += counters_folded
         if not dry_run:
             if moved:
                 await _write_archive(db, row, moved, now)

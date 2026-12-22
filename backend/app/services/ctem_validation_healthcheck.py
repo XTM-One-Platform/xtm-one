@@ -64,7 +64,7 @@ its effect, and when every running option is so bounded and no other check fails
 line. An error that stays names the uncovered expectation types, the injects carrying them and the
 registered platform types, and says the collector runs when it ran recently (:func:`healthcheck_line`).
 #6280: that line reads only the injects the launch plays (:func:`card_scope`) and counts the others in one
-clause.
+clause. An option that names no injects plays the set the gate's payload approved (:func:`option_scope`).
 
 The recommended option is achievable (#6185 fix 6): a recommended option that runs only after a repair gets a
 :data:`REPAIR_LEAD` line naming the check to repair and who owns it. When the platform read shows a collector
@@ -313,11 +313,21 @@ def option_inject_ids(option: Mapping[str, Any]) -> list[str] | None:
     return None
 
 
-def card_scope(options: object) -> list[str] | None:
-    """The injects a card's launch plays: the union of :func:`option_inject_ids` over the options that run (pure, #6280).
+def option_scope(option: Mapping[str, Any], payload: object = None) -> list[str] | None:
+    """The injects a launch of *option* plays, ``None`` for the whole scenario (pure, #6280).
+
+    The ids the option names win; else the set the gate's *payload* approved (``approved_inject_ids``).
+    """
+    from app.services.ctem_validation_scenario import approved_inject_ids
+
+    return option_inject_ids(option) or approved_inject_ids(payload)
+
+
+def card_scope(options: object, payload: object = None) -> list[str] | None:
+    """The injects a card's launch plays: the union of :func:`option_scope` over the options that run (pure, #6280).
 
     An option that runs now or once a repair is done counts. ``None`` (the whole scenario) when no option runs
-    or when a running option names no injects.
+    or when neither a running option nor the gate's *payload* names injects.
     """
     from app.services.ctem_validation_scenario import _runs
 
@@ -327,7 +337,7 @@ def card_scope(options: object) -> list[str] | None:
         if not isinstance(option, Mapping) or not (_runs(option) or runs_after_repair(option)):
             continue
         running = True
-        ids = option_inject_ids(option)
+        ids = option_scope(option, payload)
         if ids is None:
             return None
         scope.extend(i for i in ids if i not in scope)
@@ -650,9 +660,9 @@ def claims_verdict_elsewhere(text: object) -> bool:
     return bool(_READ_ELSEWHERE.search(str(text or "")))
 
 
-def _covered_bounded(option: Mapping[str, Any], coverage: ScenarioCoverage | None) -> bool:
-    """Whether *option* plays named injects whose expectations a collector all answers (pure, #6171)."""
-    ids = option_inject_ids(option)
+def _covered_bounded(option: Mapping[str, Any], coverage: ScenarioCoverage | None, payload: object = None) -> bool:
+    """Whether *option* plays named injects (:func:`option_scope`) a collector all answers (pure, #6171, #6280)."""
+    ids = option_scope(option, payload)
     return coverage is not None and ids is not None and coverage.knows(ids) and not coverage.uncovered(ids)
 
 
@@ -663,13 +673,15 @@ def _mark_unscored(
     skip_claims: bool = False,
     coverage: ScenarioCoverage | None = None,
     declared: Mapping[str, str] | None = None,
+    payload: object = None,
 ) -> list[Any]:
     """*options* with every option that runs closed by :func:`unscored_sentence` (pure, idempotent, #6091).
 
     #6185: the sentence follows the option's own words (:func:`trailed_effect`), never in front of them. With
     *skip_claims* (#6112), an option whose own text reads the verdict outside OpenAEV keeps its effect: the
     filing agent gets :data:`UNDECLARED_WARNING` instead of stacking both sentences. With *coverage* and a
-    collector error alone (#6171), an option bounded to injects a collector answers keeps it.
+    collector error alone (#6171), an option bounded to injects a collector answers, by its own ids or by the
+    gate's *payload* (#6280), keeps it.
     An option *declared* read outside OpenAEV scoring (``verdict_source_by_option``) and an option that runs
     only after the repair (:func:`runs_after_repair`) keep their effect too (#6179).
     """
@@ -679,7 +691,7 @@ def _mark_unscored(
     collector_only = list(types) == [COLLECTOR_CHECK]
     out: list[Any] = []
     for option in options:
-        if collector_only and isinstance(option, Mapping) and _covered_bounded(option, coverage):
+        if collector_only and isinstance(option, Mapping) and _covered_bounded(option, coverage, payload):
             out.append(option)
             continue
         if skip_claims and isinstance(option, Mapping) and claims_verdict_elsewhere(_agent_text(option)):
@@ -884,7 +896,7 @@ def apply_errors(
     whole = full_context(out)
     rest = _without_healthcheck_line(whole)
     # #6280: the injects the launch plays; the line, the repair judgement and the move read only those.
-    scope = card_scope(out.get("options"))
+    scope = card_scope(out.get("options"), payload)
     if types == [COLLECTOR_CHECK] and coverage is not None:
         running = [
             o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
@@ -892,7 +904,7 @@ def apply_errors(
         waits_for_repair = any(
             isinstance(o, Mapping) and runs_after_repair(o) for o in (out.get("options") or [])
         ) and repair_cannot_clear(types, coverage, scope)
-        if running and all(_covered_bounded(o, coverage) for o in running) and not waits_for_repair:
+        if running and all(_covered_bounded(o, coverage, payload) for o in running) and not waits_for_repair:
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
             # #6185 fix 6: kept while an option waits for a repair that cannot clear it, so the card says so.
             types = []
@@ -953,7 +965,8 @@ def apply_errors(
         # #6185 fix 6: never recommend a repair the platform knows cannot clear the check (#6171); prefer a run
         # bounded to injects a collector answers, else an option that runs nothing.
         better = next(
-            (o for o in options if _runs(o) and not runs_after_repair(o) and _covered_bounded(o, coverage)), None
+            (o for o in options if _runs(o) and not runs_after_repair(o) and _covered_bounded(o, coverage, payload)),
+            None,
         ) or next((o for o in options if _waits_without_cleanup(o)), None)
         if better is not None:
             out["recommendation"] = str(better.get("key"))
@@ -974,7 +987,7 @@ def apply_errors(
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
         out["options"] = _mark_unscored(
-            out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared
+            out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared, payload=payload
         )
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage, scope)
     if types:
