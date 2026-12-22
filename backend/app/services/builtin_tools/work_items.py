@@ -1597,19 +1597,25 @@ def build_work_item_tools(
                 if owner_err:
                     return owner_err.replace("Nothing was done", "Nothing was listed")
                 owner_filter = full_owner
+        from app.a2a.partner_scope import current_partner
+
+        partner = current_partner()
+        partner_limit = ""
         try:
             resolved = await coordination_scope.resolve_coordination_scope(
                 agent_id, acting_user_id, scope, acting_admin=writer.acting_admin
             )
+            if partner is not None:
+                from app.a2a.partner_runs import partner_work_items_limit
+
+                partner_limit = await partner_work_items_limit(partner)
         except Exception as exc:
             logger.error("list_work_items scope failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to resolve the scope of the listing. Please try again."
         if isinstance(resolved, str):
             return resolved
         scope_clause = resolved.work_item_clause()
-        from app.a2a.partner_scope import current_partner
-
-        partner = current_partner()
+        scope_line = resolved.label()
         if partner is not None:
             # Inside an A2A partner task: the tickets that partner's own tasks
             # filed, on top of the scope, never the run-as identity's reach.
@@ -1619,6 +1625,8 @@ def build_work_item_tools(
 
             partner_clause = partner_work_items_clause(partner)
             scope_clause = partner_clause if scope_clause is None else and_(scope_clause, partner_clause)
+            # The answer says so: a limited list never reads as every item (#6486).
+            scope_line = f"{scope_line if resolved.narrows else 'Scope all.'} {partner_limit}"
         filters = {
             "user_id": acting_user_id,
             "owner_agent_id": owner_filter,
@@ -1638,7 +1646,7 @@ def build_work_item_tools(
         if text:
             waits_line += f"Title or key contains {text!r}. "
         if grouping:
-            return await _grouped_work_items(count_work_items_grouped, grouping, filters, waits_line, resolved)
+            return await _grouped_work_items(count_work_items_grouped, grouping, filters, waits_line, scope_line)
         try:
             items = await list_work_items(**filters, sort=order, limit=size, offset=start)
             # A short page is the end: its total is known without a COUNT.
@@ -1651,7 +1659,7 @@ def build_work_item_tools(
         if not items and not total:
             return ToolResult(
                 tool_call_id="",
-                content=f"{waits_line.format(n=0)}No work items match those filters. {resolved.label()}",
+                content=f"{waits_line.format(n=0)}No work items match those filters. {scope_line}",
                 structured=[],
             )
         from app.services.work_item_files import attachment_ids
@@ -1727,7 +1735,7 @@ def build_work_item_tools(
         sorted_by = "stale first" if stale_only else order
         lines = [
             f"{waits_line.format(n=total)}{page_line(start, kept, total, 'work items')} "
-            f"Sorted {sorted_by}. {resolved.label()}"
+            f"Sorted {sorted_by}. {scope_line}"
         ]
         if kept:
             lines.append(f"{kept} work item(s):")
@@ -1745,7 +1753,7 @@ def build_work_item_tools(
         grouping: str,
         filters: dict[str, Any],
         waits_line: str,
-        resolved: Any,
+        scope_line: str,
     ) -> str | ToolResult:
         """list_work_items(group_by=...): one line per value with its count, no item bodies."""
         try:
@@ -1757,7 +1765,7 @@ def build_work_item_tools(
         read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         lines = [
             f"{waits_line.format(n=total)}{total} work item(s) in {len(rows)} group(s) by {grouping}, "
-            f"read {read_at}. {resolved.label()}"
+            f"read {read_at}. {scope_line}"
         ]
         none_label = {"owner_agent_id": "(unassigned)", "key_prefix": "(no key)"}.get(grouping, "(none)")
         lines.extend(f"- {none_label if value is None else value}: {n}" for value, n in rows)

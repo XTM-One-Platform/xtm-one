@@ -33,6 +33,7 @@ from ._common import (
     stored_targets_line,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
+from .payload_revocation import revoked_action_refusal
 from .read_scope import area_scope, count_text, with_scope
 from .threat_arsenal import _normalize_carried_output_parsers
 
@@ -628,6 +629,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 if refusal:
                     return refusal
             if action == "create":
+                refusal = await revoked_action_refusal(_api, base_url, headers, injector_contract_id)
+                if refusal:
+                    return refusal
                 resp, err = await _api(
                     base_url,
                     headers,

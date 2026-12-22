@@ -169,7 +169,11 @@ async def test_add_inject_to_scenario_writes_the_group_relation(monkeypatch: pyt
         calls.append({"method": method, "url": url, "json": json})
         return _Resp({"inject_id": "i1", **(json or {})}), None
 
+    async def no_versions(*args: Any, **kw: Any) -> tuple[None, str]:
+        return None, "HTTP 404"
+
     monkeypatch.setattr(core, "scoped_safe_request", fake_safe_request)
+    monkeypatch.setattr(core, "_api", no_versions)
     content = await _run(
         "add_openaev_inject_to_scenario",
         {"scenario_id": "s1", "title": "Nmap", "injector_contract_id": "c1", "content": CONTENT},

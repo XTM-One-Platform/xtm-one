@@ -77,6 +77,7 @@ from ._common import (
 )
 from .expectation_coverage import scoped_default_expectations
 from .injects import honour_asked_targets
+from .payload_revocation import revoked_action_refusal
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -1186,6 +1187,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         #   detection is scored on them; a human-response contract (email,
         #   article, challenge) keeps its own. The tool is generic (also reached
         #   over /mcp/openaev), so nothing a contract predefines is overwritten.
+        resolved_types: list[str] = []
         if expectations is not None:
             resolved_types, err = _resolve_expectation_types(expectations)
             if err:
@@ -1198,6 +1200,10 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
                     "omit it to keep the injector contract's predefined "
                     "expectations."
                 )
+        refusal = await revoked_action_refusal(_api, base_url, hdrs, injector_contract_id)
+        if refusal:
+            return refusal
+        if resolved_types:
             # Each type is the contract's own expectation object, its name as
             # the contract writes it (#2480); a type the contract does not
             # offer gets OpenAEV's default for the type.
@@ -1441,6 +1447,9 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             return targets_err
         body["inject_assets"] = assets or []
         body["inject_asset_groups"] = groups or []
+        refusal = await revoked_action_refusal(_api, base_url, hdrs, injector_contract_id)
+        if refusal:
+            return refusal
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
                 client,

@@ -40,6 +40,7 @@ from ._common import (
     mirror_content_targets,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
+from .payload_revocation import revoked_action_refusal
 from .testing import _contract_id, _stored_documents
 
 logger = logging.getLogger(__name__)
@@ -1078,6 +1079,9 @@ async def replace_inject(
     old_contract = _contract_id(stored.get("inject_injector_contract")) if isinstance(stored, dict) else ""
     if old_contract and old_contract == new_contract:
         return f"Inject {inject_id} already runs contract {new_contract}: nothing to replace. Nothing was written."
+    refusal = await revoked_action_refusal(_api, base_url, headers, new_contract)
+    if refusal:
+        return refusal
     renamed = await placeholder_naming(base_url, headers, stored, new_contract, changes)
     changes = {**changes, **renamed}
     body, refusal = stored_inject_input(stored, changes)
@@ -1356,6 +1360,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 )
             scope_note = ""
             if action == "create":
+                refusal = await revoked_action_refusal(_api, base_url, headers, injector_contract_id)
+                if refusal:
+                    return refusal
                 # #6171: the create path scopes the contract's predefined expectations like
                 # add_openaev_inject_to_scenario, so no inject carries one no collector answers.
                 scope_note = await _scope_created_expectations(base_url, headers, body)

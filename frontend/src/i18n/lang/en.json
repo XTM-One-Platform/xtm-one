@@ -25136,8 +25136,6 @@
   "Other products on this device": "Other products on this device",
   "Other products": "Other products",
   "Another product": "Another product",
-  "Version seen: {version}": "Version seen: {version}",
-  "Fixed version: {version}": "Fixed version: {version}",
   "{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}": "{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}",
   "{count, plural, one {# device reaches the fix} other {# devices reach the fix}}": "{count, plural, one {# device reaches the fix} other {# devices reach the fix}}",
   "{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}": "{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}",
