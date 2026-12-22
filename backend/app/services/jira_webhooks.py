@@ -32,7 +32,8 @@ made:
 A filter Jira cannot narrow on a webhook (no project, assignee, type or status)
 registers nothing: the webhook would deliver every change of the site. The
 filter's free ``jql`` is not part of the webhook: a delivery is checked against
-it by one search on the issue key (:func:`jql_matches`) before any run. A
+it by one search on the issue key, reconciled with the issue's last write
+(:func:`jql_matches`), before any run. A
 registration Jira refuses keeps the poll, with the reason in the state.
 
 A delivery carries ``Authorization: Bearer <JWT>`` signed (HS256) with the
@@ -439,27 +440,51 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
     return changed
 
 
-async def jql_matches(call: Call, issue_key: str, jql: str) -> bool | None:
+def _numeric_id(value: Any) -> int | None:
+    """A Jira issue id as the number ``reconcileIssues`` takes, ``None`` when it is not one."""
+    text = str(value or "").strip()
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
+async def jql_matches(call: Call, issue_key: str, issue_id: Any, jql: str) -> bool | None:
     """Whether the issue matches the filter's free *jql*; ``None`` when Jira could not say.
 
     A webhook is registered with the structured clauses only (:func:`webhook_jql`),
     so a delivery is checked against the free JQL by one search on the issue key.
+    The search index trails a write by seconds to minutes and a delivery comes
+    right after one: ``reconcileIssues`` makes Jira answer from the issue as last
+    written. Without a numeric id to reconcile, an empty answer could be a stale
+    one, so nothing is searched and the verdict is ``None``.
     """
-    if not issue_key:
+    reconciled = _numeric_id(issue_id)
+    if not issue_key or reconciled is None:
         return None
-    body = {"jql": f"issuekey = {jira_events._jql_quote(issue_key)} AND ({jql})", "fields": ["id"], "maxResults": 1}
+    body = {
+        "jql": f"issuekey = {jira_events._jql_quote(issue_key)} AND ({jql})",
+        "fields": ["id"],
+        "maxResults": 1,
+        "reconcileIssues": [reconciled],
+    }
     resp, err = await call("post", "search/jql", body)
     if err or not isinstance(resp, Mapping):
         return None
     return bool(resp.get("issues"))
 
 
-async def _delivery_jql_verdict(db: Any, assignment: Any, agent: Any, issue_key: str, jql: str) -> bool | None:
+async def _delivery_jql_verdict(
+    db: Any, assignment: Any, agent: Any, issue: Mapping[str, Any], jql: str
+) -> bool | None:
+    issue_key = str(issue.get("key") or "")
+    if _numeric_id(issue.get("id")) is None:
+        logger.warning(
+            "Jira delivery for assignment %s left to the poll: issue %s carries no numeric id", assignment.id, issue_key
+        )
+        return None
     conn = await _connection(db, assignment, agent)
     if isinstance(conn, str):
         logger.warning("Jira delivery for assignment %s left to the poll: %s", assignment.id, conn)
         return None
-    verdict = await jql_matches(conn[0], issue_key, jql)
+    verdict = await jql_matches(conn[0], issue_key, issue.get("id"), jql)
     if verdict is None:
         logger.warning("Jira delivery for assignment %s left to the poll: the jql check failed", assignment.id)
     return verdict
@@ -473,8 +498,9 @@ async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]
     (``docusign_connect.connect_assignments``' rule), narrowed to the ones whose
     webhook Jira matched when the delivery names them (``matchedWebhookIds``).
     A filter's free ``jql``, which the webhook cannot carry, is checked by one
-    search on the issue (:func:`jql_matches`): no match counts the events as
-    filtered; a check that fails leaves the change to the poll, which applies it.
+    search on the issue (:func:`jql_matches`): no match is logged and counts the
+    events as filtered; a check that fails, or an issue without a numeric id,
+    leaves the change to the poll, which applies it.
     """
     from fastapi import HTTPException
 
@@ -516,8 +542,7 @@ async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]
             events = delivery_events(payload, event_type)
             extra_jql = str((filter_config or {}).get("jql") or "").strip()
             if events and extra_jql:
-                issue_key = str(payload["issue"].get("key") or "")
-                verdict = await _delivery_jql_verdict(db, wf, agent, issue_key, extra_jql)
+                verdict = await _delivery_jql_verdict(db, wf, agent, payload["issue"], extra_jql)
                 if verdict is None:
                     continue
                 if not verdict:
@@ -525,6 +550,12 @@ async def dispatch_delivery(integration_id: str, payload: Any) -> dict[str, Any]
                     # Claimed like every other filtered event, so the poll never re-emits
                     # a change the free jql rejected once the issue matches later.
                     for event_payload in events:
+                        logger.info(
+                            "Jira delivery for assignment %s filtered: issue %s does not match the jql (event %s)",
+                            wf.id,
+                            event_payload["issue_key"],
+                            event_payload["message_id"],
+                        )
                         if await claim_seen(redis, wf.id, event_payload["message_id"]):
                             filtered[wf.id] = filtered.get(wf.id, 0) + 1
                     continue
