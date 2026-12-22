@@ -167,6 +167,8 @@ async def _run_opencti(
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
         return OutboundPlan(platform="opencti", error=f"OpenCTI: {gql}"), ids
+    if apply:
+        await db.commit()  # #6495: no connection is held while OpenCTI's side is read
     taxonomy, err = await cti._taxonomy(gql)
     if err:
         return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
@@ -189,7 +191,7 @@ async def _run_opencti(
     total = OutboundPlan(platform="opencti")
     if organization_id is None or not cti.pushes_findings(filters):
         return total, ids
-    from app.services.exposure_distribution import encode_cursor, gate_filter, keep_finding, resume_cursor
+    from app.services.exposure_distribution import PushProgress, encode_cursor, gate_filter, keep_finding, resume_cursor
 
     assets = await _xtm_one_assets(db, organization_id)
     # #5533: every open finding is read (only the time budget cuts a read, and a cut read withdraws nothing);
@@ -198,20 +200,24 @@ async def _run_opencti(
     pager = cti.finding_pages(db, organization_id, filters, start=resume_cursor(sync))
     wanted: set[str] = set()
     writing = apply
-    async for page in pager.pages_iter():
-        kept, scope_skips = await gate_filter(
-            db, organization_id, [f for f in page if keep_finding(f, filters)], filters, assets=assets
-        )
-        part = plan_opencti_findings_only(kept, assets, current, ids, filters, partial=True, wanted=wanted)
-        part.findings_in_scope += sum(scope_skips.values())
-        for reason, count in scope_skips.items():
-            part.findings_skipped[reason] = part.findings_skipped.get(reason, 0) + count
-        if writing:
-            ids = await cti._apply(gql, part, ids, connector=connector, current=current)
-            # A run that could not reach OpenCTI at all (no bundle sent) stops writing; a lost bundle does not.
-            writing = not (part.error and not part.bundles_total)
-        _add_page(total, part)
-        del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
+    async with PushProgress(db, sync, apply=apply) as progress:
+        async for page in pager.pages_iter():
+            kept, scope_skips = await gate_filter(
+                db, organization_id, [f for f in page if keep_finding(f, filters)], filters, assets=assets
+            )
+            part = plan_opencti_findings_only(kept, assets, current, ids, filters, partial=True, wanted=wanted)
+            part.findings_in_scope += sum(scope_skips.values())
+            for reason, count in scope_skips.items():
+                part.findings_skipped[reason] = part.findings_skipped.get(reason, 0) + count
+            if writing:
+                await progress.release()
+                ids = await cti._apply(gql, part, ids, connector=connector, current=current)
+                # A run that could not reach OpenCTI at all (no bundle sent) stops writing; a lost bundle does not.
+                writing = not (part.error and not part.bundles_total)
+            _add_page(total, part)
+            if writing and not total.error:  # #6495: a run cut later resumes after the last page OpenCTI took whole
+                await progress.page_done(ids, pager.next_cursor)
+            del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
     total.findings_matched = len([k for k in wanted if not k.startswith(cti.FINDING_SYSTEM_PREFIX)])
     total.findings_waiting = pager.waiting
     total.findings_cursor = encode_cursor(pager.cursor)
@@ -320,28 +326,32 @@ async def _run_opencrq(
         pushed.update({a: asset_ids.get(a, "") for a in needed})
         return failure
 
-    from app.services.exposure_distribution import resume_cursor
+    from app.services.exposure_distribution import PushProgress, resume_cursor
 
-    ev_plan, evidence_ids = await crq.run_evidence(
-        db,
-        organization_id=organization_id,
-        filters=run_filters,
-        assets=assets,
-        pushed_assets=pushed,
-        previous=evidence_ids,
-        trpc=call,
-        serves=True,
-        apply=apply,
-        inputs=evidence_inputs,
-        start=resume_cursor(sync),
-        prepare=prepare,
-    )
+    def row_ids(evidence: Mapping[str, str]) -> dict[str, str]:
+        return {**{f"{OPENCRQ_ASSET_PREFIX}{a}": s for a, s in asset_ids.items() if s}, **evidence}
+
+    async with PushProgress(db, sync, apply=apply, compose=row_ids) as progress:
+        ev_plan, evidence_ids = await crq.run_evidence(
+            db,
+            organization_id=organization_id,
+            filters=run_filters,
+            assets=assets,
+            pushed_assets=pushed,
+            previous=evidence_ids,
+            trpc=call,
+            serves=True,
+            apply=apply,
+            inputs=evidence_inputs,
+            start=resume_cursor(sync),
+            prepare=prepare,
+            progress=progress,
+        )
     if ev_plan.error:
         ev_plan.error = ev_plan.error[:ERROR_CAP]
     plan.evidence = ev_plan.summary()
     plan.error = ev_plan.error
-    out = {**{f"{OPENCRQ_ASSET_PREFIX}{a}": s for a, s in asset_ids.items() if s}, **evidence_ids}
-    return plan, out if apply else ids
+    return plan, row_ids(evidence_ids) if apply else ids
 
 
 # --------------------------------------------------------------------------- OpenAEV
@@ -364,11 +374,20 @@ async def _run_openaev(
     current = await org_context.current_version(db)
     plan = OutboundPlan(platform="openaev")
     # #4647 already sends a finding with its asset identity only (the target shape): no AI target is written.
-    from app.services.exposure_distribution import resume_cursor
+    from app.services.exposure_distribution import PushProgress, resume_cursor
 
-    aev_plan, finding_ids = await _run_openaev_findings(
-        db, current, filters, finding_ids, base_url, headers, apply=apply, start=resume_cursor(sync)
-    )
+    async with PushProgress(db, sync, apply=apply) as progress:
+        aev_plan, finding_ids = await _run_openaev_findings(
+            db,
+            current,
+            filters,
+            finding_ids,
+            base_url,
+            headers,
+            apply=apply,
+            start=resume_cursor(sync),
+            progress=progress,
+        )
     plan.evidence = aev_plan.summary()
     return plan, finding_ids if apply else ids
 

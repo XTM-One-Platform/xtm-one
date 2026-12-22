@@ -1102,6 +1102,44 @@ async def mark_used(
         return 0
 
 
+#: A pushed finding stamped used less than this ago is not stamped again (#6495).
+USED_STAMP_EVERY = timedelta(hours=6)
+
+
+async def mark_ids_used(
+    db: AsyncSession, *, organization_id: uuid.UUID, ids: Iterable[str], now: datetime | None = None
+) -> int:
+    """Stamp the findings a destination took as used now, by their row id; never raises.
+
+    #6495: a destination page stamped by finding key (:func:`mark_used`) wrote every row sharing its CVEs, thousands
+    of devices each: the statement passed the 30 s limit by itself, and the row versions it left were walked again
+    by the next page read. By id a page writes its own rows at most, and none stamped within
+    :data:`USED_STAMP_EVERY`. The savepoint keeps a failed stamp from aborting the caller's transaction.
+    """
+    from app.models.exposure_finding import ExposureFinding
+
+    at = now or _now()
+    try:
+        wanted = [uuid.UUID(str(i)) for i in dict.fromkeys(ids) if i]
+        if not wanted:
+            return 0
+        async with db.begin_nested():
+            done = await db.execute(
+                update(ExposureFinding)
+                .where(
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.id.in_(wanted),
+                    or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < at - USED_STAMP_EVERY),
+                )
+                .values(last_used_at=at)
+                .execution_options(synchronize_session=False)
+            )
+        return int(getattr(done, "rowcount", 0) or 0)
+    except Exception:
+        logger.warning("pushed exposure findings not stamped used", exc_info=True)
+        return 0
+
+
 async def mark_fixed_at_source(
     db: AsyncSession,
     *,
@@ -1402,6 +1440,42 @@ def after_cursor(cursor: tuple[datetime, uuid.UUID]) -> Any:
     )
 
 
+#: Rows of the ``(last_seen_at, id)`` order one page read of a destination push may walk (#6495).
+SCAN_ROWS = 5_000
+
+
+async def scan_end(
+    db: AsyncSession, organization_id: uuid.UUID, cursor: tuple[datetime, uuid.UUID] | None, rows: int = SCAN_ROWS
+) -> tuple[datetime, uuid.UUID] | None:
+    """The position *rows* findings after *cursor*, whatever their state or kind; ``None`` when fewer remain.
+
+    #6495: a page read walks the order until it has filled its page, so a long run of rows its filters reject made
+    one statement as long as the run. A read bounded by this position walks *rows* rows at most. Answered from
+    ``ix_exposure_findings_org_last_seen`` alone.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    query = select(F.last_seen_at, F.id).where(F.organization_id == organization_id)
+    if cursor is not None:
+        query = query.where(after_cursor(cursor))
+    query = query.order_by(F.last_seen_at.desc(), F.id.desc()).offset(max(rows, 1) - 1).limit(1)
+    row = (await db.execute(query)).first()
+    return (row[0], row[1]) if row is not None else None
+
+
+def up_to(end: tuple[datetime, uuid.UUID]) -> Any:
+    """The clause keeping the findings down to *end* included, in ``(last_seen_at, id)`` descending order (#6495)."""
+    from sqlalchemy import DateTime, tuple_
+    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    at, last = end
+    return tuple_(F.last_seen_at, F.id) >= tuple_(
+        literal(at, DateTime(timezone=True)), literal(last, PG_UUID(as_uuid=True))
+    )
+
+
 async def list_findings(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1412,11 +1486,15 @@ async def list_findings(
     with_total: bool = True,
     count_cap: int | None = None,
     count_timeout_ms: int | None = None,
+    scan_rows: int | None = None,
 ) -> dict[str, Any]:
     """One page, newest sighting first, keyset-paged on ``(last_seen_at, id)``; the next cursor when more remain.
 
     #6146: *count_cap* counts at most that many matches (``total_capped: true`` past it) and *count_timeout_ms*
     bounds the count alone: past it ``total`` is ``null`` and the page is still answered.
+
+    #6495: *scan_rows* bounds the rows the read walks (:func:`scan_end`): the page may then be short, or empty,
+    with a next cursor; only a page without one is the last.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
@@ -1424,11 +1502,16 @@ async def list_findings(
     page = select(F).where(*clauses)
     if cursor is not None:
         page = page.where(after_cursor(cursor))
+    end = await scan_end(db, organization_id, cursor, scan_rows) if scan_rows else None
+    if end is not None:
+        page = page.where(up_to(end))
     rows = list((await db.execute(page.order_by(F.last_seen_at.desc(), F.id.desc()).limit(limit + 1))).scalars().all())
     more = len(rows) > limit
     rows = rows[:limit]
     answer: dict[str, Any] = {"findings": [to_dict(r) for r in rows]}
     answer["next_cursor"] = f"{rows[-1].last_seen_at.isoformat()}|{rows[-1].id}" if more and rows else None
+    if end is not None and not more:
+        answer["next_cursor"] = f"{end[0].isoformat()}|{end[1]}"
     if with_total:
         answer.update(await _total(db, clauses, cap=count_cap, timeout_ms=count_timeout_ms))
     return answer
@@ -1464,16 +1547,23 @@ async def _total(db: AsyncSession, clauses: list[Any], *, cap: int | None, timeo
     return {"total": n}
 
 
+#: The time the count of what a cut read left may take (#6495).
+COUNT_LEFT_TIMEOUT_MS = 10_000
+
+
 async def count_after(
     db: AsyncSession, organization_id: uuid.UUID, flt: FindingFilter, cursor: tuple[datetime, uuid.UUID] | None
 ) -> int:
-    """How many findings of *flt* come after *cursor* in :func:`list_findings` order (#5533: what a cut read left)."""
-    from app.models.exposure_finding import ExposureFinding as F
+    """How many findings of *flt* come after *cursor* in :func:`list_findings` order (#5533: what a cut read left).
 
-    query = select(func.count()).select_from(F).where(*filter_clauses(organization_id, flt))
+    #6495: a figure for the card, never worth the run: past :data:`COUNT_LEFT_TIMEOUT_MS` it answers 0, which a cut
+    read reports as at least one left.
+    """
+    clauses = filter_clauses(organization_id, flt)
     if cursor is not None:
-        query = query.where(after_cursor(cursor))
-    return int((await db.execute(query)).scalar() or 0)
+        clauses.append(after_cursor(cursor))
+    counted = await _total(db, clauses, cap=None, timeout_ms=COUNT_LEFT_TIMEOUT_MS)
+    return int(counted["total"] or 0)
 
 
 # ── one source's findings (#5213, the source page) ─────────────────────────

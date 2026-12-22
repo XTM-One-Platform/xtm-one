@@ -213,7 +213,7 @@ async def test_read_findings_pages_to_the_end_with_no_page_cap(monkeypatch: pyte
     pages = 150  # past the former MAX_PAGES of 100
     served: list[int] = []
 
-    async def list_findings(_db: Any, _org: Any, _flt: Any, *, limit: int, cursor: Any, with_total: bool) -> Any:
+    async def list_findings(_db: Any, _org: Any, _flt: Any, *, cursor: Any, **_bounds: Any) -> Any:
         n = 0 if cursor is None else int(cursor)
         served.append(n)
         return {"findings": [finding(f"p{n}")], "next_cursor": str(n + 1) if n + 1 < pages else None}

@@ -534,7 +534,9 @@ def finding_pages(
     flt = finding_filter(filters)
 
     async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
-        page = await ef.list_findings(db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False)
+        page = await ef.list_findings(
+            db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False, scan_rows=ef.SCAN_ROWS
+        )
         nxt = ef.parse_cursor(page["next_cursor"]) if page.get("next_cursor") else None
         return [f for f in page["findings"] if keep_finding(f, filters)], nxt
 
@@ -559,6 +561,7 @@ async def run_evidence(
     inputs: frozenset[str] = frozenset(),
     start: Any = None,
     prepare: Any = None,
+    progress: Any = None,
 ) -> tuple[EvidencePlan, dict[str, str]]:
     """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
 
@@ -573,6 +576,9 @@ async def run_evidence(
     ``None`` for the first finding), each page planned and pushed before the next is read; *prepare*, when given,
     is ``async (page findings) -> error | None``, run on each page before its evidence (the asset upsert of the
     findings push). Only a whole read from the first finding withdraws.
+
+    #6495: *progress* (:class:`~app.services.exposure_distribution.PushProgress`) keeps each accepted page on the
+    sync row, so a run cut after it resumes there.
     """
     out = dict(previous)
     if not serves:
@@ -590,9 +596,13 @@ async def run_evidence(
     plan = EvidencePlan()
     errors: list[str] = []
     taken = [0]
+    if progress is not None:
+        progress.track(out)
     async for page in pager.pages_iter():
         # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
         kept, scope_skips = await gate_filter(db, organization_id, page, filters, assets=assets)
+        if progress is not None:
+            await progress.release()
         if prepare is not None and not errors:
             # #5592: the assets of this page's findings are upserted before its evidence (the caller's hook adds
             # them to *pushed_assets*); a failed upsert stops the run's writes.
@@ -616,6 +626,8 @@ async def run_evidence(
                 # the next one reads it again (its evidence upsert is idempotent), nothing counts as refused.
                 plan.error_kind = "connection"
                 pager.stop()
+            if progress is not None and not errors:
+                await progress.page_done(out, pager.next_cursor)
         del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
     plan.waiting = pager.waiting
     plan.cursor = encode_cursor(pager.cursor)
@@ -690,9 +702,9 @@ async def _mark_used(
     """The pushed findings are in use: the 30-day retention keeps them (#4642)."""
     from app.services import exposure_findings as ef
 
-    by_provider: dict[str, list[str]] = {}
-    for f in findings:
-        if evidence_key(source_name(str(f.get("source_provider") or "")), str(f.get("id") or "")) in pushed:
-            by_provider.setdefault(str(f.get("source_provider") or ""), []).append(str(f.get("finding_key") or ""))
-    for provider, keys in by_provider.items():
-        await ef.mark_used(db, organization_id=organization_id, provider=provider, finding_keys=keys)
+    ids = [
+        str(f.get("id") or "")
+        for f in findings
+        if evidence_key(source_name(str(f.get("source_provider") or "")), str(f.get("id") or "")) in pushed
+    ]
+    await ef.mark_ids_used(db, organization_id=organization_id, ids=ids)

@@ -265,6 +265,7 @@ async def run_findings(
     call: Call,
     apply: bool,
     start: Any = None,
+    progress: Any = None,
 ) -> tuple[FindingPlan, dict[str, str]]:
     """Check the capability, plan and, with *apply*, push and withdraw; ``(plan, finding ids after)``.
 
@@ -274,6 +275,7 @@ async def run_findings(
 
     #5592: the findings are read one page at a time from *start* (the cursor a run cut by its read budget left),
     each page planned and pushed before the next is read; only a whole read from the first finding withdraws.
+    #6495: *progress* keeps each accepted page on the sync row, so a run cut after it resumes there.
     """
     out = dict(previous)
     served, unreadable = await read_capability(call)
@@ -290,6 +292,8 @@ async def run_findings(
     wanted: set[str] = set()
     plan = FindingPlan()
     errors: list[str] = []
+    if progress is not None:
+        progress.track(out)
     async for page in pager.pages_iter():
         # #5136 asset scope (all / on inventory assets / opened a case): what it keeps home is a counted skip.
         kept, scope_skips = await gate_filter(db, organization_id, page, filters, assets=assets)
@@ -303,10 +307,14 @@ async def run_findings(
             if room > 0:
                 plan.push.setdefault(source, []).extend(items[:room])
         if apply and not errors:
+            if progress is not None:
+                await progress.release()
             if not await _push_page(call, part, plan, out, errors):
                 plan.state = NOT_SUPPORTED
-                return plan, dict(previous)
+                return plan, out  # #6495: what OpenAEV took before stays known, so it is withdrawn one day
             await _mark_used(db, organization_id, page, out)
+            if progress is not None and not errors:
+                await progress.page_done(out, pager.next_cursor)
         del page, kept, part  # nothing of the page outlives it but the counters, the sample and the keys
     plan.waiting = pager.waiting
     plan.cursor = encode_cursor(pager.cursor)
@@ -372,10 +380,9 @@ async def _mark_used(
     """The pushed findings are in use: the 30-day retention keeps them (#4642)."""
     from app.services import exposure_findings as ef
 
-    by_provider: dict[str, list[str]] = {}
-    for f in findings:
-        provider = str(f.get("source_provider") or "")
-        if finding_key(source_of(provider), str(f.get("id") or "")) in pushed:
-            by_provider.setdefault(provider, []).append(str(f.get("finding_key") or ""))
-    for provider, keys in by_provider.items():
-        await ef.mark_used(db, organization_id=organization_id, provider=provider, finding_keys=keys)
+    ids = [
+        str(f.get("id") or "")
+        for f in findings
+        if finding_key(source_of(str(f.get("source_provider") or "")), str(f.get("id") or "")) in pushed
+    ]
+    await ef.mark_ids_used(db, organization_id=organization_id, ids=ids)

@@ -656,10 +656,12 @@ async def _run_openaev_findings(
     *,
     apply: bool,
     start: Any = None,
+    progress: Any = None,
 ) -> tuple[Any, dict[str, str]]:
     """The OpenAEV distributor of exposure findings (#4647), bound to the sync owner's connection.
 
-    *start*: the cursor a run cut by its read budget left (#5592), ``None`` to read from the first finding.
+    *start*: the cursor a run cut by its read budget left (#5592), ``None`` to read from the first finding;
+    *progress*: where each accepted page is kept (#6495).
     """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
@@ -688,6 +690,7 @@ async def _run_openaev_findings(
         call=call,
         apply=apply,
         start=start,
+        progress=progress,
     )
 
 
