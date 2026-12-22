@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterat
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from app.core.utils import format_exception_message
 from app.llm.decisions import (
@@ -1650,7 +1650,7 @@ class ChatMessage:
     # On a ``load_tools`` TOOL result: ``{"tools": [names it made callable],
     # "notes": whether its text says more than that}``. Kept when the text is
     # stubbed and by every serializer: what ``llm.tool_references`` reads.
-    tool_reveal: dict | None = None
+    tool_reveal: dict[str, Any] | None = None
 
 
 @dataclass

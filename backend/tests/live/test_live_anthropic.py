@@ -88,7 +88,9 @@ async def test_claude_5_tool_loop_through_stream_with_tools(provider, reads_reas
     assert not leaked_reasoning(result.final.content, reasoning)
 
 
-async def test_a_tool_loaded_mid_run_keeps_the_prompt_cache(provider, caplog):
+async def test_a_tool_loaded_mid_run_keeps_the_prompt_cache(
+    provider: anthropic_provider.AnthropicProvider, caplog: pytest.LogCaptureFixture
+) -> None:
     """The request after ``load_tools`` reads the earlier prefix and calls the new tool."""
     caplog.set_level(logging.INFO, logger=__name__)
     nonce = uuid.uuid4().hex

@@ -554,8 +554,12 @@ def _refuses_replay(exc: Exception) -> bool:
 
 
 async def _create_completion(
-    client, params: dict, model: str | None, replay: BlocksReplay | None, endpoint: Endpoint | None = None
-):
+    client: Any,
+    params: dict[str, Any],
+    model: str | None,
+    replay: BlocksReplay | None,
+    endpoint: Endpoint | None = None,
+) -> Any:
     """:func:`_create_with_replay`, sent once more with every tool loaded up front
     when a request carrying tool references is refused for them, or without a reason."""
     try:
@@ -577,8 +581,12 @@ async def _create_completion(
 
 
 async def _create_with_replay(
-    client, params: dict, model: str | None, replay: BlocksReplay | None, endpoint: Endpoint | None = None
-):
+    client: Any,
+    params: dict[str, Any],
+    model: str | None,
+    replay: BlocksReplay | None,
+    endpoint: Endpoint | None = None,
+) -> Any:
     """``chat.completions.create`` with the effort / temperature retries, sent
     once more without the replayed thinking blocks when a request carrying them
     is refused."""

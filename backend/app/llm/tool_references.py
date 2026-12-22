@@ -73,7 +73,7 @@ def deferred_names(references: References) -> frozenset[str]:
     return frozenset(name for names in references.values() for name in names)
 
 
-def reference_parts(names: Iterable[str]) -> list[dict]:
+def reference_parts(names: Iterable[str]) -> list[dict[str, Any]]:
     """The content of a tool result revealing *names*: no text may sit beside it."""
     return [{"type": _REFERENCE, "tool_name": name} for name in names]
 
@@ -84,8 +84,8 @@ def note_of(message: ChatMessage) -> str:
 
 
 def reference_openai_results(
-    oai_messages: list[dict], ordered: Sequence[ChatMessage], references: References
-) -> list[dict]:
+    oai_messages: list[dict[str, Any]], ordered: Sequence[ChatMessage], references: References
+) -> list[dict[str, Any]]:
     """*oai_messages* with the planned results as reference parts; their notes follow
     the run of results as a user message. *ordered* is the transcript the messages were
     built from: its tool results pair with the ``tool`` entries by position, since a
@@ -93,7 +93,7 @@ def reference_openai_results(
     if not references:
         return oai_messages
     results = iter([m for m in ordered if m.role == "tool"])
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     notes: list[str] = []
     for entry in oai_messages:
         if entry.get("role") != "tool":
@@ -103,8 +103,7 @@ def reference_openai_results(
             out.append(entry)
             continue
         message = next(results, None)
-        names = references.get(id(message)) if message is not None else None
-        if names:
+        if message is not None and (names := references.get(id(message))):
             entry = {**entry, "content": reference_parts(names)}
             if note := note_of(message):
                 notes.append(note)
@@ -114,7 +113,7 @@ def reference_openai_results(
     return out
 
 
-def defer_referenced_tools(tools: list[dict], oai_messages: Iterable[dict]) -> list[dict]:
+def defer_referenced_tools(tools: list[dict[str, Any]], oai_messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """OpenAI function *tools*, those a result of *oai_messages* references deferred."""
     names = {
         part.get("tool_name")
@@ -127,7 +126,7 @@ def defer_referenced_tools(tools: list[dict], oai_messages: Iterable[dict]) -> l
     return [{**t, "defer_loading": True} if t.get("function", {}).get("name") in names else t for t in tools]
 
 
-def mark_last_loaded_tool(tools: list[dict], cache_control: dict) -> None:
+def mark_last_loaded_tool(tools: list[dict[str, Any]], cache_control: dict[str, Any]) -> None:
     """Put the tools breakpoint on the last tool of the cached prefix, in place."""
     for i in range(len(tools) - 1, -1, -1):
         if not tools[i].get("defer_loading"):
@@ -141,7 +140,7 @@ def says_references_refused(message: str) -> bool:
     return any(word in text for word in (_REFERENCE, "tool reference", "defer_loading"))
 
 
-def without_references(params: Mapping[str, Any]) -> dict | None:
+def without_references(params: Mapping[str, Any]) -> dict[str, Any] | None:
     """*params* (Anthropic or OpenAI format) with every tool loaded up front and each
     reference as text, or ``None`` when it carries none."""
     changed = False

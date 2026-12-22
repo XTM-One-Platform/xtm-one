@@ -392,13 +392,13 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _shape_request(self, params: dict, kwargs: dict) -> None:
         if await self._upstream_of(params["model"]) == "anthropic":
             if tools := params.get("tools"):
-                tools = stream_document_tool_inputs(tools, params["model"])
-                params["tools"] = tool_references.defer_referenced_tools(tools, params["messages"])
+                wire_tools = stream_document_tool_inputs(tools, params["model"]) or tools
+                params["tools"] = tool_references.defer_referenced_tools(wire_tools, params["messages"])
             mark_claude_cache_breakpoints(params, build_cache_control(kwargs.get("prompt_cache")))
 
     async def _prepare_messages(
-        self, messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None, kwargs: dict
-    ) -> tuple[list[dict], BlocksReplay | None]:
+        self, messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None, kwargs: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], BlocksReplay | None]:
         oai_messages, replay = await super()._prepare_messages(messages, model, tools, kwargs)
         references = tool_references.plan_references(messages, tools, "gateway", model)
         # The listing is read only for a request that has something to reference.

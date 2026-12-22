@@ -730,7 +730,7 @@ class ToolGate:
         messages = list(messages)
         kept = {name for m in messages for name in (getattr(m, "tool_reveal", None) or {}).get("tools") or ()}
         up_front = set(declared)
-        requests: dict[Any, dict] = {}
+        requests: dict[Any, dict[str, Any]] = {}
         for msg in messages:
             if getattr(msg, "role", None) == "assistant":
                 requests = {
@@ -747,7 +747,8 @@ class ToolGate:
             found: list[tuple[str, str]] = []
             for token in _string_items(arguments.get("groups")):
                 group_id = self._resolve(token)
-                found.extend((group_id, tool.name) for tool in self._visible.get(group_id, ()))
+                if group_id is not None:
+                    found.extend((group_id, tool.name) for tool in self._visible.get(group_id, ()))
             for raw in _string_items(arguments.get("tools")):
                 entry = self._resolve_tool(raw)
                 if entry is not None and self._is_visible(entry[0], entry[1].name):

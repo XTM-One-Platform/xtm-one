@@ -894,7 +894,7 @@ class AnthropicProvider(BaseLLMProvider):
         system_msg: str | None = None
         conversation: list[dict] = []
         ordered = tool_results_in_call_order(messages)
-        notes: list[dict] = []
+        notes: list[dict[str, Any]] = []
 
         for m_idx, msg in enumerate(ordered):
             if msg.role == "system":
