@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 
 from app.core.egress import egress_client
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, is_rate_limit_error
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _json_headers, is_permission_error, parse_repo
@@ -148,6 +148,8 @@ _PVR_NOT_AUTHORIZED = re.compile(r"not authorized to report advisories", flags=r
 
 def _advisory_write_error(repo: str, err: str, status: int | None) -> str:
     """*err* of an advisory create or update, with what to do about it."""
+    if status == 403 and is_rate_limit_error(err):
+        return err  # GitHub's rate limit is a 403 too: no permission to check (#6471)
     low = err.lower()
     if status == 422:
         return f"{err}\nGitHub refused the fields above; fix them and call again."
