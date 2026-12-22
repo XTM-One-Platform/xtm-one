@@ -84,15 +84,11 @@ for the asset: a DETECTION or PREVENTION expectation result on a covered
 technique, or CVE findings from a scan that reads versions. A clean
 unauthenticated scan has nothing to book: its pass is recorded `inconclusive`
 and never closes the case. Each option of the gate says whether its pass
-"closes the case" or "does not close the case"; a non-closing option is never
-recommended, and when nothing on the instance can close the case the first and
-only decision is the structural one (connect a version-reading or measuring
-source), any interim scan offered inside it as non-closing. The card of such a
-case carries `never_measured_line` instead of the general line, and the
-platform moves a recommendation that sits on a non-closing option to the first
-option that closes the case (`closing_recommendation`), on every write of the
-card. The case is recognised by its platform title, which ends with "for the
-first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
+"closes the case" or "does not close the case". The card of such a case carries
+`never_measured_line` instead of the general line; the recommendation stays the
+agent's, and the write answers a warning when it sits on a non-closing option
+(`not_closing_warning`). The case is recognised by its platform title, which ends
+with "for the first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
 
 First measurements are rolled up (#3202): a `never_measured` signal does not
 open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,

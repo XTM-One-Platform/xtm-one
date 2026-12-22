@@ -36,12 +36,12 @@ DEFAULT_COUNT_REASON = "counted from the scenario's target groups in OpenAEV whe
 INACTIVE_STATUSES: frozenset[str] = frozenset({"inactive", "stale"})
 #: The sample platform that runs on any operating system.
 ANY_PLATFORM = "generic"
-#: The rule a bounded case's scopes follow, answered with them so an agent never promises another policy.
+#: The rule a bounded case's scopes follow, answered with them.
 BOUNDED_RULE = (
     "A bounded case (at most 50 assets) offers its own assets, each configured validation sample group the "
-    "inventory holds whose platform one of its assets runs, and a custom set. The sample is recommended only when "
-    "it covers every platform the case's assets run, else the case's own assets; no organization preference "
-    "setting changes this."
+    "inventory holds whose platform one of its assets runs, and a custom set. The sample is suggested when it covers "
+    "every platform the case's assets run, else the case's own assets; an organization decision or the agent's "
+    "judgment wins over the suggestion."
 )
 
 

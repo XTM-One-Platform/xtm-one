@@ -1793,14 +1793,11 @@ def _patch_options(
     :data:`~app.services.decision_ask.MAX_OPTIONS`: the agent's set is never cut, and a card short of
     room keeps the reject and clean-up exit before the completion (:func:`_fit_stock`, #4587); the card
     never names what it left out (an internal cap is no reader's business).
-    When no agent option closes the case, :data:`VERSION_CHECK_OPTION` comes first among the added options
-    and is recommended (#2970): the stock completion, which builds exploitation payloads, never is while
-    a closing option is on the card. The recommendation is the agent's when its option closes the case,
-    else the first agent option that closes it, else the agent's own when it names one of its kept options
-    (#4590: the stock version check never replaces a choice the agent made), else the version check, else
-    the first option. *version_check_failed* (#4590, :func:`case_checks`): the case records that its last
-    version read did not complete, so the version check is offered with its blocker named and never
-    recommended.
+    When no agent option closes the case, :data:`VERSION_CHECK_OPTION` comes first among the added options (#2970).
+    A recommendation on an option of the card is the agent's and never moved (#6474); without one, the first agent
+    option that closes the case, else the version check, else :func:`_fallback`. *version_check_failed* (#4590,
+    :func:`case_checks`): the case records that its last version read did not complete, so the version check is
+    offered with its blocker named and is no fallback.
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, MAX_OPTIONS, fit
 
@@ -1839,21 +1836,7 @@ def _patch_options(
             {**o, "effect": _launch_effect(o["effect"], scenario)} if _intent(o) == "launch" else o for o in options
         ]
         options = [_guard_unsafe(o, source, scenario) for source, o in zip(given, options, strict=True)]
-    recommended = str(ask.get("recommendation") or "")
-    recommendation: str | None = None
-    for source, option in zip(given, options, strict=True):
-        if _closes_patch_case(source) and (recommendation is None or str(source.get("key")) == recommended):
-            recommendation = option["key"]
-    if recommendation is None and recommended:
-        # No agent option closes the case: the agent's own choice stands over the stock version check (#4590).
-        recommendation = next(
-            (
-                option["key"]
-                for source, option in zip(given, options, strict=True)
-                if str(source.get("key")) == recommended
-            ),
-            None,
-        )
+    version: str | None = None
     for option in stock:
         key = next(keys)
         effect = option["effect"]
@@ -1861,7 +1844,7 @@ def _patch_options(
             if version_check_failed:
                 effect = VERSION_CHECK_FAILED_EFFECT
             else:
-                recommendation = recommendation or key
+                version = key
         elif _STOCK_INTENT[option["key"]] == "launch" and scenario is not None:
             # #5322 review: the case-closing rule comes first and the untested part is fitted after it, so the
             # cap never cuts the "Not tested" and PARTIAL_RUN sentences of a launch.
@@ -1871,37 +1854,20 @@ def _patch_options(
         elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
         options.append({**option, "key": key, "effect": effect})
-    # #2970: on a patch case the passive version read-back is advised before a payload build.
-    version = next(
-        (o["key"] for o in options if o["label"] == VERSION_CHECK_OPTION["label"] and not version_check_failed), None
-    )
-    return options, _complete_first(options, given, recommendation, scenario, partial, first=version) or _fallback(
-        options, scenario
-    )
+    closing_key = next((o["key"] for s, o in zip(given, options, strict=False) if _closes_patch_case(s)), None)
+    return options, _agent_choice(ask, given, options) or closing_key or version or _fallback(options, scenario)
 
 
-def _complete_first(
-    options: list[dict[str, Any]],
-    given: list[Mapping[str, Any]],
-    recommendation: str | None,
-    scenario: Mapping[str, Any] | None,
-    partial: Mapping[str, Any] | None,
-    *,
-    first: str | None = None,
-) -> str | None:
-    """*recommendation*, or *first* (a patch case's version check) else the completion, when it recommends a
-    run of a not-playable scenario a completion can still add payloads to (pure, #5322: advice, complete
-    first; the run stays on the card).
-
-    After a completion pass, on a partial card, or when the card offers no completion, the agent's choice wins.
-    """
-    if recommendation is None or partial is not None or scenario is None or not can_complete(scenario):
-        return recommendation
-    chosen = next((o for o in options if o["key"] == recommendation), None)
-    source = next((s for s, o in zip(given, options, strict=False) if o["key"] == recommendation), chosen)
-    if chosen is None or not (_runs(source or chosen) or _intent(chosen) == "launch"):
-        return recommendation
-    return first or next((str(o["key"]) for o in options if _intent(o) == "complete"), recommendation)
+def _agent_choice(ask: Mapping[str, Any], given: list[Mapping[str, Any]], options: list[dict[str, Any]]) -> str | None:
+    """The key *options* gives the option *ask* recommends, else ``None`` (pure, #6474: never moved)."""
+    wanted = str(ask.get("recommendation") or "")
+    asked = [o for o in (ask.get("options") or []) if isinstance(o, Mapping)]
+    chosen = next((o for o in asked if str(o.get("key")) == wanted), None)
+    if chosen is None:
+        return None
+    kept = next((str(o["key"]) for s, o in zip(given, options, strict=False) if s is chosen), None)
+    # A stock option an earlier pass wrote is written again under the same label.
+    return kept or next((str(o["key"]) for o in options if o["label"] == chosen.get("label")), None)
 
 
 def _stock_set(covered: set[str | None], scenario: Mapping[str, Any] | None) -> list[dict[str, str]]:
@@ -1947,10 +1913,8 @@ def _threat_options(
     order, its key rewritten A, B, C... and a letter prefix of its label dropped; a stock not-playable
     option is added only when no agent option carries its intent, within
     :data:`~app.services.decision_ask.MAX_OPTIONS`, the reject and clean-up exit kept first when room is short
-    (:func:`_fit_stock`, #4587). The recommendation is the agent's when its option is
-    kept, else the first agent option, else the first stock option: the stock set never overwrites the
-    agent's options and the completion is never forced over them. When the agent's recommendation was
-    dropped, the fallback is never the cleanup (:func:`_fallback`, #4817).
+    (:func:`_fit_stock`, #4587). A recommendation on an option of the card is the agent's and never moved (#6474);
+    without one, :func:`_fallback`, never the cleanup (#4817).
 
     *partial* (#4817): the scenario plays part of the threat. The agent's launches are kept, each saying
     what it does not test, and the stock launch of the playable part is added when the agent wrote none;
@@ -1984,13 +1948,8 @@ def _threat_options(
             for o in options
         ]
         options = [_guard_unsafe(o, source, scenario) for source, o in zip(given, options, strict=True)]
-    recommended = str(ask.get("recommendation") or "")
-    recommendation = next(
-        (option["key"] for source, option in zip(given, options, strict=True) if str(source.get("key")) == recommended),
-        None,
-    )
     options.extend({**dict(o), "key": next(keys)} for o in stock)
-    return options, _complete_first(options, given, recommendation, scenario, partial) or _fallback(options, scenario)
+    return options, _agent_choice(ask, given, options) or _fallback(options, scenario)
 
 
 def is_atomic_gate(payload: object) -> bool:
@@ -2368,8 +2327,8 @@ def complete_ask(
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
 
-    On a patch case (*patch_case*), every agent option is kept and one that closes the case recommended,
-    the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
+    On a patch case (*patch_case*), every agent option is kept and the read-only version check added when
+    none closes the case (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
     when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
     the case (:func:`case_checks`, #4590). An *atomic* gate (:func:`is_atomic_gate`) gains the links only (#4913).
     A *scoped* gate (:func:`keeps_agent_card`, #6101) keeps the agent's question, options and recommendation:

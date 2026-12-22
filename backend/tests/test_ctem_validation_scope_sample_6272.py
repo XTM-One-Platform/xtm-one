@@ -55,8 +55,7 @@ def test_a_bounded_case_offers_its_assets_and_the_matching_sample() -> None:
     # The sample covers Windows only: the macOS asset keeps the run on the case's own assets.
     assert _recommended(out) == ["case_assets"]
     assert out["recommended_because"] == "the sample does not cover macOS, which the case's assets run"
-    # The rule that decided travels with the answer: no agent promises a policy the builder cannot apply.
-    assert out["rule"] == scopes.BOUNDED_RULE and "no organization preference" in out["rule"]
+    assert out["rule"] == scopes.BOUNDED_RULE and "organization decision" in out["rule"]
 
 
 def test_a_sample_covering_every_platform_is_recommended() -> None:
@@ -88,7 +87,7 @@ def test_an_asset_with_an_inactive_executor_is_named_and_not_recommended() -> No
     assert case_scope["inactive_assets"] == ["desk-01"] and case_scope["asset_count"] == 1
     lines = card.scope_lines(out)
     assert any(
-        line.startswith("Executor inactive: desk-01") and "not part of the recommended run" in line for line in lines
+        line.startswith("Executor inactive: desk-01") and "not part of the suggested run" in line for line in lines
     )
 
 
@@ -123,7 +122,7 @@ def test_the_card_offers_the_sample_and_a_rescope_and_states_why() -> None:
     assert ask["options"][-1]["needs_text"] is True
     assert ask["recommendation"] == "A"
     assert ask["context"].startswith(
-        "Validation scope: run on the case's own assets (2 devices) is recommended because"
+        "Validation scope: the platform suggests a run on the case's own assets (2 devices) because"
     )
     assert "Sample group not offered: Linux sample (Linux), not in the inventory." in ask["context"]
     # Completed again (an update re-runs the completion): nothing doubles.
@@ -131,11 +130,14 @@ def test_the_card_offers_the_sample_and_a_rescope_and_states_why() -> None:
     assert again["options"] == ask["options"] and again["context"] == ask["context"]
 
 
-def test_a_recommended_sample_moves_the_recommendation_onto_the_sample_run() -> None:
+def test_the_agent_scope_is_kept_and_the_sample_fills_in_or_covers_an_unheld_launch() -> None:
     facts = {"a1": {"platform": "Windows"}, "a2": {"platform": "Windows"}}
     out = scopes.candidate_scopes(_ASSETS, [_WIN], _COUNTS, asset_facts=facts, active_members={"g-win": 1})
-    ask = card.compose(_ask(), out)
-    assert ask["recommendation"] == card.SAMPLE_KEY
+    assert card.compose(_ask(), out)["recommendation"] == "A"
+    assert card.compose({**_ask(), "recommendation": None}, out)["recommendation"] == card.SAMPLE_KEY
+    # No person holds the launch: a run on production hosts gives way to the sample.
+    assert card.compose(_ask(), out, held=False)["recommendation"] == card.SAMPLE_KEY
+    assert card.compose({**_ask(), "recommendation": "B"}, out, held=False)["recommendation"] == "B"
 
 
 def test_a_broad_case_leaves_the_card_as_given() -> None:

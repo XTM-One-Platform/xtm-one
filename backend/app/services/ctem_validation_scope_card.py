@@ -11,9 +11,9 @@ the card from ``ctem_validation_scopes.for_assets``:
 - :func:`complete_gate_ask` adds "Run on the sample (<group>, N devices)" when the case
   serves a sample scope and no option already runs on a sample, and a "Run on another
   scope" option (the person types the scope; the gate is filed again, the case stays
-  open) beside the agent's options, within ``decision_ask.MAX_OPTIONS``. The
-  recommendation follows ``recommended_because``: a sample that covers every platform of
-  the case's assets is recommended over a run on production hosts. A sample group left
+  open) beside the agent's options, within ``decision_ask.MAX_OPTIONS``. The sample is
+  recommended only when the agent recommends nothing, or when no person holds the launch
+  (:func:`compose`). A sample group left
   out and a case asset whose OpenAEV executor is inactive are each named on the card,
   never silently omitted. The scope an added option runs is read back from its label and
   stamped on the answer (:func:`answer_scope`: ``scope``, ``scope_label``, ``asset_count``).
@@ -111,7 +111,7 @@ def _strip_leads(context: str) -> str:
 
 
 def scope_lines(scopes: Mapping[str, Any]) -> list[str]:
-    """The plain lines the card states for *scopes* (pure): the recommendation, each group left out, each inactive asset."""
+    """The plain lines the card states for *scopes* (pure): the suggestion, each group left out, each inactive asset."""
     lines: list[str] = []
     recommended = next((s for s in scopes.get("scopes") or [] if s.get("recommended")), None)
     because = str(scopes.get("recommended_because") or "").strip()
@@ -124,7 +124,7 @@ def scope_lines(scopes: Mapping[str, Any]) -> list[str]:
             what = f"the case's own assets ({_devices(int(recommended.get('asset_count') or 0))})"
         else:
             what = "a set you name"
-        lines.append(f"{SCOPE_LEAD} run on {what} is recommended because {because}.")
+        lines.append(f"{SCOPE_LEAD} the platform suggests a run on {what} because {because}.")
     for group in scopes.get("left_out") or []:
         lines.append(f"{LEFT_OUT_LEAD} {group.get('name')} ({group.get('platform')}), {group.get('reason')}.")
     case_scope = next((s for s in scopes.get("scopes") or [] if s.get("kind") == "case_assets"), None)
@@ -132,16 +132,17 @@ def scope_lines(scopes: Mapping[str, Any]) -> list[str]:
     if inactive:
         lines.append(
             f"{INACTIVE_LEAD} {', '.join(inactive)}: OpenAEV last saw its executor too long ago, so a run there tests "
-            "nothing until its agent answers again; it is not part of the recommended run."
+            "nothing until its agent answers again; it is not part of the suggested run."
         )
     return lines
 
 
-def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None) -> dict[str, Any]:
+def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: bool = True) -> dict[str, Any]:
     """*ask* with the scope options and lines of a bounded case (pure).
 
     Idempotent: the options and lines this module wrote are replaced, never doubled. A broad case or no
-    scopes leaves the ask as given.
+    scopes leaves the ask as given. The agent's recommendation is kept (#6474), except where no person holds the
+    launch (*held* False: its gate runs alone): a run on production hosts then gives way to the sample.
     """
     from app.services.ctem_validation_healthcheck import runs_sample
     from app.services.ctem_validation_scenario import _runs
@@ -173,7 +174,8 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None) -> dict[st
     current = next((o for o in options if str(o.get("key")) == str(out.get("recommendation") or "")), None)
     if recommended is not None and recommended.get("kind") == "sample":
         sample_option = next((o for o in options if runs_sample(o)), None)
-        if sample_option is not None and (current is None or (_runs(current) and not runs_sample(current))):
+        runs_elsewhere = current is not None and _runs(current) and not runs_sample(current)
+        if sample_option is not None and (current is None or (runs_elsewhere and not held)):
             out["recommendation"] = sample_option["key"]
     lines = scope_lines(scopes)
     rest = _strip_leads(full_context(out))
@@ -200,7 +202,7 @@ async def complete_gate_ask(
     if is_atomic_gate(payload) or is_scoped_gate(payload):
         return ask
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_validation_scopes, ctem_validation_targets
+    from app.services import ctem_case_asset_retire, ctem_validation_scopes, ctem_validation_targets
 
     try:
         assets = await ctem_validation_targets.case_assets(db, case_id, user_id)
@@ -211,10 +213,11 @@ async def complete_gate_ask(
             if case is None or not isinstance(getattr(case, "organization_id", None), uuid.UUID):
                 return ask
             scopes = await ctem_validation_scopes.for_assets(db, case.organization_id, assets)
+        held = await ctem_case_asset_retire.autonomy_waits(db, case, ctem_validation_targets.GATE)
     except Exception:  # the card is written whatever the scopes answer
         logger.info("CTEM validation scope card: scopes unreadable for case %s", case_id, exc_info=True)
         return ask
-    return compose(ask, scopes)
+    return compose(ask, scopes, held=held)
 
 
 def answer_scope(option: object) -> dict[str, Any] | None:
