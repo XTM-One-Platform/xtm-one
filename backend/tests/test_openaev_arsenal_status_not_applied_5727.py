@@ -1,15 +1,16 @@
 """Threat arsenal status is never silently dropped (xtm-one #5727).
 
 OpenAEV stores an action's status only at creation: no update input carries
-it and the arsenal search has no status filter. ``update`` with status alone
-used to answer "Updated threat arsenal action." with nothing applied, and
-``list`` with status returned the unfiltered list. Now update names status as
-not applied (or refuses when it is the only change), every requested field
-the read-back does not hold is named, and list refuses status.
+it. ``update`` with status alone used to answer "Updated threat arsenal
+action." with nothing applied, and ``list`` with status returned the unfiltered
+list. Now update names status as not applied (or refuses when it is the only
+change) and points to revoke, every requested field the read-back does not hold
+is named, and list filters on the status (#6468).
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from app.integrations.providers.openaev import build_tools, threat_arsenal
@@ -81,6 +82,8 @@ async def test_update_with_status_only_is_refused_and_writes_nothing(monkeypatch
     assert "Updated threat arsenal action." not in content
     assert content.startswith("Refused: nothing was written.")
     assert "only at creation" in content
+    assert "action='revoke'" in content
+    assert "OpenAEV UI" not in content
     assert _writes(api) == []
 
 
@@ -129,12 +132,34 @@ async def test_an_applied_update_still_answers_updated(monkeypatch: Any) -> None
     assert "Not applied" not in content
 
 
-async def test_list_with_status_is_refused_never_an_unfiltered_list(monkeypatch: Any) -> None:
+async def test_list_with_status_filters_never_an_unfiltered_list(monkeypatch: Any) -> None:
     for action in ("list", "list_non_tabletop"):
         api = _Api()
-        content = await _run(monkeypatch, api, {"action": action, "status": "DEPRECATED"})
-        assert content.startswith("Refused: status does not filter the threat arsenal")
-        assert api.calls == []
+        content = await _run(monkeypatch, api, {"action": action, "status": "unverified"})
+        assert content.startswith("Threat arsenal actions (1 of 1)")
+        assert [c[2]["filterGroup"] for c in api.calls] == [
+            {"mode": "and", "filters": [{"key": "action_payload_status", "operator": "eq", "values": ["UNVERIFIED"]}]}
+        ]
+
+
+async def test_list_status_composes_with_a_filter_and_refuses_what_it_cannot(monkeypatch: Any) -> None:
+    clause = {"key": "action_platforms", "operator": "eq", "values": ["Linux"]}
+    api = _Api()
+    arguments = {"action": "list", "status": "VERIFIED"}
+    await _run(monkeypatch, api, {**arguments, "filter_group": json.dumps({"mode": "and", "filters": [clause]})})
+    assert [f["key"] for f in api.calls[0][2]["filterGroup"]["filters"]] == [
+        "action_platforms",
+        "action_payload_status",
+    ]
+
+    api = _Api()
+    content = await _run(
+        monkeypatch, api, {**arguments, "filter_group": json.dumps({"mode": "or", "filters": [clause]})}
+    )
+    assert "broaden the results" in content
+    content = await _run(monkeypatch, api, {"action": "list", "config": '{"action_status": "RETIRED"}'})
+    assert content.startswith("status must be one of")
+    assert api.calls == []
 
 
 async def test_create_still_sets_the_status(monkeypatch: Any) -> None:

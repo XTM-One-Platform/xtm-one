@@ -14,8 +14,8 @@ Two v3 details this module has to respect:
   prevented, detected, did it prove a vulnerability). An action created with
   the wrong expectations produces simulation results that answer the wrong
   question, so the parameter is explicit rather than hardcoded.
-* **Some routes are tenant-scoped only.** ``delete`` and
-  ``security_platforms`` exist ONLY under ``/api/tenants/{tenantId}/...``, so
+* **Some routes are tenant-scoped only.** ``delete``, the payload revocation
+  and ``security_platforms`` exist ONLY under ``/api/tenants/{tenantId}/...``, so
   they 404 on the unprefixed path. The tenant id is resolved automatically
   from ``GET /api/settings`` (``PlatformCapabilities``), so callers never have
   to know about tenants.
@@ -57,6 +57,7 @@ from ._common import (
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
 from .payload_repoint import old_action_report, usages_answer
+from .payload_revocation import LIFT, MAX_ACTIONS, REVOKE, change_revocation, with_revocation
 
 logger = logging.getLogger(__name__)
 
@@ -523,21 +524,16 @@ async def _written_action_view(
 #: Why a status passed outside create is not applied (xtm-one #5727).
 STATUS_NOT_APPLIED = (
     "status: OpenAEV sets an action's status only at creation; no update input "
-    "carries it. To retire an action, revoke its payload in the OpenAEV UI or "
-    "delete the action."
+    "carries it. To retire an action, call action='revoke' with its action_id "
+    "and a reason: OpenAEV then refuses to run it."
 )
 
+#: The arsenal search filter on an action's status (OpenAEV ``ThreatArsenalFilterUtils``).
+_STATUS_FILTER_KEY = "action_payload_status"
+_LIST_ACTIONS = ("list", "list_non_tabletop")
 
-def _status_refusal(action: str) -> str:
-    """The refusal of a status passed to an action other than create (xtm-one #5727)."""
-    if action in ("list", "list_non_tabletop"):
-        return (
-            "Refused: status does not filter the threat arsenal; OpenAEV's search "
-            "has no status filter, so the list would be identical to an unfiltered "
-            "one. List without status and read each action's status with "
-            "action='get'. Nothing was read."
-        )
-    return f"Refused: nothing was written. {STATUS_NOT_APPLIED}"
+#: The refusal of a status passed to an action other than create or a list (xtm-one #5727).
+_STATUS_REFUSAL = f"Refused: nothing was written. {STATUS_NOT_APPLIED}"
 
 
 def _update_not_applied(requested: dict[str, Any], stored: Any) -> list[str]:
@@ -665,6 +661,8 @@ def register(
         output_types: list[str] | None = None,
         copy_purpose: str = "",
         repoint_injects: bool = False,
+        action_ids: list[str] | None = None,
+        reason: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         from app.services.builtin_tools.filtering import (
@@ -782,19 +780,6 @@ def register(
                     return merge_err
                 providing_narrowed = True
 
-        # xtm-one #5727: OpenAEV stores a status only at creation. No update
-        # input carries one (the PUT drops it) and the arsenal search has no
-        # status filter, so anywhere but create the argument used to be ignored
-        # while the answer read as success. update applies the other fields and
-        # names status as not applied; every other action refuses it.
-        status_requested = bool(status) or "action_status" in extra
-        status_not_applied = False
-        if status_requested and action != "create":
-            if action != "update":
-                return _status_refusal(action)
-            status_not_applied = True
-            extra.pop("action_status", None)
-
         def _enum(value: str, allowed: list[str], label: str) -> tuple[str, str]:
             if not value:
                 return "", ""
@@ -811,6 +796,28 @@ def register(
                     return [], err
                 resolved.append(match)
             return resolved, ""
+
+        # xtm-one #5727: OpenAEV stores a status only at creation, no update
+        # input carries one (the PUT drops it). A list filters on it (#6468),
+        # update applies the other fields and names status as not applied;
+        # every other action refuses it.
+        status_requested = bool(status) or "action_status" in extra
+        status_not_applied = False
+        if status_requested and action in _LIST_ACTIONS:
+            wanted, status_err = _enum(str(status or extra["action_status"] or ""), _ACTION_STATUSES, "status")
+            if status_err:
+                return status_err
+            if wanted:
+                parsed_filter, merge_err = _merge_filter_clause(
+                    parsed_filter, {"key": _STATUS_FILTER_KEY, "operator": "eq", "values": [wanted]}
+                )
+                if merge_err:
+                    return merge_err
+        elif status_requested and action != "create":
+            if action != "update":
+                return _STATUS_REFUSAL
+            status_not_applied = True
+            extra.pop("action_status", None)
 
         def _body(for_create: bool) -> tuple[dict, str]:
             body: dict = dict(extra)
@@ -1597,7 +1604,36 @@ def register(
             )
             if err:
                 return err
-            return _fmt_arsenal_action(resp.json(), base_url, detailed=True)
+            shown = await with_revocation(_api, base_url, headers, action_id, resp.json())
+            return _fmt_arsenal_action(shown, base_url, detailed=True)
+
+        if action in (REVOKE, LIFT):
+            ids = list(dict.fromkeys(i for i in (str(v or "").strip() for v in [action_id, *(action_ids or [])]) if i))
+            if not ids:
+                return f"action_id (or action_ids) is required for action '{action}'. Nothing was written."
+            if len(ids) > MAX_ACTIONS:
+                return f"'{action}' takes at most {MAX_ACTIONS} actions per call (got {len(ids)}). Nothing was written."
+            if action == REVOKE and not reason.strip():
+                return (
+                    "reason is required for action 'revoke': OpenAEV shows it to whoever runs it. Nothing was written."
+                )
+            # Same line as delete: the orchestrator only retires what its run created.
+            foreign = [i for i in ids if not orchestrator_may_delete_action(i)]
+            if foreign:
+                return (
+                    f"Refused to {action} {', '.join(foreign)}: the Attack Path Orchestrator may only change "
+                    "the threat-arsenal actions it CREATED in this run. Nothing was written."
+                )
+            tenant_id = await capabilities.tenant_id()
+            if not tenant_id:
+                return (
+                    f"'{action}' requires the tenant-scoped route, and the default tenant id could not be "
+                    "read from GET /api/settings (the API token needs platform-settings read access). "
+                    "Nothing was written."
+                )
+            return await change_revocation(
+                _api, base_url, headers, tenant_id, ids, reason.strip(), revoke=action == REVOKE
+            )
 
         if action == "usages":
             if not action_id:
@@ -1737,7 +1773,7 @@ def register(
             if berr:
                 return berr
             if not body and status_not_applied:
-                return _status_refusal(action)
+                return _STATUS_REFUSAL
             if not body:
                 return (
                     "Provide at least one field to update (name, description, "
@@ -2167,8 +2203,8 @@ def register(
 
         return (
             f"Unknown action '{action}'. Valid actions: list, list_non_tabletop, "
-            "get, usages, create, update, fork, duplicate, delete, bulk_delete, "
-            "domain_counts, author_counts, facet_counts, argument_types, "
+            "get, usages, create, update, fork, duplicate, revoke, lift_revocation, "
+            "delete, bulk_delete, domain_counts, author_counts, facet_counts, argument_types, "
             "security_platforms, schemas."
         )
 
@@ -2189,8 +2225,10 @@ def register(
                 "the scenario injects, atomic tests and steps running it; "
                 "simulations keep their own inject copies, read them with "
                 "manage_openaev_inject list injector_contract_id), 'create', 'update', "
-                "'fork', 'duplicate', 'delete', 'bulk_delete' (scoped, NOT "
-                "atomic), 'domain_counts' / 'author_counts' / 'facet_counts' "
+                "'fork', 'duplicate', 'revoke' (action_id or action_ids, and a reason: "
+                "OpenAEV no longer runs the action; this is how a faulty or replaced one "
+                "is retired), 'lift_revocation' (action_id or action_ids), 'delete', "
+                "'bulk_delete' (scoped, NOT atomic), 'domain_counts' / 'author_counts' / 'facet_counts' "
                 "(aggregates for a search scope), 'argument_types', "
                 "'security_platforms' (which products the action's detection "
                 "remediations target), 'schemas' (filterable attribute names). "
@@ -2234,6 +2272,8 @@ def register(
                             "update",
                             "fork",
                             "duplicate",
+                            REVOKE,
+                            LIFT,
                             "delete",
                             "bulk_delete",
                             "domain_counts",
@@ -2245,6 +2285,12 @@ def register(
                         ],
                     },
                     "action_id": {"type": "string", "description": "Threat arsenal action (injector contract) ID."},
+                    "action_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": f"revoke / lift_revocation: several actions, at most {MAX_ACTIONS}, one result each.",
+                    },
+                    "reason": {"type": "string", "description": "revoke: why (required, stored by OpenAEV)."},
                     "action_type": {
                         "type": "string",
                         "enum": _ACTION_TYPES,
@@ -2309,7 +2355,7 @@ def register(
                     "status": {
                         "type": "string",
                         "enum": _ACTION_STATUSES,
-                        "description": "Set at create only: OpenAEV cannot change it later and cannot filter list by it.",
+                        "description": "Set at create; filters list. OpenAEV cannot change it later: use revoke to retire.",
                     },
                     "command_executor": {"type": "string", "enum": COMMAND_EXECUTORS},
                     "command_content": {"type": "string", "description": "Command to run (Command actions)."},
