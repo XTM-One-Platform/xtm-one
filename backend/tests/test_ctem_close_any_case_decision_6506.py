@@ -29,6 +29,7 @@ from tests.test_ctem_gate_answer_by_meaning_6279 import _case, _decision, _Sessi
 
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
+OTHER_CASE = "9b2d4c6e-1f3a-4b5c-8d7e-2a4c6e8f0b1d"  # fixed: a parametrize id must be the same on every xdist worker
 CLOSE = {"option": "A", "label": "Close as not relevant now"}
 ASK = {"option": "B", "label": "Ask the developers"}
 WATCH = {"option": "keep_watching", "label": "Keep watching"}
@@ -199,7 +200,7 @@ async def test_a_not_relevant_choice_never_stands_for_the_retest(env: Any, kind:
 @pytest.mark.parametrize(
     ("why", "key", "over"),
     [
-        ("belongs to another case", f"ctem:scoping-unread:{uuid.uuid4()}", {}),
+        ("belongs to another case", f"ctem:scoping-unread:{OTHER_CASE}", {}),
         ("not answered by a person", "ctem:scoping-unread:{case}", {"status": "open"}),
         ("not answered by a person", "ctem:scoping-unread:{case}", {"by": None}),
         ("on a person's behalf", "ctem:scoping-unread:{case}", {"said": {**CLOSE, "actor": "agent:x"}}),
