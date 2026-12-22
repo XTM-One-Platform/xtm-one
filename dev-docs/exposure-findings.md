@@ -232,7 +232,24 @@ them; #5082, #6497), as OpenCRQ evidence
 (no response, an incomplete chunked read, a gateway 502/503/504) is tried again
 in the run after 2, 10 and 30 seconds; one that stays stops the run at its page,
 which becomes the resume cursor, counts what OpenCRQ took as pushed and nothing
-as rejected (`error_kind` `connection`), and the sync retries within the hour. Selection: open findings on a stable asset key with a
+as rejected (`error_kind` `connection`), and the sync retries within the hour.
+
+A push is not one transaction (#6495, every destination: `PushProgress`). Each
+accepted page ends its own, and the connection goes back to the pool while the
+module is called. The ids sent and the resume cursor are written on the sync
+row every 15 seconds at most, and at once when the run raises or is cancelled,
+so the next attempt goes on after the last accepted page and a finding sent by
+a cut run is still withdrawn once it is closed. A resumed run read the tail
+alone: it withdraws nothing, the next read from the first finding does. One
+page read walks `SCAN_ROWS` (5,000) rows at most, whatever its filters reject,
+so a page may be short or empty and still name a next cursor. The bound holds
+only on an ordered index walk, so these reads run in `in_index_order`: with a
+sort allowed, a planner that expects few rows reads all that remain and sorts
+them. A pushed finding
+is stamped `last_used_at` by its row id, every 6 hours at most
+(`mark_ids_used`), never by its finding key, which many assets share.
+
+Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
 otherwise (never `secret`), plus `finding_providers` (the Sources of the
 Enable dialog, #5007; lower-case provider keys, none = every source),

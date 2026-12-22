@@ -172,7 +172,7 @@ async def test_a_push_page_starts_at_its_cursor(db: ScratchDatabase) -> None:
         assert read == [str(i) for i in (await session.execute(former)).scalars()]
         assert len(read) == 100 * PER_DEVICE + PER_DEVICE - 11
         assert await ef.count_after(session, ORG, outbound_opencti.finding_filter({}), cursor) == len(read)
-        plan = await _plan(session, spy.statements[0])
+        plan = await _plan(session, spy.statements[1])  # statement 0 keeps the reads in index order (#6495)
     # The cursor is where the index scan starts (Index Cond), never a filter over the pages before it.
     condition = next((line for line in plan.splitlines() if "Index Cond" in line), "")
     assert "ix_exposure_findings_org_last_seen" in plan and "ROW(last_seen_at, id) <" in condition, plan

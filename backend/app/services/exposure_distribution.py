@@ -17,12 +17,16 @@ without one has no distributor, and its syncs are not destinations. Pure but for
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from app.core.metrics import get_or_create_counter, get_or_create_histogram
+
+logger = logging.getLogger(__name__)
 
 #: The modules a finding can be pushed to, in the order of the Destinations tab.
 DESTINATIONS: tuple[str, ...] = ("opencrq", "opencti", "openaev")
@@ -412,9 +416,7 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
                 per_provider = await open_by_provider(db, organization_id)
             out["removed_providers"] = {p: n for p, n in per_provider.items() if p not in chosen}
     except Exception:  # an explanation never fails the run
-        import logging
-
-        logging.getLogger(__name__).debug("findings zero not explained", exc_info=True)
+        logger.debug("findings zero not explained", exc_info=True)
         return {}
     removed = out["removed_by"]
     out["biggest"] = max(removed, key=removed.get) if removed else ""
@@ -535,6 +537,8 @@ class FindingPager:
         self._budget = budget_seconds
         self.start = start
         self.cursor: Any = None
+        #: Where the read goes on after the page in hand, ``None`` on the last one (#6495).
+        self.next_cursor: Any = None
         self.waiting = 0
         self.pages = 0
         self.rows = 0
@@ -555,8 +559,6 @@ class FindingPager:
         self._stopped = True
 
     async def pages_iter(self) -> AsyncIterator[list[dict[str, Any]]]:
-        import time
-
         spent = 0.0
         cursor = self.start
         while True:
@@ -565,6 +567,7 @@ class FindingPager:
             spent += time.monotonic() - began
             self.pages += 1
             self.rows += len(rows)
+            self.next_cursor = next_cursor
             yield rows
             if self._stopped:
                 self.cursor = cursor
@@ -586,6 +589,85 @@ def encode_cursor(cursor: Any) -> str:
         return ""
     at, last = cursor
     return f"{at.isoformat()}|{last}"
+
+
+#: How often a running push writes its progress on its sync row (#6495): the ids it keeps can weigh megabytes, so
+#: they are not written at every page. A run that raises or is cancelled writes what it has first.
+PROGRESS_EVERY_SECONDS = 15.0
+
+
+class PushProgress:
+    """What the destination took so far, kept on the sync row while the push runs (#6495).
+
+    A push was one transaction, so a failed page read or a worker stop lost its cursor and the ids of the findings
+    already sent: the next run started from the first finding, and one closed in between was never withdrawn. Each
+    accepted page now ends its transaction (:meth:`page_done`), the connection goes back to the pool while the
+    module is called (:meth:`release`), and leaving the block on an exception, a cancellation included, writes the
+    last accepted page: the next run reads :func:`resume_cursor` and goes on from there.
+
+    A preview (*apply* false) writes and commits nothing. *compose* makes the ``outbound_ids`` of the row from the
+    ids a runner holds.
+    """
+
+    def __init__(
+        self,
+        db: Any,
+        sync: Any,
+        *,
+        apply: bool,
+        compose: Callable[[dict[str, str]], dict[str, str]] = dict,
+    ) -> None:
+        self._db = db
+        self._sync = sync
+        self._apply = apply
+        self._compose = compose
+        #: The ids the runner holds, read at the write: a page cut half-way keeps the batches it had sent.
+        self._ids: Mapping[str, str] | None = None
+        #: Where the next run goes on (the encoded cursor); ``None`` until this run had a page accepted.
+        self._cursor: str | None = None
+        self._saved_at = time.monotonic()
+
+    async def __aenter__(self) -> PushProgress:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> None:
+        if exc is None or not self._apply or self._ids is None:
+            return
+        try:
+            await self._db.rollback()
+            await self._db.refresh(self._sync)
+            self._write()
+            await self._db.commit()
+        except Exception:  # the run's own failure is the one raised
+            logger.warning("findings push progress not saved after a failed run", exc_info=True)
+
+    def track(self, ids: Mapping[str, str]) -> None:
+        """*ids* is the live record of what the destination took, kept if the run is cut."""
+        self._ids = ids
+
+    async def release(self) -> None:
+        """End the transaction, so no connection is held while the module is called."""
+        if self._apply:
+            await self._db.commit()
+
+    async def page_done(self, ids: Mapping[str, str], next_cursor: Any) -> None:
+        """The destination took a page: *ids* so far, *next_cursor* where the read goes on (``None``: read whole)."""
+        if not self._apply:
+            return
+        self._ids, self._cursor = ids, encode_cursor(next_cursor)
+        if next_cursor is None or time.monotonic() - self._saved_at >= PROGRESS_EVERY_SECONDS:
+            self._write()
+        await self._db.commit()
+
+    def _write(self) -> None:
+        self._sync.outbound_ids = self._compose(dict(self._ids or {}))
+        if self._cursor is not None:
+            last = self._sync.last_result
+            last = dict(last) if isinstance(last, Mapping) else {}
+            block = last.get("distribution")
+            last["distribution"] = {**(block if isinstance(block, Mapping) else {}), "resume_cursor": self._cursor}
+            self._sync.last_result = last
+        self._saved_at = time.monotonic()
 
 
 def resume_cursor(sync: Any) -> Any:
