@@ -1123,7 +1123,7 @@ async def test_the_presentation_travels_with_the_data_and_is_not_cached(monkeypa
         ),
         (
             "findings_trend",
-            [{"date": "2026-10-01", "newCount": 3, "dismissedCount": 1}],
+            {"total": {"months": [{"month": "2026-10", "newCount": 3, "closedCount": 1, "openAtEnd": 2}]}},
             {
                 "series": [
                     {"name": "New", "points": [{"x": "2026-10-01", "y": 3.0}]},

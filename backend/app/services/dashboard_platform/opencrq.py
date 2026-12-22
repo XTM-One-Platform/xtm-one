@@ -43,6 +43,8 @@ class Metric:
     #: Whether the procedure takes ``windowDays`` (and whether it requires it).
     window: bool = False
     window_required: bool = False
+    #: ``windowDays`` for a procedure that requires one while the figures drawn do not depend on it.
+    fixed_window_days: int | None = None
 
 
 #: The catalog. Adding a metric means adding its normalizer in the live data
@@ -70,7 +72,10 @@ METRICS: dict[str, Metric] = {
     "kev_findings": Metric("Known exploited vulnerabilities", "dashboard.getFindingsOverview", "number"),
     "impacted_assets": Metric("Impacted assets", "dashboard.getFindingsOverview", "number"),
     "findings_by_severity": Metric("Findings by severity", "dashboard.getFindingsOverview", "distribution"),
-    "findings_trend": Metric("New and dismissed findings over time", "dashboard.getFindingsTrend", "series"),
+    # The last twelve full months, one point each; 30 and 90 are the only windows the procedure accepts.
+    "findings_trend": Metric(
+        "New and dismissed findings per month", "dashboard.getRemediationPace", "series", fixed_window_days=90
+    ),
     "assets_by_category": Metric("Assets by category", "dashboard.getAssetsOverview", "distribution"),
     "assets_by_exposure": Metric("Assets by exposure", "dashboard.getAssetsOverview", "distribution"),
     "top_assets": Metric("Most exposed assets", "dashboard.getAssetsOverview", "rows"),
@@ -87,6 +92,8 @@ def procedure_input(native: dict) -> dict:
         payload["organizationId"] = native["organization_id"]
     if metric.window:
         payload["windowDays"] = native.get("window_days", DEFAULT_WINDOW_DAYS)
+    elif metric.fixed_window_days is not None:
+        payload["windowDays"] = metric.fixed_window_days
     return payload
 
 
