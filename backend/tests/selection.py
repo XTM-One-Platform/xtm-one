@@ -46,6 +46,7 @@ import argparse
 import ast
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -311,6 +312,19 @@ def _read_written_imports(backend: str, path: str) -> WrittenImports | None:
     return _written_imports(path, (Path(backend) / path).read_text(encoding="utf-8", errors="replace"))
 
 
+def _cpus(quota_file: Path = Path("/sys/fs/cgroup/cpu.max")) -> int:
+    """The CPUs this process may use: the container's quota when it has one, else the machine's.
+
+    ``os.cpu_count()`` is the node's in a container: 48 parsers on a 2 CPU quota took 77 s, 2 took 13 s (#6442).
+    """
+    cpus = os.process_cpu_count() or 1
+    try:
+        quota, period = quota_file.read_text(encoding="utf-8").split()
+        return cpus if quota == "max" else max(1, min(cpus, math.ceil(int(quota) / int(period))))
+    except (OSError, ValueError, ZeroDivisionError):
+        return cpus
+
+
 def _written_imports_of(backend: Path, paths: list[str]) -> list[WrittenImports | None]:
     """:func:`_written_imports` of every path, parsed on every CPU: ``ast`` takes most of the select job's time."""
     if len(paths) < _POOL_FROM_FILES:
@@ -318,7 +332,7 @@ def _written_imports_of(backend: Path, paths: list[str]) -> list[WrittenImports 
     from concurrent.futures import ProcessPoolExecutor
     from itertools import repeat
 
-    with ProcessPoolExecutor() as pool:
+    with ProcessPoolExecutor(max_workers=_cpus()) as pool:
         return list(pool.map(_read_written_imports, repeat(str(backend)), paths, chunksize=64))
 
 

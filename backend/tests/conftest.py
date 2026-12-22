@@ -291,6 +291,28 @@ def reap_loop_watchdogs() -> list[str]:
     return stopped
 
 
+@pytest.fixture
+def attack_never_downloaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The STIX extraction finds no ATT&CK unless a test says what it answers: the live bundles are never downloaded.
+
+    Without a network the download did not return, and each test running the tool hung to the stall bound (#6442).
+    """
+    from app.integrations.providers import mitre_attack
+    from app.services.stix_extraction import knowledge
+
+    async def configured() -> tuple[str, str]:
+        return mitre_attack.DEFAULT_SOURCE_URL, ""
+
+    async def down(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(knowledge, "_configured_source", configured)
+    monkeypatch.setattr(knowledge, "_source", None)
+    monkeypatch.setattr(knowledge, "_down_until", {})
+    monkeypatch.setattr(mitre_attack, "lookup_attack_names", down)
+    monkeypatch.setattr(mitre_attack, "attack_techniques", down)
+
+
 @pytest.fixture(autouse=True)
 def _model_catalog_of_the_suite():
     """The model catalog every test reads: the subset of LiteLLM's map the tests name.

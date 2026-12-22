@@ -11,6 +11,7 @@ read-back of what the command wrote are what is tested, not the transport.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import re
@@ -1300,6 +1301,10 @@ def test_a_stored_command_record_keeps_its_install_check():
     assert commands._command_from_record(record) == check
     legacy = {key: value for key, value in record.items() if key != "install"}
     assert commands._command_from_record(legacy).install is None
+    # A guard's run on the whole change still counts when a poll finishes it (#6442).
+    on_change = dataclasses.replace(check, on_change=True)
+    record = json.loads(json.dumps(commands._command_record(on_change)))
+    assert commands._command_from_record(record) == on_change
 
 
 async def test_a_poll_of_a_run_that_ended_meanwhile_answers_its_saved_result(api, monkeypatch):

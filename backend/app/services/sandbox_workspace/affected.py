@@ -156,7 +156,7 @@ import posixpath
 import re
 import time
 import tokenize
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from app.services.sandbox_workspace import reading
@@ -1397,7 +1397,19 @@ async def changed_files(
 _RANGED_ARG = re.compile(r"^.+?:\d+-\d+(?:,\d+-\d+)*$")
 
 
-def narrow_args(given: Iterable[str], selection: FileSelection) -> tuple[list[str], list[str]]:
+def names_a_path(args: Iterable[str], value_options: Collection[str] = ()) -> bool:
+    """Whether *args* hold a path: an argument that is neither an option nor the value of one of *value_options*."""
+    is_value = False
+    for arg in args:
+        if not is_value and not arg.startswith("-"):
+            return True
+        is_value = not is_value and arg in value_options
+    return False
+
+
+def narrow_args(
+    given: Iterable[str], selection: FileSelection, *, value_options: Collection[str] = ()
+) -> tuple[list[str], list[str]]:
     """*given* (a call's args, relative to the check's directory) narrowed to the change *selection* holds.
 
     A bare path the change modified becomes its ``PATH:A-B,C-D`` entry, a directory
@@ -1405,19 +1417,22 @@ def narrow_args(given: Iterable[str], selection: FileSelection) -> tuple[list[st
     from is left out. An argument already ranged (``PATH:A-B``), an option (``-x``) and
     a path the change did not touch pass unchanged, the last said in the notes, so a
     formatter fixing a file main never formatted rewrites the change's lines, not the
-    whole file. Options alone (``--write``) run on the whole change, as no args would.
+    whole file. Options alone (``--write``) run on the whole change, as no args would,
+    the value of an option in *value_options* (``--part 1/6``) included (#6442).
     Returns ``(args, notes)``.
     """
     given = list(given)
-    if not any(not a.startswith("-") for a in given):
+    if not names_a_path(given, value_options):
         return [*given, *selection.args], []
     by_path = {(a.rsplit(":", 1)[0] if _RANGED_ARG.match(a) else a): a for a in selection.args}
     removed = set(selection.removed_only)
     out: list[str] = []
     untouched: list[str] = []
     dropped: list[str] = []
+    is_value = False
     for arg in given:
-        if arg.startswith("-") or _RANGED_ARG.match(arg):
+        value, is_value = is_value, not is_value and arg in value_options
+        if value or arg.startswith("-") or _RANGED_ARG.match(arg):
             out.append(arg)
             continue
         path = posixpath.normpath(arg)

@@ -21,6 +21,9 @@ declared ``pre_push = [globs]`` is a guard:
 - ``sandbox_run_command`` runs it whole (no args, no ``affected``) and keeps,
   under ``.xtm/runs/prepush/`` (:func:`state_path`), the fingerprint of the files it
   reads (its directory and ``needs``, filtered by the globs) with the exit code;
+- a guard too heavy for one call declares ``parts_option`` (``--part``): each share
+  ``i/n`` run on the whole change is kept, and once every share 1/n to n/n passed on
+  one fingerprint and one list of changed files, they count as its whole run (#6442);
 - ``create_github_commit(from_checkout=...)`` asks :func:`warning` which guards
   the change set touches and did not pass on that same fingerprint: never run,
   failed, or passed on an older tree. A warning in the result, not a refusal.
@@ -35,7 +38,9 @@ import fnmatch
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -121,6 +126,61 @@ def updated_state(state: Mapping[str, dict[str, Any]], check: str, *, fingerprin
     return json.dumps(merged, indent=2, sort_keys=True).encode("utf-8")
 
 
+def with_part(
+    state: Mapping[str, dict[str, Any]], check: str, *, fingerprint: str, exit_code: int, part: Part
+) -> bytes:
+    """*state* with one share of *check* added: ``exit_code`` 0 once every share passed, ``None`` while some are left.
+
+    The shares of another tree, of another ``n`` or of another list of changed files are dropped: together they
+    would not cover one whole run. A whole run that passed on this tree is not replaced by a share that passed.
+    """
+    previous = state.get(check) or {}
+    same_tree = previous.get("fingerprint") == fingerprint
+    held = previous.get("parts") if same_tree else None
+    if same_tree and not held and previous.get("exit_code") == 0 and exit_code == 0:
+        return json.dumps(dict(state), indent=2, sort_keys=True).encode("utf-8")
+    exits: dict[str, int] = {}
+    if isinstance(held, dict) and held.get("of") == part.of and held.get("change") == part.change:
+        exits.update(held.get("exits") or {})
+    exits[str(part.index)] = exit_code
+    failed = [code for code in exits.values() if code != 0]
+    merged = dict(state)
+    merged[check] = {
+        "fingerprint": fingerprint,
+        "exit_code": failed[0] if failed else (0 if len(exits) == part.of else None),
+        "at": datetime.now(UTC).isoformat(),
+        "parts": {"of": part.of, "change": part.change, "exits": exits},
+    }
+    return json.dumps(merged, indent=2, sort_keys=True).encode("utf-8")
+
+
+def _not_passed(spec: CheckSpec, run: Mapping[str, Any] | None, current: str) -> str:
+    """Why guard *spec* did not pass on the tree of fingerprint *current*, from its last *run*; ``""`` when it did."""
+    if run is None:
+        return "never ran on this checkout"
+    if run.get("fingerprint") != current:
+        return "ran on an older tree (files it reads changed since)"
+    code = run.get("exit_code")
+    if code == 0:
+        return ""
+    parts = run.get("parts")
+    if isinstance(parts, dict):
+        of, exits = int(parts.get("of") or 0), parts.get("exits") or {}
+        named = {
+            "failed": [i for i in range(1, of + 1) if exits.get(str(i), 0) != 0],
+            "not run": [i for i in range(1, of + 1) if str(i) not in exits],
+        }
+        said = " and ".join(
+            f"{what}: {', '.join(f'{spec.parts_option}={i}/{of}' for i in which)}"
+            for what, which in named.items()
+            if which
+        )
+        return f"did not pass every part on this tree ({said})"
+    if spec.parts_option and code == spec.parts_exit:
+        return f'is over one call\'s budget on this tree: run every part its output names (args ["{spec.parts_option}=i/n"])'
+    return f"failed (exit {code}) on this tree"
+
+
 def touched(changes: CheckoutChanges, spec: CheckSpec) -> list[str]:
     """The changed files of the change set guard *spec* reads, among the kinds of change it is declared on."""
     kinds = {"added": changes.added, "modified": changes.modified, "removed": changes.removed}
@@ -143,15 +203,8 @@ def warning(
         hit = touched(changes, spec)
         if not hit:
             continue
-        run = state.get(spec.name)
-        current = fingerprint(record, entries, spec)
-        if run is None:
-            why = "never ran on this checkout"
-        elif run.get("fingerprint") != current:
-            why = "ran on an older tree (files it reads changed since)"
-        elif run.get("exit_code") != 0:
-            why = f"failed (exit {run.get('exit_code')}) on this tree"
-        else:
+        why = _not_passed(spec, state.get(spec.name), fingerprint(record, entries, spec))
+        if not why:
             continue
         shown = ", ".join(hit[:3]) + (f", +{len(hit) - 3} more" if len(hit) > 3 else "")
         lines.append(f"{spec.name} {why} ({shown})")
@@ -200,16 +253,53 @@ def recorded_guards(spec: CheckSpec, specs: Mapping[str, CheckSpec]) -> list[Che
     return kept
 
 
+@dataclass(frozen=True)
+class Part:
+    """One share of a guard's whole run: ``index`` of ``of``, on the change whose appended files hash to ``change``."""
+
+    index: int
+    of: int
+    change: str
+
+
+def _on_change_args(spec: CheckSpec, argv: tuple[str, ...], *, on_change: bool) -> list[str] | None:
+    """What follows the declared argv of an ``affected_by_default`` check run on the whole change; ``None`` otherwise."""
+    declared = command_argv(spec, [])
+    if not on_change or not spec.affected_by_default or argv[: len(declared)] != declared:
+        return None
+    return [arg for arg in argv[len(declared) :] if arg != "--"]
+
+
 def _ran_whole(spec: CheckSpec, argv: tuple[str, ...], *, on_change: bool) -> bool:
     """Whether *argv* is the whole run of *spec*: its declared argv with no args.
 
     A check declared ``affected_by_default`` called without args (*on_change*) runs on the change: the files the
     platform appends ARE its whole run (``backend-queue-tests`` runs the merge queue's selection of the change).
+    An option in the args (``--list``) may run less than that: not a whole run.
     """
-    declared = command_argv(spec, [])
-    if argv == declared:
+    if argv == command_argv(spec, []):
         return True
-    return on_change and spec.affected_by_default and argv[: len(declared)] == declared
+    appended = _on_change_args(spec, argv, on_change=on_change)
+    return appended is not None and not any(arg.startswith("-") for arg in appended)
+
+
+def _part_run(spec: CheckSpec, argv: tuple[str, ...], *, on_change: bool) -> Part | None:
+    """The share *argv* ran of *spec*'s whole run: ``parts_option`` as the only option, then the whole change."""
+    appended = _on_change_args(spec, argv, on_change=on_change)
+    if not spec.parts_option or not appended:
+        return None
+    option, joined, value = appended.pop(0).partition("=")
+    if option != spec.parts_option:
+        return None
+    if not joined:
+        value = appended.pop(0) if appended else ""
+    share = re.fullmatch(r"(\d{1,4})/(\d{1,4})", value)
+    if share is None or any(arg.startswith("-") for arg in appended):
+        return None
+    index, of = int(share.group(1)), int(share.group(2))
+    if not 1 <= index <= of:
+        return None
+    return Part(index, of, hashlib.sha256("\n".join(sorted(appended)).encode("utf-8")).hexdigest())
 
 
 async def record_run(
@@ -226,6 +316,8 @@ async def record_run(
     A check declaring ``stands_for`` (the same gate on another image) is kept as the run of each guard it names.
     A guard run on some files (args, ``affected``) proves nothing about the tree: it is not kept, except the run
     of a check declared ``affected_by_default`` called without args (*on_change*): it runs on the whole change.
+    One share of it (``parts_option``) is kept as that share (:func:`with_part`); a whole run that only said it is
+    over one call's budget (``parts_exit``) ran nothing, so it never drops the shares kept on the same tree.
     Never raises: the check ran, so a state that cannot be written is logged, not thrown.
     """
     if not check or exit_code is None:
@@ -236,7 +328,11 @@ async def record_run(
             return False
         record, specs = context
         spec = specs.get(check)
-        if spec is None or not _ran_whole(spec, tuple(argv), on_change=on_change):
+        if spec is None:
+            return False
+        ran = tuple(argv)
+        part = _part_run(spec, ran, on_change=on_change)
+        if part is None and not _ran_whole(spec, ran, on_change=on_change):
             return False
         kept = recorded_guards(spec, specs)
         if not kept:
@@ -244,12 +340,21 @@ async def record_run(
         entries = await session.entries(refresh=True)
         path = state_path(record.path)
         state = load_state(await _read(session, path))
+        before = state
         for guard in kept:
-            data = updated_state(
-                state, guard.name, fingerprint=fingerprint(record, entries, guard), exit_code=exit_code
-            )
+            tree = fingerprint(record, entries, guard)
+            held = state.get(guard.name) or {}
+            if part is not None:
+                data = with_part(state, guard.name, fingerprint=tree, exit_code=exit_code, part=part)
+            elif spec.parts_exit and exit_code == spec.parts_exit and held.get("fingerprint") == tree:
+                continue
+            else:
+                data = updated_state(state, guard.name, fingerprint=tree, exit_code=exit_code)
             state = load_state(data)
-        await session.put_tree([(path, data)], operation="run_command")
+        if state != before:
+            await session.put_tree(
+                [(path, json.dumps(state, indent=2, sort_keys=True).encode())], operation="run_command"
+            )
     except Exception:
         logger.warning("Pre-push guard state of %s not written for %s", checkout, check, exc_info=True)
         return False

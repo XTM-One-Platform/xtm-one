@@ -1030,8 +1030,8 @@ def _zip(entries: dict[str, bytes]) -> bytes:
         (_zip({f"{i}.json": b"{}" for i in range(17)}), "more than 16 entries"),
         (_zip({"readme.txt": b"x"}), "neither a widget pack nor an OpenAEV dashboard export"),
         (b"{" * 6 * 1024 * 1024, "larger than 5 MB"),
-        # Deep nesting parses, and is not a format this reads.
-        (b"[" * 100000 + b"]" * 100000, "is not a widget pack"),
+        # Deep nesting parses, and is not a format this reads (100,000 levels overflow an 8 MB stack, #6442).
+        (b"[" * 10000 + b"]" * 10000, "is not a widget pack"),
     ],
     ids=[
         "text",

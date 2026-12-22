@@ -160,6 +160,17 @@ async def test_bare_paths_named_to_a_fixer_are_narrowed_to_the_changed_lines():
     # backend-format args ["--write"]: an option alone runs on the whole change, as no args would.
     assert affected.narrow_args(["--write"], files) == (["--write", "app/new.py", "app/old.py:8-11"], [])
     assert affected.narrow_args(["--write", "app/old.py"], files)[0] == ["--write", "app/old.py:8-11"]
+    # The value of a declared option is not a path (#6442): the change still follows it, in both forms.
+    change = ["app/new.py", "app/old.py:8-11"]
+    part = ("--part",)
+    assert affected.narrow_args(["--part", "1/6"], files, value_options=part) == (["--part", "1/6", *change], [])
+    assert affected.narrow_args(["--part=1/6"], files, value_options=part) == (["--part=1/6", *change], [])
+    # A path beside it is narrowed, the value kept as given and never said unchanged.
+    assert affected.narrow_args(["--part", "1/6", "app/old.py"], files, value_options=part) == (
+        ["--part", "1/6", "app/old.py:8-11"],
+        [],
+    )
+    assert affected.names_a_path(["--part", "1/6"]) and not affected.names_a_path(["--part", "1/6"], part)
 
 
 async def test_lines_a_pushed_commit_wrote_stay_the_branchs_own_after_the_push() -> None:

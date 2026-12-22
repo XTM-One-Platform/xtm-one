@@ -22,6 +22,9 @@ from app.services.stix_extraction.grounding import build_chunks, find_occurrence
 from app.services.stix_extraction.iocs import find_pattern_entities
 from app.services.stix_extraction.ontology import resolve_relation
 
+# The tool reads ATT&CK: never the live bundles (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("attack_never_downloaded")
+
 TEXT = (
     "The APT-K-47 group, based in South Asia, targeted the defense sector in Pakistan.\n"
     "The group used WalkerShell and the scripting attack pattern [T1064]. It also used\n"

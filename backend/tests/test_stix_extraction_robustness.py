@@ -16,6 +16,9 @@ from app.services.stix_extraction.iocs import find_pattern_entities
 from app.services.stix_extraction.llm import conform
 from app.tools.base import FileContext, ToolModelSpend, spending_for_tool
 
+# The tool reads ATT&CK: never the live bundles (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("attack_never_downloaded")
+
 _SCHEMA = {
     "type": "object",
     "properties": {

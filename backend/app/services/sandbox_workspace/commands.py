@@ -244,6 +244,11 @@ class ResolvedCommand:
     narrow_args: tuple[str, ...] = ()
     #: The check declares ``affected_whole_repository``: the changed files outside its directory are passed too.
     affected_whole_repository: bool = False
+    #: The check's options whose value is the next argument (``value_options``): never a path to narrow.
+    value_options: tuple[str, ...] = ()
+    #: The platform appended every changed file of the change to :attr:`argv` (no path was named, none was cut):
+    #: the run is about the whole change, what a pre-push guard keeps (:func:`prepush.record_run`).
+    on_change: bool = False
     #: The install check of the same directory and image, run first when the container has no installed
     #: dependencies there (:func:`_needs_install`); ``None`` for an install, an argv or an ``install_first = false`` check.
     install: ResolvedCommand | None = None
@@ -1130,6 +1135,7 @@ async def _resolve(
         affected_by_default=spec.affected_by_default and not extra_args(args or []),
         narrow_args=narrow,
         affected_whole_repository=spec.affected_whole_repository,
+        value_options=spec.value_options,
         install=install,
         requires=check_requirements(spec),
         cwd_root=root,
@@ -3000,6 +3006,9 @@ def _command_record(command: ResolvedCommand, *, rerun_install: ResolvedCommand 
     if command.memory:
         # Kept so a rerun after a container loss asks for the same memory (#6128).
         record["memory"] = command.memory
+    if command.on_change:
+        # Kept so a run answered running first still counts as a pre-push guard's when a poll finishes it (#6442).
+        record["on_change"] = True
     install = command.install if command.install is not None else rerun_install
     if install is not None:
         # Kept so a run lost with its container reruns with its install probe (a new container has no dependencies),

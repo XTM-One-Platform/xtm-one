@@ -3203,7 +3203,7 @@ def build_sandbox_workspace_tools(
             described = files.describe(mode=command.affected, baseline=checkouts.baseline_origin(record))
             if command.narrow_args:
                 given = command.narrow_args
-                narrowed, notes = affecting.narrow_args(given, files)
+                narrowed, notes = affecting.narrow_args(given, files, value_options=command.value_options)
                 head = command.argv[: len(command.argv) - len(given)]
                 text = "\n".join(
                     [
@@ -3213,10 +3213,15 @@ def build_sandbox_workspace_tools(
                     + [f"- {a}" for a in narrowed[:25]]
                     + notes
                 )
-                if not any(not a.startswith("-") for a in narrowed):
+                if not affecting.names_a_path(narrowed, command.value_options):
                     return text + "\nNo changed line in the args: nothing ran."
                 room = max(0, MAX_ARGS - len(head))
-                return dataclasses.replace(command, argv=(*head, *narrowed[:room]), default_args=()), text
+                # Options alone run on the whole change, unless the argv bound cut its files.
+                whole = not affecting.names_a_path(given, command.value_options) and len(narrowed) <= room
+                return (
+                    dataclasses.replace(command, argv=(*head, *narrowed[:room]), default_args=(), on_change=whole),
+                    text,
+                )
             if not files.args:
                 return described + "\nNo changed file for this check: nothing ran. " + affecting.COMMITTED_LEFT_OUT
             plain = command.without_defaults()
@@ -3226,8 +3231,10 @@ def build_sandbox_workspace_tools(
                 described += (
                     f"\nOnly the first {len(picked)} file(s) run (argv bound {MAX_ARGS}); run the rest with args."
                 )
-            return dataclasses.replace(command, argv=(*plain, *picked), default_args=()), described + _untracked_line(
-                changes, record
+            whole = len(picked) == len(files.args)
+            return (
+                dataclasses.replace(command, argv=(*plain, *picked), default_args=(), on_change=whole),
+                described + _untracked_line(changes, record),
             )
 
         # The selection shares the call with the command: it stops reading in time for the command to answer.
@@ -3342,7 +3349,7 @@ def build_sandbox_workspace_tools(
                 check=ran.check,
                 argv=ran.argv,
                 exit_code=outcome.exit_code,
-                on_change=ran.affected_by_default,
+                on_change=ran.on_change,
             )
         return outcome.text + await _outside_checkout_note(outcome, checkout, ran)
 
