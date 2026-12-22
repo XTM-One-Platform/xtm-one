@@ -23,7 +23,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_gate_order as order
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
@@ -207,74 +206,67 @@ def _unreadable_request() -> dict[str, object]:
     }
 
 
-def test_an_unreadable_fact_on_a_below_bar_unproven_case_is_never_mobilized() -> None:
-    with pytest.raises(rules.CaseRuleError) as refused:
-        loop.record_evidence_request(None, _case(), _unreadable_request(), history=_history())  # type: ignore[arg-type]
-    text = str(refused.value)
-    assert "Exposure not confirmed, relevance 30/50" in text
-    assert "ask the owning team" in text and "settle the case below the bar" in text
+def test_an_unreadable_fact_on_a_below_bar_unproven_case_is_written() -> None:
+    rows: list[object] = []
+    db = SimpleNamespace(add=rows.append)
+    loop.record_evidence_request(db, _case(), _unreadable_request(), history=_history())  # type: ignore[arg-type]
+    assert "evidence_request" in {getattr(r, "kind", None) for r in rows}
 
 
-def test_the_refusal_holds_only_below_the_bar_and_unproven() -> None:
-    assert order.unconfirmed_reader_none_refusal(_history()) is not None
-    assert order.unconfirmed_reader_none_refusal(_history(score=70)) is None
-    assert order.unconfirmed_reader_none_refusal(_history(verdict="proven affected")) is None
+def test_the_warning_states_the_fact_only_below_the_bar_and_unproven() -> None:
+    warning = order.unconfirmed_warning(_history())
+    assert warning is not None and "relevance is 30, below the bar of 50" in warning
+    assert order.unconfirmed_warning(_history(score=70)) is None
+    assert order.unconfirmed_warning(_history(verdict="proven affected")) is None
 
 
-PATCH_CARD = {
-    "question": "Ask the Platform Team to install the latest Windows update on the Hyper-V dev server and report its build?",
-    "context": "CVE-2025-21333 is on the CISA KEV list.",
-    "options": [{"key": "A", "label": "Add the patch steps to the Platform Team's open ticket", "effect": "..."}],
-}
-
-CONDITIONAL_CARD = {
-    "question": f"Check the build of {HOST}, and patch only if it is below 10.0.20348.2322?",
-    "context": (
-        "Exposure not confirmed, relevance 30/50: no connected source reads the server's build; only the "
-        "Platform Team can. 1. report the build; 2. only if below 10.0.20348.2322, install the update; "
-        "3. otherwise nothing to do."
-    ),
-    "options": [
-        {"key": "A", "label": "Ask the Platform Team for the build (read-only)", "effect": "..."},
-        {"key": "B", "label": "Do not mobilize now", "effect": "..."},
-    ],
-}
-
-
-def test_f5_an_unconditional_patch_card_is_refused_on_an_unconfirmed_case() -> None:
-    reason = order.unconfirmed_mobilize_refusal(MOBILIZE_KEY, PATCH_CARD, _history())
-    assert reason is not None
-    assert "Exposure not confirmed, relevance 30/50" in reason
-    assert "only if" in reason
-
-
-def test_f1_f2_f3_the_conditional_card_passes() -> None:
-    assert order.unconfirmed_mobilize_refusal(MOBILIZE_KEY, CONDITIONAL_CARD, _history()) is None
-
-
-def test_a_conditional_headline_opening_on_a_patch_is_still_refused() -> None:
-    card = {**CONDITIONAL_CARD, "question": "Install the update only if the build is below 10.0.20348.2322?"}
-    assert order.unconfirmed_mobilize_refusal(MOBILIZE_KEY, card, _history()) is not None
-
-
-def test_a_proven_exposure_keeps_today_s_mobilize_card() -> None:
-    assert order.unconfirmed_mobilize_refusal(MOBILIZE_KEY, PATCH_CARD, _history(verdict="proven affected")) is None
-    assert order.unconfirmed_mobilize_refusal(MOBILIZE_KEY, PATCH_CARD, _history(score=80)) is None
-    assert order.unconfirmed_mobilize_refusal(f"ctem:f1:case-review:{CASE_ID}", PATCH_CARD, _history()) is None
-
-
-async def test_the_write_check_reads_the_case_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    import uuid
-
+async def test_a_mobilize_card_on_an_unconfirmed_case_answers_the_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_cases_store as store
 
-    async def _events(_db: object, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[SimpleNamespace]]:
+    async def _events(_db: object, ids: list[object]) -> dict[object, list[SimpleNamespace]]:
         return {ids[0]: _history()}
 
     monkeypatch.setattr(store, "events_of", _events)
-    with pytest.raises(ValueError, match="Exposure not confirmed, relevance 30/50"):
-        await order.refuse_unconfirmed_mobilize(object(), MOBILIZE_KEY, PATCH_CARD)
-    await order.refuse_unconfirmed_mobilize(object(), MOBILIZE_KEY, CONDITIONAL_CARD)
+    card = {"question": "Install the latest update on the dev server?"}
+    warnings = await order.unconfirmed_mobilize_warnings(object(), MOBILIZE_KEY, card)
+    assert warnings == [order.unconfirmed_warning(_history())]
+    assert await order.unconfirmed_mobilize_warnings(object(), f"ctem:f1:case-review:{CASE_ID}", card) == []
+
+
+@pytest.mark.integration
+async def test_an_unconfirmed_card_in_the_agent_words_is_stored_and_answers_its_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#6474: wording and an unconfirmed exposure are said to the agent, the card is written as it wrote it."""
+    from app.services import work_item as wi
+    from tests import test_case_decision_fold_unowned_4424 as pg
+    from tests.work_item_owner import owner_of
+
+    monkeypatch.setattr(order, "unconfirmed_exposure", lambda _events: {"score": 30, "bar": 50})
+    ask = {
+        "question": "Install the browser update on the test laptops?",
+        "context": "The BRP owner is ready since the vendor published the update.",
+        "options": [
+            {"key": "A", "label": "Install the update", "effect": "The laptops restart once."},
+            {"key": "B", "label": "Wait for the next cycle", "effect": "The laptops keep the current build."},
+        ],
+        "recommendation": "A",
+    }
+    async with pg._database() as sessions:
+        world = await pg._world(sessions, with_decision=False)
+        created = await wi.create_work_item(
+            user_id=str(world["user"].id),
+            title="Install the browser update",
+            correlation_key=MOBILIZE_KEY.replace(CASE_ID, str(world["case"])),
+            owner_agent_id=owner_of(world["user"].id),
+            needs_human=True,
+            ask=ask,
+            require_person_ask=True,
+            writer=pg.WRITER,
+        )
+        said = " ".join(created["warnings"])
+        assert "BRP" in said and "below the bar of 50" in said
+        assert created["ask"]["recommendation"] == "A" and created["ask"]["question"] == ask["question"]
 
 
 # ── acceptance test 5: the boot repair ──

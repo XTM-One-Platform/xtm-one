@@ -6,8 +6,7 @@ A ``blind_spot`` signal whose evidence cited a KEV CVE was scored through ``kev_
 a second critical case; a ``blind_spot`` naming a signal source as a missing inventory source opened a
 case whose only remedy was a Settings change. Now: the coverage paths keep cited CVEs as context
 (``inputs.related_cves``), never matched, scored or KEV; an inferred primary asset link alone caps a
-coverage gap at P3; a signal-source "inventory gap" is refused at record and resolved by the re-scope;
-a remediation option that asks for a Settings change or a new source is refused.
+coverage gap at P3; a signal-source "inventory gap" is refused at record and resolved by the re-scope.
 """
 
 from __future__ import annotations
@@ -220,22 +219,7 @@ def test_the_rescope_closes_an_aliased_signal_provider_gap() -> None:
     assert rescope.close_resolution(why) == "not_relevant"
 
 
-# ── fix 8: no remediation option requires a Settings change ──
-
-
-@pytest.mark.parametrize(
-    "label",
-    [
-        "Administrator adds OpenCTI as an inventory source",
-        "Change the organisation settings to bind the source",
-        "Bind Defender as an inventory source",
-    ],
-)
-def test_an_option_requiring_a_settings_change_is_refused(label: str) -> None:
-    with pytest.raises(remediation.DecisionInputError, match="settings"):
-        remediation.parse_options([{"key": "A", "label": label}])
-
-
-def test_an_ordinary_option_is_kept() -> None:
-    options = remediation.parse_options([{"key": "A", "label": "Restore the EDR sensor on the host"}])
-    assert [o.key for o in options] == ["A"]
+def test_an_option_that_changes_a_setting_is_kept() -> None:
+    label = "Administrator adds OpenCTI as an inventory source"
+    (option,) = remediation.parse_options([{"key": "A", "label": label}])
+    assert option.label == label

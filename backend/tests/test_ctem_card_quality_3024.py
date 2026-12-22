@@ -14,7 +14,7 @@ import pytest
 
 from app.services import ctem_gate_options, ctem_gate_order
 from app.services import ctem_remediation_decision as rd
-from app.services.ctem_card_quality import id_label_problem, refuse_low_quality
+from app.services.ctem_card_quality import id_label_problem, refuse_low_quality, wording_advice
 
 KEY = f"ctem:validation:{uuid.uuid4()}"
 
@@ -146,11 +146,14 @@ def test_filler_and_plumbing_are_refused(text: str) -> None:
         refuse_low_quality(KEY, _with(context=text))
 
 
-def test_an_unexplained_acronym_is_refused_and_a_spelled_out_one_passes() -> None:
-    with pytest.raises(ValueError, match="'BRP'"):
-        refuse_low_quality(KEY, _with(context="The BRP owner agreed to the test window."))
-    refuse_low_quality(KEY, _with(context="The business recovery plan (BRP) owner agreed to the test window."))
-    refuse_low_quality(KEY, _with(context="The CVE is exploited in the wild per CISA KEV; EPSS is 0.94."))
+def test_an_unexplained_acronym_is_a_warning_and_a_spelled_out_one_is_not() -> None:
+    ask = _with(context="The BRP owner agreed to the test window because the scenario is ready.")
+    refuse_low_quality(KEY, ask)
+    (warning,) = wording_advice(KEY, ask)
+    assert "BRP" in warning
+    spelled = "The business recovery plan (BRP) owner agreed to the test window because the scenario is ready."
+    assert wording_advice(KEY, _with(context=spelled)) == []
+    assert wording_advice(KEY, _with(context="The CVE is exploited in the wild per CISA KEV; EPSS is 0.94.")) == []
 
 
 @pytest.mark.parametrize("text", ["See the run for details.", "Full detail in the agent's logs.", "Open the trace."])

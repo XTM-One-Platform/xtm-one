@@ -473,9 +473,7 @@ XDR"; frontend `lib/provider-key.ts`, the twin of the backend rule); a string
 naming no integration reads as written with the neutral sources glyph. What a signal
 source sees and the inventory lacks is no coverage gap; the re-scope resolves an
 open case whose every member is such a signal `not_relevant`
-(`signal_source_not_inventory`) and cancels its open decisions. A remediation
-option that asks an administrator to change the organisation's settings or add
-a source is refused (`ctem_remediation_decision.requires_settings_change`).
+(`signal_source_not_inventory`) and cancels its open decisions.
 
 Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration

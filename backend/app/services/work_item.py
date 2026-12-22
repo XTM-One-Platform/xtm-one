@@ -2586,10 +2586,8 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
-            # A mobilize card on an unconfirmed, below-bar exposure is a conditional suggestion (#5986).
-            await ctem_gate_order.refuse_unconfirmed_mobilize(db, key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-            from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.ctem_card_quality import refuse_low_quality, wording_advice
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
             refuse_low_quality(
@@ -2599,11 +2597,10 @@ async def create_work_item(
                     (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
                     None,
                 ),
-                # The case's own names are the matter, never acronyms to spell out (#5356).
-                case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
-                # Acronyms are checked on what the agent wrote, never on the platform's lines (#5469).
-                written=written_ask,
             )
+            # How the card reads and what it asks on an unconfirmed exposure are the agent's call (#6474).
+            ask_warnings += wording_advice(key, written_ask)
+            ask_warnings += await ctem_gate_order.unconfirmed_mobilize_warnings(db, key, structured_ask)
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
@@ -3353,16 +3350,10 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
-                await ctem_gate_order.refuse_unconfirmed_mobilize(db, item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-                from app.services.ctem_card_quality import refuse_low_quality
+                from app.services.ctem_card_quality import refuse_low_quality, wording_advice
 
-                refuse_low_quality(
-                    item.correlation_key,
-                    new_ask,
-                    # The case's own names are the matter, never acronyms to spell out (#5356).
-                    case_names=await ctem_gate_order.case_names(db, item.correlation_key) if new_ask else (),
-                )
+                refuse_low_quality(item.correlation_key, new_ask)
             if needs_human and not stored_human:
                 # A close its gate write would refuse is refused before the card is sent (#5092).
                 await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
@@ -3377,6 +3368,10 @@ async def update_work_item(
             if new_ask and human:
                 # A case the card names must exist (#2778): a warning, never a refusal.
                 ask_warnings += await ctem_gate_order.case_reference_warnings(db, item.correlation_key, new_ask, reason)
+            if ask is not None:
+                # How the card reads and what it asks on an unconfirmed exposure are the agent's call (#6474).
+                ask_warnings += wording_advice(item.correlation_key, new_ask)
+                ask_warnings += await ctem_gate_order.unconfirmed_mobilize_warnings(db, item.correlation_key, new_ask)
         why_written = (
             any(v is not None for v in (status, blockers, refs, needs_human, ask)) or owner_agent_id == ""
         )  # re-routing a blocked item or refreshing its reason (context, never the blocker) stays free;
