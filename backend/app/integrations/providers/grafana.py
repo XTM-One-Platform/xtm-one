@@ -564,8 +564,26 @@ async def _find_datasources_by_type(
 # _LOKI_LINE_CHARS and the answer at _LOKI_TOTAL_CHARS, the rest counted,
 # so a few traceback lines never fill the tool-result cap (gap
 # loki-query-result-uncapped: 7 lines answered 198,000 characters).
+# Stream headers count in the total: one per pod, or every field parsed by
+# ``| json``, they outgrew the lines (#6440: 86,000 characters for 70 lines).
 _LOKI_LINE_CHARS = 2_000
+_LOKI_LABEL_CHARS = 200
 _LOKI_TOTAL_CHARS = 40_000
+# Kept free under the total for the closing line (what is left out, or the sum).
+_LOKI_CLOSING_CHARS = 300
+
+
+def _cut_text(text: str, max_chars: int) -> str:
+    """``text`` cut at ``max_chars``, the number of characters left out stated."""
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]} [... {len(text) - max_chars:,} chars cut]"
+
+
+def _loki_label_set(labels: dict[str, Any], value_chars: int | None) -> str:
+    """A LogQL-style label set, each value cut at ``value_chars`` (``None``: whole)."""
+    pairs = ((k, str(v) if value_chars is None else _cut_text(str(v), value_chars)) for k, v in labels.items())
+    return "{" + ", ".join(f'{k}="{v}"' for k, v in pairs) + "}"
 
 
 def _format_loki_logs(
@@ -586,8 +604,11 @@ def _format_loki_logs(
     (``{"metric": {...}, "value": [ts, v]}``): each series is headed by its
     label set, so the values of a grouped query are never shown unlabelled.
 
-    Each line is cut at ``line_chars`` and the answer stops at ``total_chars``;
-    what is left out is counted, never silently dropped.
+    The labels every log stream shares are printed once at the top, then each
+    stream is headed by the labels that differ, a value cut at
+    ``_LOKI_LABEL_CHARS``. Each line is cut at ``line_chars`` and the answer,
+    headers included, stays within ``total_chars``; what is left out is
+    counted, never silently dropped.
     """
     result_data = data.get("data", {})
     results = result_data.get("result", [])
@@ -603,33 +624,33 @@ def _format_loki_logs(
         status = data.get("status", "unknown")
         return f"No log results found (Loki status: {status})."
 
+    label_key = "metric" if is_metric else "stream"
+    filled = [s for s in results if s.get("values")]
+    shared: dict[str, Any] = {}
+    if not is_metric and len(filled) > 1:
+        label_sets = [s.get(label_key) or {} for s in filled]
+        shared = {k: v for k, v in label_sets[0].items() if all(k in ls and ls[k] == v for ls in label_sets[1:])}
+
     lines: list[str] = []
+    # Header lines wait here for the first line they head, so a header is
+    # counted with it and never printed alone.
+    pending: list[str] = []
+    if shared:
+        pending = [f"Labels shared by all {len(filled)} streams: {_loki_label_set(shared, _LOKI_LABEL_CHARS)}", ""]
+    budget = total_chars - _LOKI_CLOSING_CHARS
     total_lines = 0
     size = 0
     cut_lines = 0
 
-    for stream_entry in results:
-        stream_labels = stream_entry.get("metric" if is_metric else "stream") or {}
-        values = stream_entry.get("values", [])  # [[ns_timestamp, log_line], ...]
+    for shown_streams, stream_entry in enumerate(filled):
+        labels = {k: v for k, v in (stream_entry.get(label_key) or {}).items() if k not in shared}
+        # A series is told apart by its labels alone: its values stay whole.
+        label_str = _loki_label_set(labels, None if is_metric else _LOKI_LABEL_CHARS)
+        pending += [f"{'Series' if is_metric else 'Stream'}: {label_str}", "-" * min(60, len(label_str) + 8)]
 
-        if not values:
-            continue
-
-        # Format stream label selector for context
-        label_str = ", ".join(f'{k}="{v}"' for k, v in stream_labels.items())
-        lines.append(f"{'Series' if is_metric else 'Stream'}: {{{label_str}}}")
-        lines.append("-" * min(60, len(label_str) + 10))
-
-        for ts_ns, log_line in values:
+        for position, (ts_ns, log_line) in enumerate(stream_entry["values"]):
             if total_lines >= max_lines:
                 lines.append(f"... (output truncated at {max_lines} lines)")
-                return "\n".join(lines)
-            if size >= total_chars:
-                lines.append(
-                    f"... ({available - total_lines} more log line(s) left out past "
-                    f"{total_chars:,} characters; narrow the LogQL with |= or "
-                    "line_format, or lower limit)"
-                )
                 return "\n".join(lines)
             # Convert nanoseconds (seconds for a metric sample) → UTC timestamp
             try:
@@ -638,15 +659,25 @@ def _format_loki_logs(
             except (ValueError, TypeError):
                 ts_fmt = str(ts_ns)
             text = str(log_line)
-            if len(text) > line_chars:
-                text = f"{text[:line_chars]} [... {len(text) - line_chars:,} chars cut]"
-                cut_lines += 1
-            entry = f"[{ts_fmt}] {text}"
-            lines.append(entry)
-            size += len(entry) + 1
+            is_cut = len(text) > line_chars
+            block = [*pending, f"[{ts_fmt}] {_cut_text(text, line_chars)}"]
+            block_size = sum(len(line) + 1 for line in block)
+            if size + block_size > budget:
+                unseen = len(filled) - shown_streams - (1 if position else 0)
+                kind = "series" if is_metric else "stream(s)"
+                lines.append(
+                    f"... ({available - total_lines} more log line(s) left out past "
+                    f"{total_chars:,} characters, {unseen} {kind} not shown at all; narrow the LogQL "
+                    "with |= or line_format, leave out | json, or lower limit)"
+                )
+                return "\n".join(lines)
+            lines += block
+            size += block_size
+            pending = []
+            cut_lines += is_cut
             total_lines += 1
 
-        lines.append("")
+        pending = [""]
 
     total = (
         f"Total: {total_lines} sample(s) across {len(results)} series."
@@ -655,7 +686,7 @@ def _format_loki_logs(
     )
     if cut_lines:
         total += f" {cut_lines} line(s) cut at {line_chars:,} characters."
-    lines.append(total)
+    lines += ["", total]
     return "\n".join(lines).strip()
 
 
@@ -1212,8 +1243,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         limit: max number of log lines to return (default 100, max 1000).
         direction: 'backward' (newest first, default) or 'forward' (oldest first).
 
-        The answer is bounded: a line past 2,000 characters is cut and the whole
-        output stops at 40,000, the rest counted (_format_loki_logs).
+        The answer is bounded: a line past 2,000 characters and a stream label
+        value past 200 are cut, and the whole output, stream headers included,
+        stops at 40,000, the rest counted (_format_loki_logs).
         """
         if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
             return missing
