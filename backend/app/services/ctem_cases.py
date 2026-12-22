@@ -96,6 +96,38 @@ def closes_on_word(option: str | None) -> bool:
     return text.startswith(CLOSE_NOT_EXPOSED_OPTION.replace("_", " ")) or "close as not exposed" in text
 
 
+#: An option that closes the case, separators read as spaces (#6506): it opens on the close ("Close as not relevant
+#: now", "close_not_relevant", "Not relevant, close the case") or is the not-relevant verdict alone. A close of
+#: something else ("Close port 443", "Close the ticket") is not the close of the case.
+_CLOSE_CHOICE = re.compile(
+    r"^(?:[a-z0-9][.):] )?(?:"
+    r"(?:(?:reject|not relevant(?: now)?)(?: and|[,:;])* )?(?:close|dismiss)"
+    r"(?=$| ?[,.:;(/]| (?:it|now|as|without|proposed|not relevant|not exposed|(?:the |this )?case)\b)"
+    r"|(?:mark )?(?:as )?not relevant(?: now)?(?:$|[,:;] no action))"
+)
+#: A close the option puts off or conditions is not a close chosen now (#6506): "Close the case once patched".
+_CLOSE_PUT_OFF = re.compile(r"\b(?:if|unless|until|once|when|after|later)\b")
+#: A refusal to close, wherever the label says it (#6506): "Keep it open, do not close as not exposed".
+_CLOSE_REFUSED = re.compile(r"\b(?:not|never|don.?t) close\b")
+
+
+def chooses_close(option: object, label: object = None) -> bool:
+    """Whether the option a person chose (its key, or its *label* as they read it) closes the case (#6506). Pure.
+
+    The platform's own close options (:func:`closes_case`, :func:`closes_on_word`), or an option the asking agent
+    worded as the close of the case, whatever its key (``A``, "Close as not relevant now").
+    """
+    texts = [_OPTION_SEPARATORS.sub(" ", str(value or "").strip().lower()) for value in (option, label)]
+    if any(_CLOSE_REFUSED.search(text) for text in texts):
+        return False
+    for text in texts:
+        if closes_case(text) or closes_on_word(text):
+            return True
+        if _CLOSE_CHOICE.search(text) and not _CLOSE_PUT_OFF.search(text):
+            return True
+    return False
+
+
 class CaseRuleError(ValueError):
     """A transition or an edit the state rules refuse; the message says why."""
 

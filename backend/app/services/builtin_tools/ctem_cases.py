@@ -1922,19 +1922,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
                 # #6279: a close (dismissed, or without its re-test) a person decided in their own words is applied
                 # from that answered decision, checked for provenance only; the agent read the words by meaning.
+                # #6506: the close option they chose counts the same for a not_relevant close.
                 decided_in_words_by: str | None = None
                 if (
                     not accepting
                     and str(decision_item_id or "").strip()
                     and str(state or "").strip() in ("resolved", "mitigated_watching")
                 ):
-                    from app.services.ctem_gate_answer import NO_ANSWERED_CLOSE, person_answered_decision
+                    from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
 
-                    closer, _item, _decision, _gate, close_option, _label, _words = await person_answered_decision(
-                        db, case, decision_item_id, template=NO_ANSWERED_CLOSE
-                    )
-                    if not close_option.strip():
-                        decided_in_words_by = str(closer)
+                    closer, in_words, decided = await answered_close(db, case, decision_item_id)
+                    not_relevant = str(resolution_kind or "").strip() == rules.NOT_RELEVANT
+                    if closer and (in_words or not_relevant):
+                        decided_in_words_by = closer
+                    if closer and not_relevant:
+                        # The history names the person and the decision, after the agent's own evidence.
+                        by = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=closer, item=decided.id)
+                        evidence = f"{evidence.strip()[:1700]} ({by})" if evidence.strip() else by
                 if findings:
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []

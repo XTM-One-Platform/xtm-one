@@ -103,7 +103,7 @@ _RISK_WORD = re.compile(r"\brisks?\b")
 #: The reason an accept recorded with no words of the person and no reason on the card carries (#6001): never
 #: the option's label nor its effect (#5939).
 ANSWERED_ACCEPT_REASON = "Risk accepted by the person's answer to the {gate} decision (no reason given)"
-#: The history evidence of an accept applied from a person's answered decision (#6001).
+#: The history evidence of an accept (#6001) or a not-relevant close (#6506) applied from a person's answered decision.
 ANSWERED_ACCEPT_EVIDENCE = "set by {agent} on behalf of {person}, decision {item}"
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept to apply (#6001). It opens on
 #: ``ctem_cases.ONLY_A_PERSON_ACCEPTS``: the rule is unchanged, the decision it may apply is named.
@@ -193,14 +193,14 @@ def gate_key(correlation_key: object) -> tuple[str, str] | None:
     return (_VALIDATION_GATE if gate == _LAUNCH_GATE else gate), case_id
 
 
-#: The decision cards outside the gate catalog that may carry a person's accept of the risk (#6169), by key
-#: prefix: the evidence request a case files for a person (``ctem_gate_order``, ``ctem:evidence:<case>``). An
-#: accept there must name the risk (:func:`answer_accepts` on a gate outside ``ACCEPT_GATES``).
+#: The decision cards outside the gate catalog the platform itself reads (#6169), by key prefix: the evidence
+#: request a case files for a person (``ctem_gate_order``, ``ctem:evidence:<case>``). Never a provenance rule:
+#: a person's answer is applied from any decision of the case (:func:`case_decision_key`, #6506).
 ACCEPT_CARD_PREFIXES: dict[str, str] = {"ctem:evidence:": "ctem.evidence"}
 
 
 def accept_card_key(correlation_key: object) -> tuple[str, str] | None:
-    """``(gate, case id)`` of a decision card that may carry a person's accept (#6169), else ``None``. Pure.
+    """``(gate, case id)`` of a decision card the platform reads by itself (#6169), else ``None``. Pure.
 
     A gate decision of the catalog (:func:`gate_key`), or an evidence request of :data:`ACCEPT_CARD_PREFIXES`.
     """
@@ -213,6 +213,25 @@ def accept_card_key(correlation_key: object) -> tuple[str, str] | None:
         if case_id and ":" not in case_id:
             return gate, case_id
     return None
+
+
+def case_decision_key(correlation_key: object) -> tuple[str, str] | None:
+    """``(gate, case id)`` of any decision filed on a case, ``ctem:<what it decides>:<case id>`` (#6506). Pure.
+
+    A key of the gate catalog keeps its gate (:func:`gate_key`); any other names its own
+    (``ctem:scoping-unread:<case id>`` is ``ctem.scoping-unread``). ``None`` for a key of another form.
+    """
+    found = gate_key(correlation_key)
+    if found is not None:
+        return found
+    head, _, case_id = str(correlation_key or "").strip().rpartition(":")
+    parts = head.split(":")
+    if len(parts) < 2 or parts[0] != "ctem" or not all(part.strip() for part in parts):
+        return None
+    try:
+        return ".".join(parts), str(uuid.UUID(case_id))
+    except ValueError:
+        return None
 
 
 def accepts_risk(option: object, label: object = None) -> bool:
@@ -616,9 +635,9 @@ async def answered_acceptance(
 ) -> tuple[uuid.UUID, str, datetime, Any]:
     """The person, reason, review date and item of a person's answered accept on *case* (#6001).
 
-    *decision_item_id* names a gate decision of this case (its key names the gate and the case), or an
-    evidence request of this case (``ctem:evidence:<case>``, #6169, read through :func:`accept_card_key`), that a
-    person answered (its ``decisions`` row: answered, ``answered_by`` a user id, no component acting for them) with
+    *decision_item_id* names a decision of this case (its key names what it decides and the case,
+    :func:`case_decision_key`, #6506) that a person answered (its ``decisions`` row: answered,
+    ``answered_by`` a user id, no component acting for them) with
     an accept (:func:`answer_accepts`: an accept option, or words that accept the risk), and that no state
     event of the case applied already. The reason is the person's own words, else the reason the card
     proposed (:func:`proposed_reason`), else :data:`ANSWERED_ACCEPT_REASON`, never the option's label nor its
@@ -689,8 +708,8 @@ async def person_answered_decision(
 ) -> tuple[uuid.UUID, Any, Any, str, str, Any, str | None]:
     """``(person, item, decision, gate, option, label, words)`` of a decision of *case* a person answered (#6279).
 
-    The provenance check every agent write that applies a person's answer shares: *decision_item_id* names a
-    gate decision of this case or an evidence request of it (:func:`accept_card_key`), its ``decisions`` row is
+    The provenance check every agent write that applies a person's answer shares: *decision_item_id* names any
+    decision of this case (:func:`case_decision_key`, #6506), its ``decisions`` row is
     answered, ``answered_by`` a user id, no component answered on the person's behalf, and the answer carries an
     option or words. What the words mean is the reading agent's, never checked here. Raises
     :class:`CaseRuleError` with *template* (a ``{why}`` slot) naming what is missing. Reads only.
@@ -709,7 +728,7 @@ async def person_answered_decision(
             "no decision_item_id given" if not decision_item_id else "decision_item_id is not an id"
         ) from None
     item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
-    found = accept_card_key(getattr(item, "correlation_key", None)) if item is not None else None
+    found = case_decision_key(getattr(item, "correlation_key", None)) if item is not None else None
     if item is None or found is None:
         raise refused(f"decision {item_id} is not a CTEM gate decision")
     gate, case_ref = found
@@ -739,6 +758,31 @@ async def person_answered_decision(
     if not option.strip() and not " ".join((words or "").split()):
         raise refused(f"decision {item_id} was answered with no option and no words")
     return person, item, decision, gate, option, label, words
+
+
+async def answered_close(db: AsyncSession, case: Any, decision_item_id: object) -> tuple[str | None, bool, Any]:
+    """``(person, in_words, item)`` of the decision of *case* an agent applies a close from (#6279, #6506).
+
+    *person* is the id of the person who decided the close: in their own words (the agent read them by meaning),
+    *in_words*, or by choosing the close option of the card (``ctem_cases.chooses_close``). ``None`` when they
+    chose another option on a card the platform reads by itself (:func:`accept_card_key`): the decision then
+    supports nothing and the close stands on its own evidence, as before. On any other card, an option that is
+    not the close refuses it, naming the option. Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_CLOSE`). Reads only.
+    """
+    from app.services import ctem_cases as rules
+
+    person, item, _decision, _gate, option, label, _words = await person_answered_decision(
+        db, case, decision_item_id, template=NO_ANSWERED_CLOSE
+    )
+    in_words = not option.strip()
+    if in_words or rules.chooses_close(option, label):
+        return str(person), in_words, item
+    if accept_card_key(item.correlation_key) is None:
+        chosen = str(label or option).strip()
+        raise rules.CaseRuleError(
+            NO_ANSWERED_CLOSE.format(why=f'decision {item.id} was answered "{chosen}", which is not the close')
+        )
+    return None, False, item
 
 
 async def apply_answer(
@@ -1544,7 +1588,9 @@ __all__ = [
     "accepts_on_gate",
     "answer_accepts",
     "answered_acceptance",
+    "answered_close",
     "apply_answer",
+    "case_decision_key",
     "check_acceptance",
     "gate_key",
     "hand_back_after_evidence",
