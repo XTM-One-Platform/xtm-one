@@ -5440,8 +5440,8 @@ def build_ctem_case_tools(
         ToolDefinition(
             name="merge_ctem_cases",
             description=(
-                "Merge duplicate CTEM cases of one fix into target_id (held, else oldest): it keeps "
-                "state, owner, verdict, takes keys, issues, history, top priority + SLA (not if proven not affected)."
+                "Merge duplicate cases into target_id (held, else oldest): keeps state, owner, verdict; takes "
+                "keys, history, priority unless not affected; never reopens."
             ),
             input_schema={
                 "type": "object",

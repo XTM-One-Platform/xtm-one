@@ -54,11 +54,11 @@ async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
 async def test_a_failing_repair_never_stops_the_next(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls, failing="ctem-past-due-repair")
-    assert await repairs.run_in_worker() == 35
+    assert await repairs.run_in_worker() == 34
     assert len(calls) == 35
 
 
-@pytest.mark.parametrize(("worker_alive", "expected"), [(True, 0), (False, 34)])
+@pytest.mark.parametrize(("worker_alive", "expected"), [(True, 0), (False, 35)])
 async def test_a_web_process_runs_them_only_without_a_worker(
     monkeypatch: Any, worker_alive: bool, expected: int
 ) -> None:

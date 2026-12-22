@@ -103,10 +103,11 @@ async def _scoping_events(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> 
         return found
     kinds = ("note", RELEVANCE_KIND, EXPOSURE_READ_KIND)
     query = select(CtemCaseEvent).where(CtemCaseEvent.case_id.in_(list(found)), CtemCaseEvent.kind.in_(kinds))
-    for row in (await db.execute(query)).scalars():
+    for row in (await db.execute(query)).scalars().all():
         kind = getattr(row, "kind", None)
-        if row.case_id in found and kind in kinds and (kind != "note" or _is_verdict(row)):
-            found[row.case_id].append(row)
+        case_id = getattr(row, "case_id", None)
+        if case_id in found and kind in kinds and (kind != "note" or _is_verdict(row)):
+            found[case_id].append(row)
     return found
 
 
