@@ -871,7 +871,9 @@ async def update_case(
     *decided_in_words_by* (#6279): the caller checked that this person answered a decision of this case in their
     own words (``ctem_gate_answer.person_answered_decision``: answered, a user id, no component on their behalf)
     and the agent read a close in them: a dismissal or a close without its re-test is that person's decision, as
-    the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here.
+    the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here. On a
+    ``not_relevant`` close it is also the person who chose the close option of any decision of this case (#6506,
+    ``ctem_gate_answer.answered_close``).
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
