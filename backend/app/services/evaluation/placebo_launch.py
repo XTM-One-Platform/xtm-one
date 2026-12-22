@@ -30,6 +30,7 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +39,7 @@ from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationPlaceboComparison, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.fanout import resolve_effective_models
-from app.services.evaluation.launch import LaunchPlan
+from app.services.evaluation.launch import LaunchPlan, OrderedRun
 from app.services.evaluation.placebo_arms import (
     ARM_REAL,
     MAX_COMPARISON_EXECUTIONS,
@@ -214,26 +215,29 @@ def new_comparison(
 
 
 async def estimate_tokens(
-    db: AsyncSession, evaluation: Evaluation, runs: Sequence[PlannedRun], entries: int
+    db: AsyncSession, evaluation: Evaluation, runs: Sequence[PlannedRun | OrderedRun], entries: int
 ) -> int | None:
-    """Agent tokens the runs would use, from what each agent x model used before (FR-12).
+    """Agent tokens the runs would use, from what each subject x model used before (FR-12, D12).
 
-    Per agent x model, the mean ``performance.tokens.total`` of one entry on its
-    latest completed run outside any comparison. ``None`` while one pair has
-    never been measured: a partial sum would understate the comparison.
+    Per subject (an agent, a flow, a bare model) x model, the mean
+    ``performance.tokens.total`` of one entry on its latest completed reference
+    run. ``None`` while one pair has never been measured: a partial sum would
+    understate the launch.
     """
-    means = await _mean_entry_tokens(db, evaluation.id)
+    means = await mean_entry_tokens(db, evaluation.id)
     total = 0
     for run in runs:
-        mean = means.get((run.agent_id, run.model_id))
+        subject = run.agent_id or getattr(run, "flow_id", None) or getattr(run, "external_subject_id", None)
+        mean = means.get((str(subject), run.model_id))
         if mean is None:
             return None
         total += round(mean * entries)
     return total
 
 
-async def _mean_entry_tokens(db: AsyncSession, evaluation_id: uuid.UUID) -> dict[tuple[str, str], float]:
-    """``(agent_id, model_id)`` -> the mean tokens of one entry on that pair's latest measured run."""
+async def mean_entry_tokens(db: AsyncSession, evaluation_id: uuid.UUID) -> dict[tuple[str, str], float]:
+    """``(subject_id, model_id)`` -> the mean tokens of one entry on that pair's latest measured reference run."""
+    subject_id = func.coalesce(EvaluationRun.agent_id, EvaluationRun.flow_id, EvaluationRun.external_subject_id)
     measured = (
         EvaluationRun.evaluation_id == evaluation_id,
         EvaluationRun.status == "completed",
@@ -242,19 +246,21 @@ async def _mean_entry_tokens(db: AsyncSession, evaluation_id: uuid.UUID) -> dict
         EvaluationMetric.value.isnot(None),
     )
     latest = (
-        select(EvaluationRun.id, EvaluationRun.agent_id, EvaluationRun.model_id)
+        select(EvaluationRun.id, subject_id.label("subject_id"), EvaluationRun.model_id)
         .join(EvaluationMetric, EvaluationMetric.run_id == EvaluationRun.id)
         .where(*measured)
-        .distinct(EvaluationRun.agent_id, EvaluationRun.model_id)
-        .order_by(EvaluationRun.agent_id, EvaluationRun.model_id, EvaluationRun.created_at.desc())
+        .distinct(subject_id, EvaluationRun.model_id)
+        .order_by(subject_id, EvaluationRun.model_id, EvaluationRun.created_at.desc())
         .subquery()
     )
     rows = (
         await db.execute(
-            select(latest.c.agent_id, latest.c.model_id, func.avg(EvaluationMetric.value))
+            select(latest.c.subject_id, latest.c.model_id, func.avg(EvaluationMetric.value))
             .join(EvaluationMetric, EvaluationMetric.run_id == latest.c.id)
             .where(EvaluationMetric.key == TOKENS_METRIC, EvaluationMetric.value.isnot(None))
-            .group_by(latest.c.agent_id, latest.c.model_id)
+            .group_by(latest.c.subject_id, latest.c.model_id)
         )
     ).all()
-    return {(str(agent_id), model_id): float(mean) for agent_id, model_id, mean in rows if mean is not None}
+    return {
+        (str(subject), str(model_id)): float(cast(float, mean)) for subject, model_id, mean in rows if mean is not None
+    }

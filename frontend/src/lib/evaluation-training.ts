@@ -303,15 +303,16 @@ export function trajectorySkipHint(reason: string): string | null {
 
 /**
  * A run whose agent traces can become trajectories: a finished run of an
- * agent. A flow, a bare model, imported answers and a placebo arm hold none
- * (the API refuses them).
+ * agent as configured. A flow, a bare model, imported answers, a placebo arm
+ * and a variant hold none (the API refuses them).
  */
 export function givesTrajectories(run: {
   status: string;
   agent_id: string | null;
   flow_id?: string | null;
   arm?: string | null;
+  variant_id?: string | null;
 }): boolean {
   const finished = run.status !== "pending" && run.status !== "running";
-  return finished && !!run.agent_id && !run.flow_id && (run.arm ?? "real") === "real";
+  return finished && !!run.agent_id && !run.flow_id && (run.arm ?? "real") === "real" && !run.variant_id;
 }

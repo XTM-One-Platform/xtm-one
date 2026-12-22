@@ -144,7 +144,7 @@ describe("trajectories", () => {
     expect(trajectorySkipLabel("constructor")).toBeNull();
   });
 
-  it("offers the finished runs of an agent, never a flow, a bare model or a placebo arm", () => {
+  it("offers the finished runs of an agent as configured, never a flow, a bare model, a placebo arm or a variant", () => {
     const run = { status: "completed", agent_id: "agent-1" };
     expect(givesTrajectories(run)).toBe(true);
     expect(givesTrajectories({ ...run, arm: "real" })).toBe(true);
@@ -157,6 +157,8 @@ describe("trajectories", () => {
     expect(givesTrajectories({ ...run, flow_id: "flow-1" })).toBe(false);
     expect(givesTrajectories({ ...run, arm: "placebo" })).toBe(false);
     expect(givesTrajectories({ ...run, arm: "no_target" })).toBe(false);
+    expect(givesTrajectories({ ...run, variant_id: "variant-1" })).toBe(false);
+    expect(givesTrajectories({ ...run, variant_id: null })).toBe(true);
   });
 
   it("names what a job's rows are", () => {

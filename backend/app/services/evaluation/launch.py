@@ -504,6 +504,79 @@ def active_model_ids(evaluation: Evaluation) -> list[str]:
     return [mid for mid in (evaluation.model_ids or []) if mid not in disabled]
 
 
+@dataclass(frozen=True, slots=True)
+class OrderedRun:
+    """One run a launch creates, in the order it is created.
+
+    One subject: an agent, a flow or a bare model. ``is_default_model``
+    ``None`` on an agent's run is read from the plan's default models.
+    ``columns`` holds the run's own columns: a variant's, a placebo arm's.
+    """
+
+    model_id: str
+    agent_id: uuid.UUID | None = None
+    flow_id: uuid.UUID | None = None
+    external_subject_id: uuid.UUID | None = None
+    is_default_model: bool | None = None
+    trial: int = 0
+    columns: dict[str, object] = field(default_factory=dict)
+
+
+def agent_default_models(plan: LaunchPlan) -> dict[uuid.UUID, str | None]:
+    """Each agent's default model in *plan*, which its run on that model is marked with."""
+    return {
+        agent_id: resolve_effective_models(agent_id, plan.skip_llm_agent_ids, model_list, default_mid)[1]
+        for agent_id, (default_mid, model_list) in (
+            (aid, plan.agent_model_map.get(aid, (None, []))) for aid in plan.agent_ids
+        )
+    }
+
+
+def launch_cells(plan: LaunchPlan) -> list[OrderedRun]:
+    """The runs of *plan* as an ordinary launch creates them: per agent each of its
+    models, one run per flow on ``MODEL_INDEPENDENT``, per bare model each of
+    ``plan.external_models``. A variant launch repeats these cells (#6193)."""
+    cells: list[OrderedRun] = []
+    for agent_id in plan.agent_ids:
+        default_mid, model_list = plan.agent_model_map.get(agent_id, (None, []))
+        models, _ = resolve_effective_models(agent_id, plan.skip_llm_agent_ids, model_list, default_mid)
+        cells.extend(OrderedRun(model_id=model_id, agent_id=agent_id) for model_id in models)
+    cells.extend(
+        OrderedRun(model_id=MODEL_INDEPENDENT, flow_id=flow_id, is_default_model=False) for flow_id in plan.flow_ids
+    )
+    cells.extend(
+        OrderedRun(model_id=model_id, external_subject_id=external_subject_id, is_default_model=is_default)
+        for external_subject_id in plan.external_subject_ids
+        for model_id, is_default in plan.external_models
+    )
+    return cells
+
+
+def placebo_ordered_runs(
+    plan: LaunchPlan, comparison: EvaluationPlaceboComparison, planned: Sequence[PlannedRun]
+) -> list[OrderedRun]:
+    """A placebo comparison's planned arms x trials as the runs :func:`add_launch_runs` creates.
+
+    A placebo replaces part of an agent's configuration: a launch with a flow
+    (#8257) or a bare model (#2508) is refused.
+    """
+    if plan.flow_ids or plan.external_subject_ids:
+        raise LaunchRefusedError("A placebo comparison applies to agents only.")
+    return [
+        OrderedRun(
+            model_id=planned_run.model_id,
+            agent_id=uuid.UUID(planned_run.agent_id),
+            trial=planned_run.trial,
+            columns={
+                "arm": planned_run.arm,
+                "placebo_target": planned_run.target,
+                "placebo_comparison_id": comparison.id,
+            },
+        )
+        for planned_run in planned
+    ]
+
+
 async def add_launch_runs(
     db: AsyncSession,
     evaluation: Evaluation,
@@ -512,124 +585,69 @@ async def add_launch_runs(
     trigger_reason: str,
     owner_execution_id: uuid.UUID,
     tags: dict[str, str] | None = None,
-    comparison: tuple[EvaluationPlaceboComparison, Sequence[PlannedRun]] | None = None,
+    ordered: Sequence[OrderedRun] | None = None,
 ) -> list[EvaluationRun]:
-    """Add one pending run per agent and model of *plan*, with its version snapshot and pinned datasets.
+    """Add one pending run per run of *plan*, with its version snapshot and pinned datasets; commits nothing.
 
-    The snapshot holds the persona, prompt, config and skill versions, so a
-    replay grades the same prompt. Each run is owned by
-    *owner_execution_id*, the execution the caller staged in this transaction.
-    Nothing is committed.
-
-    With *comparison* (a placebo launch), the runs are its planned
-    arms x trials instead, in the planned order: their creation times follow
-    it, so the dispatcher claims them interleaved. A placebo applies to agents
-    only: a launch with a flow subject is refused.
-
-    Each flow subject (#8257) gets one run on ``MODEL_INDEPENDENT``, stamped with
-    the flow's version, which the run stamps again when it starts. Each
-    external subject (#2508) gets one run per model of ``plan.external_models``;
-    a placebo launch with one is refused too.
-
-    Every run of the call shares one ``launch_id``: one call is one launch.
+    The versions are resolved once per agent, so every run of the launch (one ``launch_id``) runs the same ones
+    (D9). *ordered* runs are created a microsecond apart in its order: the dispatcher claims by creation time.
     """
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning
 
     snapshots = await resolve_agent_version_snapshots(db, plan.agent_ids)
     pinned = await dataset_versioning.pin_evaluation_versions(db, evaluation.id)
-    defaults: dict[uuid.UUID, str | None] = {}
-    agent_models: list[tuple[uuid.UUID, str]] = []
-    for agent_id in plan.agent_ids:
-        default_mid, model_list = plan.agent_model_map.get(agent_id, (None, []))
-        models, defaults[agent_id] = resolve_effective_models(
-            agent_id, plan.skip_llm_agent_ids, model_list, default_mid
-        )
-        agent_models.extend((agent_id, model_id) for model_id in models)
+    defaults = agent_default_models(plan)
+    cells = list(ordered) if ordered is not None else launch_cells(plan)
+    flow_ids = {cell.flow_id for cell in cells if cell.flow_id is not None}
+    flow_versions = (
+        dict((await db.execute(select(Flow.id, Flow.version_number).where(Flow.id.in_(flow_ids)))).tuples().all())
+        if flow_ids
+        else {}
+    )
     launch_id = uuid.uuid4()
-
-    def _run(agent_id: uuid.UUID, model_id: str, **arm: object) -> EvaluationRun:
-        persona_version, prompt_versions, config_versions, skill_versions = snapshots.get(
-            agent_id, (None, None, None, None)
-        )
+    started = datetime.now(UTC)
+    runs: list[EvaluationRun] = []
+    for index, cell in enumerate(cells):
+        subject: dict[str, object]
+        if cell.agent_id is not None:
+            persona_version, prompt_versions, config_versions, skill_versions = snapshots.get(
+                cell.agent_id, (None, None, None, None)
+            )
+            subject = {
+                "agent_id": cell.agent_id,
+                "persona_version_number": persona_version,
+                "prompt_versions": prompt_versions,
+                "agent_config_versions": config_versions,
+                "skill_versions": skill_versions,
+            }
+            is_default = (
+                cell.is_default_model
+                if cell.is_default_model is not None
+                else cell.model_id == defaults.get(cell.agent_id)
+            )
+        elif cell.flow_id is not None:
+            subject = {"flow_id": cell.flow_id, "flow_version_number": flow_versions.get(cell.flow_id)}
+            is_default = False
+        else:
+            subject = {"external_subject_id": cell.external_subject_id}
+            is_default = bool(cell.is_default_model)
         run = EvaluationRun(
             evaluation_id=evaluation.id,
-            agent_id=agent_id,
-            model_id=model_id,
-            is_default_model=(model_id == defaults.get(agent_id)),
+            model_id=cell.model_id,
+            is_default_model=is_default,
             status="pending",
             trigger_reason=trigger_reason,
             total_entries=plan.entry_count,
-            persona_version_number=persona_version,
-            prompt_versions=prompt_versions,
-            agent_config_versions=config_versions,
-            skill_versions=skill_versions,
             pinned_dataset_versions=pinned or None,
             tags=dict(tags) if tags else None,
             owner_execution_id=owner_execution_id,
             launch_id=launch_id,
-            **arm,
+            trial_index=cell.trial,
+            **subject,
+            **cell.columns,
+            **({"created_at": started + timedelta(microseconds=index)} if ordered is not None else {}),
         )
         db.add(run)
-        return run
-
-    if comparison is None:
-        runs = [_run(agent_id, model_id) for agent_id, model_id in agent_models]
-        if plan.flow_ids:
-            flow_versions = {
-                row.id: row.version_number
-                for row in (
-                    await db.execute(select(Flow.id, Flow.version_number).where(Flow.id.in_(plan.flow_ids)))
-                ).all()
-            }
-            for flow_id in plan.flow_ids:
-                run = EvaluationRun(
-                    evaluation_id=evaluation.id,
-                    flow_id=flow_id,
-                    flow_version_number=flow_versions.get(flow_id),
-                    model_id=MODEL_INDEPENDENT,
-                    is_default_model=False,
-                    status="pending",
-                    trigger_reason=trigger_reason,
-                    total_entries=plan.entry_count,
-                    pinned_dataset_versions=pinned or None,
-                    tags=dict(tags) if tags else None,
-                    owner_execution_id=owner_execution_id,
-                    launch_id=launch_id,
-                )
-                db.add(run)
-                runs.append(run)
-        for external_subject_id in plan.external_subject_ids:
-            for model_id, is_default in plan.external_models:
-                run = EvaluationRun(
-                    evaluation_id=evaluation.id,
-                    external_subject_id=external_subject_id,
-                    model_id=model_id,
-                    is_default_model=is_default,
-                    status="pending",
-                    trigger_reason=trigger_reason,
-                    total_entries=plan.entry_count,
-                    pinned_dataset_versions=pinned or None,
-                    tags=dict(tags) if tags else None,
-                    owner_execution_id=owner_execution_id,
-                    launch_id=launch_id,
-                )
-                db.add(run)
-                runs.append(run)
-        return runs
-    if plan.flow_ids or plan.external_subject_ids:
-        raise LaunchRefusedError("A placebo comparison applies to agents only.")
-    comparison_row, planned = comparison
-    started = datetime.now(UTC)
-    return [
-        _run(
-            uuid.UUID(planned_run.agent_id),
-            planned_run.model_id,
-            arm=planned_run.arm,
-            trial_index=planned_run.trial,
-            placebo_target=planned_run.target,
-            placebo_comparison_id=comparison_row.id,
-            created_at=started + timedelta(microseconds=index),
-        )
-        for index, planned_run in enumerate(planned)
-    ]
+        runs.append(run)
+    return runs

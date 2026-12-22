@@ -486,9 +486,12 @@ async def _runs(db: AsyncSession, run_ids: list[uuid.UUID]) -> list[EvaluationRu
     if len(runs) != len(ids):
         raise TrajectoryBuildError("An evaluation run was not found.")
     for run in runs:
-        if run.agent_id is None or run.arm != "real":
+        # A placebo arm or a variant ran another configuration than the agent's:
+        # its answers would train the agent on what it does not do.
+        if run.agent_id is None or run.arm != "real" or run.variant_id is not None:
             raise TrajectoryBuildError(
-                "Only the runs of an agent hold trajectories: a flow, a bare model, imported answers and placebo arms do not."
+                "Only the runs of an agent as configured hold trajectories: a flow, a bare model, "
+                "imported answers, placebo arms and variants do not."
             )
     return runs
 

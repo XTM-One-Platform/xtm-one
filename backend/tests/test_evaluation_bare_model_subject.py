@@ -360,14 +360,7 @@ async def test_a_placebo_launch_with_a_bare_model_is_refused(monkeypatch):
         evaluation, _subject, _agent = await _seed(s)
         plan = await launch.plan_launch(s, evaluation, model_ids=["gpt-x"], use_default=False)
         with pytest.raises(launch.LaunchRefusedError) as refused:
-            await launch.add_launch_runs(
-                s,
-                evaluation,
-                plan,
-                trigger_reason="manual",
-                owner_execution_id=uuid.uuid4(),
-                comparison=(SimpleNamespace(id=uuid.uuid4()), []),  # type: ignore[arg-type]
-            )
+            launch.placebo_ordered_runs(plan, SimpleNamespace(id=uuid.uuid4()), [])  # type: ignore[arg-type]
 
     assert refused.value.detail == "A placebo comparison applies to agents only."
 

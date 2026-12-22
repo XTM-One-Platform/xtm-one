@@ -578,6 +578,10 @@ def build_evaluation_tools(
                     include_default=bool(include_default),
                     placebo=bool(placebo),
                     confirm_write_tools=bool(confirm_write_tools),
+                    # The agent as configured only: the tool names no variant
+                    # or trial yet (dev-docs/evaluation-variants.md, 6.6), so a
+                    # call never multiplies the runs its caller asked for.
+                    variants=[],
                 )
                 try:
                     runs = await trigger_evaluation(

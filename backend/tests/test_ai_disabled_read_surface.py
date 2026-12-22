@@ -955,6 +955,11 @@ _EXEMPT_READ_IN_POST = {
     # written. A POST only because the model selection travels in the body,
     # as the trigger's does.
     "estimate_placebo_comparison",
+    # A launch's estimate with its variants and trials (#6193): the runs,
+    # refusals, skipped cells and token estimate a trigger would make, from the
+    # stored variants and metrics - no model called, nothing written. A POST
+    # only because the model and variant selection travels in the body.
+    "estimate_evaluation_launch",
     # The bundle review of many answer groups at once: stored answers and
     # their expected bundles, re-read by the deterministic metric suite - no
     # model, nothing written. A POST only because up to 200 groups of result
