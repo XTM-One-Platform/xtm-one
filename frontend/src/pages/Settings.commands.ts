@@ -18,7 +18,9 @@ export default defineCommands([
       { id: "settings.departments", category: "Settings", title: "Departments", navigate: "/settings/organization/departments" },
       { id: "settings.automations", category: "Settings", title: "Agents and automations", navigate: "/settings/automations" },
       { id: "settings.agentRuns", category: "Settings", title: "Agent runs", navigate: "/settings/automations/agent-runs" },
-      { id: "settings.parameters", category: "Settings", title: "Platform", keywords: ["parameters", "licence", "branding", "language"], navigate: "/settings/platform" },
+      // The license card is on Settings > Platform in Copilot mode only; XTM One's is `experience.license` (#3603).
+      { id: "settings.parameters", category: "Settings", title: "Platform", keywords: ["parameters", "licence", "branding", "language"], whenNot: ["experiencePage"], navigate: "/settings/platform" },
+      { id: "settings.parametersXtmOne", category: "Settings", title: "Platform", keywords: ["parameters", "branding", "language"], when: ["experiencePage"], navigate: "/settings/platform" },
       { id: "settings.models", category: "Settings", title: "AI Models", navigate: "/settings/ai/models" },
       { id: "settings.assistant", category: "Settings", title: "General Assistant", navigate: "/settings/ai/assistant" },
       { id: "settings.channels", category: "Settings", title: "Channels & Bots", navigate: "/settings/integrations/channels" },

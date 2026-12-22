@@ -4619,8 +4619,8 @@ application.include_router(audit_logs.router, prefix="/api/v1/audit-logs", tags=
 application.include_router(login_history.router, prefix="/api/v1/login-history", tags=["login-history"])
 application.include_router(admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"])
 application.include_router(hooks.router, prefix="/api/v1/hooks", tags=["hooks"])
-# This platform's registration with the XTM Hub (Settings > Platform, the
-# home dashboard pill); the heartbeat is step 14c of the autonomous tick.
+# This platform's registration with the XTM Hub (Administration > Filigran
+# Experience, the home dashboard pill); the heartbeat is step 14c of the autonomous tick.
 application.include_router(xtm_hub_registration.router, prefix="/api/v1/xtm-hub", tags=["xtm-hub"])
 application.include_router(security_audit.router, prefix="/api/v1/security-audit", tags=["security-audit"])
 # Browser-sent Content-Security-Policy violation reports: no auth,

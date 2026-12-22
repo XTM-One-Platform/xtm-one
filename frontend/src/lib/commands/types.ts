@@ -62,6 +62,9 @@ export const CONTEXT_KEYS = [
   /** The XTM Hub registration card (on the Filigran Experience page) exists: XTM One mode only (#3596). Off in
    *  Copilot mode, so the card's palette entry is not offered. */
   "xtmHubRegistration",
+  /** The Filigran Experience page exists, with the license card on it: XTM One mode only (#3603). Off in Copilot
+   *  mode, where the license card is on Settings > Platform. */
+  "experiencePage",
 ] as const;
 
 type ContextKey = (typeof CONTEXT_KEYS)[number];

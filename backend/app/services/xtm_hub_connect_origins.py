@@ -8,8 +8,11 @@ request is governed by the page's ``connect-src``, which names the platform
 itself and nothing else (``app/core/csp.py``). Once the Content-Security-Policy
 is enforced, the probe would be refused and read as an unreachable Hub. So the
 SPA document - and only it, through ``add_response_sources`` in the catch-all
-that serves it - allows the origin of the Hub the platform talks to:
-``XTM_HUB_DEFAULT_URL``, the only address a registration is made with.
+that serves it - allows the origin of the default Hub, ``XTM_HUB_DEFAULT_URL``:
+the one the card connects to when no registration names another. A registration
+can name another Hub (``POST /xtm-hub/registration`` accepts any https URL): its
+origin is not added here, and the card reads a probe the policy blocked as
+unknown, which locks no action.
 
 Nothing is read from the database or the request: the origin comes from the
 settings alone, so it is the same for every page, every user and every replica.

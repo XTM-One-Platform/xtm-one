@@ -88,6 +88,8 @@ export function CommandsProvider({ children }: { children: ReactNode }) {
     intents: xtmOne,
     // The XTM Hub registration card is XTM One's (#3596).
     xtmHubRegistration: xtmOne,
+    // So is the Filigran Experience page, which holds its license card (#3603).
+    experiencePage: xtmOne,
   }), [pathname, isAdmin, chatEnabled, chatSendEnabled, agenticAI, customVariables,
     xtmOne, platformConfig?.features.ai_adoption, catalogEnabled, flowBuilder, deepInvestigation, evaluation, runnersEnabled,
     arcadeEnabled, relaysEnabled]);

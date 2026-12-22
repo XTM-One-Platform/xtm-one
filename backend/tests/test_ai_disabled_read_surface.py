@@ -622,7 +622,7 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "create_feedback_criterion",
     "update_feedback_criterion",
     "delete_feedback_criterion",
-    # This platform's registration with the XTM Hub (Settings > Platform):
+    # This platform's registration with the XTM Hub (Administration > Filigran Experience):
     # an administrator (or a trial's deployer, for the automatic registration)
     # storing, checking or forgetting the Hub's platform token. It talks to the
     # XTM Hub, never to a model, and a platform with AI off is registered all

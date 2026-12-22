@@ -41,7 +41,7 @@ Non-admin users usually see fewer tabs. That is expected.
 
 When the left menu is collapsed, it shows the product's mark instead of its logo. With a logo of your own, the mark is the favicon you upload next to it: upload one so the collapsed menu carries your brand. Without one, the collapsed menu shows the left end of your logo.
 
-The instance ID is especially important during licensing and support work. The page can also show whether the active license comes from the environment or from a value stored in the platform, and which edition the deployment runs. A license carries your agentic capacity and the edition of each connected module; it never switches individual features on or off. See [Editions and licensing](editions-and-licensing.md).
+The instance ID is especially important during licensing and support work. In Copilot mode, the page also shows whether the active license comes from the environment or from a value stored in the platform. In XTM One mode, the license, its source and the edition the deployment runs are on `Administration` → `Filigran Experience`. A license carries your agentic capacity and the edition of each connected module; it never switches individual features on or off. See [Editions and licensing](editions-and-licensing.md).
 
 ### XTM Hub registration
 
@@ -78,6 +78,20 @@ An XTM One deployed in an XTM Platform trial is registered automatically by its 
 `Disconnect from XTM Hub` first asks you to confirm. Once you do, XTM One opens the XTM Hub in a browser tab, in the same way as `Connect to XTM Hub`, and waits for it (`Cancel` on the card ends the wait without a message and also closes the XTM Hub tab). XTM One removes its connection data (the stored token, who connected the platform and the workspace) only after the XTM Hub confirms, and the card then turns `Not connected` without reloading the page. This works even when the XTM Hub no longer knows the platform. If you cancel on the XTM Hub or close its tab, the card says the disconnection was cancelled and the platform is still connected; if the browser blocked the tab, the XTM Hub did not answer within ten minutes, it answered with something other than an unregistration, or XTM One could not remove its data, the card tells you so and the connection stays as it was. In each case `Disconnect from XTM Hub` can be tried again.
 
 Both buttons stay visible but disabled, with the reason shown, while XTM One cannot reach the XTM Hub, or while your browser cannot (the card checks both). A browser that cannot tell, for example because the page's security policy blocked the check, does not disable them. They are also disabled when the XTM Hub address on record is not one a registration accepts (an address that is not `https`, or `http` for an XTM Hub on this machine only). A platform in `Connectivity lost` has no `Disconnect from XTM Hub`: `Connect to XTM Hub` registers it again. With a trial licence the card offers neither of them, only `Open XTM Hub`. If the browser blocks the XTM Hub tab, allow pop-ups for the platform and try again.
+
+**When the registered XTM Hub can no longer be reached.** The card always targets the XTM Hub the platform was registered with, so changing `XTM_HUB_DEFAULT_URL` does not unlock it. When that XTM Hub is gone for good, or its address on record is refused, remove the registration on both sides:
+
+1. On XTM One, an administrator calls `DELETE /api/v1/xtm-hub/registration` with an API key. The key must be an administrator's and cover the REST API: a read-only key, or one restricted to selected agents, gets a 403.
+
+    ```bash
+    curl -X DELETE https://<your-xtm-one>/api/v1/xtm-hub/registration \
+      -H "Authorization: Bearer fcp-..."
+    ```
+
+    XTM One removes its own record of the registration (the stored token, who connected the platform and the workspace) without telling the XTM Hub. The removal is recorded in the audit log; calling it again when nothing is registered changes nothing. The card then shows `Not connected`, and `Connect to XTM Hub` targets the default XTM Hub (`XTM_HUB_DEFAULT_URL`).
+2. On the XTM Hub the platform was registered with, if people can still open it, an administrator of the XTM Hub unregisters the platform. Otherwise the organization still counts it as a connected product there.
+
+Use this only when `Disconnect from XTM Hub` cannot work: it does both steps at once. On a trial licence the card offers no `Connect to XTM Hub`, so do not remove the registration of a trial.
 
 **Connecting from the XTM Hub.** When you start from the XTM Hub (its `Connect` product dialog for XTM One), you land on this card with an `Authorize connection` dialog that names the XTM Hub XTM One will use: the one configured here, never an address passed by the link. `Connect to XTM Hub` in the dialog opens the XTM Hub in a browser tab and continues as above; `Cancel` closes the dialog and changes nothing. If you are signed out, sign in first and you come back to the dialog. The dialog does not open when the platform is already connected, and a platform on a trial licence offers no `Connect`. If the XTM Hub cannot be reached, the dialog says why and `Connect to XTM Hub` stays disabled. The same happens when the XTM Hub address on record is not one a connection accepts: the dialog says so. Someone who is not an administrator sees a `Contact your administrator` message instead, because only an administrator can connect XTM One to the XTM Hub.
 
