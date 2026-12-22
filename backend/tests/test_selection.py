@@ -406,6 +406,18 @@ def test_e2e_runs_video_studio_for_its_specs_and_its_ui_only(graph):
     assert not e2e_projects(["frontend/src/pages/evaluations/List.tsx"], graph)["video-studio"]
 
 
+def test_the_parsers_follow_the_container_s_cpu_quota(tmp_path, monkeypatch):
+    # 48 parsers on a sandbox's 2 CPU quota took 77 s where 2 took 13 s (#6442).
+    monkeypatch.setattr(selection.os, "process_cpu_count", lambda: 48)
+    quota = tmp_path / "cpu.max"
+    assert selection._cpus(quota) == 48  # no cgroup file
+    for written, cpus in (("200000 100000", 2), ("150000 100000", 2), ("max 100000", 48), ("9900000 100000", 48)):
+        quota.write_text(f"{written}\n", encoding="utf-8")
+        assert selection._cpus(quota) == cpus
+    quota.write_text("unreadable", encoding="utf-8")
+    assert selection._cpus(quota) == 48
+
+
 # The real tree, read once: what CI's select job reads.
 
 _PERSONA = "backend/app/agents/seed_data/agent_persona/aev-detection-rules-generator.md"
