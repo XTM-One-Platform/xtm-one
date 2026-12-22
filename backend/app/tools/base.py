@@ -1415,6 +1415,11 @@ class ToolDefinition:
             for others, the predicate on a call's arguments that is ``True``
             when that call changes nothing (``sandbox_run_command`` with a
             ``run_id`` and no ``stop`` only waits for a running command).
+        awaits_writes: A read-only call of the tool can wait for a job an
+            earlier call started, whose writes land during that wait (a check
+            run saves the files it wrote when it ends): the cached reads are
+            dropped after it as after a write
+            (:func:`call_keeps_cached_reads`).
         landed_probe: For a write whose effect a resumed turn cannot see in
             its sandbox workspace (an issue, a commit on a remote branch),
             the coroutine on a call's arguments that tells whether an
@@ -1496,6 +1501,7 @@ class ToolDefinition:
     read_only: bool = False
     writes: bool = False
     read_only_call: Callable[[Mapping[str, Any]], bool] | None = field(default=None, compare=False, repr=False)
+    awaits_writes: bool = False
     #: A tool its name reads as a write that CHECKS the state another write
     #: changes (``sandbox_run_command`` runs a lint or a test suite on the
     #: workspace the edit tools change): the loop breaker starts its counts over
@@ -1565,6 +1571,21 @@ def call_is_read_only(definition: ToolDefinition | None, arguments: Mapping[str,
             "read_only_call of tool '%s' failed; the call is treated as a write", definition.name, exc_info=True
         )
         return False
+
+
+def call_keeps_cached_reads(definition: ToolDefinition | None, arguments: Mapping[str, Any] | None) -> bool:
+    """Whether the results read before a call of *definition* still stand after it (#4596).
+
+    ``True`` for a call its tool declares read-only (:func:`call_is_read_only`),
+    except two that change what another read of the run shows: a wait for a job
+    whose writes land meanwhile (:attr:`ToolDefinition.awaits_writes`), and a
+    call that stores its result in the workset or the sandbox workspace.
+    """
+    if definition is None or definition.awaits_writes:
+        return False
+    if arguments and (WORKSET_INGEST_ARGUMENT in arguments or WORKSPACE_PATH_ARGUMENT in arguments):
+        return False
+    return call_is_read_only(definition, arguments)
 
 
 #: Seconds a landed probe may take before the guard holds the repeat back as before.

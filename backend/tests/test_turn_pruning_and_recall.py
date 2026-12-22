@@ -20,6 +20,8 @@ Plus the transcript-derived preload of tool groups across turns.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from app.llm.base import ChatMessage, ChatResponse
@@ -701,6 +703,82 @@ async def test_a_working_window_turn_of_four_reads_never_loops_on_its_own_replay
     assert len(llm.recalled) <= 2, llm.recalled
     baseline = 2 * 4 * (payload + len("page 1 "))
     assert sum(llm.request_chars) <= 2 * baseline, (llm.request_chars, baseline)
+
+
+class _ProbingLLM(_ScriptedLLM):
+    """Reads four pages two per round, then re-calls one cleared page per round
+    (at most six), a small ``inspect_my_traces`` call beside each round.
+    *parallel*: a round is one batch; else each of its calls is its own."""
+
+    def __init__(self, *, parallel: bool) -> None:
+        super().__init__([])
+        self.parallel = parallel
+        self.rounds = 0
+        self.recalls = 0
+        self.queue: list[ToolCall] = []
+
+    async def chat(self, messages: Any, model: Any = None, tools: Any = None, **kwargs: Any) -> Any:  # type: ignore[override]
+        if not self.queue:
+            pages = self._next_pages(messages)
+            if not pages:
+                return ChatResponse(content="The four pages say the same plan.", model="stub")
+            self.rounds += 1
+            self.queue = [
+                *(_call(f"r{self.rounds}p{q}", q) for q in pages),
+                ToolCall(id=f"probe{self.rounds}", name="inspect_my_traces", arguments={"n": self.rounds}),
+            ]
+        size = len(self.queue) if self.parallel else 1
+        batch, self.queue = self.queue[:size], self.queue[size:]
+        return _tool_call_response(*batch)
+
+    def _next_pages(self, messages: list[ChatMessage]) -> list[int]:
+        if self.rounds < 2:
+            return [[1, 2], [3, 4]][self.rounds]
+        bodies = [
+            (m.tool_call_id or "", m.content or "") for m in messages if m.role == "tool" and m.name == "get_page"
+        ]
+        full = {int(cid[-1]) for cid, body in bodies if not al._is_curation_stub(body)}
+        missing = sorted({1, 2, 3, 4} - full)
+        if not missing or self.recalls >= 6:
+            return []
+        self.recalls += 1
+        return missing[:1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_quiet_langfuse")
+@pytest.mark.parametrize("parallel", [True, False], ids=["parallel", "sequential"])
+async def test_a_declared_read_beside_the_re_calls_never_re_opens_the_cycle(parallel: bool) -> None:
+    """#4596 reopened: ``inspect_my_traces`` reads as a write by its unknown
+    verb. Declared read-only, it leaves the cache standing: each page runs
+    once, its re-call is served and pinned, and no page is stubbed twice."""
+    assert al._is_write_tool("inspect_my_traces"), "the premise: the fallback reads it as a write"
+    composite, executed = _reader_executor(payload_chars=30_000)
+    probe = CallableToolExecutor()
+
+    async def _probe(**kwargs: Any) -> str:
+        return f"trace {kwargs.get('n')}"
+
+    probe.register("inspect_my_traces", _probe)
+    composite.add_tools([ToolDefinition(name="inspect_my_traces", description="traces", read_only=True)], probe)
+    llm = _ProbingLLM(parallel=parallel)
+    messages = [ChatMessage(role="user", content="analyse the plan")]
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=40,
+        progressive_tools=False,
+        working_window_tokens=60_000,
+    )
+
+    assert response.content == "The four pages say the same plan."
+    assert llm.recalls, "the premise: a page was cleared and re-called"
+    assert sorted(e["q"] for e in executed) == [1, 2, 3, 4], "each page executed once"
+    for q in (1, 2, 3, 4):
+        bodies = [m.content or "" for m in messages if m.role == "tool" and (m.tool_call_id or "").endswith(f"p{q}")]
+        assert sum(al._is_curation_stub(b) for b in bodies) <= 1, (q, "stubbed at most once")
 
 
 # ---------------------------------------------------------------------------
