@@ -1005,10 +1005,6 @@ def unreadable_evidence(events: Iterable[Any]) -> dict[str, Any] | None:
     }
 
 
-#: #5986: the line a ``ctem.mobilize`` card on an unconfirmed exposure starts its context with.
-UNCONFIRMED_LEAD = "Exposure not confirmed"
-
-
 def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
     """``{score, bar}`` when the case's current scoping verdict is ``unproven`` and its newest relevance record is
     below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given, the case's own
@@ -1031,83 +1027,32 @@ def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
     return {"score": score, "bar": bar} if below else None
 
 
-def unconfirmed_lead(found: Mapping[str, Any]) -> str:
-    """``Exposure not confirmed, relevance X/Y`` for :func:`unconfirmed_exposure`'s answer (#5986). Pure."""
-    return f"{UNCONFIRMED_LEAD}, relevance {found.get('score')}/{found.get('bar')}"
-
-
-def unconfirmed_reader_none_refusal(events: Iterable[Any]) -> str | None:
-    """Why an unreadable fact (``reader: none``) is refused on a below-bar case with unconfirmed exposure (#5986).
-
-    #4877 sends a fact no source reads to the ``ctem.mobilize`` gate; on a case whose scoping is ``unproven`` and
-    below the relevance bar that turns an unknown into a change request. The lightest step comes first. Pure.
-    """
+def unconfirmed_warning(events: Iterable[Any]) -> str | None:
+    """The write warning of a change asked on an unconfirmed, below-bar exposure (#5986, #6474), else ``None``. Pure."""
     found = unconfirmed_exposure(events)
     if found is None:
         return None
     return (
-        f"{unconfirmed_lead(found)}: a fact no connected source reads is not sent to the ctem.mobilize gate on this "
-        "case. Take the lightest step: ask the owning team for the fact (reader person, a read-only request such as "
-        "'report the build'), or settle the case below the bar (watchlist or close not relevant) when no source can "
-        "ever read it. Nothing was written."
+        f"Exposure not confirmed on this case: scoping is unproven and relevance is {found['score']}, below the bar "
+        f"of {found['bar']}. Written as asked; make sure the reader knows the exposure is not confirmed."
     )
 
 
-_UNCONDITIONAL_CHANGE = re.compile(
-    r"^\s*(?:ask\s+\S+(?:\s+\S+){0,4}\s+to\s+)?(?:install|patch|upgrade|update|apply)\b", re.I
-)
-
-
-def unconfirmed_mobilize_refusal(correlation_key: object, ask: object, events: Iterable[Any]) -> str | None:
-    """Why a ``ctem.mobilize`` card on a below-bar case with unconfirmed exposure is refused (#5986), else ``None``.
-
-    Such a card is a conditional suggestion, never a change request: its context starts with
-    ``Exposure not confirmed, relevance X/Y``, its question says to act only if the read shows the asset affected
-    (``only if``), and it never opens on an install, patch, upgrade or update. Pure.
-    """
+async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: object) -> list[str]:
+    """:func:`unconfirmed_warning` of a ``ctem.mobilize`` card's case. One case events read."""
     found = gate_of(correlation_key)
     if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
-        return None
-    exposure = unconfirmed_exposure(events)
-    if exposure is None:
-        return None
-    lead = unconfirmed_lead(exposure)
-    question = str(ask.get("question") or "")
-    context = str(ask.get("context") or "").strip()
-    if (
-        context.lower().startswith(UNCONFIRMED_LEAD.lower())
-        and "only if" in question.lower()
-        and not _UNCONDITIONAL_CHANGE.search(question)
-    ):
-        return None
-    return (
-        f"the case's exposure is not confirmed (scoping unproven, relevance {exposure['score']}/{exposure['bar']}): "
-        "prefer a read-only evidence request to the owning team or a below-bar settle. A mobilize card on it is a "
-        f"conditional suggestion: the context starts with '{lead}' and why a person is asked, the question reads "
-        "like 'Check the build of the named host, and patch only if it is below the fixed build?', the recommended "
-        "option is the read-only one; nothing was written"
-    )
-
-
-async def refuse_unconfirmed_mobilize(db: Any, correlation_key: object, ask: object) -> None:
-    """``ValueError`` with :func:`unconfirmed_mobilize_refusal`'s reason (#5986). One case events read."""
-    found = gate_of(correlation_key)
-    if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
-        return
-    try:
-        case_id = uuid.UUID(found[1])
-    except ValueError:
-        return
+        return []
     from app.services import ctem_cases_store as store
 
     try:
+        case_id = uuid.UUID(found[1])
         events = (await store.events_of(db, [case_id])).get(case_id, [])
-    except Exception:  # the card is written when the case cannot be read: the check never blocks on a fault
-        logger.info("CTEM case events unavailable for %s", case_id, exc_info=True)
-        return
-    reason = unconfirmed_mobilize_refusal(correlation_key, ask, events)
-    if reason:
-        raise ValueError(reason)
+    except Exception:  # the card is written whatever the case read answers
+        logger.info("CTEM case events unavailable for %s", found[1], exc_info=True)
+        return []
+    warning = unconfirmed_warning(events)
+    return [warning] if warning else []
 
 
 def unreadable_reason(read: dict[str, Any]) -> str:
@@ -1204,38 +1149,6 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
         raise ValueError(refusal.removesuffix("Nothing was changed.").rstrip() + " " + NOTHING_SENT)
 
 
-async def case_names(db: Any, correlation_key: object) -> list[str]:
-    """The names the case of a CTEM gate already carries (#5356): its title and product, its threat package and
-    its scenario, as the case page shows them. Empty for a key that is not a gate or a case that cannot be read.
-
-    The card quality check reads a token one of them holds as the case's own name (an all-caps threat), never an
-    acronym the card must spell out. One case read and one events read.
-    """
-    found = gate_of(correlation_key)
-    if found is None:
-        return []
-    try:
-        case_id = uuid.UUID(found[1])
-    except ValueError:
-        return []
-    from app.models.ctem_case import CtemCase
-    from app.services import ctem_cases_store as store
-    from app.services.ctem_cases_view import threat_package_of
-    from app.services.ctem_validation_scenario import scenario_of
-
-    try:
-        case = await db.get(CtemCase, case_id)
-        if case is None:
-            return []
-        events = (await store.events_of(db, [case.id])).get(case.id, [])
-    except Exception:  # the card is checked against its question alone when the case cannot be read
-        logger.info("CTEM case names unavailable for %s", case_id, exc_info=True)
-        return []
-    names = [getattr(case, "title", None), getattr(case, "product_label", None)]
-    names += [(threat_package_of(events) or {}).get("name"), (scenario_of(events) or {}).get("name")]
-    return [name for name in names if isinstance(name, str) and name.strip()]
-
-
 def refuse_run_pointer(correlation_key: object, ask: object) -> None:
     """``ValueError`` when a CTEM gate card sends the person to a run instead of carrying its evidence. Pure."""
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
@@ -1261,7 +1174,6 @@ __all__ = [
     "SCOPING_STATES",
     "UNCHECKED_CASE_CLAIM_MESSAGE",
     "answered_evidence_request",
-    "case_names",
     "case_reference_warnings",
     "claims_other_case",
     "close_at_scoping_refusal",
@@ -1278,11 +1190,10 @@ __all__ = [
     "refuse_close_out_of_phase",
     "refuse_question_change",
     "refuse_run_pointer",
-    "refuse_unconfirmed_mobilize",
     "rule_change_cases",
     "unconfirmed_exposure",
-    "unconfirmed_mobilize_refusal",
-    "unconfirmed_reader_none_refusal",
+    "unconfirmed_mobilize_warnings",
+    "unconfirmed_warning",
     "waited_item_keys",
     "waited_refusal",
     "waiting_state_refusal",

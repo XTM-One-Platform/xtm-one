@@ -13,7 +13,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.services import ctem_case_assets as case_assets
+from app.services import ctem_gate_order as gate_order
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 T0 = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
@@ -71,6 +74,17 @@ async def test_the_tool_answer_names_the_parts_not_read(env: SimpleNamespace) ->
         },
     )
     assert json.loads(answer)["updated"]["evidence_assets_not_read"] == ["developer laptops host-a"]
+
+
+async def test_the_tool_answer_warns_on_a_change_asked_on_an_unconfirmed_exposure(
+    env: SimpleNamespace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gate_order, "unconfirmed_exposure", lambda _events: {"score": 30, "bar": 50})
+    request = {"what": "the build", "assets": "host-a", "reader": "none", "remediation": "update, proven by the build"}
+    answer = await env.call("update_ctem_case", case_id=str(env.case.id), evidence_request=request)
+    updated = json.loads(answer)["updated"]
+    assert "evidence_request" in updated["changed"] and "below the bar of 50" in updated["warning"]
 
 
 async def test_the_tool_answer_has_no_key_when_every_part_is_a_host(env: SimpleNamespace) -> None:  # noqa: F811
