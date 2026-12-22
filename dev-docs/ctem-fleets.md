@@ -1863,11 +1863,14 @@ Remediation Coordinator declares its `mode`, `ticket`, `applied_change` or
 slots (EDR/XDR, SIEM, beside ticketing and notification), under
 `ctem.production_change`, and is written on the case with `update_ctem_case`
 `applied_change` {integration, kind (`ioc_prevention`, `detection_rule`,
-`configuration`, `control_restored`), pushed, ids, rollback}: one
+`configuration`, `control_restored`), pushed, ids, rollback, technique, asset,
+replaces, rules}: one
 `applied_change` event in the remediation phase that moves an open case to
 `remediating`. Sigma stays detection (converted and deployed as a rule); only
 indicators and the EDR custom rules that support it go to prevention mode. The
-re-test still closes the case.
+re-test still closes the case. `rules` holds one entry per id ({id, title,
+techniques, change (`created` or `modified`), rollback}), so a rule is judged
+and rolled back alone (ctem-cases.md, "An overlap is a question").
 
 The coverage scenario starts after the validation decision (#2102, Sam, 25 Nov
 2026). OpenAEV builds a scenario from every security coverage it receives and
