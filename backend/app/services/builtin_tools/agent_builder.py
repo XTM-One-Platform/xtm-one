@@ -10259,9 +10259,10 @@ def build_agent_builder_tool(
                     else:
                         if outline:
                             parts.append("")
+                        # A caller with no account has no update_skill to be sent to (#6513).
+                        advice = "; change it alone with update_skill mode 'replace_section'" if uid else ""
                         parts.append(
-                            f"Section '{found.title}' (characters {found.start}-{found.end}, verbatim; "
-                            "change it alone with update_skill mode 'replace_section'):"
+                            f"Section '{found.title}' (characters {found.start}-{found.end}, verbatim{advice}):"
                         )
                         parts.append(body[found.start : found.end])
                 return "\n".join(parts)

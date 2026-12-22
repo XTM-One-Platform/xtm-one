@@ -349,7 +349,10 @@ def test_a_delegated_concierge_turn_with_no_user_wires_the_concierge_groups_only
     from app.services.health import identity
 
     added: list[str] = []
-    composite = SimpleNamespace(add_tools=lambda definitions, _executor: added.extend(d.name for d in definitions))
+    composite = SimpleNamespace(
+        add_tools=lambda definitions, _executor: added.extend(d.name for d in definitions),
+        withhold=lambda _names, _reason: None,
+    )
     experimenter = SimpleNamespace(id=uuid.uuid4(), health_role="experimenter", is_company_managed=True)
     principal = identity.health_principal_for(experimenter, None)
     groups = ["health_specialists", "flow_builder", "platform_insights", "fleets"]

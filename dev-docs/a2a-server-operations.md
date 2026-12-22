@@ -188,6 +188,13 @@ chains) records on its `trigger_payload` (`assignment_engine.trigger_assignment`
 
 A channel sender with no account gets the same builder surface.
 
+A platform tool the agent carries and such a turn leaves out is withheld by name
+with its reason (`agent_chat._withhold_account_tools`: one reason for a partner's
+task, one for a caller with no account), so `load_tools` and a call say why
+instead of "not enabled for this agent". The skills prompt's capabilities line
+leaves out the groups withheld whole (`agent_chat._builtin_groups_withheld`), and
+`get_skill` does not point such a caller at `update_skill`.
+
 Two things follow that are worth knowing before you bind:
 
 - **Shared state is shared.** `shared_state` is read by internal users of the

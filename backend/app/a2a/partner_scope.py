@@ -58,6 +58,10 @@ PARTNER_TASK_PAYLOAD_KEY = "a2a_partner_task"
 PARTNER_PRINCIPAL_PAYLOAD_KEY = "a2a_partner_principal"
 #: Why a partner task has no ``computer_use`` function, as the model is told.
 RUNNERS_WITHHELD_REASON = "an external A2A partner's task never drives an enrolled machine"
+#: Why a partner task lacks a platform tool its agent carries, as the model is told (#6513).
+PLATFORM_TOOLS_WITHHELD_REASON = (
+    "this turn answers an external A2A partner, which gets only a read-only part of the platform tools"
+)
 
 
 @dataclass(frozen=True)
