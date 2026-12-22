@@ -1140,7 +1140,7 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
 | `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
-| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit entries whose `event_status` is `error`) vs the 7-day mean; authorization denials (`unauthorized`, 403 `FORBIDDEN_ACCESS`) are left out of the count and the mean and listed apart as evidence of a pass (count, actor, denied action, the XTM One agent, trace and tool when its 403 tool errors match), never a recommendation to widen rights (#4465) | at least 3 and rate over 2 x the mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
+| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit entries whose `event_status` is `error`) vs the 7-day mean; authorization denials (403 `FORBIDDEN_ACCESS`, written by OpenCTI with `event_scope` `unauthorized` and `event_status` `error`) are left out of the count and the mean and listed apart as evidence of a pass (count, actor, denied action, the XTM One agent, trace and tool when its 403 tool errors match), never a recommendation to widen rights (#4465) | at least 3 and rate over 2 x the mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
 **OpenAEV** (`health-module-checks`, section OpenAEV):
@@ -1224,8 +1224,10 @@ source (13.4 scope).
     `get_opencti_data_completeness` (#2997: knowledge objects in total, without
     author and without marking, by the `nil` filter operator on `createdBy` and
     `objectMarking`, platform-wide),
-    `get_opencti_error_rate` (Activity log entries with `event_status` error per day over
-    7 days; the role needs SETTINGS_SECURITYACTIVITY, else the check is `not_run`).
+    `get_opencti_error_rate` (Activity log entries with `event_status` error, denials left
+    out by `event_scope`, per 24 h over 7 days; read from `auditsDistribution`, since OpenCTI
+    refuses `event_status` as a filter key from 7.261215.0; the role needs
+    SETTINGS_SECURITYACTIVITY, else the check is `not_run`).
   - OpenAEV: `get_openaev_platform_health` (version, licence, settings sanity, the
     OpenCTI and OpenCRQ links: enabled and URL set), `list_openaev_expectations_due`,
     `get_openaev_data_health` (scenarios, simulations and atomic testings: totals and
@@ -1373,7 +1375,7 @@ source (13.4 scope).
 | S15a-2 | Orchestrator `module_round` schedule replacing the daily branch of the triggers pass (13.2) | no |
 | S15b-1 | Allow-list reshaped to the 13.5 lists (connector and feed tools removed, existing module reads added), renamed `MODULE_CHECKER_TOOLS`, scope test (o) | no |
 | S15b-2a | OpenCTI module health reads (`list_opencti_background_tasks`, `get_opencti_managers`, `get_opencti_platform_queues`, `list_opencti_stream_consumers`, `get_opencti_licence`), allow-listed, classifier and snapshot tests, `backend-snapshots` regenerated | no |
-| S15b-2b | OpenCTI `get_opencti_data_health` (objects created and updated per day over 7 days, total and newest creation, newest works with errors or timed out, platform-wide) and `get_opencti_error_rate` (Activity log entries with `event_status` error per day over 7 days), allow-listed, same tests | no |
+| S15b-2b | OpenCTI `get_opencti_data_health` (objects created and updated per day over 7 days, total and newest creation, newest works with errors or timed out, platform-wide) and `get_opencti_error_rate` (Activity log entries with `event_status` error, denials left out, per 24 h over 7 days), allow-listed, same tests | no |
 | S15b-2c | OpenAEV `get_openaev_platform_health` (`GET /api/settings`: version, licence, XTM Composer, XTM Hub, SMTP and IMAP; `GET /api/tenants/{tenant}/tenant-settings`: OpenCTI and OpenCRQ links enabled and URL set; OpenAEV exposes no last call result of a link, so that part is `not_run`) and `list_openaev_expectations_due` (`GET /api/injects/expectations`, READ on SIMULATION: expectations with no result yet by type, overdue, oldest) in a new `providers/openaev/health_reads.py`, allow-listed, same tests | no |
 | S15b-2c2 | OpenAEV `get_openaev_data_health` (`POST /api/scenarios/search`, `/api/exercises/search`, `/api/atomic-testings/search` with `size` 1, `totalElements` only: totals, updates in the last 7 days vs the 3 weeks before, since `*_created_at` is not `@Queryable`; simulations `RUNNING` 24 h past `exercise_end_date`; simulations `CANCELED` in 24 h, OpenAEV having no failed status; completeness and duplicate assets not exposed by the search API) and `get_openaev_error_rate` (atomic testings with `inject_status` in `ExecutionStatus.ERROR_STATUSES` per day over 7 days by `inject_updated_at`, with the daily mean; no platform error log in the OpenAEV API) in the same file, allow-listed, same tests | no |
 | S15b-2c3 | #2997 S3: `get_openaev_data_health` reads `GET /api/tenants/{tenant}/xtm-one/health/data` (OpenAEV #10040): completeness gaps with dynamic asset groups resolved, duplicate assets by hostname and IP, the OpenCTI link's last call; an older OpenAEV answers not exposed with the cause, so those checks stay `not_run`; playbook `health-module-checks` rows updated | no |
