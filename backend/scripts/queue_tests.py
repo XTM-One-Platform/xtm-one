@@ -75,8 +75,9 @@ CONTINUE = ("--continue-on-collection-errors",)
 #: The most xdist workers a sandbox run takes: the python-dev container has 2 CPUs and 4 GiB, and each
 #: worker collects every file of its process, so more would cost memory and time.
 WORKERS = 2
-#: Files of one pytest process (the workers of one process hold what its files import until it ends).
-BATCH = 200
+#: Files of one pytest process: its workers keep what its files load until it ends. Two workers on 137 files
+#: passed 3.7 GB, on 50 of the same files they peak at 1.9 GB (#6442).
+BATCH = 50
 #: Files reading the parsed source of one pytest process.
 GATE_BATCH = 1
 #: Seconds of one worker a selection may weigh before it is run in parts (``--part``).
