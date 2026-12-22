@@ -10808,7 +10808,9 @@ def _is_seeded_event_assignment(assignment: Any, agent: Any) -> bool:
     )
 
 
-def _with_entity_key(assignment: Any, agent: Any, payload: dict | None, trigger_context: dict | None) -> dict | None:
+def _with_entity_key(
+    assignment: Any, agent: Any, payload: dict[str, Any] | None, trigger_context: dict[str, Any] | None
+) -> dict[str, Any] | None:
     """*trigger_context* with the entity key of a pushed event of a seeded assignment (#6507).
 
     Unchanged for any other assignment, an event naming no single entity, and a

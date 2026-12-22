@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.agents.opencti_pir_desk import PIR_DESK_ASSIGNMENTS
+from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.orchestration import OrchestrationExecution
@@ -55,8 +56,8 @@ def _suppressed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(ae, "_refuse_if_ai_disabled", _ai_on)
     monkeypatch.setattr(ae, "_wake_reconciler", _no_wake)
     monkeypatch.setattr(ae, "publish_run_event", _publish)
-    monkeypatch.setattr(ae.settings, "integration_event_queue_enabled", False)
-    monkeypatch.setattr(ae.settings, "assignment_queue_enabled", True)
+    monkeypatch.setattr(settings, "integration_event_queue_enabled", False)
+    monkeypatch.setattr(settings, "assignment_queue_enabled", True)
     return raised
 
 
@@ -103,8 +104,13 @@ async def _push(db: Any, assignment_id: uuid.UUID, payload: dict[str, Any]) -> s
     async with db.sessions() as session:
         assignment = await session.get(Assignment, assignment_id)
         agent = await session.get(Agent, assignment.agent_id)
-        context = {"type": "webhook", "scope": "integration", "provider": "opencti", "integration_id": "i1"}
-        context = {**context, "body": payload}
+        context = {
+            "type": "webhook",
+            "scope": "integration",
+            "provider": "opencti",
+            "integration_id": "i1",
+            "body": payload,
+        }
         run_id = await ae.trigger_assignment(
             assignment=assignment,
             agent=agent,
@@ -121,6 +127,16 @@ async def _push(db: Any, assignment_id: uuid.UUID, payload: dict[str, Any]) -> s
 async def _runs(db: Any) -> list[AssignmentRun]:
     async with db.sessions() as session:
         return list((await session.execute(select(AssignmentRun).order_by(AssignmentRun.created_at))).scalars())
+
+
+def _payload(run: AssignmentRun) -> dict[str, Any]:
+    assert run.trigger_payload is not None
+    return run.trigger_payload
+
+
+def _context(run: AssignmentRun) -> dict[str, Any]:
+    assert run.trigger_context is not None
+    return run.trigger_context
 
 
 async def _set(db: Any, run_id: Any, **values: Any) -> None:
@@ -162,7 +178,7 @@ async def test_a_burst_on_a_seeded_assignment_queues_every_event_and_runs_them_o
         runs = await _runs(db)
         assert [run.status for run in runs] == ["running"] + [ae.QUEUED_RUN_STATUS] * 30
         assert _suppressed == []
-        assert ae.settings.assignment_queue_max_depth < 30
+        assert settings.assignment_queue_max_depth < 30
 
         # However long they wait: an hour-old backlog is promoted in full.
         for run in runs[1:]:
@@ -174,7 +190,7 @@ async def test_a_burst_on_a_seeded_assignment_queues_every_event_and_runs_them_o
             if not in_flight:
                 break
             assert await ae.drain_assignment_queues() == 0, "nothing starts beside the run in flight"
-            finished.append(in_flight[0].trigger_payload["data"]["id"])
+            finished.append(_payload(in_flight[0])["data"]["id"])
             await _finish(db, in_flight[0].id)
             await ae.drain_assignment_queues()
 
@@ -198,7 +214,7 @@ async def test_two_updates_of_one_entity_are_one_waiting_run_with_the_latest_pay
         waiting = {str(run.id): run for run in await _runs(db) if run.status == ae.QUEUED_RUN_STATUS}
         assert set(waiting) == {first, other, again}
         assert waiting[str(first)].trigger_payload == _event("report--b", kind="update", name="v2")
-        context = waiting[str(first)].trigger_context
+        context = _context(waiting[str(first)])
         assert context["body"]["data"]["name"] == "v2"
         assert context[ae.QUEUE_ORIGIN_KEY] == ae.INTEGRATION_EVENT_QUEUE_ORIGIN
         assert _suppressed == []
@@ -212,13 +228,13 @@ async def test_a_run_no_worker_started_takes_the_update_but_a_handed_back_one_do
         first = await _push(db, assignment_id, _event("report--a"))
         assert await _push(db, assignment_id, _event("report--a", kind="update", name="v2")) == first
         (run,) = await _runs(db)
-        assert run.status == "pending" and run.trigger_payload["data"]["name"] == "v2"
+        assert run.status == "pending" and _payload(run)["data"]["name"] == "v2"
 
         # Its checkpoint already read v2: v3 must not vanish into it.
-        await _set(db, first, trigger_context={**run.trigger_context, HANDED_BACK_KEY: {"attempt": 1}})
+        await _set(db, first, trigger_context={**_context(run), HANDED_BACK_KEY: {"attempt": 1}})
         later = await _push(db, assignment_id, _event("report--a", kind="update", name="v3"))
         assert later != first
-        assert [run.trigger_payload["data"]["name"] for run in await _runs(db)] == ["v2", "v3"]
+        assert [_payload(run)["data"]["name"] for run in await _runs(db)] == ["v2", "v3"]
 
 
 async def test_an_assignment_a_user_created_keeps_the_setting(_suppressed: list[str]) -> None:
@@ -232,5 +248,5 @@ async def test_an_assignment_a_user_created_keeps_the_setting(_suppressed: list[
         _running, skipped = await _runs(db)
         assert (skipped.status, skipped.stop_reason) == ("skipped", ae.OVERLAP_SUPPRESSED_STOP_REASON)
         assert ae.is_lost_run(skipped)
-        assert event_coalescing.ENTITY_CONTEXT_KEY not in skipped.trigger_context
+        assert event_coalescing.ENTITY_CONTEXT_KEY not in _context(skipped)
         assert _suppressed == ["run.suppressed"]
