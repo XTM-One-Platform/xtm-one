@@ -502,7 +502,7 @@ async def test_a_second_case_on_a_created_ticket_gives_each_section_its_own_step
     assert _record(second)["origin"] == ownership.CREATED
     for case in (second, first):
         await tk.sync_case(db, case, cast(Any, tracker), SYNC, integration="jira", base_url=BASE, now=NOW)
-    assert tracker.writes == ["body", "update:None"] and tracker.comments == []
+    assert tracker.writes == ["update:None", "body"] and tracker.comments == []
     head, one, two = tracker.body.split(tk.SHARED_SECTION_PREFIX)
     assert "2 XTM One CTEM cases" in head
     assert all(step in one and step not in two for step in STEPS)

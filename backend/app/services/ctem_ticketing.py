@@ -1108,12 +1108,20 @@ async def _written_digest(adapter: Any, key: str) -> str:
 
 
 async def _replace_body(
-    adapter: Any, key: str, draft: TicketDraft, records: Sequence[dict[str, Any]], *, replaced: Sequence[str] = ()
+    adapter: Any,
+    key: str,
+    draft: TicketDraft,
+    records: Sequence[dict[str, Any]],
+    *,
+    replaced: Sequence[str] = (),
+    with_fields: bool = False,
 ) -> tuple[str, str]:
     """Write *draft*'s description on a ticket the sync created, unless a person's words would be lost (#6448).
 
     Answers why the description was kept (``""`` when written) and the digest of what was written.
     *records* are the ticket's sync records, *replaced* the lines the sync is known to have written before.
+    *with_fields* writes the title and the fields too, first: a description is the last write, so a refusal
+    never leaves one nobody kept the digest of.
     """
     read = getattr(adapter, "read_body", None)
     if read is None:
@@ -1124,6 +1132,8 @@ async def _replace_body(
     )
     if reason:
         return reason, ""
+    if with_fields:
+        await adapter.update(key, draft, status=None)
     await adapter.rewrite_body(key, draft)
     return "", await _written_digest(adapter, key)
 
@@ -1211,12 +1221,10 @@ async def render_shared(
                 correlation,
             )
         records = [entry.get("sync") or {} for _member, entry in group]
-        kept, digest = await _replace_body(adapter, key, draft, records, replaced=replaced)
+        kept, digest = await _replace_body(adapter, key, draft, records, replaced=replaced, with_fields=True)
         if kept:
             steps = list(dict.fromkeys(step for plan in plans.values() for step in plan))
             await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
-        else:
-            await adapter.update(key, draft, status=None)
         if shared:
             await _label_shared(adapter, key, draft)
     except TicketingError as exc:
@@ -1224,7 +1232,7 @@ async def render_shared(
         return False
     for member, entry in _followers(case, ticket, others):
         previous = entry.get("sync") or {}
-        body = (
+        body: dict[str, Any] = (
             {"body_kept": kept}
             if kept
             else {
