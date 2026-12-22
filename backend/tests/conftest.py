@@ -292,7 +292,7 @@ def reap_loop_watchdogs() -> list[str]:
 
 
 @pytest.fixture
-def attack_never_downloaded(monkeypatch):
+def attack_never_downloaded(monkeypatch: pytest.MonkeyPatch) -> None:
     """The STIX extraction finds no ATT&CK unless a test says what it answers: the live bundles are never downloaded.
 
     Without a network the download did not return, and each test running the tool hung to the stall bound (#6442).
@@ -300,10 +300,10 @@ def attack_never_downloaded(monkeypatch):
     from app.integrations.providers import mitre_attack
     from app.services.stix_extraction import knowledge
 
-    async def configured():
+    async def configured() -> tuple[str, str]:
         return mitre_attack.DEFAULT_SOURCE_URL, ""
 
-    async def down(*_args, **_kwargs):
+    async def down(*_args: object, **_kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(knowledge, "_configured_source", configured)
