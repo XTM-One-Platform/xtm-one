@@ -225,7 +225,8 @@ now an alias is released, never deleted.
 `findings`): `filters.findings` on (off by default) pushes the findings, each
 with its asset upserted by its identity only (`sourceAssetId`, name,
 `categoryId` and `subcategoryId`, which `upsertPushedAssets` requires, and the
-identity `properties`; #5082), as OpenCRQ evidence
+identity `properties`, with the OS name and version when OpenCRQ declares
+them; #5082, #6497), as OpenCRQ evidence
 (`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
 200, run as the sync's owner (its OpenCRQ token writes). A transport failure
 (no response, an incomplete chunked read, a gateway 502/503/504) is tried again

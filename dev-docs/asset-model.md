@@ -278,7 +278,11 @@ pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound
 (a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
 criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
 the merged records hold (hostname, FQDN, cloud resource id, directory device id, hardware UUID, MAC, IP, AI
-endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
+endpoint URL). The OS name and version (`operatingSystem`, `osVersion`) go with them when the connected OpenCRQ
+declares the fields in its push input (`served_features`, OpenCRQ #1044), each the value the field precedence below
+picks among the non-OpenCRQ records; without the declaration, or without a known version, they are left out. The
+findings push sends the same two values: OpenCRQ writes the block whole, so omitting them would erase the version.
+A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
 asset with OpenCRQ's identity matcher and answers the canonical id. Each pushed asset names in `sameAs` the connector

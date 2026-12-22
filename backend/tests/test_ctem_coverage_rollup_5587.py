@@ -124,6 +124,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opens: bool) -> dict[str, Any]:
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(ctem_case_loop, "close_first_measured", _zero)
     monkeypatch.setattr(ctem_case_loop, "close_covered", _zero)
+    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _zero)
     return seen
 
 
@@ -137,7 +138,7 @@ async def test_a_version_the_inventory_holds_records_no_blind_spot(monkeypatch: 
         reader=reader,
         max_age_days=30,
         now=NOW,
-        covered=lambda name, field: field == "os_version" and name.startswith("mac-a"),
+        covered=lambda name, field, _ids: field == "os_version" and name.startswith("mac-a"),
     )
     assert result["counts"]["covered"] == 293
     assert [s.subject_ref for s in seen["recorded"]] == ["mac-x1"]
@@ -154,7 +155,7 @@ async def test_a_pass_opens_a_handful_of_cases_at_most(monkeypatch: pytest.Monke
         reader=reader,
         max_age_days=30,
         now=NOW,
-        covered=lambda _name, _field: False,
+        covered=lambda _name, _field, _ids: False,
     )
     assert seen["gated"] == health.MAX_CASES_PER_PASS
     assert result["counts"]["deferred"] == 40 - health.MAX_CASES_PER_PASS
@@ -180,7 +181,7 @@ async def test_a_pass_cut_by_its_deadline_closes_every_covered_device_on_resume(
             now=NOW,
             deadline=0.0,
             resume=resume,
-            covered=lambda _name, field: field == "os_version",
+            covered=lambda _name, field, _ids: field == "os_version",
         )
         if result["complete"]:
             break

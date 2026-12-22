@@ -160,6 +160,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(ctem_signals, "record_signal", _record)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
+    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _close_first_measured)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)

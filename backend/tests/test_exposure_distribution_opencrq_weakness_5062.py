@@ -118,5 +118,4 @@ async def test_served_features_reads_the_weakness_from_the_manifest(monkeypatch:
 
         monkeypatch.setattr(pm, "read_manifest", read)
         inputs = frozenset({ev.WEAKNESS_INPUT}) if with_weakness else frozenset()
-        assert await out.served_features("https://crq.example", {}) == (True, True, inputs)
-        assert await out._served("https://crq.example", {}) == (True, True)
+        assert await out.served_features("https://crq.example", {}) == (True, True, inputs, frozenset())

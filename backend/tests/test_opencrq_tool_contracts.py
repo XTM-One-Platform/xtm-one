@@ -861,7 +861,7 @@ READS = {
         (
             "URL: https://cmdb.acme.io/srv-0412",
             "Linked person: Jane Doe",
-            "Tags: primary-asset (hand-set), edr",
+            "Tags: primary-asset (no connector), edr",
         ),
         overrides={
             "supportingAssets.getSupportingAsset": {
