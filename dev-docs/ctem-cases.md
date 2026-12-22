@@ -2117,23 +2117,18 @@ administrator REST routes.
 
 Times later than the write (#6088): `update_ctem_case` reads the explicit UTC
 times in `evidence`, `note` and `reason` (`app/services/time_after_write.py`:
-ISO 8601 with an offset, or `HH:MMZ` / `HH:MM UTC` dated the day of the write)
-and names those later than the write plus 60 s. Nothing is refused: the text is
-stored, a system `note` event names the times on the case history, and the
-answer carries `time_after_write` and `time_note` so the agent corrects them in
-the same run. A time after a future-facing word (expires, due, scheduled, next,
-deadline, valid, SLA, target, review date, "by" right before the time) is a
-plan and is not read; a deadline noun followed by an observation verb ("target
-host read at") is still judged. A time inside a quoted span of its line is a
-quotation and is not read. A time equal, to the minute, to a planned field of
-the case (`sla_due_at`, `due_at`, `accepted_until`) or to the due time of a
-timer the writing run armed is a plan (#6390). The shared-state writer runs the
-same text rules through `value_times_after`, which also skips the leaves under
-a planned key (`due_at`, `next_check_at`); it ties to no object and passes no
-planned times. Work item notes are not checked. The task-result readers
-(`get_task_result`, `get_full_task_result`) run the same check on a delegated
-answer against the task's `completed_at` and add one `[platform]` line naming
-the times, so an orchestrator never relays them as observed.
+ISO 8601 with an offset, or `HH:MMZ` / `HH:MM UTC` with the date beside it, else
+dated the day of the write) and names those later than the write plus 60 s in
+its answer, as `time_after_write` and `time_note`. Nothing is refused, the text
+is stored as written and nothing about its times goes to the case history
+(#6496). The check does not tell a plan from an observation: the note says a
+planned time is fine and that a time with no date next to it is read as the same
+day's, and the agent judges. The shared-state writer answers the same line
+through `value_times_after`, which skips the leaves under a planned key
+(`due_at`, `next_check_at`). Work item notes are not checked. The task-result
+readers (`get_task_result`, `get_full_task_result`) run the same check on a
+delegated answer against the task's `completed_at` and add one `[platform]` line
+naming the times, with the same neutral wording.
 
 ## 9. UX decisions (round 1, 13 Nov 2026)
 

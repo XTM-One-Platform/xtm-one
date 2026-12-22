@@ -41,11 +41,6 @@ def test_a_date_written_after_the_time_is_read() -> None:
     assert times_after("read at 09:33 UTC (17 Dec 2026)", _AFTER_MIDNIGHT) == []
 
 
-def test_a_moved_plan_is_not_an_observation() -> None:
-    assert times_after("check moved to 18 Dec 2026 at 09:00 UTC", _AFTER_MIDNIGHT) == []
-    assert times_after("follow-up 22 Dec, 11:15 UTC", _AFTER_MIDNIGHT) == []
-
-
 def test_the_same_day_window_end_is_still_flagged() -> None:
     at = datetime(2026, 12, 17, 17, 1, 46, tzinfo=UTC)
     assert times_after("read between 16:53Z and 17:05Z", at) == ["17:05Z"]

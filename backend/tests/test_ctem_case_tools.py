@@ -245,6 +245,31 @@ async def test_an_agent_starts_a_case_and_the_event_names_it(env):
     assert events and events[0].actor == AGENT and env.db.commits == 1
 
 
+@pytest.mark.parametrize(
+    ("at", "note", "named"),
+    [
+        (datetime(2026, 12, 22, 7, 49, 36, tzinfo=UTC), "Launch queued for 08:06 UTC", ["08:06 UTC"]),
+        (datetime(2026, 12, 17, 17, 1, 46, tzinfo=UTC), "read between 16:53Z and 17:05Z", ["17:05Z"]),
+    ],
+)
+async def test_a_time_after_the_write_is_named_in_the_answer_only(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, at: datetime, note: str, named: list[str]
+) -> None:
+    """#6496: the agent gets the fact; the case history keeps its note and no platform correction."""
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return at
+
+    monkeypatch.setattr(tools_module, "datetime", _Clock)
+    body = json.loads(await env.call("update_ctem_case", case_id=str(env.case.id), note=note))
+    notes = [r for r in env.db.added if isinstance(r, CtemCaseEvent) and r.kind == "note"]
+    assert [(r.actor, r.reason) for r in notes] == [(AGENT, note)]
+    assert body["updated"]["time_after_write"] == named
+    assert "A planned time is fine" in body["updated"]["time_note"]
+
+
 async def test_an_agent_never_accepts_risk(env):
     answer = await env.call(
         "update_ctem_case",

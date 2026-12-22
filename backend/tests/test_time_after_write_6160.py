@@ -42,7 +42,7 @@ def test_observed_times_set_no_flag() -> None:
     assert value_times_after(value, _AT) == []
 
 
-def test_a_planned_key_is_not_an_observation() -> None:
+def test_a_planned_key_gets_no_warning() -> None:
     value = {
         "due_at": "2026-12-19T09:00:00Z",
         "next_check_at": "2026-12-20T09:00:00Z",
@@ -60,7 +60,7 @@ def test_lists_and_non_text_leaves_are_walked() -> None:
 def test_the_write_answer_carries_the_line_only_when_a_time_is_ahead() -> None:
     assert _times_after_write_line({"last_at": "2000-01-01T00:00:00Z"}, None) == ""
     line = _times_after_write_line(None, {"runs": [{"at": "2999-01-01T00:00:00Z"}]})
-    assert line.startswith("\nTimes later than this write") and "2999-01-01T00:00:00Z" in line
+    assert line.startswith("\nTimes read as later than this write") and "2999-01-01T00:00:00Z" in line
 
 
 def test_set_shared_state_answers_through_the_check() -> None:
