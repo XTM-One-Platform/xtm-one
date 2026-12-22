@@ -115,15 +115,16 @@ def chooses_close(option: object, label: object = None) -> bool:
     """Whether the option a person chose (its key, or its *label* as they read it) closes the case (#6506). Pure.
 
     The platform's own close options (:func:`closes_case`, :func:`closes_on_word`), or an option the asking agent
-    worded as the close of the case, whatever its key (``A``, "Close as not relevant now").
+    worded as the close of the case, whatever its key (``A``, "Close as not relevant now"). A wording that puts the
+    close off ("Keep it open until patched, then close as not exposed") is not one.
     """
     texts = [_OPTION_SEPARATORS.sub(" ", str(value or "").strip().lower()) for value in (option, label)]
     if any(_CLOSE_REFUSED.search(text) for text in texts):
         return False
     for text in texts:
-        if closes_case(text) or closes_on_word(text):
+        if closes_case(text):
             return True
-        if _CLOSE_CHOICE.search(text) and not _CLOSE_PUT_OFF.search(text):
+        if (closes_on_word(text) or _CLOSE_CHOICE.search(text)) and not _CLOSE_PUT_OFF.search(text):
             return True
     return False
 

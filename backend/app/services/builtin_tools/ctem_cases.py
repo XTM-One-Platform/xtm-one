@@ -1922,7 +1922,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
                 # #6279: a close (dismissed, or without its re-test) a person decided in their own words is applied
                 # from that answered decision, checked for provenance only; the agent read the words by meaning.
-                # #6506: the close option they chose counts the same for a not_relevant close.
+                # #6506: the close option they chose counts the same for a resolved, not_relevant close only: it
+                # never stands for the passing re-test of a mitigated case.
                 decided_in_words_by: str | None = None
                 if (
                     not accepting
@@ -1932,7 +1933,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
 
                     closer, in_words, decided = await answered_close(db, case, decision_item_id)
-                    not_relevant = str(resolution_kind or "").strip() == rules.NOT_RELEVANT
+                    not_relevant = (str(state or "").strip(), str(resolution_kind or "").strip()) == (
+                        "resolved",
+                        rules.NOT_RELEVANT,
+                    )
                     if closer and (in_words or not_relevant):
                         decided_in_words_by = closer
                     if closer and not_relevant:

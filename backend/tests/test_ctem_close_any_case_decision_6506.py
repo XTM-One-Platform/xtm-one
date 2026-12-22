@@ -89,6 +89,7 @@ def test_the_close_option_is_read_from_its_key_or_its_label(option: str, label: 
         ("D", "Close port 443 on the host"),
         ("D", "Close the ticket and patch again"),
         ("D", "Close the case once patched"),
+        ("D", "Keep it open until patched, then close as not exposed"),
         ("D", "Not relevant enough, ask the owner"),
         ("accept_risk", "Accept the risk"),
         ("", None),
@@ -183,10 +184,11 @@ async def test_another_option_on_a_catalog_gate_supports_nothing_and_refuses_not
     assert moved[0].evidence == "below the bar"
 
 
-async def test_a_not_relevant_choice_never_stands_for_the_retest(env: Any) -> None:  # noqa: F811
+@pytest.mark.parametrize("kind", ["", "not_relevant"])
+async def test_a_not_relevant_choice_never_stands_for_the_retest(env: Any, kind: str) -> None:  # noqa: F811
     """The option counts for the close it names: a mitigated case still needs its passing validation."""
     _item, said = await _close(
-        env, "ctem:scoping-unread:{case}", CLOSE, state="mitigated_watching", resolution_kind="", evidence="done"
+        env, "ctem:scoping-unread:{case}", CLOSE, state="mitigated_watching", resolution_kind=kind, evidence="done"
     )
     assert "passing validation" in said and env.case.state == "new"
 
