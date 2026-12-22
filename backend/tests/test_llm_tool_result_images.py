@@ -1117,9 +1117,9 @@ async def test_identical_read_file_content_calls_all_execute_and_all_show_pixels
         transcript = llm.requests[request_index]
         _assert_just_returned_reads_visible(transcript, [_FILE_A])
         visible = _file_bearing(transcript)
-        # Under the real budget every 377.5 KB image fits; what bounds the
-        # older, seen copies is the retention window of file-bearing groups.
-        assert len(visible) == min(request_index, al._RECENT_TOOL_FILES_KEEP)
+        # Under the real budget every 377.5 KB image fits, and one image past
+        # the retention window is too little to rewrite the history for.
+        assert len(visible) == request_index
         assert len(await _openai_image_parts(transcript)) == len(visible)
         _assert_no_contradiction(transcript)
     assert not any(al._DEDUP_CACHE_MARKER in (m.content or "") for m in _tool_msgs(messages))

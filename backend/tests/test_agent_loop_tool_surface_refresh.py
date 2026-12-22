@@ -225,6 +225,40 @@ async def test_a_failed_refresh_keeps_the_surface_and_says_so(_quiet_langfuse: N
     assert any(m.role == "system" and "could not be reloaded" in (m.content or "") for m in llm.seen[1])
 
 
+@pytest.mark.asyncio
+async def test_a_gated_refresh_appends_the_new_catalogue(_quiet_langfuse: None, monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "progressive_tools_min_tools", 1)
+
+    class _SystemRecordingLLM(_RecordingLLM):
+        system: list[list[str]] = []
+
+        async def chat(self, messages: list[ChatMessage], *args: Any, **kwargs: Any) -> ChatResponse:
+            self.system.append([m.content for m in messages if m.role == "system"])
+            return await super().chat(messages, *args, **kwargs)
+
+    composite, calls = _builder(changes_surface=True)
+    llm = _SystemRecordingLLM([_call("update_integration", "c1"), _answer()])
+    scoped = ScopedToolExecutor(composite, composite.all_tools)
+
+    await al.run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="add trigger_dag")],
+        tools=composite.all_tools,
+        executor=scoped,
+        max_iterations=4,
+        progressive_tools=True,
+        tool_surface_refresher=IntegrationSurfaceRefresher(composite, scoped, _new_build(calls), lambda tools: tools),
+    )
+
+    first, last = llm.system
+    assert last[: len(first)] == first, "what was sent is never rewritten"
+    added = "\n".join(last[len(first) :])
+    assert "replaces every earlier catalogue" in added
+    assert "trigger_dag" in added.split("replaces every earlier catalogue")[1]
+
+
 def test_the_note_names_the_change_and_caps_the_list() -> None:
     names = [f"tool_{i:02d}" for i in range(25)]
     note = al._surface_refresh_note(names, ["old_tool"], gated=True)
