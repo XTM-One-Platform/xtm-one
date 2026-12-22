@@ -2529,44 +2529,6 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
 SCOPED_PARTIAL_RUN = "This run validates the approved steps only, never the whole threat."
 
 
-#: The lead of a validation card whose case deployed two overlapping detection changes (#6043).
-OVERLAP_LEAD = "Overlap:"
-
-
-async def with_overlap_lead(
-    db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None, *, payload: object = None
-) -> Any:
-    """*ask* of a validation gate led by the case's overlapping detection changes (#6043), else as given.
-
-    Two deployed changes on one technique and scope are a duplicate to remove, never new coverage:
-    the card says so first, so nobody plans the newer one as a test of its own. A scoped gate
-    (:func:`keeps_agent_card`, #6101) decides on named steps only and gets no case-wide lead. Never raises.
-    """
-    if not ask or keeps_agent_card(ask, payload):
-        return ask
-    from app.services import ctem_control_measurement as measurement
-
-    case_id = measurement.case_id_of(correlation_key)
-    if case_id is None or OVERLAP_LEAD in str(ask.get("context") or ""):
-        return ask
-    from app.services import ctem_cases_store as store
-    from app.services.ctem_cases_view import overlap_sentence
-    from app.services.ctem_overlap_removal import removal_states
-
-    try:
-        events = (await store.events_of(db, [case_id])).get(case_id, [])
-        removals = await removal_states(db, events)
-    except Exception:  # the card is written whatever the case answers
-        logger.info("CTEM validation overlap unavailable for %s", case_id, exc_info=True)
-        return ask
-    line = overlap_sentence(events, removals)
-    if not line:
-        return ask
-    from app.services.decision_ask import full_context, lead_full_context
-
-    return lead_full_context(dict(ask), line, full_context(ask), _MAX_CONTEXT_CHARS)
-
-
 async def complete_gate_ask(
     db: AsyncSession,
     correlation_key: object,

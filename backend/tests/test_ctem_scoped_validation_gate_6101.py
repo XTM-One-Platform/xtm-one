@@ -11,7 +11,7 @@ Pinned without a database and without OpenAEV:
 - a single-inject re-test (``approved_inject_ids``) and a ``planned_steps`` re-test keep question and options;
 - ``validation_scope`` ``steps`` / ``build`` mark a gate scoped; ``atomic`` keeps its own path (#4913);
 - a whole-scenario gate with no scope field is unchanged (#4817, #5322);
-- a scoped gate gets no case-wide overlap lead (#6043); every completion is idempotent.
+- every completion is idempotent.
 """
 
 from __future__ import annotations
@@ -195,24 +195,3 @@ def test_an_atomic_gate_keeps_its_own_path() -> None:
     out = scenario_mod.complete_ask(_RETEST_ASK, _found(), None, "APT-X", atomic=True)
     assert out["context"] == _RETEST_ASK["context"]
     assert scenario_mod.is_atomic_gate(payload) and not scenario_mod.is_scoped_gate(payload)
-
-
-async def test_a_scoped_gate_gets_no_overlap_lead(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view
-
-    calls: list[Any] = []
-
-    async def _events_of(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
-        calls.append(ids)
-        return {ids[0]: []}
-
-    monkeypatch.setattr(store, "events_of", _events_of)
-    monkeypatch.setattr(view, "overlap_sentence", lambda _events, _removals=None: "Overlap: two changes on T1003.")
-    key = f"ctem:validation:{uuid.uuid4()}"
-    for ask, payload in ((_BUILD_ASK, _BUILD), (_RETEST_ASK, {"approved_inject_ids": ["i1"]})):
-        out = await scenario_mod.with_overlap_lead(None, key, ask, payload=payload)  # type: ignore[arg-type]
-        assert out == ask
-    assert calls == []
-    led = await scenario_mod.with_overlap_lead(None, key, _LAUNCH_ASK)  # type: ignore[arg-type]
-    assert str(led["context"]).startswith(scenario_mod.OVERLAP_LEAD)

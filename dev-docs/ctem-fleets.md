@@ -1865,9 +1865,10 @@ slots (EDR/XDR, SIEM, beside ticketing and notification), under
 `applied_change` {integration, kind (`ioc_prevention`, `detection_rule`,
 `configuration`, `control_restored`), pushed, ids, rollback}: one
 `applied_change` event in the remediation phase that moves an open case to
-`remediating`. Sigma stays detection (converted and deployed as a rule); only
-indicators and the EDR custom rules that support it go to prevention mode. The
-re-test still closes the case.
+`remediating`. The answer lists the other live detection changes on the same
+technique and scope as facts; the agent judges them (#6381). Sigma stays
+detection (converted and deployed as a rule); only indicators and the EDR custom
+rules that support it go to prevention mode. The re-test still closes the case.
 
 The coverage scenario starts after the validation decision (#2102, Sam, 25 Nov
 2026). OpenAEV builds a scenario from every security coverage it receives and

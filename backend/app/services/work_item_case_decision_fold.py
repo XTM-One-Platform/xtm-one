@@ -153,7 +153,8 @@ RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
 #: #6100: the kind of a rule change entry filed for a defect found on that rule (``ctem_cases.RULE_DEFECT``).
 RULE_DEFECT_KIND = "rule_defect"
-#: #6111: the kind of an entry removing a duplicate detection change (``ctem_overlap_removal.OVERLAP_REMOVAL``).
+#: #6111: the kind of an entry removing an overlapping detection change. None is filed since #6381; those filed
+#: before stay readable and answerable.
 OVERLAP_REMOVAL_KIND = "overlap_removal"
 #: The change entries that decide their rule alone: no card of the case folds into their decision.
 _RULE_ALONE_KINDS: frozenset[str] = frozenset({RULE_DEFECT_KIND, OVERLAP_REMOVAL_KIND})
