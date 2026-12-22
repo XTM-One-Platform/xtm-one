@@ -40,7 +40,6 @@ _STORED_RULE: dict[str, Any] = {
     "createdDateTime": "2026-11-10T08:00:00Z",
     "queryCondition": {"queryText": _QUERY},
     "schedule": {"period": "24H"},
-    "lastRunDetails": {"lastRunDateTime": "2026-11-10T09:00:00Z", "status": "completed"},
     "detectionAction": {
         "alertTemplate": {
             "title": "Test rule",
@@ -290,6 +289,73 @@ async def test_get_and_list_show_the_stored_fields(monkeypatch):
         assert text in got
     assert graph.calls[1]["params"] == {"$top": 50, "$filter": "isEnabled eq true"}
     assert "Node spawns a shell (id: 72)" in listed
+    # isEnabled and period, which Graph still returns, are shown when their replacements are absent.
+    for answer in (got, listed):
+        assert "Enabled: True | Period: 24H | Severity: low" in answer
+
+
+_NO_HISTORY = "Last run: not available (Microsoft Graph no longer returns run history"
+
+
+@pytest.mark.asyncio
+async def test_a_rule_without_run_details_says_run_history_is_not_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Graph retired lastRunDetails (#6510): said once, never as a blank last run."""
+    rules = [{**_STORED_RULE, "id": rule_id} for rule_id in ("72", "73", "74")]
+    graph = _Graph((200, _STORED_RULE), (200, {"value": rules}), (200, {"value": []}))
+    executor = _executor(monkeypatch, graph)
+
+    got = await _call(executor, "get_defender_detection_rule", rule_id="72")
+    listed = await _call(executor, "list_defender_detection_rules")
+    empty = await _call(executor, "list_defender_detection_rules")
+
+    for answer in (got, listed):
+        assert answer.count(_NO_HISTORY) == 1
+        assert answer.count("Last run:") == 1
+        assert "Defender portal" in answer
+    assert all(f"(id: {rule_id})" in listed for rule_id in ("72", "73", "74"))
+    assert "Last run" not in empty
+
+
+@pytest.mark.asyncio
+async def test_run_details_are_shown_when_graph_returns_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {**_STORED_RULE, "lastRunDetails": {"lastRunDateTime": "2026-11-10T09:00:00Z", "status": "completed"}}
+    graph = _Graph((200, rule), (200, {"value": [rule]}))
+    executor = _executor(monkeypatch, graph)
+
+    got = await _call(executor, "get_defender_detection_rule", rule_id="72")
+    listed = await _call(executor, "list_defender_detection_rules")
+
+    for answer in (got, listed):
+        assert "Last run: 2026-11-10T09:00:00 completed" in answer
+        assert _NO_HISTORY not in answer
+
+
+@pytest.mark.asyncio
+async def test_the_status_and_the_new_schedule_fields_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``status`` tells a rule Defender turned off from one a person did; frequency and lookback replace period."""
+    rule = {
+        **_STORED_RULE,
+        "isEnabled": False,
+        "status": "autoDisabled",
+        "schedule": {"frequency": "PT1H", "lookback": "PT4H"},
+    }
+    graph = _Graph((200, rule), (200, {"value": [rule]}))
+    executor = _executor(monkeypatch, graph)
+
+    got = await _call(executor, "get_defender_detection_rule", rule_id="72")
+    listed = await _call(executor, "list_defender_detection_rules")
+
+    for answer in (got, listed):
+        assert "Status: autoDisabled | Frequency: PT1H | Lookback: PT4H | Severity: low" in answer
+        assert "?" not in answer
+
+
+def test_the_descriptions_do_not_promise_a_last_run() -> None:
+    executor = CallableToolExecutor()
+    tools = {t.name: t for t in df.build_tools(token="tenant||client||secret", executor=executor)}
+    for name in ("list_defender_detection_rules", "get_defender_detection_rule"):
+        assert "last run" not in tools[name].description.lower()
+        assert "Defender portal" in tools[name].description
 
 
 @pytest.mark.asyncio

@@ -1269,23 +1269,53 @@ def _fmt_impacted_assets(template: dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
+# Graph retired lastRunDetails and schedule.nextRunDateTime on 2026-10-01 (#6510).
+_NO_RUN_HISTORY = (
+    "Last run: not available (Microsoft Graph no longer returns run history; "
+    "see the rule's page in the Defender portal)"
+)
+
+
+def _fmt_last_run(rule: dict[str, Any]) -> str:
+    """``<time> <status>`` of the last run, empty when Graph returns neither."""
+    run = rule.get("lastRunDetails") or {}
+    return f"{_dt(run.get('lastRunDateTime'))} {run.get('status') or ''}".strip()
+
+
+def _fmt_rule_status(rule: dict[str, Any]) -> str:
+    """``status`` (enabled, disabled, autoDisabled), else the ``isEnabled`` it replaces."""
+    if rule.get("status"):
+        return f"Status: {rule['status']}"
+    return f"Enabled: {rule.get('isEnabled', '?')}"
+
+
+def _fmt_rule_schedule(rule: dict[str, Any]) -> str:
+    """``frequency``, else the ``period`` it replaces, and ``lookback`` when Graph returns one."""
+    schedule = rule.get("schedule") or {}
+    if schedule.get("frequency"):
+        text = f"Frequency: {schedule['frequency']}"
+    else:
+        text = f"Period: {schedule.get('period', '?')}"
+    if schedule.get("lookback"):
+        text += f" | Lookback: {schedule['lookback']}"
+    return text
+
+
 def _fmt_detection_rule(rule: dict[str, Any]) -> str:
     """One detection rule as the list and get tools show it."""
     action = rule.get("detectionAction") or {}
     template = action.get("alertTemplate") or {}
-    schedule = rule.get("schedule") or {}
-    run = rule.get("lastRunDetails") or {}
+    last_run = _fmt_last_run(rule)
     techniques = ", ".join(_stored_techniques(template)) or "none"
     tactics = ", ".join(str(t.get("tactic")) for t in template.get("tactics") or [] if t and t.get("tactic"))
     if tactics:
         techniques = f"{techniques} (tactics: {tactics})"
     return (
         f"  {rule.get('displayName', '?')} (id: {rule.get('id', '?')})\n"
-        f"    Enabled: {rule.get('isEnabled', '?')} | Period: {schedule.get('period', '?')} | "
+        f"    {_fmt_rule_status(rule)} | {_fmt_rule_schedule(rule)} | "
         f"Severity: {template.get('severity', '?')} | Category: {template.get('category', '?')}\n"
         f"    Alert title: {template.get('title', '?')} | MITRE: {techniques}\n"
-        f"    Response actions: {_fmt_action_count(action)}\n"
-        f"    Last run: {_dt(run.get('lastRunDateTime'))} {run.get('status') or ''}".rstrip()
+        f"    Response actions: {_fmt_action_count(action)}" + (f"\n    Last run: {last_run}" if last_run else "")
     )
 
 
@@ -3089,7 +3119,10 @@ def build_tools(
         if err or resp is None:
             return err or "Error: no response."
         rules = resp.json().get("value", []) or []
-        return format_entity_list(rules, _fmt_detection_rule, noun="custom detection rule")
+        listed = format_entity_list(rules, _fmt_detection_rule, noun="custom detection rule")
+        if any(not _fmt_last_run(rule) for rule in rules):
+            listed += f"\n\n{_NO_RUN_HISTORY}"
+        return listed
 
     async def get_defender_detection_rule(rule_id: str) -> str:
         """Get one custom detection rule with its query and alert template."""
@@ -3110,6 +3143,7 @@ def build_tools(
         legacy = list(detection_action.get("responseActions") or [])
         lines = [
             _fmt_detection_rule(rule).strip(),
+            *([] if _fmt_last_run(rule) else [_NO_RUN_HISTORY]),
             f"Created by: {rule.get('createdBy', '?')} at {_dt(rule.get('createdDateTime'))}",
             f"Description: {_trunc(template.get('description'), 800) or 'none'}",
             f"Recommended actions: {_trunc(template.get('recommendedActions'), 800) or 'none'}",
@@ -5267,7 +5301,8 @@ def build_tools(
             name="list_defender_detection_rules",
             description=(
                 "List Defender XDR custom detection rules (scheduled KQL detections): "
-                "name, id, enabled, period, severity, last run. Needs CustomDetection.Read.All."
+                "name, id, status, schedule, severity. Run history is only on the rule's page in the "
+                "Defender portal. Needs CustomDetection.Read.All."
             ),
             input_schema={
                 "type": "object",
@@ -5286,8 +5321,9 @@ def build_tools(
         ToolDefinition(
             name="get_defender_detection_rule",
             description=(
-                "Get one Defender XDR custom detection rule by ID: KQL query, schedule, "
-                "alert template, impacted assets, last run."
+                "Get one Defender XDR custom detection rule by ID: KQL query, status, schedule, "
+                "alert template, impacted assets. Run history is only on the rule's page in the "
+                "Defender portal."
             ),
             input_schema={
                 "type": "object",
