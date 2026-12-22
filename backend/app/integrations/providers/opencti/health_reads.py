@@ -46,8 +46,9 @@ taking or returning a connector id:
   cannot occur: OpenCTI deletes the relationships of a deleted element in the
   same operation (``elDeleteElements`` -> ``getRelationsToRemove``,
   ``database/engine.ts``), so the answer says that part holds by design.
-* ``get_opencti_error_rate``: activity log entries in error per day over 7 days
-  (``auditsTimeSeries`` on the ``Activity`` stream, ``event_status`` error;
+* ``get_opencti_error_rate``: activity log entries in error per 24 h over 7 days,
+  authorization denials left out (one ``auditsDistribution`` of ``event_status``
+  per 24 h on the ``Activity`` stream, ``event_scope`` not ``unauthorized``;
   SETTINGS_SECURITYACTIVITY).
 
 A module that lacks a field answers the error line, and the checker reports the
@@ -69,6 +70,7 @@ from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
 
 from ._common import _client, _edges, _graphql
+from .audit import STATUS_DISTRIBUTION_QUERY, outcome_filters, status_count
 from .feed_health import HEALTH_FIELDS, alert_header, health_text, is_health_field_error
 
 logger = logging.getLogger(__name__)
@@ -188,17 +190,6 @@ _WORKS_QUERY: Final = (
     "query HealthWorks($first: Int) { works(first: $first, orderBy: timestamp, orderMode: desc) {"
     " edges { node { status timestamp errors { timestamp } } } } }"
 )
-_ERROR_RATE_QUERY: Final = (
-    "query HealthErrorRate($startDate: DateTime!, $endDate: DateTime!, $filters: FilterGroup) {"
-    ' auditsTimeSeries(field: "timestamp", operation: count, startDate: $startDate,'
-    ' endDate: $endDate, interval: "day", types: ["Activity"], filters: $filters) { date value } }'
-)
-#: Activity entries whose ``event_status`` is ``error`` (the OpenCTI audit screen's red line).
-_ERROR_FILTER: Final[dict[str, Any]] = {
-    "mode": "and",
-    "filters": [{"key": ["event_status"], "values": ["error"], "operator": "eq"}],
-    "filterGroups": [],
-}
 
 _COUNT_QUERY: Final = (
     "query HealthCompleteness($filters: FilterGroup) { stixCoreObjectsNumber(filters: $filters) { total count } }"
@@ -547,10 +538,27 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         return "OpenCTI data completeness (platform-wide):\n" + "\n".join(lines)
 
     async def get_opencti_error_rate() -> str:
-        data, err = await _gql(_ERROR_RATE_QUERY, {**_window(), "filters": _ERROR_FILTER})
-        if err:
-            return _labelled("Error rate", err)
-        return "OpenCTI " + _series_line("activity entries in error", data.get("auditsTimeSeries"))
+        end = datetime.now(UTC)
+        series: list[dict[str, Any]] = []
+        for back in reversed(range(_DAYS)):
+            until = end - timedelta(days=back)
+            data, err = await _gql(
+                STATUS_DISTRIBUTION_QUERY,
+                {
+                    "types": ["Activity"],
+                    "startDate": (until - timedelta(days=1)).isoformat(),
+                    "endDate": until.isoformat(),
+                    "filters": outcome_filters("error"),
+                },
+            )
+            if err:
+                return _labelled("Error rate", err)
+            series.append({"date": until.isoformat(), "value": status_count(data.get("auditsDistribution"), "error")})
+        return (
+            "OpenCTI "
+            + _series_line("activity entries in error, authorization denials left out,", series)
+            + f". Each day is the 24 h ending at {end:%H:%M} UTC on its date."
+        )
 
     executor.register("list_opencti_connector_states", list_opencti_connector_states)
     executor.register("list_opencti_feed_states", list_opencti_feed_states)
@@ -630,7 +638,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencti_error_rate",
-            description="Read-only: OpenCTI activity log entries in error per day over the last 7 days.",
+            description="Read-only: OpenCTI activity log entries in error per day over 7 days, 403 denials left out.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
