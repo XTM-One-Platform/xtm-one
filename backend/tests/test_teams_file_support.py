@@ -16,6 +16,7 @@ Covers:
 import base64
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -400,8 +401,8 @@ def _make_executor(**kwargs) -> CallableToolExecutor:
 
 
 class _Recorder:
-    def __init__(self, responses):
-        self.calls = []
+    def __init__(self, responses: list[Any]) -> None:
+        self.calls: list[dict[str, Any]] = []
         self._responses = responses
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
