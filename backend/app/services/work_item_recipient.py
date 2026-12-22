@@ -21,7 +21,9 @@ company-managed agent running with no acting user stores ``user_id`` NULL.
 The recipient is resolved at the write, in this order:
 
 1. an explicit ``recipient`` (a user id or an email), which must be an active
-   user who can read the item; a company-managed agent may only name a
+   user who can read the item, or, on an item filed in a workspace and handed
+   to the writing agent (it owns the item), read the workspace of that agent's
+   home fleet (#6514); a company-managed agent may only name a
    decider (#2422): the person its run acts for, its acting user, a member of
    a CTEM ``decide`` group for CTEM work, the owner of its home fleet or an
    administrator, never the seed account unless that account is the run's
@@ -110,6 +112,16 @@ async def _may_read(
     return bool(is_company_managed) or user_id == person_id
 
 
+async def _reads_home_fleet(db: Any, person_id: uuid.UUID, agent_id: uuid.UUID | None) -> bool:
+    """Whether *person_id* reads the workspace of *agent_id*'s live home fleet (#6514)."""
+    from app.services.fleet_views import home_workspace_of
+
+    home = await home_workspace_of(db, agent_id)
+    if home is None:
+        return False
+    return await _may_read(db, person_id, user_id=None, is_company_managed=False, workspace_id=home)
+
+
 async def _any_admin(db: Any) -> bool:
     from app.models.user import User
 
@@ -157,6 +169,7 @@ async def resolve_recipient(
     workspace_id: uuid.UUID | None,
     run_person_id: uuid.UUID | None = None,
     run_person_chosen: bool = False,
+    writer_owns_item: bool = False,
 ) -> Recipient:
     """The person a ``needs_human`` item filed this way waits for.
 
@@ -166,6 +179,13 @@ async def resolve_recipient(
     person was chosen (the run's trigger or run-as user), not the assignment
     owner standing in: a chosen person stays the decider even when it is the
     seed account, which is the platform administrator (``ADMIN_EMAIL``).
+
+    *writer_owns_item* says *agent_id* is the stored owner of the item it
+    updates. Another fleet files the item it hands over in its own workspace,
+    which the receiving fleet's decider does not read: the owner agent may name
+    a person who reads its own home fleet's workspace instead (#6514). Being
+    stored as the recipient opens this one item, never the workspace. An
+    unfiled item is its person's own and stays closed to anyone else.
 
     Raises :class:`RecipientError` when *explicit* names no active user, a user
     who cannot read the item, or when nobody at all can be notified.
@@ -179,13 +199,16 @@ async def resolve_recipient(
         person = await _user_by_ref(db, explicit)
         if person is None or not person.is_active:
             raise RecipientError(f"recipient {explicit.strip()!r} is not an active user; nothing was written")
-        if not await _may_read(
+        readable = await _may_read(
             db,
             person.id,
             user_id=item_user_id,
             is_company_managed=is_company_managed,
             workspace_id=workspace_id,
-        ):
+        )
+        if not readable and writer_owns_item and workspace_id is not None:
+            readable = await _reads_home_fleet(db, person.id, agent_id)
+        if not readable:
             raise RecipientError(f"recipient {explicit.strip()!r} cannot see this work item; nothing was written")
         if not company_agent or await _company_agent_may_name(
             db,
