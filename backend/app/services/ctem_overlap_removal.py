@@ -84,6 +84,8 @@ def removal_entry(duplicate: dict[str, Any], case_id: object, case_title: object
         "keep_ids": list(duplicate.get("shared_ids") or [])[:20],
         "remove_integration": newer.get("integration"),
         "remove_kind": newer.get("kind"),
+        # #6381: "modified" says the rule existed before the change: its rollback restores it, never deletes it.
+        "remove_change": newer.get("change"),
         "rollback": newer.get("rollback"),
         "duplicates_event_id": first.get("event_id"),
         "duplicates_ids": list(first.get("ids") or [])[:20],
@@ -116,6 +118,7 @@ def removal_ask(
     description. #6381: the queries of the two rules are not compared, so it recommends keeping both.
     """
     from app.services.builtin_tools.ctem_cases import gap_ask
+    from app.services.ctem_case_loop import RULE_MODIFIED
     from app.services.ctem_cases_view import change_label
     from app.services.decision_ask import fit
 
@@ -149,9 +152,14 @@ def removal_ask(
         f"Recorded for {name}: {change.get('pushed') or 'nothing'}"
         for name, change in ((kept, first), (removed, newer))
     ]
+    restored = newer.get("change") == RULE_MODIFIED
+    if restored:
+        facts.append(f"{removed} existed before this change: undoing it restores its previous setting.")
+    act = "Restore" if restored else "Remove"
+    done = "is set back to what it was before this change" if restored else "is removed"
     lost = f"{uncovered} is no longer detected" if uncovered else f"what only {removed} detects is lost"
-    question = fit(f"Remove {removed}, mapped to the same technique as {kept}, or keep both?", 500)
-    title = fit(f"Production change: remove {removed} or keep it beside {kept}", 200)
+    question = fit(f"{act} {removed}, mapped to the same technique as {kept}, or keep both?", 500)
+    title = fit(f"Production change: {act.lower()} {removed} or keep it beside {kept}", 200)
     ask = gap_ask(
         case_title,
         " ".join([*facts, *recorded]),
@@ -160,9 +168,9 @@ def removal_ask(
             "options": [
                 {
                     "key": APPLY,
-                    "label": fit(f"Remove {removed}", 120),
+                    "label": fit(f"{act} {removed}", 120),
                     "effect": fit(
-                        f"{removed} is removed through its security platform and read back; {kept} stays deployed and "
+                        f"{removed} {done} through its security platform and read back; {kept} stays deployed and "
                         f"{lost}.",
                         400,
                     ),
@@ -179,7 +187,7 @@ def removal_ask(
         },
     )
     body = [
-        f"Production change: remove {removed} (event {newer.get('event_id') or 'unknown'}, ids to remove "
+        f"Production change: {act.lower()} {removed} (event {newer.get('event_id') or 'unknown'}, ids to remove "
         f"{', '.join(remove_ids) or 'none'}, via {newer.get('integration') or 'unknown'}), or keep it beside {kept} "
         f"(event {first.get('event_id') or 'unknown'}, ids {', '.join(map(str, first.get('ids') or [])) or 'none'}, via "
         f"{first.get('integration') or 'unknown'}).",
@@ -187,6 +195,7 @@ def removal_ask(
         *recorded,
         f"Rollback of the change to remove, as recorded: {newer.get('rollback') or 'none recorded'}.",
         *([f"Partial duplicate: {removed} alone covers {uncovered}."] if uncovered else []),
+        *([f"{removed} was modified, not created, by this change: never delete it."] if restored else []),
         *(
             [f"Never run that rollback as written: ids {', '.join(shared)} belong to another deployed change and stay."]
             if shared
@@ -216,7 +225,7 @@ def removal_payload(
 
 
 async def removal_states(db: Any, events: list[Any]) -> dict[str, str]:
-    """The state of the removal decision of each duplicate change of a case, by its event id (#6111).
+    """The state of the removal decision of each duplicate change of a case, by its identity (#6111, #6381).
 
     ``open`` for a decision not finished yet, ``decided`` for a done or cancelled one; a duplicate with no
     decision (overlap recorded before #6111, a filing that failed or was cut at :data:`MAX_REMOVALS`) is
@@ -230,26 +239,27 @@ async def removal_states(db: Any, events: list[Any]) -> dict[str, str]:
         REMOVAL_DECIDED,
         REMOVAL_OPEN,
         applied_detection_changes_of,
+        change_identity,
         overlap_duplicates,
     )
 
-    wanted: dict[str, str] = {}
+    wanted: dict[str, tuple[str, str]] = {}
     for duplicate in overlap_duplicates(applied_detection_changes_of(events)):
         event_id = str(duplicate["newer"].get("event_id") or "")
         key = removal_key(duplicate)
         if event_id and key:
-            wanted[event_id] = key
+            wanted[change_identity(duplicate["newer"])] = (event_id, key)
     if not wanted:
         return {}
     rows = (
         await db.execute(
             select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload).where(
-                WorkItem.correlation_key.in_(sorted(set(wanted.values())))
+                WorkItem.correlation_key.in_(sorted({key for _event, key in wanted.values()}))
             )
         )
     ).all()
     out: dict[str, str] = {}
-    for event_id, key in wanted.items():
+    for identity, (event_id, key) in wanted.items():
         for row_key, status, payload in rows:
             changes = (payload or {}).get("changes") if isinstance(payload, dict) else None
             if row_key != key or not any(
@@ -257,8 +267,8 @@ async def removal_states(db: Any, events: list[Any]) -> dict[str, str]:
             ):
                 continue
             state = REMOVAL_DECIDED if status in WORK_ITEM_TERMINAL_STATUSES else REMOVAL_OPEN
-            if out.get(event_id) != REMOVAL_OPEN:
-                out[event_id] = state
+            if out.get(identity) != REMOVAL_OPEN:
+                out[identity] = state
     return out
 
 

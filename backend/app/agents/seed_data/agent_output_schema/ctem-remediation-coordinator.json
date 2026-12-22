@@ -25,7 +25,26 @@
               "kind": {"type": "string", "enum": ["ioc_prevention", "detection_rule", "configuration", "control_restored"]},
               "pushed": {"type": "string", "description": "What is pushed: the indicators with their action (block, prevent), scope and expiry; the rule; the setting."},
               "ids": {"type": "array", "items": {"type": "string"}, "description": "The ids the integration returned, required for applied_change and both; empty for proposed_change."},
-              "rollback": {"type": "string", "description": "How to revert it: what to delete or set back, by id."}
+              "rollback": {"type": "string", "description": "How to revert it: what to delete or set back, by id."},
+              "technique": {"type": "string", "description": "The ATT&CK technique id it detects or prevents."},
+              "asset": {"type": "string", "description": "The one asset it applies to; empty when tenant-wide."},
+              "replaces": {"type": "array", "items": {"type": "string"}, "description": "The rule ids it replaced, deleted on the platform."},
+              "rules": {
+                "type": "array",
+                "description": "One entry per id: what each rule detects and how to revert it alone. Required when ids holds several rules.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "techniques": {"type": "array", "items": {"type": "string"}},
+                    "change": {"type": "string", "enum": ["created", "modified"], "description": "modified: the rule existed before, its rollback restores its previous setting."},
+                    "rollback": {"type": "string"}
+                  },
+                  "required": ["id", "techniques", "change", "rollback"],
+                  "additionalProperties": false
+                }
+              }
             },
             "required": ["integration", "kind", "pushed", "rollback"],
             "additionalProperties": false

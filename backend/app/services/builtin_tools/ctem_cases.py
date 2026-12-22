@@ -5205,6 +5205,23 @@ def build_ctem_case_tools(
                             "ids": {"type": "array", "items": {"type": "string"}},
                             "replaces": {"type": "array", "items": {"type": "string"}},
                             "rollback": {"type": "string"},
+                            "technique": {"type": "string"},
+                            "asset": {"type": "string", "description": "Empty: tenant-wide"},
+                            "rules": {
+                                "type": "array",
+                                "description": "Several ids: one per id",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "title": {"type": "string"},
+                                        "techniques": {"type": "array", "items": {"type": "string"}},
+                                        "change": {"type": "string", "enum": ["created", "modified"]},
+                                        "rollback": {"type": "string"},
+                                    },
+                                    "required": ["id", "techniques", "change", "rollback"],
+                                },
+                            },
                         },
                         "required": ["integration", "kind", "pushed", "ids", "rollback"],
                     },

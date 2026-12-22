@@ -33,10 +33,13 @@ def _applied(
     integration: str = "defender",
     kind: str = "detection_rule",
     pushed: str = "rule pushed",
+    rules: list[dict[str, Any]] | None = None,
 ) -> Any:
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback, "techniques": techniques}
     if replaces:
         detail["replaces"] = replaces
+    if rules:
+        detail["rules"] = rules
     return SimpleNamespace(
         id=uuid.uuid4(),
         kind="applied_change",
@@ -442,6 +445,147 @@ def test_one_platform_has_one_key_whatever_its_spelling(text: str, key: str) -> 
     from app.services.ctem_detection_platform import detection_platform
 
     assert detection_platform(text) == key
+
+
+def _rule(rule_id: str, technique: str, change: str = "created", **more: Any) -> dict[str, Any]:
+    return {"id": rule_id, "techniques": [technique], "change": change, "rollback": f"undo {rule_id}", **more}
+
+
+def _three_rules(at: datetime, change: str = "created") -> Any:
+    rules = [_rule("744", "T1221", change, title="Registry keys read"), _rule("745", "T1003"), _rule("746", "T1059")]
+    return _applied(["T1221", "T1003", "T1059"], ["744", "745", "746"], at, "undo all", rules=rules)
+
+
+def test_an_overlap_with_one_rule_of_a_change_names_that_rule_only() -> None:
+    # (h)
+    events = [_three_rules(_NOW - timedelta(hours=1)), _applied(["T1221"], ["912"], _NOW)]
+    changes = view_of.applied_detection_changes_of(events)
+    (duplicate,) = view_of.overlap_duplicates(changes)
+
+    ask, title, description = removal.removal_ask(duplicate, changes, "Case")
+
+    assert duplicate["remove_ids"] == ["912"] and duplicate["first"]["ids"] == ["744"]
+    assert 'rule 744 "Registry keys read"' in ask["question"]
+    for text in (json.dumps(ask), title, description):
+        assert "745" not in text and "746" not in text
+    assert "recorded as one change" not in description
+
+
+def test_the_removal_of_one_rule_of_a_change_holds_that_rule_and_its_rollback() -> None:
+    # (i)
+    events = [_applied(["T1221"], ["912"], _NOW - timedelta(hours=1)), _three_rules(_NOW)]
+    changes = view_of.applied_detection_changes_of(events)
+    (duplicate,) = view_of.overlap_duplicates(changes)
+
+    entry = removal.removal_entry(duplicate, uuid.uuid4())
+
+    assert entry["remove_ids"] == ["744"] and entry["rollback"] == "undo 744" and entry["keep_ids"] == []
+    assert duplicate["uncovered"] == [] and removal.removal_key(duplicate) == "ctem:production-change:rule:744"
+    # The other two rules of the change keep covering their own technique.
+    assert [c["ids"] for c in view_of.covering_changes(changes, "T1003")] == [["745"]]
+
+
+def test_a_modified_rule_is_restored_never_deleted() -> None:
+    events = [_applied(["T1221"], ["912"], _NOW - timedelta(hours=1)), _three_rules(_NOW, "modified")]
+    changes = view_of.applied_detection_changes_of(events)
+    (duplicate,) = view_of.overlap_duplicates(changes)
+
+    ask, title, description = removal.removal_ask(duplicate, changes, "Case")
+
+    assert removal.removal_entry(duplicate, uuid.uuid4())["remove_change"] == "modified"
+    assert ask["question"].startswith("Restore rule 744") and "restore rule 744" in title
+    assert "never delete it" in description and "is removed" not in ask["options"][0]["effect"]
+
+
+def test_replacing_one_rule_of_a_change_leaves_its_other_rules_as_cover() -> None:
+    events = [_three_rules(_NOW - timedelta(hours=1)), _applied(["T1221"], ["875"], _NOW, replaces=["744"])]
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert view_of.overlap_duplicates(changes) == []
+    assert [c["ids"] for c in view_of.covering_changes(changes, "T1221")] == [["875"]]
+    assert [c["ids"] for c in view_of.covering_changes(changes, "T1003")] == [["745"]]
+
+
+def test_the_removal_of_a_rule_knows_the_technique_a_later_record_added() -> None:
+    events = [
+        _applied(["T1221"], ["784"], _NOW - timedelta(hours=3)),
+        _applied(["T1221"], ["912"], _NOW - timedelta(hours=2)),
+        _applied(["T1221", "T1486"], ["912"], _NOW, kind="configuration"),
+    ]
+    (duplicate,) = view_of.overlap_duplicates(view_of.applied_detection_changes_of(events))
+
+    assert duplicate["remove_ids"] == ["912"] and duplicate["uncovered"] == ["T1486"]
+
+
+@pytest.mark.asyncio
+async def test_removal_states_tell_two_rules_of_one_event_apart() -> None:
+    events = [
+        _applied(["T1221", "T1003"], ["912"], _NOW - timedelta(hours=1)),
+        _three_rules(_NOW),
+    ]
+    event_id = str(events[1].id)
+    rows = [("ctem:production-change:rule:744", "open", {"changes": [{"remove_event_id": event_id}]})]
+
+    class _Db:
+        async def execute(self, _query: Any) -> Any:
+            return SimpleNamespace(all=lambda: rows)
+
+    states = await removal.removal_states(_Db(), events)
+
+    assert states == {f"{event_id}#744": view_of.REMOVAL_OPEN}
+    line = view_of.overlap_sentence(events, states)
+    assert 'removal of rule 744 "Registry keys read" is tracked' in line
+    assert "No production change is filed yet on the removal of rule 745" in line
+
+
+_CHANGE = {
+    "integration": "defender",
+    "kind": "detection_rule",
+    "pushed": "Two rules",
+    "ids": ["744", "745"],
+    "rollback": "undo both",
+}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        "744",
+        [_rule("744", "T1221")],  # 745 is left out
+        [_rule("744", "T1221"), _rule("745", "T1003"), _rule("999", "T1003")],
+        [_rule("744", "T1221", "deleted"), _rule("745", "T1003")],
+        [{**_rule("744", "T1221"), "rollback": ""}, _rule("745", "T1003")],
+    ],
+)
+def test_rules_that_do_not_describe_each_id_are_refused(rules: Any) -> None:
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_cases import CaseRuleError
+
+    db: Any = SimpleNamespace(add=lambda _row: None)
+    case: Any = SimpleNamespace(id=uuid.uuid4(), state="remediating", status=None)
+    with pytest.raises(CaseRuleError, match="rules"):
+        loop.record_applied_change(db, case, {**_CHANGE, "rules": rules}, now=_NOW)
+
+
+def test_the_tool_schema_declares_every_field_the_record_reads() -> None:
+    # (k)
+    import inspect
+    import re
+
+    from app.services import ctem_case_loop as loop
+    from app.services.builtin_tools import ctem_cases as tools
+
+    def fields(function: Any, name: str) -> set[str]:
+        return set(re.findall(rf'\b{name}\.get\("(\w+)"', inspect.getsource(function)))
+
+    source = inspect.getsource(tools)
+    block = source[source.index('"applied_change": {\n') :]
+    block = block[: block.index('"risk": {\n')]
+    declared = set(re.findall(r'"(\w+)": \{', block))
+
+    read = fields(loop.record_applied_change, "change")
+    assert {"integration", "ids", "technique", "asset", "replaces", "rules"} <= read
+    assert read <= declared and {"id", "techniques", "change", "rollback", "title"} <= declared
 
 
 @pytest.mark.asyncio
