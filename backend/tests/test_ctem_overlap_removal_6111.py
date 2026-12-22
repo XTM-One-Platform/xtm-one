@@ -30,6 +30,9 @@ def _applied(
     at: datetime,
     rollback: str = "delete it",
     replaces: list[str] | None = None,
+    integration: str = "defender",
+    kind: str = "detection_rule",
+    pushed: str = "rule pushed",
 ) -> Any:
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback, "techniques": techniques}
     if replaces:
@@ -37,9 +40,9 @@ def _applied(
     return SimpleNamespace(
         id=uuid.uuid4(),
         kind="applied_change",
-        to_value="detection_rule",
-        from_value="defender",
-        reason="rule pushed",
+        to_value=kind,
+        from_value=integration,
+        reason=pushed,
         evidence=json.dumps(detail),
         at=at,
     )
@@ -79,7 +82,7 @@ def test_the_sentence_names_the_changes_and_points_to_the_removal() -> None:
     line = view_of.overlap_sentence(events, {str(events[1].id): view_of.REMOVAL_OPEN})
 
     assert line.startswith("Overlap: rule 784 and rule 912 on T1070.004, T1110.004, T1133, T1486 (tenant-wide)")
-    assert "rule 912 duplicates rule 784" in line
+    assert "duplicates" not in line and "their queries were not compared" in line
     assert "removal of rule 912 is tracked as its own production change" in line
     assert line.count("on T1070.004") == 1
     assert "The newer one" not in line and "No production change is filed" not in line
@@ -92,7 +95,7 @@ def test_the_sentence_claims_a_tracked_removal_only_when_its_decision_exists() -
     decided = view_of.overlap_sentence(events, {str(events[1].id): view_of.REMOVAL_DECIDED})
 
     assert "tracked" not in unfiled
-    assert "No production change is filed yet to remove rule 912: remove it through one." in unfiled
+    assert "No production change is filed yet on the removal of rule 912: keep every rule until one is." in unfiled
     assert "tracked" not in decided and "rule 912 was already answered" in decided
 
 
@@ -114,12 +117,20 @@ def test_a_partial_duplicate_is_not_recommended_for_removal() -> None:
     assert "rule 912 (it alone covers T1486)" in view_of.overlap_sentence(events)
 
 
-def test_a_full_duplicate_keeps_the_apply_recommendation() -> None:
-    changes = view_of.applied_detection_changes_of(_pair())
+def test_rules_that_only_share_a_technique_are_kept_until_compared() -> None:
+    # #6381 (l): a shared technique id is not the same coverage.
+    events = [
+        _applied(["T1221"], ["784"], _NOW - timedelta(hours=2), pushed="Two registry keys read by one process"),
+        _applied(["T1221"], ["912"], _NOW, pushed="Two registry keys read on one device in 5 minutes"),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
     duplicate = view_of.overlap_duplicates(changes)[0]
 
-    assert duplicate["uncovered"] == []
-    assert removal.removal_ask(duplicate, changes, "Case")[0]["recommendation"] == removal.APPLY
+    ask, _title, description = removal.removal_ask(duplicate, changes, "Case")
+
+    assert duplicate["uncovered"] == [] and ask["recommendation"] == removal.KEEP_BOTH
+    assert "queries were not compared" in ask["context"] and "keeps the coverage" not in json.dumps(ask) + description
+    assert "read by one process" in description and "on one device in 5 minutes" in description
 
 
 @pytest.mark.asyncio
@@ -161,7 +172,7 @@ def test_the_removal_decision_is_keyed_on_the_newer_rule_with_its_rollback() -> 
     assert entry["duplicates_ids"] == ["784"] and entry["case_id"] == str(case_id)
     assert payload["gate"] == "ctem.production_change" and payload["changes"] == [entry]
     assert [o["key"] for o in ask["options"]] == [removal.APPLY, removal.KEEP_BOTH, removal.DECLINED]
-    assert ask["recommendation"] == removal.APPLY
+    assert ask["recommendation"] == removal.KEEP_BOTH
     assert "rule 912" in ask["question"] and "rule 784" in ask["question"]
     assert "delete rule 912" in description and "rule 912" in title
 
@@ -276,6 +287,7 @@ def test_record_applied_change_writes_the_replaced_ids() -> None:
     event = next(e for e in added if getattr(e, "kind", "") == "applied_change")
 
     assert json.loads(event.evidence)["replaces"] == ["744"]
+    assert json.loads(event.evidence)["platform"] == "defender"
 
 
 def test_two_distinct_live_rules_on_one_technique_still_give_one_removal_decision() -> None:
@@ -286,6 +298,150 @@ def test_two_distinct_live_rules_on_one_technique_still_give_one_removal_decisio
     assert [(d["first"]["ids"], d["newer"]["ids"]) for d in duplicates] == [(["744"], ["912"])]
     assert duplicates[0]["uncovered"] == []
     assert removal.removal_key(duplicates[0]) == "ctem:production-change:rule:912"
+
+
+_SPELLINGS = (
+    "defender (Microsoft Defender XDR custom detection rules)",
+    "Microsoft Defender XDR custom detection rules",
+)
+
+
+def _combined_twice(second: str = _SPELLINGS[1], kind: str = "detection_rule") -> list[Any]:
+    """#6381: one deployment of rules 744, 745, 746 recorded twice."""
+    ids = ["744", "745", "746"]
+    return [
+        _applied(["T1221"], ids, _NOW - timedelta(hours=3), integration=_SPELLINGS[0]),
+        _applied(["T1221"], ids, _NOW - timedelta(hours=2), integration=second, kind=kind),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("second", "kind"),
+    [
+        (_SPELLINGS[1], "detection_rule"),  # (a)
+        (_SPELLINGS[0], "configuration"),  # (b)
+        ("the tenant's console", "detection_rule"),  # names no provider: unknown, never a removal
+    ],
+)
+def test_one_deployment_recorded_twice_asks_for_nothing(second: str, kind: str) -> None:
+    events = _combined_twice(second, kind)
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert view_of.overlap_duplicates(changes) == []
+    assert view_of.overlap_sentence(events) == ""
+
+
+def test_the_same_ids_on_two_known_platforms_are_two_deployments() -> None:
+    events = [
+        _applied(["T1221"], ["784"], _NOW - timedelta(hours=1)),
+        _applied(["T1221"], ["784"], _NOW, integration="Microsoft Sentinel analytics rules"),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    ask = removal.removal_ask(duplicate, changes, "Case")[0]
+
+    assert ask["recommendation"] == removal.KEEP_BOTH
+    assert "rule 784 via Microsoft Sentinel recorded on 17 December 2026" in ask["question"]
+    assert "rule 784 via Microsoft Defender XDR" in ask["question"]
+
+
+def test_the_removal_leaves_out_the_rules_another_change_holds() -> None:
+    # (c): [744, 745, 746] then [744, 912]: rule 744 stays, whatever the recorded rollback says.
+    events = [
+        _applied(["T1221"], ["744", "745", "746"], _NOW - timedelta(hours=2)),
+        _applied(["T1221"], ["744", "912"], _NOW, "disable 744 and delete 912"),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    ask, _title, description = removal.removal_ask(duplicate, changes, "Case")
+    entry = removal.removal_entry(duplicate, uuid.uuid4())
+
+    assert entry["remove_ids"] == ["912"] and entry["keep_ids"] == ["744"]
+    assert removal.removal_key(duplicate) == "ctem:production-change:rule:912"
+    assert ask["recommendation"] == removal.KEEP_BOTH
+    assert "also reverts rule 744, which must stay deployed" in ask["context_full"]
+    assert "Never run that rollback as written: ids 744" in description
+
+
+def test_replaces_retires_a_rule_under_another_spelling() -> None:
+    # (d)
+    events = [
+        _applied(["T1221"], ["744"], _NOW - timedelta(hours=2), integration=_SPELLINGS[0]),
+        _applied(["T1221"], ["875"], _NOW, replaces=["744"], integration=_SPELLINGS[1]),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+
+    assert view_of.overlap_duplicates(changes) == []
+    assert [c["ids"] for c in view_of.covering_changes(changes, "T1221")] == [["875"]]
+
+
+@pytest.mark.parametrize("second", _SPELLINGS)
+def test_a_deployment_recorded_twice_then_a_new_rule_asks_about_the_new_rule_only(second: str) -> None:
+    # (e), (f), (g)
+    events = [*_combined_twice(second), _applied(["T1221"], ["912"], _NOW, integration="defender")]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicates = view_of.overlap_duplicates(changes)
+
+    assert [d["remove_ids"] for d in duplicates] == [["912"]]
+    ask, title, _description = removal.removal_ask(duplicates[0], changes, "Case")
+    assert ask["recommendation"] == removal.KEEP_BOTH
+    for text in (ask["question"], ask["context"], ask["options"][0]["effect"], title):
+        assert "rule 912" in text and "rules 744, 745, 746" in text and "change 1" not in text
+
+
+def test_a_change_of_several_rules_with_no_technique_each_is_never_recommended_for_removal() -> None:
+    # (j): 912 on T1221, then one flat record of three rules whose text names T1221 only.
+    events = [
+        _applied(["T1221"], ["912"], _NOW - timedelta(hours=1)),
+        _applied(["T1221"], ["744", "745", "746"], _NOW),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    ask = removal.removal_ask(duplicate, changes, "Case")[0]
+
+    assert duplicate["uncovered"] == [] and ask["recommendation"] == removal.KEEP_BOTH
+    assert "can also revert rules that detect something else" in ask["context_full"]
+
+
+def test_the_card_opens_on_what_the_removal_loses_when_its_context_is_cut() -> None:
+    changes = view_of.applied_detection_changes_of(_pair())
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    ask = removal.removal_ask(duplicate, changes, "A case title " * 12)[0]
+
+    assert "their queries were not compared" in ask["context"]
+
+
+def test_an_id_a_person_cannot_read_is_named_by_its_end() -> None:
+    rule = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    events = [_applied(["T1221"], [rule], _NOW)]
+
+    assert view_of.change_label(view_of.applied_detection_changes_of(events)[0]) == "rule ending in 28950e"
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        *((s, "defender") for s in _SPELLINGS),
+        ("Microsoft Defender custom detection", "defender"),
+        ("mde", "defender"),
+        ("Microsoft Sentinel analytics rules", "sentinel"),
+        ("Azure Sentinel", "sentinel"),
+        ("splunk", "splunk"),
+        ("CrowdStrike Next-Gen SIEM", "crowdstrike_ngsiem"),
+        ("SentinelOne", "sentinelone"),
+        ("Microsoft Sentinel, Google SecOps", ""),
+        ("Microsoft", ""),
+        ("", ""),
+    ],
+)
+def test_one_platform_has_one_key_whatever_its_spelling(text: str, key: str) -> None:
+    from app.services.ctem_detection_platform import detection_platform
+
+    assert detection_platform(text) == key
 
 
 @pytest.mark.asyncio

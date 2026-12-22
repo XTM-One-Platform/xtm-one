@@ -4145,6 +4145,7 @@ def record_applied_change(
     import json
 
     from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem_detection_platform import detection_platform
 
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
@@ -4166,6 +4167,10 @@ def record_applied_change(
         )
     at = now or datetime.now(UTC)
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
+    # #6381: one key per platform, whatever words the run wrote it in; the text stays the event's ``from``.
+    platform = detection_platform(integration)
+    if platform:
+        detail["platform"] = platform
     techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
     if techniques:
         detail["techniques"] = techniques
