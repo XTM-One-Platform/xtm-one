@@ -449,10 +449,27 @@ class RevealResult:
     #: own loads (or the response's protected groups) fill it.  The core alone
     #: never does: ``_fit_core`` keeps one slot for a gated tool.
     no_room: list[str] = field(default_factory=list)
+    #: Every tool this call made visible, by name.
+    loaded: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
         return bool(self.revealed or self.partial or self.pinned)
+
+    @property
+    def has_notes(self) -> bool:
+        """Whether the result text tells the model more than which tools were loaded."""
+        return bool(
+            self.partial
+            or self.evicted
+            or self.trimmed
+            or self.displaced
+            or self.at_capacity
+            or self.unknown
+            or self.unknown_tools
+            or self.withheld_tools
+            or self.no_room
+        )
 
 
 @dataclass
@@ -702,6 +719,44 @@ class ToolGate:
                 _note_tool(getattr(msg, "name", None))
 
         return self._reveal_preloaded(ordered[-_PRELOAD_MAX_GROUPS:])
+
+    def restore_reveals(self, messages: Iterable[Any], declared: Iterable[str] = ()) -> None:
+        """Record on the ``load_tools`` results of earlier turns the tools they
+        loaded (``tool_reveal``): a history read back from the database lost it,
+        and those tools would move to the head of the request, resetting the prompt
+        cache. Only tools visible now, each at its first result; never those of a
+        *declared* group, sent up front on every turn.
+        """
+        messages = list(messages)
+        kept = {name for m in messages for name in (getattr(m, "tool_reveal", None) or {}).get("tools") or ()}
+        up_front = set(declared)
+        requests: dict[Any, dict] = {}
+        for msg in messages:
+            if getattr(msg, "role", None) == "assistant":
+                requests = {
+                    call.id: call.arguments
+                    for call in getattr(msg, "tool_calls", None) or []
+                    if call.name == LOAD_TOOLS_TOOL_NAME and isinstance(call.arguments, dict)
+                }
+                continue
+            if getattr(msg, "role", None) != "tool" or getattr(msg, "tool_reveal", None):
+                continue
+            arguments = requests.get(getattr(msg, "tool_call_id", None))
+            if arguments is None:
+                continue
+            found: list[tuple[str, str]] = []
+            for token in _string_items(arguments.get("groups")):
+                group_id = self._resolve(token)
+                found.extend((group_id, tool.name) for tool in self._visible.get(group_id, ()))
+            for raw in _string_items(arguments.get("tools")):
+                entry = self._resolve_tool(raw)
+                if entry is not None and self._is_visible(entry[0], entry[1].name):
+                    found.append((entry[0], entry[1].name))
+            names = [name for group_id, name in dict.fromkeys(found) if group_id not in up_front and name not in kept]
+            if names:
+                kept.update(names)
+                # Its text is not known to say only that: the model still gets it.
+                msg.tool_reveal = {"tools": names, "notes": True}
 
     def preload_groups(self, tokens: Any) -> list[str]:
         """Reveal the groups a run declares up front, before the first request.
@@ -1076,6 +1131,7 @@ class ToolGate:
         mutated in place.
         """
         result = RevealResult()
+        before = {t.name for tools in self._visible.values() for t in tools}
         if protect is None:
             protect = set()
         # Resolve first, then reveal each group ONCE: ``groups=["notion",
@@ -1099,6 +1155,9 @@ class ToolGate:
         # tool already visible the second time and only refreshes recency.
         for raw in tool_names or []:
             self._reveal_tool(raw, protect, result)
+        result.loaded = [
+            t.name for group_id in self._groups for t in self._visible.get(group_id, ()) if t.name not in before
+        ]
         return result
 
     def groups_in_use(self, tool_names: list[str]) -> list[str]:

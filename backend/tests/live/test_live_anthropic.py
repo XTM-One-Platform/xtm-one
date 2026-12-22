@@ -8,11 +8,15 @@ refuses ``thinking.type.disabled``.
 
 from __future__ import annotations
 
+import logging
+import uuid
+
 import pytest
 
 from app.core.config import settings
-from app.llm import anthropic_provider
+from app.llm import anthropic_provider, tool_references
 from app.llm.base import ChatMessage
+from app.tools.base import ToolCall, ToolDefinition
 from tests.live.live_llm_support import (
     REASONING_ANSWER,
     ReasoningCollector,
@@ -32,6 +36,8 @@ from tests.live.live_llm_support import (
 )
 
 pytestmark = live_marks("anthropic")
+
+logger = logging.getLogger(__name__)
 
 CLAUDE_5_MODEL = model_for("LIVE_LLM_ANTHROPIC_MODEL", "claude-sonnet-5")
 MYTHOS_MODEL = model_for("LIVE_LLM_ANTHROPIC_MYTHOS_MODEL", "claude-mythos-5")
@@ -80,6 +86,53 @@ async def test_claude_5_tool_loop_through_stream_with_tools(provider, reads_reas
     expected = SUMMARIZED_THINKING if reads_reasoning else None
     assert [call.get("thinking") for call in sent.calls] == [expected] * len(sent.calls)
     assert not leaked_reasoning(result.final.content, reasoning)
+
+
+async def test_a_tool_loaded_mid_run_keeps_the_prompt_cache(provider, caplog):
+    """The request after ``load_tools`` reads the earlier prefix and calls the new tool."""
+    caplog.set_level(logging.INFO, logger=__name__)
+    nonce = uuid.uuid4().hex
+    schema = {"type": "object", "properties": {}}
+    core = [
+        ToolDefinition(name="load_tools", description=f"Load the tools of a group. {nonce}", input_schema=schema),
+        ToolDefinition(name="filler", description="Never call this tool. " * 1500, input_schema=schema),
+    ]
+    weather = ToolDefinition(name="get_weather", description="The weather in Paris now.", input_schema=schema)
+    system = ChatMessage(role="system", content="Use the tools you have. " * 500)
+    question = ChatMessage(role="user", content="Call the tool that gives the weather in Paris.")
+    load = ToolCall(id="toolu_01load", name="load_tools", arguments={})
+
+    first = await call_api(provider.chat([system, question], tools=core, model=CLAUDE_5_MODEL, max_tokens=1024))
+    second = await call_api(
+        provider.chat(
+            [
+                system,
+                question,
+                ChatMessage(role="assistant", tool_calls=[load]),
+                ChatMessage(
+                    role="tool",
+                    content="Loaded 1 tool(s).",
+                    tool_call_id=load.id,
+                    name=load.name,
+                    tool_reveal={"tools": [weather.name], "notes": False},
+                ),
+            ],
+            tools=[*core, weather],
+            model=CLAUDE_5_MODEL,
+            max_tokens=1024,
+        )
+    )
+
+    # A refusal would have been sent again without references, and passed unseen.
+    assert not tool_references._refused_until
+    written = first.usage.get("cache_creation_input_tokens", 0)
+    read = second.usage.get("cache_read_input_tokens", 0)
+    rewritten = second.usage.get("cache_creation_input_tokens", 0)
+    logger.info("before load_tools: %d written; after: %d read, %d written", written, read, rewritten)
+    assert written > 5000
+    assert read > written * 0.9
+    assert rewritten < written * 0.1
+    assert [call.name for call in second.tool_calls or []] == [weather.name]
 
 
 async def test_claude_5_tool_loop_with_the_thinking_replay_on(provider, monkeypatch):

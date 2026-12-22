@@ -534,7 +534,8 @@ class ThinkingReplay:
             # Taken now: prompt caching later adds ``cache_control`` to the
             # last tool definition in place, and the prefix is the request
             # before caching (the markers are not content).
-            self._tools_fp = digest(self._tools or None)
+            # A deferred tool is in the message that references it, not here.
+            self._tools_fp = digest([t for t in self._tools or [] if not t.get("defer_loading")] or None)
             self._system_fp = digest(system or None)
         candidates = [
             (index, message, capture) for index, message in sources if (capture := capture_of(message)) is not None

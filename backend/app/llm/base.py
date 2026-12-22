@@ -1647,6 +1647,10 @@ class ChatMessage:
     # turn checkpoint, so the next resume counts on from it
     # (``turn_checkpoint.in_flight_poison``). Never sent.
     in_flight_seen: list[dict] | None = None
+    # On a ``load_tools`` TOOL result: ``{"tools": [names it made callable],
+    # "notes": whether its text says more than that}``. Kept when the text is
+    # stubbed and by every serializer: what ``llm.tool_references`` reads.
+    tool_reveal: dict | None = None
 
 
 @dataclass

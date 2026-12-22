@@ -15,6 +15,7 @@ from typing import Any
 import anthropic
 
 from app.core.config import settings
+from app.llm import tool_references
 from app.llm.anthropic_thinking_replay import (
     REASON_CONTEXT_BUDGET,
     StreamedBlocks,
@@ -185,7 +186,8 @@ def _apply_prompt_caching(params: dict, prompt_cache: bool | None = None) -> Non
     hierarchy is ``tools`` → ``system`` → ``messages``); uses 3 of the 4
     available breakpoint slots:
 
-    1. **Explicit breakpoint on the last tool definition** — tool schemas are
+    1. **Explicit breakpoint on the last tool definition** (the last one not
+       deferred, :mod:`app.llm.tool_references`) — tool schemas are
        the most stable prefix segment (identical across every iteration of an
        agentic run, and across runs of the same agent), so they cache
        independently of the more volatile system prompt.
@@ -216,7 +218,7 @@ def _apply_prompt_caching(params: dict, prompt_cache: bool | None = None) -> Non
 
     tools = params.get("tools")
     if tools:
-        tools[-1]["cache_control"] = cache_control
+        tool_references.mark_last_loaded_tool(tools, cache_control)
 
     system = params.get("system")
     if isinstance(system, str) and system:
@@ -289,7 +291,9 @@ def _sanitize_input_schema(schema: dict) -> dict:
     return {key: value for key, value in schema.items() if key not in _TOP_LEVEL_UNSUPPORTED_SCHEMA_KEYS}
 
 
-def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) -> list[dict[str, Any]] | None:
+def _wire_tools(
+    tools: list[ToolDefinition] | None, model: str | None = None, *, deferred: frozenset[str] = frozenset()
+) -> list[dict[str, Any]] | None:
     """The tool definitions as sent: deduplicated by name (last definition
     wins), schemas sanitized. ``None`` when there are none.
 
@@ -299,6 +303,9 @@ def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) ->
     parameter before streaming it, so an 11 KB ``content`` reached the chat
     panel as one burst at the end of the call (#5248). Never for a *model*
     that refuses the field (:func:`~app.llm.model_capabilities.streams_tool_input_eagerly`).
+
+    A tool named in *deferred* carries ``defer_loading``: a ``load_tools`` result
+    of the conversation references it (:mod:`app.llm.tool_references`).
     """
     if not tools:
         return None
@@ -312,6 +319,8 @@ def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) ->
         }
         if eager and t.name in STREAMED_INPUT_TOOLS:
             wire["eager_input_streaming"] = True
+        if t.name in deferred:
+            wire["defer_loading"] = True
         seen[t.name] = wire
     return list(seen.values())
 
@@ -560,11 +569,12 @@ def _fold_in_place_system(params: dict) -> dict | None:
 class _RefusalRecovery:
     """The request to send again after a 400 refusing part of it, or ``None``.
 
-    Two parts of a request can be refused, and each is taken back once: the
-    replayed thinking blocks (``replay.retry_without``) and the in-place system
-    messages (folded into ``system``). A model refusing both answers the first
-    retry with the other refusal, so each recovery stays available after the
-    other one ran. The replay's fallback is the conversation as built, which
+    Three parts of a request can be refused, and each is taken back once: the
+    tool references (``tool_references.without_references``), the replayed
+    thinking blocks (``replay.retry_without``) and the in-place system
+    messages (folded into ``system``). A model refusing several answers a
+    retry with the next refusal, so each recovery stays available after the
+    others ran. The replay's fallback is the conversation as built, which
     carries the in-place system messages again: once they were folded, they are
     folded again from the original ``system``, never onto the folded one.
     """
@@ -575,6 +585,7 @@ class _RefusalRecovery:
         self._system = params.get("system")
         self._reverted = False
         self._folded = False
+        self._unreferenced = False
 
     def _fold_from_original(self, params: dict) -> dict:
         base = {k: v for k, v in params.items() if k != "system"}
@@ -583,9 +594,19 @@ class _RefusalRecovery:
         return _fold_in_place_system(base) or params
 
     def next_params(self, exc: Exception, params: dict) -> dict | None:
+        if not self._unreferenced and isinstance(exc, anthropic.APIStatusError) and exc.status_code == 400:
+            reason = structured_error_message(exc)
+            if tool_references.says_references_refused(reason):
+                plain = tool_references.without_references(params)
+                if plain is not None:
+                    self._unreferenced = True
+                    tool_references.remember_refusal("anthropic", params["model"], reason)
+                    return plain
         if not self._reverted and self._replay.refused_by(exc):
             self._reverted = True
             retry = {**params, "messages": self._replay.retry_without(exc)}
+            if self._unreferenced:
+                retry = tool_references.without_references(retry) or retry
             return self._fold_from_original(retry) if self._folded else retry
         if not self._folded and _refuses_in_place_system(exc):
             folded = _fold_in_place_system(params)
@@ -769,6 +790,7 @@ class AnthropicProvider(BaseLLMProvider):
         model: str,
         *,
         replay: ThinkingReplay | None = None,
+        references: tool_references.References | None = None,
     ) -> tuple[str | None, list[dict]]:
         """Resolve attachments, build the payload and run the overflow check.
 
@@ -796,6 +818,7 @@ class AnthropicProvider(BaseLLMProvider):
             file_plan=plan,
             assistant_sources=sources,
             in_place_system=supports_in_place_system_messages(model),
+            references=references,
         )
         text_chars, image_count, native_file_bytes = self._measure_anthropic_payload(system_msg, conversation)
         native_bytes = max(native_file_bytes - plan.native_pdf_bytes, 0)
@@ -836,6 +859,7 @@ class AnthropicProvider(BaseLLMProvider):
         file_plan: PayloadFilePlan | None = None,
         assistant_sources: list[tuple[int, ChatMessage]] | None = None,
         in_place_system: bool = False,
+        references: tool_references.References | None = None,
     ) -> tuple[str | None, list[dict]]:
         """Convert generic ChatMessages to Anthropic-native format.
 
@@ -860,13 +884,19 @@ class AnthropicProvider(BaseLLMProvider):
         for every assistant entry of *conversation*: which message each entry
         was built from, for the thinking replay. An assistant turn is
         always built as text + ``tool_use`` here.
+
+        *references* are the ``load_tools`` results sent as ``tool_reference``
+        blocks. The API takes no text beside them, so what the model must still
+        read of them follows the results of the turn.
         """
         if file_plan is None:
             file_plan = await resolve_payload_files(messages, "anthropic")
         system_msg: str | None = None
         conversation: list[dict] = []
+        ordered = tool_results_in_call_order(messages)
+        notes: list[dict] = []
 
-        for m_idx, msg in enumerate(tool_results_in_call_order(messages)):
+        for m_idx, msg in enumerate(ordered):
             if msg.role == "system":
                 if in_place_system and _fits_in_place(messages, m_idx, conversation):
                     conversation.append({"role": "system", "content": msg.content})
@@ -960,6 +990,10 @@ class AnthropicProvider(BaseLLMProvider):
                         content = blocks
                     else:
                         content = text
+                if names := (references or {}).get(id(msg)):
+                    content = tool_references.reference_parts(names)
+                    if note := tool_references.note_of(msg):
+                        notes.append({"type": "text", "text": note})
                 tool_result_block = {
                     "type": "tool_result",
                     "tool_use_id": msg.tool_call_id,
@@ -975,6 +1009,9 @@ class AnthropicProvider(BaseLLMProvider):
                     conversation[-1]["content"].append(tool_result_block)
                 else:
                     conversation.append({"role": "user", "content": [tool_result_block]})
+                if notes and (m_idx + 1 == len(ordered) or ordered[m_idx + 1].role != "tool"):
+                    conversation[-1]["content"].extend(notes)
+                    notes = []
 
         # Newer Claude models reject assistant-message prefill. Ensure outbound
         # Anthropic conversations always end on a user turn.
@@ -1203,7 +1240,8 @@ class AnthropicProvider(BaseLLMProvider):
             )
 
         # --- tools (deduplicate by name — last definition wins) ---
-        wire_tools = _wire_tools(tools, model)
+        references = tool_references.plan_references(messages, tools, "anthropic", model)
+        wire_tools = _wire_tools(tools, model, deferred=tool_references.deferred_names(references))
         if wire_tools:
             params["tools"] = wire_tools
 
@@ -1217,7 +1255,9 @@ class AnthropicProvider(BaseLLMProvider):
             tools=wire_tools,
             enabled=settings.anthropic_thinking_replay_enabled,
         )
-        system_msg, params["messages"] = await self._prepare_request(messages, tools, model, replay=replay)
+        system_msg, params["messages"] = await self._prepare_request(
+            messages, tools, model, replay=replay, references=references
+        )
         if system_msg:
             params["system"] = system_msg
 
@@ -1485,7 +1525,8 @@ class AnthropicProvider(BaseLLMProvider):
             params["temperature"] = _normalize_temperature(model, temperature)
         if reasoning_effort := supported_effort(model, kwargs.get("reasoning_effort")):
             params.setdefault("output_config", {})["effort"] = reasoning_effort
-        wire_tools = _wire_tools(tools, model)
+        references = tool_references.plan_references(messages, tools, "anthropic", model)
+        wire_tools = _wire_tools(tools, model, deferred=tool_references.deferred_names(references))
         if wire_tools:
             params["tools"] = wire_tools
 
@@ -1499,7 +1540,9 @@ class AnthropicProvider(BaseLLMProvider):
             tools=wire_tools,
             enabled=settings.anthropic_thinking_replay_enabled,
         )
-        system_msg, params["messages"] = await self._prepare_request(messages, tools, model, replay=replay)
+        system_msg, params["messages"] = await self._prepare_request(
+            messages, tools, model, replay=replay, references=references
+        )
         if system_msg:
             params["system"] = system_msg
 
