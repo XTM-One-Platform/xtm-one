@@ -1,7 +1,7 @@
 // The case asset table fits its box at 1080 in every language (B1 of UX round 1 on #6353, S2 retest clause h of #6345:
-// fr drew 803 px in a 796 px wrapper). Below 56rem of table the "No data" reason wraps under its badge and the Running
-// version cell truncates at 9rem with the shared tooltip; at 56rem and wider the badge keeps one line and the cell a wider
-// cap, so a device of many products never pushes the table past its box (#6477).
+// fr drew 803 px in a 796 px wrapper). The Running version cell truncates with the shared tooltip, at 9rem under 56rem of
+// table and at a wider cap above, so a device of many products never pushes the table past its box, and the "No data"
+// reason stays beside its badge: one asset is one line (#6477).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,16 +25,23 @@ function stateBadge(): string {
 }
 
 describe("CaseAssetsCard table width", () => {
-  it("lets the state badge put its 'No data' reason on a second line under 56rem of table", () => {
+  it("keeps the state badge and its 'No data' reason on one line at every width (#6477)", () => {
     const badge = stateBadge();
-    expect(badge).toContain("flex-wrap");
-    expect(badge).toContain("@4xl:flex-nowrap");
+    expect(badge).toContain("whitespace-nowrap");
+    expect(badge).not.toContain("flex-wrap");
   });
 
   it("truncates the Running version at 9rem under 56rem of table, and at a wider cap above", () => {
     const running = column("running");
     expect(running).toContain("<TruncatedText");
-    expect(running).toMatch(/min-w-0 max-w-\[9rem\] @4xl:max-w-\[\d+rem\] @7xl:max-w-\[\d+rem\]/);
+    expect(running).toMatch(/min-w-0 max-w-\[9rem\] @4xl:max-w-\[14rem\]/);
+    // French takes 1011 px for the other columns: the cap and those stay within the table at 80rem and 90rem.
+    for (const [from, cap] of [
+      [80, /@7xl:max-w-\[(\d+)rem\]/],
+      [90, /@min-\[90rem\]:max-w-\[(\d+)rem\]/],
+    ] as const) {
+      expect(1011 + Number(running.match(cap)?.[1] ?? Infinity) * 16).toBeLessThanOrEqual(from * 16);
+    }
     expect(running).not.toContain("max-w-none");
     expect(running).not.toContain("max-w-[12rem]");
   });

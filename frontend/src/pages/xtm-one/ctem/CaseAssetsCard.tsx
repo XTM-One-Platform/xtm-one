@@ -140,7 +140,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
       <button
         type="button"
         onClick={() => onOpen(row)}
-        className="inline-flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus @4xl:flex-nowrap"
+        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead?.provider}
@@ -275,8 +275,9 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       cell: (r) => {
         const text = line(r).running.join(", ");
         // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353);
-        // above, it grows with the table and still holds a device of many products to its line (#6477).
-        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-[14rem] @7xl:max-w-[30rem]" /> : null;
+        // above, it grows with the table and still holds a device of many products to its line (#6477). French takes 1011 px
+        // for the other columns: 16rem fits from 80rem of table, 26rem from 90rem.
+        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-[14rem] @7xl:max-w-[16rem] @min-[90rem]:max-w-[26rem]" /> : null;
       },
       sortValue: (r) => line(r).running.join(", "),
       csv: (r) => line(r).running.join("; "),
