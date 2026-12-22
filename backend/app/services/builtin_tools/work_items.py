@@ -49,7 +49,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from app.core.utils import format_exception_message
+from app.core.utils import format_exception_message, is_statement_timeout
 from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
 from app.services.company_managed_writes import (
     CompanyManagedWriteRefusedError,
@@ -117,6 +117,13 @@ _TITLE_MAX_CHARS = 300
 #: The refusal of a work item id prefix whose lookup failed (a statement
 #: timeout, a lost connection): a failure is never read as "not found" (#5488).
 PREFIX_LOOKUP_FAILED_TEXT = "Error: failed to resolve the work item id prefix. Please try again, or pass the full id."
+#: What ``list_work_items`` answers when the database cancelled its read (#6487):
+#: the cause and the filters that narrow the call, never an empty list.
+LISTING_TIMED_OUT = (
+    "Error: the work item listing ran past the database time limit and was cancelled, so nothing was read: "
+    "this is not an empty list. Narrow the call and try again: owner_agent_id, an exact correlation_key, "
+    "open_only=true or a status, or a recent updated_from. Run listings one after the other, not in parallel."
+)
 
 
 def _clipped(text: str, limit: int, what: str) -> str:
@@ -150,6 +157,13 @@ OWNER_KEPT_LINE = (
     "owner_agent_id was empty: the owner is kept (an agent never clears an item's owner; "
     "name another agent to re-route it)"
 )
+
+
+def _listing_failed(exc: BaseException, verb: str) -> str:
+    """What a failed listing answers: a statement timeout names itself and how to narrow the call (#6487)."""
+    if is_statement_timeout(exc):
+        return LISTING_TIMED_OUT
+    return f"Error: failed to {verb} work items. Please try again."
 
 
 def _clearable(value: Any) -> str | None:
@@ -1649,9 +1663,13 @@ def build_work_item_tools(
             # filed, on top of the scope, never the run-as identity's reach.
             from sqlalchemy import and_
 
-            from app.a2a.partner_runs import partner_work_items_clause
+            from app.a2a.partner_runs import partner_filing_run_ids, partner_work_items_clause
 
-            partner_clause = partner_work_items_clause(partner)
+            try:
+                partner_clause = partner_work_items_clause(partner, await partner_filing_run_ids(partner))
+            except Exception as exc:
+                logger.error("list_work_items partner runs failed: %s", format_exception_message(exc), exc_info=True)
+                return _listing_failed(exc, "list")
             scope_clause = partner_clause if scope_clause is None else and_(scope_clause, partner_clause)
             # The answer says so: a limited list never reads as every item (#6486).
             scope_line = f"{scope_line if resolved.narrows else 'Scope all.'} {partner_limit}"
@@ -1683,7 +1701,7 @@ def build_work_item_tools(
             )
         except Exception as exc:
             logger.error("list_work_items tool failed: %s", format_exception_message(exc), exc_info=True)
-            return "Error: failed to list work items. Please try again."
+            return _listing_failed(exc, "list")
         if not items and not total:
             return ToolResult(
                 tool_call_id="",
@@ -1788,7 +1806,7 @@ def build_work_item_tools(
             rows = await counter(group_by=grouping, **filters)
         except Exception as exc:
             logger.error("list_work_items group_by failed: %s", format_exception_message(exc), exc_info=True)
-            return "Error: failed to count work items. Please try again."
+            return _listing_failed(exc, "count")
         total = sum(n for _value, n in rows)
         read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         lines = [

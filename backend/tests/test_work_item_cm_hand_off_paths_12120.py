@@ -26,6 +26,11 @@ from app.services.company_managed_writes import agent_writer, person_writer
 
 AGENT = uuid.uuid4()
 CM_AGENT = agent_writer(is_company_managed=True, agent_id=AGENT)
+#: The filed-by-its-creator branch: the item's workspace and creator are one of
+#: the (fleet workspace, home member) pairs, read once per statement (#6487).
+FILED_BY_ITS_CREATOR = (
+    "(work_items.workspace_id, work_items.created_by_agent_id) in (select fleets.workspace_id, fleet_members.agent_id"
+)
 
 
 def _compiled(clause):
@@ -46,9 +51,7 @@ def test_the_owner_reaches_an_item_filed_in_its_company_managed_creator_s_fleet(
     sql = _sql(wi_service._owner_agent_clause(CM_AGENT))
     # Whatever fleet the owner belongs to (another home fleet, or connected
     # only): the workspace is the one the item's creator filed it in.
-    assert "exists (select fleets.id" in sql
-    assert "fleets.workspace_id = work_items.workspace_id" in sql
-    assert "fleet_members.agent_id = work_items.created_by_agent_id" in sql
+    assert FILED_BY_ITS_CREATOR in sql
     assert "agents.is_company_managed is true" in sql
     # Still a live fleet, a home member, a filed company-managed item.
     assert sql.count("fleets.is_archived is false") == 2
@@ -60,7 +63,9 @@ def test_the_creator_branch_never_reaches_beyond_the_owner_or_claimer():
     # The filed-by-its-creator branch admits only the owner or claimer: a
     # third agent of the creator's fleet is not admitted through it.
     sql = _sql(wi_service._owner_agent_clause(CM_AGENT))
-    branch = sql.split("exists (select fleets.id", 1)[0].rsplit(" or (", 1)[-1]
+    before, marker, _after = sql.partition(FILED_BY_ITS_CREATOR)
+    assert marker
+    branch = before.rsplit(" or (", 1)[-1]
     assert "work_items.owner_agent_id" in branch and "work_items.claimed_by_agent_id" in branch
 
 
@@ -82,7 +87,7 @@ def test_read_and_write_paths_carry_the_same_tier():
     read = _sql(wi_service._visible_clause(None, [], CM_AGENT))
     write = _sql(wi_service._writable_clause(None, [], CM_AGENT))
     for sql in (read, write):
-        assert "fleet_members.agent_id = work_items.created_by_agent_id" in sql
+        assert FILED_BY_ITS_CREATOR in sql
         assert "work_items.created_by_agent_id = " in sql
     # A person's read is unchanged.
     uid = uuid.uuid4()

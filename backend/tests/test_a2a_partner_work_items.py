@@ -19,13 +19,13 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import ColumnElement
+from sqlalchemy import ClauseElement, ColumnElement, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.work_item as wi_service
-from app.a2a import partner_fleet
-from app.a2a.partner_runs import partner_fleet_work_items_clause, partner_work_items_clause
+from app.a2a import partner_fleet, partner_runs
+from app.a2a.partner_runs import _partner_run_tree, partner_fleet_work_items_clause, partner_work_items_clause
 from app.a2a.partner_scope import (
     PartnerPrincipal,
     current_partner,
@@ -39,7 +39,7 @@ from app.services.builtin_tools import build_work_item_tools
 from app.tools.base import ToolCall
 
 
-def _sql(clause: ColumnElement[bool]) -> str:
+def _sql(clause: ClauseElement) -> str:
     pg = postgresql.dialect()  # type: ignore[no-untyped-call]
     return str(clause.compile(dialect=pg, compile_kwargs={"literal_binds": True}))
 
@@ -47,8 +47,7 @@ def _sql(clause: ColumnElement[bool]) -> str:
 class TestPartnerWorkItemsClause:
     def test_scoped_by_exposure_and_client_through_the_run_tree(self) -> None:
         partner = PartnerPrincipal(exposure_id=uuid.UUID(int=7), client_id="ctem-orchestrator")
-        sql = _sql(partner_work_items_clause(partner))
-        assert "work_items.origin_run_id IN" in sql
+        sql = _sql(select(_partner_run_tree(partner).c.run_id))
         assert "a2a_tasks.exposure_id" in sql
         assert "'ctem-orchestrator'" in sql
         # Spawned runs (a consult that filed the ticket) are in the tree too.
@@ -56,15 +55,16 @@ class TestPartnerWorkItemsClause:
 
     def test_two_partners_never_share_a_clause(self) -> None:
         exposure = uuid.UUID(int=7)
-        one = _sql(partner_work_items_clause(PartnerPrincipal(exposure_id=exposure, client_id="a")))
-        two = _sql(partner_work_items_clause(PartnerPrincipal(exposure_id=exposure, client_id="b")))
+        one = _sql(select(_partner_run_tree(PartnerPrincipal(exposure_id=exposure, client_id="a")).c.run_id))
+        two = _sql(select(_partner_run_tree(PartnerPrincipal(exposure_id=exposure, client_id="b")).c.run_id))
         assert one != two
 
     def test_the_home_fleet_rides_only_behind_the_exposure_opt_in(self) -> None:
         """#2202: the fleet's items are added under the exposure's opt-in, never the run-as reach."""
         partner = PartnerPrincipal(exposure_id=uuid.UUID(int=7), client_id="ctem-orchestrator")
-        sql = _sql(partner_work_items_clause(partner))
-        assert "work_items.origin_run_id IN" in sql
+        sql = _sql(partner_work_items_clause(partner, [uuid.UUID(int=9)]))
+        assert "work_items.origin_run_id = any" in sql
+        assert "00000000-0000-0000-0000-000000000009" in sql
         assert "a2a_exposures.partner_fleet_reads IS true" in sql
         assert "a2a_exposures.revoked_at IS NULL" in sql
         assert "fleet_members.role = 'member'" in sql
@@ -90,6 +90,7 @@ class TestPartnerWorkItemsClause:
 
 ME = uuid.uuid4()
 PARTNER = PartnerPrincipal(exposure_id=uuid.UUID(int=7), client_id="ctem-orchestrator")
+FILING_RUNS = [uuid.UUID(int=9)]
 LIMIT = (
     "Limited to the items this A2A partner's tasks filed: this run answers a partner task. "
     "Other items are not listed here; an empty list does not mean they do not exist."
@@ -127,11 +128,15 @@ class TestTheAnswerStatesThePartnerLimit:
         async def partner_fleet_id(_partner: PartnerPrincipal) -> uuid.UUID | None:
             return self.home_fleet
 
+        async def filing_runs(_partner: PartnerPrincipal) -> list[uuid.UUID]:
+            return FILING_RUNS
+
         monkeypatch.setattr(coordination_scope, "read_home_fleet", home)
         monkeypatch.setattr(coordination_scope, "user_is_admin", is_admin)
         monkeypatch.setattr(wi_service, "list_work_items", listed)
         monkeypatch.setattr(wi_service, "count_work_items_grouped", grouped)
         monkeypatch.setattr(partner_fleet, "partner_home_fleet_id", partner_fleet_id)
+        monkeypatch.setattr(partner_runs, "partner_filing_run_ids", filing_runs)
 
     def _fill(self, shape: str) -> dict[str, Any]:
         if shape != "empty":
@@ -163,7 +168,7 @@ class TestTheAnswerStatesThePartnerLimit:
         assert line.endswith(f"{kept} {LIMIT}")
         assert "every item your user can see" not in line
         assert self.scopes[0] is not None
-        assert _sql(partner_work_items_clause(PARTNER)) in _sql(self.scopes[0])
+        assert _sql(partner_work_items_clause(PARTNER, FILING_RUNS)) in _sql(self.scopes[0])
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("lookup", [{"correlation_key": "loop:1"}, {"correlation_key_prefix": "loop:"}])
