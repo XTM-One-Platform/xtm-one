@@ -587,22 +587,10 @@ async def add_launch_runs(
     tags: dict[str, str] | None = None,
     ordered: Sequence[OrderedRun] | None = None,
 ) -> list[EvaluationRun]:
-    """Add one pending run per run of *plan*, with its version snapshot and pinned datasets.
+    """Add one pending run per run of *plan*, with its version snapshot and pinned datasets; commits nothing.
 
-    The snapshot holds the persona, prompt, config and skill versions, so a
-    replay grades the same prompt; it is resolved once per agent, so every run
-    of the launch runs the same versions (dev-docs/evaluation-variants.md, D9).
-    Each run is owned by *owner_execution_id*, the execution the caller staged
-    in this transaction. Nothing is committed.
-
-    Without *ordered*, the runs are :func:`launch_cells`. With it (a placebo
-    comparison's arms or a variant launch's runs), they are created in its
-    order, a microsecond apart: the dispatcher claims runs by creation time, so
-    every arm or variant meets the same provider conditions.
-
-    A flow run (#8257) is stamped with the flow's version, which the run stamps
-    again when it starts. Every run of the call shares one ``launch_id``: one
-    call is one launch.
+    The versions are resolved once per agent, so every run of the launch (one ``launch_id``) runs the same ones
+    (D9). *ordered* runs are created a microsecond apart in its order: the dispatcher claims by creation time.
     """
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning

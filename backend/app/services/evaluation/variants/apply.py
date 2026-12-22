@@ -13,15 +13,7 @@
 
 """A variant as a run stores it, and as the turn applies it (dev-docs/evaluation-variants.md, D7, 6.3).
 
-:func:`resolve_snapshot` freezes a variant when its runs are created: its name,
-revision and changes, each element change with the element's name, and a
-skill text with the description its substitute keeps. The engine builds a
-run's overrides from that snapshot, never from the variant's row, so editing or
-deleting the variant changes no run already created.
-
-:func:`variant_overrides` applies the snapshot over the run's snapshot
-overrides, entry by entry, never key by key: a ``pin`` or ``remove`` on one
-Prompt or skill leaves every other one as the run's version snapshot has it.
+The engine applies a run's ``variant_snapshot``, never the variant's row, so an edit or a deletion changes no run already created.
 """
 
 from __future__ import annotations
@@ -92,14 +84,34 @@ def snapshot_changes(snapshot: Mapping[str, object] | None) -> list[Change]:
     return check_changes([dict(item) for item in raw]) if isinstance(raw, list) and raw else []
 
 
+def _stored_changes(snapshot: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    """The snapshot's stored changes by target, with the names resolved when the runs were created."""
+    raw = snapshot.get("changes")
+    return {str(item.get("target")): item for item in raw if isinstance(item, Mapping)} if isinstance(raw, list) else {}
+
+
+def _substitute_label(entry: Mapping[str, object], element_id: object) -> tuple[str, str]:
+    """The name and description a substituted skill is shown to the model with."""
+    return str(entry.get("name") or element_id), str(entry.get("description") or "")
+
+
 def fingerprint_part(snapshot: Mapping[str, object] | None) -> list[dict[str, object]] | None:
     """The part of a result's reuse fingerprint a variant adds (D10); ``None`` for the reference.
 
-    The changes as applied, without the names shown beside them: a variant
-    renamed, or an element renamed, still produces the same answers.
+    What reaches the model: a skill's text with the name and description it is shown with. A variant or
+    Prompt name does not (the Prompt fragment is built from the run's own snapshot), so renaming one keeps the part.
     """
     changes = snapshot_changes(snapshot)
-    return [change.as_dict() for change in changes] or None
+    stored = _stored_changes(snapshot or {})
+    part: list[dict[str, object]] = []
+    for change in changes:
+        item = change.as_dict()
+        if change.target.kind == "skill" and change.op == "set":
+            item["name"], item["description"] = _substitute_label(
+                stored.get(change.target.key, {}), change.target.element_id
+            )
+        part.append(item)
+    return part or None
 
 
 async def _persona_version(db: AsyncSession, agent_id: uuid.UUID, version: int) -> str:
@@ -152,18 +164,14 @@ async def variant_overrides(
 ) -> dict[str, object]:
     """*overrides* (the run's version snapshot) with *snapshot*'s changes applied (6.3).
 
-    Scalar keys (``persona``, ``guardrails``, ``temperature``,
-    ``reasoning_effort``, ``max_iterations``) take the variant's value; map keys
-    (``skill_versions``, ``skill_substitutes``) merge entry by entry; the
-    removed skills are a union; ``prompt_fragment`` is rebuilt once, after every
-    Prompt change. :class:`VariantUnavailableError` names a pinned version
-    that no longer exists.
+    Map keys merge entry by entry, never key by key: a change to one Prompt or skill leaves the others as the
+    run's version snapshot has them.
     """
     from app.services.builtin_tools import SkillSubstitute
 
     changes = snapshot_changes(snapshot)
     applied = dict(overrides)
-    stored = {str(item.get("target")): item for item in snapshot.get("changes") or [] if isinstance(item, dict)}  # type: ignore[attr-defined]
+    stored = _stored_changes(snapshot)
     skill_versions = dict(applied.get("skill_versions") or {})  # type: ignore[call-overload]
     substitutes = dict(applied.get("skill_substitutes") or {})  # type: ignore[call-overload]
     removed_skills = [str(skill_id) for skill_id in applied.get("skill_ids_removed") or []]  # type: ignore[attr-defined]
@@ -194,11 +202,9 @@ async def variant_overrides(
                     raise VariantUnavailableError(f"Skill {element_id} has no version {version} any more")
                 skill_versions[str(element_id)] = version
             else:
-                entry = stored.get(change.target.key, {})
+                name, description = _substitute_label(stored.get(change.target.key, {}), element_id)
                 substitutes[str(element_id)] = SkillSubstitute(
-                    name=str(entry.get("name") or element_id),
-                    description=str(entry.get("description") or ""),
-                    content=str(change.value),
+                    name=name, description=description, content=str(change.value)
                 )
     if any(change.target.kind in ("prompt", "prompts") for change in changes):
         applied["prompt_fragment"] = await _prompt_fragment(db, run, changes)

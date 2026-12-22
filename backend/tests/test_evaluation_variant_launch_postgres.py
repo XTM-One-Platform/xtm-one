@@ -144,8 +144,14 @@ async def test_a_trigger_names_its_variants_and_its_trials():
         ),
         ({"trials": 0}, {}, "greater than or equal to 1"),
         ({"trials": 31}, {}, "less than or equal to 30"),
+        ({"trials": 2, "reuse": "on"}, {}, "never reuses answers"),
+        (
+            {"placebo": True, "reuse": "on"},
+            {"placebo_config": {"targets": [{"kind": "persona"}], "trials_per_entry": 2}},
+            "never reuses answers",
+        ),
     ],
-    ids=["unknown-variant", "callback-mode", "placebo", "no-trial", "too-many-trials"],
+    ids=["unknown-variant", "callback-mode", "placebo", "no-trial", "too-many-trials", "reuse-on", "placebo-reuse-on"],
 )
 async def test_a_refused_launch_writes_nothing(body, fields, detail):
     fields = dict(fields)

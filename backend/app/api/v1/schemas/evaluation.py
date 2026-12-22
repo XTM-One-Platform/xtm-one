@@ -1049,7 +1049,7 @@ class TriggerEvaluationRequest(BaseModel):
     reuse: str | None = None  # inherit | on | off
     # A placebo comparison instead of one run per agent x model: its
     # arms x trials, from the evaluation's placebo configuration. Its runs
-    # never reuse, whatever ``reuse`` says.
+    # never reuse: ``reuse`` "on" is refused (422).
     placebo: bool = False
     # Required when the comparison repeats calls to tools the evaluation runs
     # unapproved (FR-14): the refusal lists them.

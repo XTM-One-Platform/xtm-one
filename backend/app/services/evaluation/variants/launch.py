@@ -13,19 +13,8 @@
 
 """A launch with variants and repeated trials (dev-docs/evaluation-variants.md, 6.2, D8, D9, D12).
 
-:func:`plan_variant_launch` multiplies an ordinary launch's cells (agent x
-model, flow, bare model x model): each agent's cell gets the reference plus
-each of the agent's selected variants, and every cell runs *trials* times. A
-flow or a bare model has no variant: it runs its trials as the reference. The
-runs are ordered trial by trial, the cells of a trial in an order hashed from
-the launch's seed, so the dispatcher, which claims runs by creation time,
-spreads a provider slowdown over every variant alike (D9).
-
-Every variant is checked again against its agent as it is now: a launch never
-runs a variant its agent no longer accepts. Whatever refuses the launch is
-listed in ``refusals``, before anything is written; the estimate serves the same
-plan. A variant whose parameter a model does not take gets no run on that
-model, listed in ``skipped`` (D3).
+The runs are created trial by trial, the cells of a trial in an order hashed from the launch's seed: the
+dispatcher claims runs by creation time, so a provider slowdown falls on every variant alike (D9).
 """
 
 from __future__ import annotations

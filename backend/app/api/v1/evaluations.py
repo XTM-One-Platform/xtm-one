@@ -5291,6 +5291,13 @@ async def trigger_evaluation(
     # Variants and trials: each agent x model cell with its variants, every
     # cell run per trial, interleaved; refused as a whole before anything is written.
     variant_launch = await _variant_launch_or_refusal(db, evaluation, plan, body or TriggerEvaluationRequest())
+    if body and body.reuse == "on" and (placebo is not None or variant_launch is not None):
+        # Their runs never reuse (D10): an explicit "on" is refused rather than overridden.
+        raise HTTPException(
+            status_code=422,
+            detail="A placebo comparison or a launch with variants or trials never reuses answers: "
+            "send reuse 'off' or 'inherit'",
+        )
     # Reserved keys stripped, as on every other tag write path.
     trigger_tags = strip_reserved_keys(body.tags if body else None)
     # Stage the execution in the same transaction as the runs, and own

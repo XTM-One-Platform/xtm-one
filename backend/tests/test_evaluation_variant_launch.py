@@ -71,21 +71,25 @@ def test_the_reference_adds_nothing_to_a_fingerprint():
     assert fingerprint_part({"name": "Empty", "revision": 1, "changes": []}) is None
 
 
-def test_a_variant_s_fingerprint_is_its_changes_without_the_names_shown_beside_them():
-    """A variant or a skill renamed still produces the same answers (D10)."""
+def test_a_variant_s_fingerprint_is_what_reaches_the_model():
+    """A skill's text with the name and description it is shown with; not the variant's or a Prompt's name (D10)."""
+    prompt = uuid.uuid4()
     changes = [
-        {"op": "set", "target": "temperature", "value": 0.2},
+        {"op": "remove", "target": f"prompt:{prompt}", "name": "House style"},
         {"op": "set", "target": f"skill:{SKILL}", "value": "Sort.", "name": "Triage", "description": "Sorts."},
     ]
-    renamed = [{**changes[0]}, {**changes[1], "name": "Sorting"}]
 
     part = fingerprint_part({"name": "Terse", "revision": 1, "changes": changes})
     assert part == [
-        {"op": "set", "target": "temperature", "value": 0.2},
-        {"op": "set", "target": f"skill:{SKILL}", "value": "Sort."},
+        {"op": "remove", "target": f"prompt:{prompt}"},
+        {"op": "set", "target": f"skill:{SKILL}", "value": "Sort.", "name": "Triage", "description": "Sorts."},
     ]
+    renamed = [{**changes[0], "name": "Style"}, changes[1]]
     assert fingerprint_part({"name": "Renamed", "revision": 2, "changes": renamed}) == part
-    assert fingerprint_part({"name": "Terse", "revision": 1, "changes": changes[:1]}) != part
+    for shown in ({"name": "Sorting"}, {"description": "Ranks."}):
+        assert (
+            fingerprint_part({"name": "Terse", "revision": 1, "changes": [changes[0], {**changes[1], **shown}]}) != part
+        )
 
 
 async def _overrides(changes: list[dict], **overrides) -> dict[str, object]:

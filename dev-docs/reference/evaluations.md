@@ -265,7 +265,7 @@ Evaluations, datasets and training jobs (§15) carry the visibility column set; 
 - `include_default`: with `model_ids`, also runs each agent's default model when the evaluation uses it.
 - `params`: flat key/value object, stored as `manual` run parameters (§13); a nested value is a 422.
 - `tags`: the runs' own tags (§13).
-- `reuse`: `inherit` (default, writes nothing), `on` or `off`, stored as the `manual` `reuse` parameter, winning over a `reuse` key in `params`; else 422 (§7).
+- `reuse`: `inherit` (default, writes nothing), `on` or `off`, stored as the `manual` `reuse` parameter, winning over a `reuse` key in `params`; else 422 (§7). `on` is refused (422, nothing written) on a placebo comparison or a launch with variants or trials, whose runs never reuse.
 - `placebo`, `confirm_write_tools`, `placebo_seed`: `dev-docs/agent-placebo-evaluation.md`.
 - `variants` ([variants](../evaluation-variants.md), 6.2): `"enabled"` (default, the enabled variants), a list of variant ids (≤ 200; an id that is not the evaluation's is a 422), or `[]` (none). `trials` (1 to 30): default 5 with a variant, 1 without. A launch with a variant or more than one trial (`plan_variant_launch`, `services/evaluation/variants/launch.py`) runs each agent x model as configured and with each of the agent's selected variants, every cell once per trial, created trial by trial in a seeded order; its runs share one `launch_id` and are written with `reuse` `off`. Refused (422, nothing written): callback mode, `placebo` with a list of variants or `trials`, a variant its agent no longer accepts, more than `MAX_COMPARISON_EXECUTIONS` (2,000) agent executions; a Full Loop launch with tool approval off whose agents hold tools needs `confirm_write_tools`. A variant whose parameter a model does not take gets no run on that model (the estimate's `skipped`). The agent tool `trigger_evaluation` sends `variants: []`.
 
@@ -510,7 +510,7 @@ Every result stores `input_fingerprint`, whether or not its run reuses, except a
 - `full_loop` only: `kb_state` (each bound knowledge base's id, `revision`, `embedding_model`); the run's `skill_versions` when not empty; `floored_max_iterations` when the chat floor raised the cap (the agent's own, else its home fleet's, else the platform's, as `configured_turn_max_iterations` resolves it for the turn); `apply_prompt_guards` and `require_tool_approval` when on;
 - a JSON producer only (`output_format == "json"`, an agent or a bare model declared JSON): the output schema (none for a bare model);
 - a placebo control arm only: `placebo` (`{arm, trial, placebo}`, the run's snapshot);
-- a variant run only: `variant` (its changes as applied, without the names shown beside them: `fingerprint_part`, `services/evaluation/variants/apply.py`), so a variant's answer is never the reference's reuse source.
+- a variant run only: `variant` (its changes as applied, a skill's text with the name and description it is shown with; neither the variant's nor a Prompt's name: `fingerprint_part`, `services/evaluation/variants/apply.py`), so a variant's answer is never the reference's reuse source.
 
 Not inputs: scoring settings, scorer selection, the expected answer. `kb_state` is read once per `full_loop` run, whether or not it reuses, so a reuse-off run's results are reused by a later reuse-on run while the bound knowledge bases are unchanged.
 
