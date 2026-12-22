@@ -692,7 +692,7 @@ What a deployment shows and runs is decided at four levels:
 
 - **Edition**: two editions, one runtime gate, `is_agentic_ai_licensed()` (`agentic_gate` for background work). Everything agentic is Enterprise Edition, knowledge bases included, and so are SSO, SCIM and login history; integration setup and the platform MCP servers are Community Edition. Each source file carries its edition, classified through `licensing/editions.yml` ([editions.md](reference/editions.md)).
 - **Platform mode** (`PLATFORM_MODE`, [mode-split.md](mode-split.md)): `xtm_one` adds the XTM product (CTEM, briefing, intents, product switcher, Filigran Experience); `copilot` and `dev` are the licence-required assistant platform, which shows only the licence page and sign-in without a valid licence; `ai_disabled` runs no AI at all.
-- **Feature flags** (`core/feature_flags.py`): `AGENTIC_CODING`, `AGENT_WIZARD_ASSIST`, `DASHBOARD_STUDIO`, `DEEP_INVESTIGATION`, `EVALUATION`, `FILIGRAN_EXPERIENCE`, `FLOW_BUILDER`, `MOBILE_COMPANION`, `VIDEO_STUDIO`; `*` turns them all on.
+- **Feature flags** (`core/feature_flags.py`): `AGENTIC_CODING`, `AGENT_WIZARD_ASSIST`, `DASHBOARD_STUDIO`, `DEEP_INVESTIGATION`, `EVALUATION`, `FLOW_BUILDER`, `MOBILE_COMPANION`, `VIDEO_STUDIO`; `*` turns them all on.
 - **AI access**: AI can be turned off platform-wide or per group; agentic entries then stay visible but locked, and background work is held until AI is back ([running-without-ai](../docs/docs/administration/running-without-ai.md)).
 
 ## 13. API Routes

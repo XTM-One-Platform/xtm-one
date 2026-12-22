@@ -14,25 +14,22 @@ that serves it - allows the origin of the Hub the platform talks to:
 Nothing is read from the database or the request: the origin comes from the
 settings alone, so it is the same for every page, every user and every replica.
 
-Behind the ``FILIGRAN_EXPERIENCE`` flag and in XTM One mode only: with either
-off, no origin is named and no policy changes. Remove the flag gate with the
-flag.
+In XTM One mode only: in Copilot mode no origin is named and no policy changes.
 """
 
 from __future__ import annotations
 
 from app.core.config import settings
 from app.core.csp import origin_source
-from app.core.feature_flags import is_feature_enabled
 
 
 def xtm_hub_connect_origins() -> tuple[str, ...]:
     """The origins the SPA document's ``connect-src`` may name: the XTM Hub's, or none.
 
-    Empty while the flag is off, in Copilot mode, or when ``XTM_HUB_DEFAULT_URL``
+    Empty in Copilot mode, or when ``XTM_HUB_DEFAULT_URL``
     is not a web origin. The origin is bare (scheme, host, port): never the path.
     """
-    if not is_feature_enabled("FILIGRAN_EXPERIENCE") or settings.is_copilot_like:
+    if settings.is_copilot_like:
         return ()
     origin = origin_source(settings.xtm_hub_default_url)
     return (origin,) if origin else ()

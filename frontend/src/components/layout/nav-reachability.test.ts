@@ -39,7 +39,6 @@ type Gate =
   | "deepInvestigation"
   | "videoStudio"
   | "dashboardStudio"
-  | "filigranExperience"
   | "evaluation"
   | "health";
 
@@ -51,7 +50,6 @@ const GATES: readonly Gate[] = [
   "deepInvestigation",
   "videoStudio",
   "dashboardStudio",
-  "filigranExperience",
   "evaluation",
   "health",
 ];
@@ -130,7 +128,7 @@ const REACHABILITY: readonly Reach[] = [
   { to: "/users-and-groups/roles", roles: ADMIN, guard: "AdminRoute" },
   { to: "/objects", roles: ADMIN, guard: "AdminRoute" },
   { to: "/logs", roles: ADMIN, guard: "AdminRoute" },
-  { to: "/filigran-experience", roles: ADMIN, gate: "filigranExperience", guard: "AdminRoute", xtmOneOnly: true },
+  { to: "/filigran-experience", roles: ADMIN, guard: "AdminRoute", xtmOneOnly: true },
   { to: "/settings", roles: ADMIN, guard: "AdminRoute" },
 ];
 
@@ -180,8 +178,8 @@ test("every role, mode, flag set and AI state reaches exactly the pages of the t
     for (const xtmOne of [false, true]) {
       for (const flagSet of FLAG_SETS) {
         for (const ai of AI_STATES) {
-          // `intents`, `ctemCases` and `filigranExperience` follow the mode, as Sidebar.tsx and use-nav-group.ts set them.
-          const flags: NavFlags = { ...flagSet.gates, filigranExperience: flagSet.gates.filigranExperience && xtmOne, xtmOne, intents: xtmOne, ctemCases: xtmOne, aiEnabled: ai.aiEnabled, aiLicensed: ai.aiLicensed };
+          // `intents`, `ctemCases` and `experiencePage` follow the mode, as Sidebar.tsx and use-nav-group.ts set them.
+          const flags: NavFlags = { ...flagSet.gates, xtmOne, experiencePage: xtmOne, intents: xtmOne, ctemCases: xtmOne, aiEnabled: ai.aiEnabled, aiLicensed: ai.aiLicensed };
           const combination = `${role}, ${xtmOne ? "XTM One" : "Copilot"} mode, ${flagSet.name}, ${ai.name}`;
           assert.deepEqual(actual(role, flags), expected(role, flags), combination);
           combinations += 1;
@@ -193,7 +191,7 @@ test("every role, mode, flag set and AI state reaches exactly the pages of the t
 });
 
 test("the palette lists each page once", () => {
-  const flags: NavFlags = { ...allGates(true), xtmOne: true, intents: true, ctemCases: true, aiEnabled: true, aiLicensed: true };
+  const flags: NavFlags = { ...allGates(true), xtmOne: true, experiencePage: true, intents: true, ctemCases: true, aiEnabled: true, aiLicensed: true };
   const routes = navDestinations(resolveNav(flags, true)).map((dest) => dest.to);
   assert.deepEqual(routes.filter((to, index) => routes.indexOf(to) !== index), []);
   const table = REACHABILITY.map((reach) => reach.to);

@@ -1,8 +1,7 @@
 // The XTM Hub's Connect link (#3605): /redirect/connect-xtm-hub sends an
 // administrator to the Authorize dialog of the Filigran Experience page, tells
 // a non-administrator to contact an administrator on a page they can reach,
-// offers nothing on a trial platform, and does not exist in Copilot mode or with
-// the flag off. The route is read from App.tsx, so the test breaks if it loses
+// offers nothing on a trial platform, and does not exist in Copilot mode. The route is read from App.tsx, so the test breaks if it loses
 // its guards or is made a prefix; the sign-in that comes back to it is covered
 // by ConnectXtmHubRedirect.return-path.test.tsx.
 
@@ -14,12 +13,6 @@ import { join } from "node:path";
 
 import { renderWithProviders } from "@/testing/providers";
 import { XTM_HUB_CONNECT_PATH } from "@/lib/xtm-hub";
-
-const flag = vi.hoisted(() => ({ on: true }));
-vi.mock("@/hooks/useFeatureFlag", () => ({
-  useFeatureFlag: (name: string) => name === "FILIGRAN_EXPERIENCE" && flag.on,
-  useFeatureFlagResolved: (name: string) => ({ enabled: name === "FILIGRAN_EXPERIENCE" && flag.on, isResolved: true, isError: false }),
-}));
 
 const who = vi.hoisted(() => ({ isAdmin: true, isLoading: false, hasUser: true }));
 vi.mock("@/hooks/useAuth", async (importOriginal) => ({
@@ -37,7 +30,7 @@ vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   useXTMLicense: () => platform.license,
 }));
 
-import { FeatureFlagGate, XtmOneRoute } from "../App";
+import { XtmOneRoute } from "../App";
 import ConnectXtmHubRedirect from "./ConnectXtmHubRedirect";
 
 function Where() {
@@ -56,13 +49,11 @@ function draw(url: string) {
         <Route
           path="/redirect/connect-xtm-hub"
           element={
-            <FeatureFlagGate flag="FILIGRAN_EXPERIENCE">
-              <XtmOneRoute>
-                <ConnectXtmHubRedirect>
-                  <div>home page</div>
-                </ConnectXtmHubRedirect>
-              </XtmOneRoute>
-            </FeatureFlagGate>
+            <XtmOneRoute>
+              <ConnectXtmHubRedirect>
+                <div>home page</div>
+              </ConnectXtmHubRedirect>
+            </XtmOneRoute>
           }
         />
         <Route path="*" element={<div>not found</div>} />
@@ -74,7 +65,6 @@ const where = () => screen.getByTestId("where").textContent;
 const DEEP_LINK = XTM_HUB_CONNECT_PATH;
 
 beforeEach(() => {
-  flag.on = true;
   who.isAdmin = true;
   who.isLoading = false;
   who.hasUser = true;
@@ -87,10 +77,10 @@ describe("the /redirect/connect-xtm-hub route in App.tsx", () => {
     .split("\n")
     .find((line) => line.includes('<Route path="/redirect/connect-xtm-hub"'));
 
-  it("is the exact path the Hub opens, behind the flag gate and the XTM One mode guard, and NOT behind the admin guard", () => {
+  it("is the exact path the Hub opens, behind the XTM One mode guard with no flag gate, and NOT behind the admin guard", () => {
     expect(DEEP_LINK).toBe("/redirect/connect-xtm-hub");
     expect(routeLine).toBeDefined();
-    expect(routeLine).toContain('<FeatureFlagGate flag="FILIGRAN_EXPERIENCE">');
+    expect(routeLine).not.toContain("FeatureFlagGate");
     expect(routeLine).toContain("<XtmOneRoute>");
     expect(routeLine).toContain("<ConnectXtmHubRedirect>");
     expect(routeLine).not.toContain("AdminRoute");
@@ -218,17 +208,6 @@ describe("where the link does not exist", () => {
     draw(`${DEEP_LINK}?from=https://example.org`);
     expect(where()).toBe("/");
     expect(screen.getByText("home page")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it.each([
-    ["an administrator", true],
-    ["a non-administrator", false],
-  ])("the flag off sends %s home and shows no dialog", (_who, isAdmin) => {
-    who.isAdmin = isAdmin;
-    flag.on = false;
-    draw(DEEP_LINK);
-    expect(where()).toBe("/");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

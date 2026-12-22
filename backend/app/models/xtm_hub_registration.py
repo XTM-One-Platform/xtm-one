@@ -3,7 +3,7 @@
 """XtmHubRegistration model - this platform's registration with the XTM Hub.
 
 One row at most (``id`` is always 1): no row means XTM One is not registered.
-An administrator registers the platform from Settings - the XTM Hub page
+An administrator registers the platform from Filigran Experience - the XTM Hub page
 ``/redirect/register-xtmone`` creates the registration and hands back a platform token
 - and the hourly heartbeat (``services/xtm_hub_registration.py``) asks the Hub
 whether the registration is still active.

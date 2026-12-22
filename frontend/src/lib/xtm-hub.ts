@@ -2,9 +2,8 @@
 
 /**
  * The XTM Hub as the home dashboard shows it, next to OpenCTI, OpenAEV and
- * OpenCRQ, and the registration of XTM One with it (the card is on Settings >
- * Platform, and also on Filigran Experience while its flag is on; the links to
- * it follow the flag: `xtmHubRegistrationPath`).
+ * OpenCRQ, and the registration of XTM One with it (its card is on the
+ * Filigran Experience page; the links to it are `xtmHubRegistrationPath`).
  * Those three products register themselves inbound; XTM One registers itself
  * on the Hub, from a Hub page opened in a tab that posts the platform token
  * back. The pill reads that registration first, then the `xtm_hub`
@@ -25,28 +24,21 @@ import { randomId } from "./random-id.ts";
 /** The integration provider key of the XTM Hub. */
 export const XTM_HUB_PROVIDER = "xtm_hub";
 
-/** The anchor of the registration card, on Settings > Platform and on the Filigran Experience page. */
+/** The anchor of the registration card on the Filigran Experience page. */
 export const XTM_HUB_ANCHOR = "xtm-hub";
 
 /** The Administration > Filigran Experience page (#3594). */
-const FILIGRAN_EXPERIENCE_PATH = "/filigran-experience";
+const EXPERIENCE_PAGE_PATH = "/filigran-experience";
 
 /**
- * Where an administrator registers this platform with the XTM Hub: the
- * Filigran Experience page while its flag is on (#3596), Settings > Platform
- * otherwise (the card is on both while the flag is on). `null` in Copilot mode, where the card does not exist, whatever
- * the flag says: nothing there points to either page. The one place that
- * knows, so a link to the card never branches on the flag itself.
+ * Where an administrator registers this platform with the XTM Hub: the XTM Hub
+ * section of the Filigran Experience page. `null` in Copilot mode, where the
+ * card does not exist: nothing there points to the page. The one place that
+ * knows, so a link to the card never builds the path itself.
  */
-export function xtmHubRegistrationPath({
-  xtmOne,
-  filigranExperience,
-}: {
-  xtmOne: boolean;
-  filigranExperience: boolean;
-}): string | null {
+export function xtmHubRegistrationPath({ xtmOne }: { xtmOne: boolean }): string | null {
   if (!xtmOne) return null;
-  return `${filigranExperience ? FILIGRAN_EXPERIENCE_PATH : "/settings/platform"}#${XTM_HUB_ANCHOR}`;
+  return `${EXPERIENCE_PAGE_PATH}#${XTM_HUB_ANCHOR}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,7 +61,7 @@ export const XTM_HUB_CONNECT_VALUE = "xtm-hub";
  */
 export function xtmHubLandingPath({ connect }: { connect: boolean }): string {
   const query = connect ? `?${XTM_HUB_CONNECT_PARAM}=${XTM_HUB_CONNECT_VALUE}` : "";
-  return `${FILIGRAN_EXPERIENCE_PATH}${query}#${XTM_HUB_ANCHOR}`;
+  return `${EXPERIENCE_PAGE_PATH}${query}#${XTM_HUB_ANCHOR}`;
 }
 
 /** What the deep link does for a visitor already signed in. */
@@ -100,47 +92,33 @@ export function isTrialLicense(license: { valid?: boolean; license_type?: string
  * Where the home dashboard's `Connect XTM Hub` pill leads, or `null` when the
  * pill is not offered. An administrator registers the platform (the
  * registration card); anyone else creates an XTM Hub integration of their own
- * (`/integrations/new`, no registration). With the Filigran Experience flag on
- * (#3596) the administrator's target is the XTM Hub section of that page, with
- * the flag off it is Settings > Platform, as before.
+ * (`/integrations/new`, no registration). The administrator's target is the XTM
+ * Hub section of the Filigran Experience page.
  * In Copilot mode an administrator falls back to the personal integration (the
  * registration card does not exist there); that path is unreachable in
  * practice, the command center being XTM One's.
  */
-export function xtmHubConnectPath({
-  isAdmin,
-  xtmOne,
-  filigranExperience,
-}: {
-  isAdmin: boolean;
-  xtmOne: boolean;
-  filigranExperience: boolean;
-}): string | null {
+export function xtmHubConnectPath({ isAdmin, xtmOne }: { isAdmin: boolean; xtmOne: boolean }): string | null {
   const personal = `/integrations/new?provider=${XTM_HUB_PROVIDER}`;
   if (!isAdmin) return personal;
-  return xtmHubRegistrationPath({ xtmOne, filigranExperience }) ?? personal;
+  return xtmHubRegistrationPath({ xtmOne }) ?? personal;
 }
 
 /**
  * The home dashboard's XTM Hub pill, beyond its registered state (`xtmHubPill`):
  * whether it is drawn and where its `Connect XTM Hub` click leads. A pill that
  * is present (registered, or an XTM Hub integration) is always drawn; a Connect
- * pill is drawn when `xtmHubConnectPath` has a target. `flagKnown` is false
- * while `/auth/config` has not answered: the flag then reads off, and a Connect
- * click would lead to the wrong place, so none is offered until it is known.
+ * pill is drawn when `xtmHubConnectPath` has a target.
  */
 export function xtmHubPillConnect({
   present,
-  flagKnown,
   ...connect
 }: {
   present: boolean;
-  flagKnown: boolean;
   isAdmin: boolean;
   xtmOne: boolean;
-  filigranExperience: boolean;
 }): { shown: boolean; connectPath: string | null } {
-  const connectPath = flagKnown ? xtmHubConnectPath(connect) : null;
+  const connectPath = xtmHubConnectPath(connect);
   return { shown: present || connectPath !== null, connectPath };
 }
 
@@ -420,7 +398,7 @@ type XtmHubRegistrationMessage =
 const PLATFORM_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether `value` reads as an XTM Hub platform token (a UUID). */
-export function isXtmHubPlatformToken(value: string): boolean {
+function isXtmHubPlatformToken(value: string): boolean {
   return PLATFORM_TOKEN_RE.test(value.trim());
 }
 
@@ -430,7 +408,7 @@ export function isXtmHubPlatformToken(value: string): boolean {
  * Only the tab this page opened (`source`), only from the Hub's exact
  * origin, only with the `state` this page generated (a stale document in the
  * reused tab cannot answer for a new request; a Hub that echoes no state
- * leaves the paste fallback), only the three actions the Hub sends, and a
+ * answers nothing), only the three actions the Hub sends, and a
  * register only with a platform token.
  */
 export function readXtmHubRegistrationMessage(
@@ -501,8 +479,7 @@ const GLOBAL_TIMERS: XtmHubTimers = {
  * that sets `Cross-Origin-Opener-Policy: same-origin` (some SSO identity
  * providers do) severs the link, so the opener sees `closed === true` while
  * the tab is still open, and a token posted afterwards never arrives. Treat
- * `closed` as "no answer coming", never as proof the user closed the tab,
- * and keep the paste fallback available.
+ * `closed` as "no answer coming", never as proof the user closed the tab.
  */
 type XtmHubHandshakeOutcome =
   | { outcome: "register"; token: string }

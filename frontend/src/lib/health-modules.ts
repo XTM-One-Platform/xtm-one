@@ -244,7 +244,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.integration_broken": "Re-authorize the integration or fix its credentials, then test its connection.",
   "xtm_one.kb_indexing_stalled": "Check that the background worker runs, then reprocess the stalled documents.",
   "xtm_one.kb_stale_embeddings": "Re-embed the knowledge base with the platform's embedding model.",
-  "xtm_one.licence": "Install a valid Filigran licence in Settings > Platform, or contact Filigran.",
+  "xtm_one.licence": "Install a valid Filigran licence in Administration > Filigran Experience, or contact Filigran.",
   "xtm_one.licence_expiry": "Renew the Filigran licence before it expires.",
   "xtm_one.maintenance_stalled": "Read the web process logs for the scheduler tick errors; the hourly retention sweeps and purges wait until it completes again.",
   "xtm_one.mcp_server_broken": "Connect the MCP server again so its OAuth token is renewed.",

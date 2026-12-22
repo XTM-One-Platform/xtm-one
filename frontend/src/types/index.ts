@@ -15293,9 +15293,9 @@ export interface BrandAssetSource extends BrandAssetSourceConfig {
   sync: BrandAssetSourceSync | null;
 }
 
-// --- XTM Hub registration (its card on Settings > Platform or the Filigran Experience page, `xtmHubRegistrationPath`; home dashboard pill) ---
+// --- XTM Hub registration (its card on the Filigran Experience page, `xtmHubRegistrationPath`; home dashboard pill) ---
 
-export type XtmHubRegistrationStatus =
+type XtmHubRegistrationStatus =
   | "unregistered"
   | "registered"
   | "lost_connectivity"
