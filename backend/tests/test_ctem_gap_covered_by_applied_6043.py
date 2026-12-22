@@ -5,8 +5,7 @@
 2. A ``no_rule`` gap of a technique and asset a deployed or approved change covers is covered: no card.
 3. The race: a gap card filed just before the ``applied_change`` is settled once the change is recorded.
 4. A Mobilize decision approved names the change before its deploy.
-5. Two deployed changes on one technique and scope lead the validation card as an overlap to remove.
-6. Defender refuses a rule that detects what an existing rule detects, whatever its title.
+5. Defender refuses a rule that detects what an existing rule detects, whatever its title.
 """
 
 from __future__ import annotations
@@ -80,18 +79,6 @@ def test_covering_changes_match_technique_and_scope() -> None:
     assert view_of.covering_changes(changes, "T1059", "host-2") == []
     assert view_of.covering_changes(changes, "T1059") == [on_host]
     assert view_of.covering_changes(changes, "not a technique", "host-1") == []
-
-
-def test_overlap_sentence_names_a_duplicate_to_remove() -> None:
-    first = _applied(technique=["T1221"], at=_NOW - timedelta(hours=2))
-    second = _applied(technique=["T1221"], at=_NOW, ids=["912"])
-
-    line = view_of.overlap_sentence([first, second])
-
-    # #6111: the changes are named and the removal is a pointer to its own decision; #6381: two distinct rules.
-    assert line.startswith("Overlap: rule 784 and rule 912 on T1221 (tenant-wide). They share a technique")
-    assert "not new coverage to validate" in line
-    assert view_of.overlap_sentence([first]) == ""
 
 
 def test_record_applied_change_writes_techniques_and_asset() -> None:

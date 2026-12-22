@@ -4,7 +4,7 @@
 
 The ``integration`` of an ``applied_change`` is written by an agent in its own words: ``defender (Microsoft
 Defender XDR custom detection rules)`` in one run, ``Microsoft Defender XDR custom detection rules`` in the
-next. Compared as written, one deployment read as two on two platforms, and the second was offered for removal.
+next. Compared as written, a rule replaced under another spelling still read as deployed.
 """
 
 from __future__ import annotations
@@ -68,10 +68,4 @@ def detection_platform(integration: str) -> str:
     return single.pop() if len(single) == 1 else ""
 
 
-def platform_name(integration: str) -> str:
-    """The product name a card shows for *integration*, the text as written when it names no provider. Pure."""
-    entry = _catalog().get(detection_platform(integration)) or {}
-    return str(entry.get("name") or integration).strip()
-
-
-__all__ = ["detection_platform", "platform_name"]
+__all__ = ["detection_platform"]
