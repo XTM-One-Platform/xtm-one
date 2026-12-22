@@ -120,6 +120,23 @@ def partner_fleet_work_items_clause(partner: PartnerPrincipal) -> ColumnElement[
     )
 
 
+async def partner_work_items_limit(partner: PartnerPrincipal) -> str:
+    """The words ``list_work_items`` names :func:`partner_work_items_clause` with.
+
+    Without them the agent reads a limited list as a complete one (#6486). The
+    home fleet is named only while the clause adds its items.
+    """
+    from app.a2a.partner_fleet import partner_home_fleet_id
+
+    listed = "the items this A2A partner's tasks filed"
+    if await partner_home_fleet_id(partner) is not None:
+        listed += " and the items of the exposed agent's home fleet (partner fleet reads are on)"
+    return (
+        f"Limited to {listed}: this run answers a partner task. "
+        "Other items are not listed here; an empty list does not mean they do not exist."
+    )
+
+
 def _trigger(run: AssignmentRun, answered_task: bool) -> str:
     if answered_task:
         return "a2a task"
