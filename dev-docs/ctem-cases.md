@@ -1784,11 +1784,15 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   reading wins: a conclusive retest (`validations[].running_versions`) newer
   than an open finding makes the row `fixed`; a source's `fixed` newer than the
   inventory reading wins over `below_fixed`. Rows are per product: a finding of
-  another product than the case's (`is_case_product`) is a sub-line
+  another product than the case's (`is_case_product`) is kept apart
   (`other_products[]`: `product`, `sources`, `installed_version`,
   `fixed_version`, `state`), never folded into the case product's version or
-  fix; a source's fix is shown on the row only when it is a version (a KB is
-  never the fix of Node.js); every running version names its product. A
+  fix. The page draws one line per asset (#6477, `case-asset-rows.ts`
+  `assetLine`): Running version leads with the product that explains the state
+  and lists the others after it, Fixed version is the leading product's fix or
+  empty, and the badge's tooltip and panel hold each product. A source's fix is
+  shown on the row only when it is a version (a KB is never the fix of
+  Node.js); every running version names its product. A
   manual case with no fix on the case takes the newest `fixed_version` a
   validation recorded (`known_fix`). Each source entry carries what the
   drill-down shows: `source_link`, `title`, `product`, `installed_version`,

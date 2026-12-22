@@ -789,8 +789,8 @@ export interface CtemCaseAssetSource {
 /** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
 export type CtemCaseAssetRowState = "exposed" | "fix_unknown" | "no_data" | "accepted" | "fixed" | "not_affected";
 
-/** #6338: a finding of another product than the case's on the same device, a sub-line of its row. */
-interface CtemCaseAssetOtherProduct {
+/** #6338: a finding of another product than the case's on the same device, on its row's one line (#6477). */
+export interface CtemCaseAssetOtherProduct {
   product: string | null;
   sources: CtemCaseAssetSource[];
   installed_version: string | null;
@@ -840,6 +840,8 @@ export interface CtemCaseAssetRow {
   /** #6338: the row's one state, and the date of the reading it rests on. */
   state: CtemCaseAssetRowState;
   state_at?: string | null;
+  /** When the inventory read the running version. */
+  reading_at?: string | null;
   other_products?: CtemCaseAssetOtherProduct[];
   validated?: CtemCaseAssetValidated | null;
 }

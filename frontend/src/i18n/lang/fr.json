@@ -25136,8 +25136,6 @@
   "Other products on this device": "Autres produits sur cet appareil",
   "Other products": "Autres produits",
   "Another product": "Un autre produit",
-  "Version seen: {version}": "Version vue : {version}",
-  "Fixed version: {version}": "Version corrective : {version}",
   "{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}": "{count, plural, one {# appareil atteint {fix} ou plus} other {# appareils atteignent {fix} ou plus}}",
   "{count, plural, one {# device reaches the fix} other {# devices reach the fix}}": "{count, plural, one {# appareil atteint le correctif} other {# appareils atteignent le correctif}}",
   "{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}": "{count, plural, one {les sources cessent de le signaler sur # appareil} other {les sources cessent de le signaler sur # appareils}}",
