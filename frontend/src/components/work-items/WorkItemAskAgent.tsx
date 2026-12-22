@@ -98,11 +98,13 @@ export function explainPrompt(t_i18n: Translate, item: Pick<WorkItem, "title" | 
 /**
  * Why an ask was refused, from the route's detail: "decide" for an item that
  * waits for a decision with options (#4111: the person picks on its card),
- * "already" for a send still pending, "tools" for an agent that may not use
- * the item's tools (#6475), else "other".
+ * "already" for a send still pending, "tools" for an agent denied the item's
+ * tools and "read_only" for a personal agent on a company-managed item, which
+ * only a company-managed agent can take over (#6475), else "other".
  */
-export function askRefusal(message: string): "decide" | "already" | "tools" | "other" {
-  if (message.includes("is denied the tools") || message.includes("may only read this company-managed item")) return "tools";
+export function askRefusal(message: string): "decide" | "already" | "tools" | "read_only" | "other" {
+  if (message.includes("is denied the tools")) return "tools";
+  if (message.includes("may only read this company-managed item")) return "read_only";
   if (message.includes("pick an option") || message.includes("pick one on its card")) return "decide";
   return message.includes("already sent") ? "already" : "other";
 }
@@ -133,7 +135,8 @@ const UNAPPLIED_ANSWER_REASONS = {
     "The account that owns {agent} is deactivated. Your answer is applied once it is reactivated or the work item goes to another agent.",
   owner_tools_denied:
     "{agent} is not allowed to use the work item tools. Your answer is applied once it is or the work item goes to another agent.",
-  owner_read_only: "{agent} may only read this work item. Your answer is applied once the work item goes to another agent.",
+  owner_read_only:
+    "{agent} may only read this work item. Your answer is applied once the work item goes to a company-managed agent.",
 } as const;
 
 /**
@@ -225,7 +228,9 @@ export function useAskTheAgent(onDone?: () => void) {
             ? t_i18n("The agent has not picked up the last request yet. Wait for its note on the work item.")
             : refusal === "tools"
               ? t_i18n("Its agent is not allowed to change this work item. Allow the work item tools for it, or hand the item to another agent.")
-              : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
+              : refusal === "read_only"
+                ? t_i18n("Its agent may only read this work item. Hand the item to a company-managed agent.")
+                : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
         // Steering to the card or to waiting is no failure (UX #4114 A1).
         variant: decide || already ? "warning" : "error",
       });

@@ -63,7 +63,7 @@ describe("a refused ask says why (#4111)", () => {
     expect(askRefusal("Loop is disabled: enable it, or reassign the work item")).toBe("other");
     // The run could not be given the item's tools (#6475): the texts of ask_refusal_text.
     expect(askRefusal("Loop is denied the tools that claim, read and complete a work item: nothing was sent")).toBe("tools");
-    expect(askRefusal("Loop is a personal agent, which may only read this company-managed item: nothing was sent")).toBe("tools");
+    expect(askRefusal("Loop is a personal agent, which may only read this company-managed item: nothing was sent")).toBe("read_only");
   });
 });
 
@@ -98,6 +98,8 @@ describe("an ask on a decision says what it does (#4111, UX #4114 B1 B2)", () =>
     expect(denied?.description).toContain("Loop is not allowed to use the work item tools");
     const readOnly = unappliedAnswerToast(identity, { answer_warning: "owner_read_only", answer_warning_agent: "Loop" });
     expect(readOnly?.description).toContain("Loop may only read this work item");
+    // Another personal agent would be refused the same way: the remedy names a company-managed one.
+    expect(readOnly?.description).toContain("goes to a company-managed agent");
   });
 
   it("never blames automations that are off: an answer the platform applies is sent (#5996)", () => {
