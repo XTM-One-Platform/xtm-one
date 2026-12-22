@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import ColumnElement
+from sqlalchemy import ClauseElement, select
 from sqlalchemy.dialects import postgresql
 
-from app.a2a.partner_runs import partner_fleet_work_items_clause, partner_work_items_clause
+from app.a2a.partner_runs import _partner_run_tree, partner_fleet_work_items_clause, partner_work_items_clause
 from app.a2a.partner_scope import PartnerPrincipal, current_partner, partner_task_scope
 
 
-def _sql(clause: ColumnElement[bool]) -> str:
+def _sql(clause: ClauseElement) -> str:
     pg = postgresql.dialect()  # type: ignore[no-untyped-call]
     return str(clause.compile(dialect=pg, compile_kwargs={"literal_binds": True}))
 
@@ -32,8 +32,7 @@ def _sql(clause: ColumnElement[bool]) -> str:
 class TestPartnerWorkItemsClause:
     def test_scoped_by_exposure_and_client_through_the_run_tree(self) -> None:
         partner = PartnerPrincipal(exposure_id=uuid.UUID(int=7), client_id="ctem-orchestrator")
-        sql = _sql(partner_work_items_clause(partner))
-        assert "work_items.origin_run_id IN" in sql
+        sql = _sql(select(_partner_run_tree(partner).c.run_id))
         assert "a2a_tasks.exposure_id" in sql
         assert "'ctem-orchestrator'" in sql
         # Spawned runs (a consult that filed the ticket) are in the tree too.
@@ -41,15 +40,16 @@ class TestPartnerWorkItemsClause:
 
     def test_two_partners_never_share_a_clause(self) -> None:
         exposure = uuid.UUID(int=7)
-        one = _sql(partner_work_items_clause(PartnerPrincipal(exposure_id=exposure, client_id="a")))
-        two = _sql(partner_work_items_clause(PartnerPrincipal(exposure_id=exposure, client_id="b")))
+        one = _sql(select(_partner_run_tree(PartnerPrincipal(exposure_id=exposure, client_id="a")).c.run_id))
+        two = _sql(select(_partner_run_tree(PartnerPrincipal(exposure_id=exposure, client_id="b")).c.run_id))
         assert one != two
 
     def test_the_home_fleet_rides_only_behind_the_exposure_opt_in(self) -> None:
         """#2202: the fleet's items are added under the exposure's opt-in, never the run-as reach."""
         partner = PartnerPrincipal(exposure_id=uuid.UUID(int=7), client_id="ctem-orchestrator")
-        sql = _sql(partner_work_items_clause(partner))
-        assert "work_items.origin_run_id IN" in sql
+        sql = _sql(partner_work_items_clause(partner, [uuid.UUID(int=9)]))
+        assert "work_items.origin_run_id = any" in sql
+        assert "00000000-0000-0000-0000-000000000009" in sql
         assert "a2a_exposures.partner_fleet_reads IS true" in sql
         assert "a2a_exposures.revoked_at IS NULL" in sql
         assert "fleet_members.role = 'member'" in sql
