@@ -5,9 +5,9 @@ wire (the AI Gateway's ``thinking_blocks`` and ``tool_calls[].extra_content.goog
 
 Anthropic refuses a tool-use continuation without its blocks, and Gemini loses
 its reasoning between steps without its signatures, so the current tool round's
-turns get theirs back; a refused replay is retried once without them. Claude
-binds a block to the tools and messages before it, so a turn's blocks are only
-re-sent while the request leaves those as they were.
+turns get theirs back; a refused replay is retried once without them. Some
+Claude models bind a block to the tools and messages before it: for those a
+turn's blocks are only re-sent while the request leaves both as they were.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from app.llm.anthropic_thinking_replay import THINKING_BLOCK_TYPES, MessagesDigest, block_chars, digest
 from app.llm.base import ChatMessage
+from app.llm.model_capabilities import binds_thinking_blocks
 from app.llm.tool_references import referenced_names
 from app.tools.base import ToolCall, ToolDefinition
 
@@ -187,9 +188,9 @@ class BlocksReplay:
                 paired.append((i, kept))
         out = list(oai_messages)
         # Oldest first: a later turn's prefix holds the earlier ones as sent.
-        before = MessagesDigest(out)
+        before = MessagesDigest(out) if binds_thinking_blocks(model) else None
         for i, kept in reversed(paired):
-            if kept.blocks and kept.prefix != (replay.tools, before.before(i)):
+            if before and kept.blocks and kept.prefix != (replay.tools, before.before(i)):
                 replay.stale.add(id(kept))
             send_blocks = replay._sends_blocks(kept)
             send_signatures = replay._sends_signatures(kept)
@@ -202,6 +203,8 @@ class BlocksReplay:
                 entry = {**entry, "thinking_blocks": [dict(b) for b in kept.blocks]}
             out[i] = entry
             replay.sent.append(kept)
+        if replay.stale:
+            logger.debug("Thinking blocks left out of %d turn(s): their history changed", len(replay.stale))
         if replay.sent:
             replay.messages = out
         return replay
@@ -225,7 +228,8 @@ class BlocksReplay:
         kept_signatures = tuple((call, signatures[call]) for call in calls if call in (signatures or {}))
         if not blocks and not kept_signatures:
             return None
-        prefix = (self.tools, MessagesDigest(self.messages).full()) if blocks else ("", "")
+        bound = blocks and binds_thinking_blocks(self.model)
+        prefix = (self.tools, MessagesDigest(self.messages).full()) if bound else ("", "")
         return {
             EXTRA_KEY: ThinkingBlocks(
                 tuple(blocks), self.provider, self.model, calls, prefix=prefix, signatures=kept_signatures

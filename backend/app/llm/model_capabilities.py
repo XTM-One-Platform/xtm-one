@@ -67,6 +67,9 @@ class ModelParameterRule:
     # being merged into the top-level ``system``, which invalidated the cached
     # conversation on every nudge. Verified per model against the API.
     in_place_system_messages: bool = False
+    #: Refuses a replayed thinking block once the tools or an earlier message changed (preserved
+    #: thinking, "prefix checks"). Set only where Anthropic documents a 400 by default.
+    binds_thinking_blocks: bool = False
     # The effort levels the model accepts (Anthropic ``output_config.effort``,
     # OpenAI-compatible ``reasoning_effort``): a level it refuses is an HTTP
     # 400. Empty for a model that takes no effort at all; ``None`` where they
@@ -245,6 +248,7 @@ MODEL_PARAMETER_RULES = (
         thinking_always_on=True,
         summarized_thinking_opt_in=True,
         in_place_system_messages=True,
+        binds_thinking_blocks=True,
         effort_levels=EFFORT_LEVELS,
         refuses_forced_tool_choice=True,
         decline_fallback_models=("claude-sonnet-5-5", "claude-opus-4-8"),
@@ -263,7 +267,18 @@ MODEL_PARAMETER_RULES = (
         decline_fallback_models=("claude-sonnet-5", "claude-opus-4-8"),
     ),
     ModelParameterRule(
-        prefixes=("claude-opus-5-6", "claude-opus-5-5", "claude-fable-5"),
+        prefixes=("claude-opus-5-6", "claude-fable-5-2"),
+        omit_temperature=True,
+        adaptive_thinking=True,
+        thinking_always_on=True,
+        summarized_thinking_opt_in=True,
+        in_place_system_messages=True,
+        binds_thinking_blocks=True,
+        effort_levels=EFFORT_LEVELS,
+        decline_fallback_models=("claude-opus-4-8",),
+    ),
+    ModelParameterRule(
+        prefixes=("claude-opus-5-5", "claude-fable-5"),
         omit_temperature=True,
         adaptive_thinking=True,
         thinking_always_on=True,
@@ -322,6 +337,15 @@ MODEL_PARAMETER_RULES = (
         thinking_always_on=True,
         summarized_thinking_opt_in=True,
         effort_levels=_EFFORT_LEVELS_WITHOUT_XHIGH,
+    ),
+    ModelParameterRule(
+        prefixes=("claude-mythos-5-1", "claude-mythos-5-2"),
+        omit_temperature=True,
+        adaptive_thinking=True,
+        thinking_always_on=True,
+        summarized_thinking_opt_in=True,
+        binds_thinking_blocks=True,
+        effort_levels=EFFORT_LEVELS,
     ),
     ModelParameterRule(
         prefixes=("claude-mythos",),
@@ -493,6 +517,12 @@ def supports_in_place_system_messages(model: str | None) -> bool:
     """Return True when *model* accepts a ``system`` message inside ``messages``."""
     rule = _find_rule(model, normalize=True)
     return rule.in_place_system_messages if rule else False
+
+
+def binds_thinking_blocks(model: str | None) -> bool:
+    """Return True when *model* refuses a replayed thinking block after its history changed."""
+    rule = _find_rule(model, normalize=True)
+    return rule.binds_thinking_blocks if rule else False
 
 
 def refuses_forced_tool_choice(model: str | None) -> bool:
