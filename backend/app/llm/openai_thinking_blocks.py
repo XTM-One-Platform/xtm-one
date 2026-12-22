@@ -172,9 +172,9 @@ class BlocksReplay:
                 and kept.call_ids == tuple(tc.id for tc in msg.tool_calls or [])
             )
             wanted.append(kept if usable else None)
-        replay = cls(
-            provider, model, oai_messages, oai_messages, with_blocks=blocks, tools=_tools_digest(tools, oai_messages)
-        )
+        bound = binds_thinking_blocks(model)
+        digest_of_tools = _tools_digest(tools, oai_messages) if bound else ""
+        replay = cls(provider, model, oai_messages, oai_messages, with_blocks=blocks, tools=digest_of_tools)
         if not any(wanted):
             return replay
         paired: list[tuple[int, ThinkingBlocks]] = []
@@ -188,7 +188,7 @@ class BlocksReplay:
                 paired.append((i, kept))
         out = list(oai_messages)
         # Oldest first: a later turn's prefix holds the earlier ones as sent.
-        before = MessagesDigest(out) if binds_thinking_blocks(model) else None
+        before = MessagesDigest(out) if bound else None
         for i, kept in reversed(paired):
             if before and kept.blocks and kept.prefix != (replay.tools, before.before(i)):
                 replay.stale.add(id(kept))
