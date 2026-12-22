@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2970: the not-playable validation card of a version-fix case keeps the agent's read-only version check and
-recommends it, offers one when the agent did not, and never recommends building payloads while a closing
-option is on the card; a case that is no patch case keeps its agent options."""
+"""#2970: the not-playable validation card of a version-fix case keeps the agent's read-only version check,
+offers one when the agent did not, and recommends it when the agent recommends nothing; a case that is no
+patch case keeps its agent options."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def test_patch_and_upgrade_are_both_version_fix_kinds() -> None:
     assert "config" not in scenario_mod.PATCH_KINDS
 
 
-def test_the_agent_version_check_is_kept_closing_and_recommended() -> None:
+def test_the_agent_version_check_is_kept_closing_and_its_choice_stands() -> None:
     ask = {
         "question": "How should the browser fix be validated?",
         "context": "The best proof is a read-only check of the installed Chrome and Edge versions.",
@@ -56,10 +56,9 @@ def test_the_agent_version_check_is_kept_closing_and_recommended() -> None:
         "recommendation": "A",
     }
     out = _complete(ask, patch_case=True)
-    chosen = _recommended(out)
-    assert chosen["label"] == "Read-only version check of the installed browser builds"
-    assert measurement.option_outcome(chosen) == "closes"
-    assert chosen["label"] != _COMPLETE
+    assert _recommended(out)["label"] == _COMPLETE
+    (check,) = [o for o in out["options"] if o["label"] == "Read-only version check of the installed browser builds"]
+    assert measurement.option_outcome(check) == "closes"
     assert normalize_ask(out) is not None
 
 
@@ -68,7 +67,6 @@ def test_stock_options_only_get_a_recommended_version_check() -> None:
         "question": "How should the browser fix be validated?",
         "context": "The best proof is a read-only check of the installed versions.",
         "options": [dict(o) for o in scenario_mod.NOT_PLAYABLE_OPTIONS],
-        "recommendation": "A",
     }
     out = _complete(ask, patch_case=True)
     labels = [o["label"] for o in out["options"]]

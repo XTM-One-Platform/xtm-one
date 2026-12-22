@@ -215,6 +215,6 @@ async def _waits(_db: Any, _case: Any) -> bool:
 async def test_a_reopened_case_with_no_decision_since_holds_its_close(
     monkeypatch: pytest.MonkeyPatch, reopened: Any, filed: bool, holds: bool
 ) -> None:
-    monkeypatch.setattr(retire, "_autonomy_waits", _waits)
+    monkeypatch.setattr(retire, "autonomy_waits", _waits)
     case = _store_case(state="analyzing")
     assert await retire._gate_holds(_GateDb(reopened, filed), case) is holds  # type: ignore[arg-type]

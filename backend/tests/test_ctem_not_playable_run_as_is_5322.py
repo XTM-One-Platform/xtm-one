@@ -2,10 +2,9 @@
 
 """#5322: a not-playable validation card always offers a run of the scenario as it is.
 
-Validation is advice, never a block: before a completion pass the completion is recommended and the run is
-still offered; after the pass (placeholders left, or a scenario the operator completed by hand in OpenAEV)
-the agent's choice wins and the run as it is is the fallback, never the cleanup. The agent's launches are
-kept, each naming what it does not test.
+Validation is advice, never a block: the agent's recommendation is never moved (#6474). Without one, the
+completion is recommended while it can still add a payload, then the run as it is, never the cleanup. The
+agent's launches are kept, each naming what it does not test.
 """
 
 from __future__ import annotations
@@ -103,11 +102,11 @@ def test_after_a_completion_pass_the_agent_launch_and_its_choice_are_kept() -> N
     assert scenario_mod.RUN_AS_IS_LABEL not in _labels(out)
 
 
-def test_before_a_completion_the_agent_launch_is_kept_and_the_completion_advised() -> None:
+def test_the_agent_launch_is_recommended_before_a_completion_too() -> None:
     found = _found({"techniques_total": 6, "techniques_playable": 0})
-    out = scenario_mod.complete_ask(_LAUNCH_ASK, found, None, "APT-X")
-    assert "Launch on the target groups" in _labels(out)
-    assert _recommended(out)["label"] == "Complete the scenario, then validate"
+    for patch_case in (False, True):
+        out = scenario_mod.complete_ask(_LAUNCH_ASK, found, None, "APT-X", patch_case=patch_case)
+        assert _recommended(out)["label"] == "Launch on the target groups"
 
 
 def test_a_non_run_agent_choice_wins_before_a_completion() -> None:

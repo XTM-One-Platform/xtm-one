@@ -23,8 +23,7 @@ reads versions. A clean unauthenticated scan has nothing to book, so its pass is
 inconclusive and never closes the case; OpenCRQ reads OpenAEV itself, no agent
 writes an OpenAEV result back into it as evidence. Each option of the gate says
 whether its pass closes the case (:data:`CLOSES_WORDS` or
-:data:`NOT_CLOSING_WORDS`), and the platform never leaves the recommendation on
-an option that announces it does not close the case while another one does.
+:data:`NOT_CLOSING_WORDS`); which one to recommend is the agent's call.
 
 This module states both on the validation gate card of such a case, from the
 case and the organization profile, so the line never depends on the prompt:
@@ -32,8 +31,7 @@ case and the organization profile, so the line never depends on the prompt:
 - :func:`recurrence`: the cron and the words of a re-run period below the delay;
 - :func:`card_line`: the plain statement of what the run updates and what not;
 - :func:`is_never_measured`: whether a case is a first measurement (its platform title);
-- :func:`closing_recommendation`: the recommendation moved off an option that announces it
-  does not close the case, onto the first option that closes it;
+- :func:`not_closing_warning`: the filing agent is told its recommended option does not close the case;
 - :func:`complete_gate_ask`: the platform completion of a ``ctem.validation.non_readonly``
   card keyed by a ``control_decay`` case, called where the work item is written.
 """
@@ -208,22 +206,14 @@ def option_outcome(option: object) -> str | None:
     return "closes" if "closes" in outcomes else None
 
 
-def closing_recommendation(ask: Mapping[str, Any]) -> dict[str, Any]:
-    """*ask* with its recommendation on an option whose pass closes the case (pure, #2461).
-
-    A recommended option that announces its pass does not close the case
-    gives way to the first option that says it closes it; with no such option
-    the ask is kept as given (the structural decision is the agent's to word).
-    """
-    out = dict(ask)
-    options = [o for o in (out.get("options") or []) if isinstance(o, Mapping)]
-    recommended = next((o for o in options if str(o.get("key")) == str(out.get("recommendation"))), None)
-    if recommended is None or option_outcome(recommended) != "not_closing":
-        return out
-    closing = next((o for o in options if option_outcome(o) == "closes"), None)
-    if closing is not None:
-        out["recommendation"] = closing.get("key")
-    return out
+def not_closing_warning(ask: Mapping[str, Any]) -> str | None:
+    """The write warning of a recommended option that says its pass does not close the case, else ``None`` (pure)."""
+    wanted = str(ask.get("recommendation") or "")
+    options = [o for o in (ask.get("options") or []) if isinstance(o, Mapping)]
+    recommended = next((o for o in options if str(o.get("key")) == wanted), None)
+    if option_outcome(recommended) != "not_closing":
+        return None
+    return f"Option {wanted} is recommended and says it {NOT_CLOSING_WORDS}; kept as written (#6474)."
 
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
@@ -240,10 +230,9 @@ def complete_ask(
 ) -> dict[str, Any]:
     """*ask* with the measurement line first in its context (pure; an ask that has it keeps its context).
 
-    A never_measured case gets the line of what closes it and its recommendation
-    kept on an option that closes the case (:func:`closing_recommendation`).
+    A never_measured case gets the line of what closes it. The options and the recommendation stay the agent's.
     """
-    out = closing_recommendation(ask) if never_measured else dict(ask)
+    out = dict(ask)
     if has_line(out):
         return out
     from app.services.decision_ask import full_context, lead_full_context
@@ -294,6 +283,11 @@ async def complete_gate_ask(
         if case is None or getattr(case, "trigger_path", None) != CONTROL_DECAY:
             return ask
         first = is_never_measured(case)
+        warning = not_closing_warning(ask) if first else None
+        if warning:
+            from app.services.ctem_validation_healthcheck import add_warning
+
+            add_warning(warning)
         if has_line(ask) and not first:
             return ask
         days = await _max_age_days(db, getattr(case, "organization_id", None))
