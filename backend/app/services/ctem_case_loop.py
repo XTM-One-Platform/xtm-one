@@ -2022,7 +2022,8 @@ async def open_from_signal(
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
-        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
+        # naming several CVEs is held only when each of them is settled (#6438).
         from app.services.ctem_settled_relevance import hold_on_settled
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
@@ -4116,42 +4117,6 @@ def answer_withdrawn_evidence_requests(
 APPLIED_CHANGE_KINDS: tuple[str, ...] = ("ioc_prevention", "detection_rule", "configuration", "control_restored")
 
 
-#: What a change did to one rule (#6381): a ``modified`` rule existed before, its rollback restores it.
-RULE_CREATED = "created"
-RULE_MODIFIED = "modified"
-
-
-def _applied_rules(raw: object, ids: list[str]) -> list[dict[str, Any]]:
-    """The per-rule entries of an applied change (#6381), one per id of *ids*, ``[]`` when none was sent.
-
-    ``{id, techniques, change, rollback?, title?}``. A list that leaves an id out, or names another one, is
-    refused: which technique the missing rule detects would be guessed later. Raises :class:`CaseRuleError`.
-    """
-    from app.services.ctem_cases_view import techniques_in
-
-    if not raw:
-        return []
-    if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
-        raise rules.CaseRuleError("applied_change.rules must be a list of {id, techniques, change, rollback, title}")
-    by_id: dict[str, dict[str, Any]] = {}
-    for item in raw:
-        rule_id = str(item.get("id") or "").strip()[:200]
-        did = str(item.get("change") or RULE_CREATED).strip().lower()
-        if did not in (RULE_CREATED, RULE_MODIFIED):
-            raise rules.CaseRuleError("applied_change.rules[].change must be created or modified")
-        entry: dict[str, Any] = {"id": rule_id, "techniques": techniques_in(item.get("techniques")), "change": did}
-        for name, limit in (("rollback", 2000), ("title", 200)):
-            text = " ".join(str(item.get(name) or "").split())[:limit]
-            if text:
-                entry[name] = text
-        by_id[rule_id] = entry
-    if set(by_id) != set(ids):
-        raise rules.CaseRuleError("applied_change.rules must hold one entry per id of applied_change.ids")
-    if len(ids) > 1 and any(not e.get("rollback") for e in by_id.values()):
-        raise rules.CaseRuleError("applied_change.rules needs the rollback of each rule when the change holds several")
-    return [by_id[i] for i in dict.fromkeys(ids)]
-
-
 def record_applied_change(
     db: AsyncSession,
     case: CtemCase,
@@ -4176,7 +4141,6 @@ def record_applied_change(
     gate itself is written by :func:`record_gate`. The caller commits.
     #6043: the ATT&CK techniques it covers (``technique``, else the ids written in ``pushed``) and its
     ``asset`` scope join the evidence, so a detection gap of the same technique is recognised as covered.
-    #6381: ``rules`` says what each id is (:func:`_applied_rules`), so one rule is judged and rolled back alone.
     """
     import json
 
@@ -4207,11 +4171,7 @@ def record_applied_change(
     platform = detection_platform(integration)
     if platform:
         detail["platform"] = platform
-    per_rule = _applied_rules(change.get("rules"), ids)
-    if per_rule:
-        detail["rules"] = per_rule
-    own = techniques_in([t for rule in per_rule for t in rule["techniques"]])
-    techniques = own or techniques_in(change.get("technique")) or techniques_in(pushed)
+    techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
     if techniques:
         detail["techniques"] = techniques
     asset = str(change.get("asset") or "").strip()[:120]

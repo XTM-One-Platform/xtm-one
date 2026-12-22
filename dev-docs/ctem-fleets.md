@@ -1863,14 +1863,11 @@ Remediation Coordinator declares its `mode`, `ticket`, `applied_change` or
 slots (EDR/XDR, SIEM, beside ticketing and notification), under
 `ctem.production_change`, and is written on the case with `update_ctem_case`
 `applied_change` {integration, kind (`ioc_prevention`, `detection_rule`,
-`configuration`, `control_restored`), pushed, ids, rollback, technique, asset,
-replaces, rules}: one
+`configuration`, `control_restored`), pushed, ids, rollback}: one
 `applied_change` event in the remediation phase that moves an open case to
 `remediating`. Sigma stays detection (converted and deployed as a rule); only
 indicators and the EDR custom rules that support it go to prevention mode. The
-re-test still closes the case. `rules` holds one entry per id ({id, title,
-techniques, change (`created` or `modified`), rollback}), so a rule is judged
-and rolled back alone (ctem-cases.md, "An overlap is a question").
+re-test still closes the case.
 
 The coverage scenario starts after the validation decision (#2102, Sam, 25 Nov
 2026). OpenAEV builds a scenario from every security coverage it receives and
@@ -2562,9 +2559,19 @@ The `open_gaps` list is held by code, not only by the prompts
   `ARCHIVE_MAX_CHARS`. The Coverage Reporter lists a done gap with no re-test
   result under `gaps_item_not_live`, read from `open_gaps` (`remediated_at`)
   and from the archive's `remediated_gaps`.
+- **Closure counter** (#6449): `counters.gaps_closed_by_retest` alone counts
+  the gaps a passing re-test closed, moved with `increment_json` in the write
+  that removes the gap. `fold_closure_counters`, run by the same pass, adds the
+  keys older runs used (`closed_by_retest_count`, `closed_by_retest`,
+  `counters.closed_by_retest`) to it and removes them; a second pass changes
+  nothing.
+- **Agent-fix proposals** (#6449): the prompts append them to
+  `not_executed_proposals`, the newest 20 kept, the rest rolled to
+  `openaev:detection-desk:state:proposals-archive`.
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`,
-`tests/test_detection_desk_gap_reconcile_5107.py`.
+`tests/test_detection_desk_gap_reconcile_5107.py`,
+`tests/test_detection_desk_closure_counter_6449.py`.
 
 ### 13.3 M3: Risk budget desk (`opencrq-risk-budget-desk`, #10593)
 
