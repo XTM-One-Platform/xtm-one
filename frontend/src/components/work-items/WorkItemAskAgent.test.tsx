@@ -90,6 +90,11 @@ describe("an ask on a decision says what it does (#4111, UX #4114 B1 B2)", () =>
     expect(disabled.description).toContain("Loop is disabled");
     const deactivated = unappliedAnswerToast(identity, { answer_warning: "owner_deactivated", answer_warning_agent: "Loop" });
     expect(deactivated?.description).toContain("The account that owns Loop is deactivated");
+    // The run could not be given the item's tools (#6475): no run started, and the card says why.
+    const denied = unappliedAnswerToast(identity, { answer_warning: "owner_tools_denied", answer_warning_agent: "Loop" });
+    expect(denied?.description).toContain("Loop is not allowed to use the work item tools");
+    const readOnly = unappliedAnswerToast(identity, { answer_warning: "owner_read_only", answer_warning_agent: "Loop" });
+    expect(readOnly?.description).toContain("Loop may only read this work item");
   });
 
   it("never blames automations that are off: an answer the platform applies is sent (#5996)", () => {

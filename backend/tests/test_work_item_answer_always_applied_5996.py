@@ -109,6 +109,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(consumers, "items_with_runs_in_flight", AsyncMock(return_value=set()))
     monkeypatch.setattr(consumers, "has_answer_consumer", AsyncMock(return_value=False))
     monkeypatch.setattr(consumers, "owner_unavailable", AsyncMock(return_value=None))
+    monkeypatch.setattr(consumers, "change_recorded", AsyncMock(return_value=False))
 
     def _use(db: _Db) -> None:
         monkeypatch.setattr(database, "async_session", _session(db))

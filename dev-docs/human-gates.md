@@ -359,9 +359,11 @@ platform text that follows the Gate answered steps (claim, read
 `payload.answer.fallback` before the run leaves; a run that ended without
 applying the answer is retried after 10 minutes, three runs at most. The only
 answers left unapplied are those whose owner agent is disabled or whose owner
-account is deactivated: `payload.answer.unapplied_reason` and the item's note
+account is deactivated, and those whose run may not be given the item's tools
+(below): `payload.answer.unapplied_reason` and the item's note
 name it, the card toast says it by the agent's name (`answer_warning`
-`owner_disabled` or `owner_deactivated`, `answer_warning_agent`), and the
+`owner_disabled`, `owner_deactivated`, `owner_tools_denied` or
+`owner_read_only`, `answer_warning_agent`), and the
 filing warning of `create_work_item` / `update_work_item` names it at filing.
 The card never says the automations are off. Every pending answer of an agent
 is applied once when a consumer appears: the agent enabled, a `work_item` or
@@ -372,6 +374,37 @@ consumer, the fallback stamp for a run). Fleet health
 `answered_decision_unapplied` reports an owed answer with no run in flight
 after 2 minutes; it is a safe fix: `get_fleet_health(apply_safe_fixes=true)`
 applies it the same way.
+
+**The run holds the tools of its item (#6475).** The owner of a decision may
+carry no work-item tool. A run the platform starts for one item, for an answer
+or for an ask (Re-check, Do it), is given `claim_work_item`, `get_work_item`,
+`complete_work_item` and a note-only `update_work_item` for that item alone
+(`services/work_item_run.py`): every other id is refused. The agent's own tools
+are not widened. The run acts as the person who answered, who may hold no
+write on the item's workspace, so the write grant travels with the tools
+(`CompanyManagedWriter.run_item_id`). The agent's deny list still wins: with
+one of the first three denied (`owner_tools_denied`), or a personal agent on a
+company-managed item (`owner_read_only`), no run starts and the reason is named
+(an ask is refused with it).
+
+The text of a run started for an answer states the option chosen and the time of
+the answer, as data (`answer_run_prompt`).
+
+What the run answers, an unsent notice included, is added to the result of the
+item it completed: no conversation reads it otherwise. No further run starts
+once three were used, or once a change is recorded as applied for the decision:
+`record_applied_change` stamps `decision_item_id` on the case event of a change
+applied by such a run. `payload.answer.fallback.stopped` holds the cause
+(`attempts_used`, `change_recorded`), a note on the item says so, and fleet
+health reports `answered_decision_stopped`, an `owner` finding: nothing shows
+that the answer was carried out in full, so a person checks and closes the item.
+
+**A reminder reaches every owner (#6475).** Every agent holding the CTEM tools
+owns the decisions it files. A reminder keyed `ctem:f1:reminder:` for an owner
+without an inbox taking it is written on the decision item by the platform, in
+fixed words, and the reminder item is completed (`services/ctem_gate_reminder.py`).
+The filing agent must read the decision, and the decision must still wait on a
+person and belong to the agent the reminder names.
 
 ## 7. F. Long waits (decided: F3)
 

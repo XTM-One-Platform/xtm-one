@@ -925,6 +925,9 @@ def build_work_item_tools(
     # That person is the run's triggering or run-as user (not the owner
     # standing in): the decider even when it is the seed account.
     run_person_chosen: bool = False,
+    # The one work item the platform started this run for (#6475): the agent
+    # writes it whatever tiers the person it acts as holds.
+    run_item_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the work-item + delegate-to-assignment tools for an agent.
 
@@ -956,7 +959,23 @@ def build_work_item_tools(
         acting_admin=acting_admin,
         run_person_id=run_person_id or None,
         run_person_chosen=run_person_chosen,
+        run_item_id=run_item_id,
     )
+
+    async def _unwritable_text(work_item_id: str) -> str | None:
+        """Said of an item this run reads and may not write, ``None`` when it reads none (#6475)."""
+        from app.services.work_item import get_work_item
+
+        try:
+            if await get_work_item(work_item_id, user_id=acting_user_id, reader=writer) is None:
+                return None
+        except Exception as exc:
+            logger.warning("work item access read failed: %s", format_exception_message(exc))
+            return None
+        return (
+            f"Error: work item `{work_item_id}` is read-only for this run: it may read it, not claim, change or "
+            "complete it. Nothing was written."
+        )
 
     def _refused(exc: CompanyManagedWriteRefusedError, work_item_id: str = "") -> str:
         from app.services.shared_state import WorkspaceWriteRefusedError
@@ -1277,13 +1296,9 @@ def build_work_item_tools(
             # Tool-result grounding: whether anything will actually act on it,
             # read from the inboxes, so the agent never assumes a pickup that
             # no assignment or flow performs.
-            lines.append(
-                _owner_pickup_line(
-                    item["owner_agent_id"],
-                    await work_item_context.new_item_pickup_state(item),
-                    item.get("not_before"),
-                )
-            )
+            pickup = await work_item_context.new_item_pickup_state(item)
+            relayed = await _relayed_reminder(item) if pickup in ("manual", "filtered_out") else None
+            lines.append(relayed or _owner_pickup_line(item["owner_agent_id"], pickup, item.get("not_before")))
         else:
             # Tool-result grounding: an unowned item is the #1 misuse - agents
             # create one like a human to-do note, but nothing routes it. Say so
@@ -1306,6 +1321,19 @@ def build_work_item_tools(
                 if await work_item_context.agent_has_work_item_inbox(agent_id) is False:
                     lines.append(_NO_OWNER_NO_INBOX_WARNING)
         return "\n".join(lines)
+
+    async def _relayed_reminder(item: dict[str, Any]) -> str | None:
+        """A reminder no inbox of its owner takes, written on its decision by the platform (#6475)."""
+        from app.services.ctem_gate_reminder import relay_reminder
+
+        decision = await relay_reminder(item, user_id=acting_user_id, reader=writer)
+        if decision is None:
+            return None
+        _done, failed = await _finish_created(item, "done", f"The reminder was written on work item {decision}.")
+        return failed or (
+            f"  - The owner has no inbox for reminders: the platform wrote it on the decision item `{decision}` "
+            "itself, and this item is done."
+        )
 
     async def _finish_created(item: dict, status: str, result: str) -> tuple[dict, str | None]:
         """Complete *item*, just created held by this run, as *status* with *result*."""
@@ -1459,7 +1487,7 @@ def build_work_item_tools(
             logger.error("update_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to update the work item. Please try again."
         if item is None:
-            return f"Work item `{work_item_id}` not found or not accessible."
+            return await _unwritable_text(work_item_id) or f"Work item `{work_item_id}` not found or not accessible."
         item = await _with_recipient_line(item)
         msg = (
             f"Updated work item **{item['title']}** (id: `{item['id']}`, "
@@ -2010,6 +2038,10 @@ def build_work_item_tools(
             )
         reason = result.get("reason", "could not claim")
         wi = result.get("work_item") or {}
+        if reason == "not found":
+            read_only = await _unwritable_text(work_item_id)
+            if read_only:
+                return read_only
         if wi.get("status") in _TERMINAL_STATUSES:
             return _already_finished_text(wi)
         if held_by_another_run(wi, _own_run_ids()):
@@ -2155,7 +2187,7 @@ def build_work_item_tools(
             logger.error("complete_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to complete the work item. Please try again."
         if item is None:
-            return f"Work item `{work_item_id}` not found or not accessible."
+            return await _unwritable_text(work_item_id) or f"Work item `{work_item_id}` not found or not accessible."
         msg = f"Work item **{item['title']}** marked {item['status']}."
         if attached:
             msg += (

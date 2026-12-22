@@ -98,9 +98,11 @@ export function explainPrompt(t_i18n: Translate, item: Pick<WorkItem, "title" | 
 /**
  * Why an ask was refused, from the route's detail: "decide" for an item that
  * waits for a decision with options (#4111: the person picks on its card),
- * "already" for a send still pending, else "other".
+ * "already" for a send still pending, "tools" for an agent that may not use
+ * the item's tools (#6475), else "other".
  */
-export function askRefusal(message: string): "decide" | "already" | "other" {
+export function askRefusal(message: string): "decide" | "already" | "tools" | "other" {
+  if (message.includes("is denied the tools") || message.includes("may only read this company-managed item")) return "tools";
   if (message.includes("pick an option") || message.includes("pick one on its card")) return "decide";
   return message.includes("already sent") ? "already" : "other";
 }
@@ -124,10 +126,20 @@ export function recommendedOption(item: Pick<WorkItem, "needs_human" | "ask">): 
 
 type AskToast = { title: string; description: string; variant: "success" | "warning" };
 
+/** Why an answer waits, by `answer_warning` code, read by `t_i18n(UNAPPLIED_ANSWER_REASONS[code])`. @i18n-keys */
+const UNAPPLIED_ANSWER_REASONS = {
+  owner_disabled: "{agent} is disabled. Your answer is applied once it is enabled or the work item goes to another agent.",
+  owner_deactivated:
+    "The account that owns {agent} is deactivated. Your answer is applied once it is reactivated or the work item goes to another agent.",
+  owner_tools_denied:
+    "{agent} is not allowed to use the work item tools. Your answer is applied once it is or the work item goes to another agent.",
+  owner_read_only: "{agent} may only read this work item. Your answer is applied once the work item goes to another agent.",
+} as const;
+
 /**
  * The toast of a send that left. Do it on a decision answers its recommended
  * option (#4111): named in the title, and never "applies it" when the owner
- * agent cannot run (#3127, #5996: disabled, or its account deactivated, by
+ * agent cannot run (#3127, #5996, #6475: `UNAPPLIED_ANSWER_REASONS`, by
  * name, the decision card's own warning). `unappliedAnswerToast` is that
  * warning, or null when the platform applies the answer.
  */
@@ -137,14 +149,11 @@ export function unappliedAnswerToast(
 ): AskToast | null {
   // Only an owner that cannot run leaves an answer waiting (#5996): any other answer is applied by the platform.
   const warning = item?.answer_warning;
-  if (warning !== "owner_disabled" && warning !== "owner_deactivated") return null;
+  if (!warning || !(warning in UNAPPLIED_ANSWER_REASONS)) return null;
   const agent = item?.answer_warning_agent || t_i18n("the owner agent");
   return {
     title: t_i18n("Answer recorded, not applied yet"),
-    description:
-      warning === "owner_deactivated"
-        ? t_i18n("The account that owns {agent} is deactivated. Your answer is applied once it is reactivated or the work item goes to another agent.", { agent })
-        : t_i18n("{agent} is disabled. Your answer is applied once it is enabled or the work item goes to another agent.", { agent }),
+    description: t_i18n(UNAPPLIED_ANSWER_REASONS[warning as keyof typeof UNAPPLIED_ANSWER_REASONS], { agent }),
     variant: "warning",
   };
 }
@@ -214,7 +223,9 @@ export function useAskTheAgent(onDone?: () => void) {
           ? t_i18n("This work item waits for your decision: choose one of its options on the decision card.")
           : already
             ? t_i18n("The agent has not picked up the last request yet. Wait for its note on the work item.")
-            : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
+            : refusal === "tools"
+              ? t_i18n("Its agent is not allowed to change this work item. Allow the work item tools for it, or hand the item to another agent.")
+              : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
         // Steering to the card or to waiting is no failure (UX #4114 A1).
         variant: decide || already ? "warning" : "error",
       });

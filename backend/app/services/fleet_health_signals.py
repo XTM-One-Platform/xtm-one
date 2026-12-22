@@ -44,6 +44,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``answered_decision_unapplied``: an open, unclaimed item a person answered
   :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
   enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
+* ``answered_decision_stopped``: an answered item left open for which no further run
+  starts: its attempts are used, or a change is already recorded for the decision
+  (``work_item_answer_consumers.stop_reason``, #6475). A person settles it.
 * ``answered_decision_queued``: the same answered item whose owner's consumer
   was there at answer time and still is (a run for it queued or running, or
   an inbox taking it next): the answer waits on the owner's queue, no
@@ -171,6 +174,7 @@ FINDING_FIX: dict[str, str] = {
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "answered_decision_unapplied": FIX_AUTO,
+    "answered_decision_stopped": FIX_OWNER,
     "answered_decision_queued": FIX_OWNER,
     "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
@@ -207,9 +211,13 @@ FINDING_ADVICE: dict[str, str] = {
         "inbox; cancel it when nobody needs it."
     ),
     "answered_decision_unapplied": (
-        "Applied by the platform: a run of the owner agent applies each answer (the safe fix). When the "
-        "owner is disabled or its account deactivated, enable it or hand the item to another agent; the "
+        "The safe fix starts a run of the owner agent for each answer. When the owner is disabled, its account "
+        "deactivated or its work item tools denied, fix that or hand the item to another agent; the "
         "answer is applied once, then. Never answer it again."
+    ),
+    "answered_decision_stopped": (
+        "No further run starts, and nothing shows that the answer was carried out in full. Read the item's note "
+        "and its last run, check whether the change was made, then complete the item or hand it to another agent."
     ),
     "answered_decision_queued": (
         "Nothing to enable: the owner's run or inbox applies the answer once its queue reaches it. If it "
@@ -917,7 +925,9 @@ async def _work_item_findings(
                 stranded,
             )
         )
-    out.extend(answered_findings(*await _answered_unapplied(db, scope, now)))
+    unapplied, queued = await _answered_unapplied(db, scope, now)
+    stopped = await _stopped_answers(db, unapplied)
+    out.extend(answered_findings([wid for wid in unapplied if wid not in stopped], queued, stopped))
     asked = await _asked_unclaimed(db, scope, now)
     if asked:
         out.append(
@@ -1095,8 +1105,23 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
     return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners, status="open")]
 
 
-def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> list[FleetFinding]:
-    """The findings of answered decisions left open: nothing applied them, or they wait on a queue (#5416)."""
+async def _stopped_answers(db: AsyncSession, unapplied: list[uuid.UUID]) -> list[uuid.UUID]:
+    """The *unapplied* items for which the platform starts no further run (#6475), in their order."""
+    from app.models.work_item import WorkItem
+    from app.services.work_item_answer_consumers import pending_answer, stop_reason
+
+    if not unapplied:
+        return []
+    rows = (await db.execute(select(WorkItem.id, WorkItem.payload).where(WorkItem.id.in_(unapplied)))).all()
+    ended = {wid for wid, payload in rows if stop_reason(pending_answer(payload) or {})}
+    return [wid for wid in unapplied if wid in ended]
+
+
+def answered_findings(
+    unapplied: list[uuid.UUID], queued: list[uuid.UUID], stopped: list[uuid.UUID] | None = None
+) -> list[FleetFinding]:
+    """The findings of answered decisions left open: nothing applied them, their runs are
+    stopped (#6475), or they wait on a queue (#5416)."""
     minutes = int(UNAPPLIED_AFTER.total_seconds() // 60)
     out: list[FleetFinding] = []
     if unapplied:
@@ -1107,6 +1132,15 @@ def answered_findings(unapplied: list[uuid.UUID], queued: list[uuid.UUID]) -> li
                 f"{int(ANSWER_UNAPPLIED_AFTER.total_seconds() // 60)} minutes or more that nothing applied: "
                 "no run of their owner is applying them",
                 unapplied,
+            )
+        )
+    if stopped:
+        out.append(
+            _finding(
+                "answered_decision_stopped",
+                f"{len(stopped)} answered decision(s) left open for which no further run starts: their runs ended "
+                "without completing them, or a change is already recorded for the decision",
+                stopped,
             )
         )
     if queued:
@@ -1595,7 +1629,8 @@ async def apply_safe_fixes(report: FleetHealthReport) -> dict[str, int]:
     to the items' ended runs: it never touches a claim a live run holds. And
     the answers nothing applied (#5996), through
     ``work_item_answer_consumers.apply_unapplied_answers``: a run of the owner
-    agent per answer, never one while a run for the item is in flight.
+    agent per answer, never one while a run for the item is in flight. A stopped
+    answer (#6475) is no fix: only the note saying so is written on its item.
     """
     from app.core import database
     from app.models.work_item import WorkItem
@@ -1609,6 +1644,12 @@ async def apply_safe_fixes(report: FleetHealthReport) -> dict[str, int]:
             # The answer is applied by a run of its owner, or replayed to a consumer now there (#5996).
             done = await apply_unapplied_answers(item_ids=[uuid.UUID(i) for i in finding.evidence])
             applied["answered_decision_unapplied"] = len(done["replayed"]) + len(done["started"])
+            continue
+        if finding.kind == "answered_decision_stopped" and finding.evidence:
+            from app.services.work_item_answer_consumers import apply_unapplied_answers
+
+            # A last run that was killed left no note: written here, nothing starts.
+            await apply_unapplied_answers(item_ids=[uuid.UUID(i) for i in finding.evidence])
             continue
         if finding.kind != "orphaned_claim" or not finding.evidence:
             continue
