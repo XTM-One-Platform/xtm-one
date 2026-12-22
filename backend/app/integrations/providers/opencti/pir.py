@@ -230,6 +230,13 @@ def _coerce_json(value: object) -> object:
 # the sort builder never receives it. This mirrors the OpenCTI UI query
 # ``PirKnowledgeEntitiesSourcesFlaggedListQuery`` exactly.
 
+_SEARCH_DESCRIPTION = (
+    "OpenCTI full-text search: it can match broadly (an id may be split into words). For an exact check, use filters."
+)
+
+# How much of one argument's value an answer repeats.
+_NARROWING_VALUE_MAX = 200
+
 _PIR_SCORE_FILTER = "pir_score"
 _LAST_PIR_SCORE_DATE_FILTER = "last_pir_score_date"
 
@@ -284,6 +291,46 @@ def _format_filters_in_pir_context(filter_group: dict, pir_id: str) -> dict:
     }
 
 
+def _has_conditions(filter_group: object) -> bool:
+    """Whether a caller-supplied FilterGroup holds at least one filter or nested group."""
+    return isinstance(filter_group, dict) and bool(filter_group.get("filters") or filter_group.get("filterGroups"))
+
+
+def _describe_narrowing(arguments: dict[str, object]) -> dict[str, str]:
+    """Each argument that narrowed a PIR query, by name, as the answer words it.
+
+    An argument left empty narrowed nothing and is absent. A long value is cut.
+    """
+    described: dict[str, str] = {}
+    for name, value in arguments.items():
+        if not value:
+            continue
+        if isinstance(value, dict):
+            text = json.dumps(value)
+        elif isinstance(value, list):
+            text = ", ".join(str(item) for item in value)
+        else:
+            text = f"'{value}'"
+        if len(text) > _NARROWING_VALUE_MAX:
+            text = text[:_NARROWING_VALUE_MAX] + "..."
+        described[name] = f"{name} {text}"
+    return described
+
+
+def _matching(narrowing: dict[str, str]) -> str:
+    """The part of a result header that says its total counts matches, not the whole PIR."""
+    return f" matching {' and '.join(narrowing.values())}" if narrowing else ""
+
+
+def _nothing_matches(singular: str, plural: str, pir_id: str, narrowing: dict[str, str]) -> str:
+    """The answer when the arguments matched nothing, which says nothing about the PIR itself."""
+    return (
+        f"No flagged {singular} of PIR {pir_id} matches {' and '.join(narrowing.values())}. "
+        f"This does not mean the PIR is empty: call again without {', '.join(narrowing)} "
+        f"to list its flagged {plural}."
+    )
+
+
 def _build_pir_context_filters(pir_id: str, user_filters: object) -> dict:
     """Build the ``regardingOf`` + ``in-pir`` scope filter for a PIR's entities.
 
@@ -292,7 +339,7 @@ def _build_pir_context_filters(pir_id: str, user_filters: object) -> dict:
     FilterGroup is PIR-context-formatted and nested as an additional group.
     """
     nested: list[dict] = []
-    if isinstance(user_filters, dict) and (user_filters.get("filters") or user_filters.get("filterGroups")):
+    if isinstance(user_filters, dict) and _has_conditions(user_filters):
         nested.append(_format_filters_in_pir_context(user_filters, pir_id))
     return {
         "mode": "and",
@@ -667,11 +714,20 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         if err:
             return err
         nodes = _edges(data, "stixDomainObjects")
+        narrowing = _describe_narrowing(
+            {
+                "search": search,
+                "entity_types": entity_types,
+                "filters": user_filters if _has_conditions(user_filters) else None,
+            }
+        )
         if not nodes:
+            if narrowing:
+                return _nothing_matches("entity", "entities", pir_id, narrowing)
             return f"No entities are flagged into PIR {pir_id}."
         total = data.get("stixDomainObjects", {}).get("pageInfo", {}).get("globalCount", len(nodes))
         header = (
-            f"PIR {pir_id} flagged entities ({len(nodes)} shown of {total}, "
+            f"PIR {pir_id} flagged entities ({len(nodes)} shown of {total}{_matching(narrowing)}, "
             f"ordered by {order} {'asc' if order_mode == 'asc' else 'desc'}):"
         )
         body = [_format_pir_entity(n, base_url, i) for i, n in enumerate(nodes, 1)]
@@ -737,13 +793,28 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         if err:
             return err
         nodes = _edges(data, "pirRelationships")
+        narrowing = _describe_narrowing(
+            {
+                "search": search,
+                "from_types": from_types,
+                "from_id": from_id,
+                "confidences": confidences,
+                "filters": filters_obj if _has_conditions(filters_obj) else None,
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        )
         if not nodes:
+            # A page past the last one is empty too, and says nothing about the PIR.
+            narrowing |= _describe_narrowing({"after": after})
+            if narrowing:
+                return _nothing_matches("relationship", "relationships", pir_id, narrowing)
             return f"No flagged relationships found for PIR {pir_id}."
         page = (data.get("pirRelationships") or {}).get("pageInfo") or {}
         total = page.get("globalCount")
         total = total if isinstance(total, int) and total >= len(nodes) else None
         shown = f"{len(nodes)} shown of {total}" if total is not None else f"{len(nodes)} shown"
-        lines = [f"PIR {pir_id} flagged relationships ({shown}):"]
+        lines = [f"PIR {pir_id} flagged relationships ({shown}{_matching(narrowing)}):"]
         for n in nodes:
             source = (n.get("from") or {}).get("representative") or {}
             name = source.get("main") or n.get("fromId")
@@ -852,7 +923,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                         "items": {"type": "string"},
                         "description": "Restrict to these flagged entity types (e.g. ['Intrusion-Set','Malware']).",
                     },
-                    "search": {"type": "string"},
+                    "search": {"type": "string", "description": _SEARCH_DESCRIPTION},
                     "filters": {
                         "type": "string",
                         "description": "Extra FilterGroup JSON string to narrow the flagged entities (advanced; merged with the PIR scope). pir_score / last_pir_score_date keys are auto-scoped to this PIR.",
@@ -902,7 +973,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                         "items": {"type": "integer"},
                         "description": "Filter by confidence levels.",
                     },
-                    "search": {"type": "string"},
+                    "search": {"type": "string", "description": _SEARCH_DESCRIPTION},
                     "filters": {"type": "string", "description": "FilterGroup JSON string (advanced)."},
                     "start_date": {"type": "string", "description": "ISO 8601 start (optional)."},
                     "end_date": {"type": "string", "description": "ISO 8601 end (optional)."},
