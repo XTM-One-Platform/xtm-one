@@ -472,9 +472,9 @@ _RULE_ROLES_SCHEMA = {
 }
 
 _TAG_NAMES_DESCRIPTION = (
-    "The complete list of hand-set tags: it replaces every tag set by hand "
+    "The complete list of tags with no connector: it replaces every one of them "
     "(connector tags are untouched), so start from the tags "
-    "get_opencrq_supporting_asset shows. An empty list removes them all."
+    "get_opencrq_supporting_asset shows as 'no connector'. An empty list removes them all."
 )
 
 _CONNECTOR_NOTE = (

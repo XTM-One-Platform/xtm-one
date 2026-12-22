@@ -22,6 +22,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
     _api,
+    _inject_row_status_name,
     _normalize_output_parsers,
     _relation_ids,
     _search_body,
@@ -33,7 +34,9 @@ from ._common import (
     stored_targets_line,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
+from .payload_revocation import revoked_action_refusal
 from .read_scope import area_scope, count_text, with_scope
+from .run_lists import ATOMIC_STATUSES, empty_list, list_header, newest_first, read_status, status_filter
 from .threat_arsenal import _normalize_carried_output_parsers
 
 logger = logging.getLogger(__name__)
@@ -483,6 +486,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         recurrence: str = "",
         recurrence_start: str = "",
         recurrence_end: str = "",
+        status: str = "",
         search: str = "",
         limit: int = 20,
         copy_purpose: str = "",
@@ -540,13 +544,21 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             return body
 
         if action == "list":
+            status_u, refusal = read_status(status, ATOMIC_STATUSES)
+            if refusal:
+                return refusal
             resp, err = await _api(
                 base_url,
                 headers,
                 "post",
                 "/api/atomic-testings/search",
                 "search atomic tests",
-                json=_search_body(size=min(limit, 50), text_search=search or None),
+                json=_search_body(
+                    size=min(limit, 50),
+                    filter_group=status_filter("inject_status", status_u),
+                    text_search=search,
+                    sorts=newest_first("inject_updated_at"),
+                ),
             )
             if err:
                 return err
@@ -555,14 +567,13 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             if not items:
                 # OpenAEV answers an empty page to a grant-limited identity (#1444).
                 scope, cause = await area_scope(headers, "assessment")
-                return with_scope(
-                    "No atomic tests found" + (": " + count_text(0, scope) if scope != "full" else "") + ".",
-                    scope,
-                    cause,
-                )
-            lines = [f"Atomic tests ({len(items)}):"]
+                count = count_text(0, scope) if scope != "full" else ""
+                return with_scope(empty_list("atomic test", status_u, search, ATOMIC_STATUSES, count), scope, cause)
+            total = data.get("totalElements") if isinstance(data, dict) else None
+            lines = [list_header("Atomic tests", len(items), total)]
             for i in items:
-                lines.append(f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')})")
+                state = _inject_row_status_name(i) or "none (never launched)"
+                lines.append(f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}), status: {state}")
             return "\n".join(lines)
 
         if action == "get":
@@ -628,6 +639,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 if refusal:
                     return refusal
             if action == "create":
+                refusal = await revoked_action_refusal(_api, base_url, headers, injector_contract_id)
+                if refusal:
+                    return refusal
                 resp, err = await _api(
                     base_url,
                     headers,
@@ -1059,7 +1073,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             name="manage_openaev_atomic_testing",
             description=(
                 "Manage OpenAEV atomic tests (one-off inject executions). Actions: "
-                "'list' (search), 'get' (inject_id), 'create' (title + "
+                "'list' (last updated first; status keeps the tests in that status, "
+                "IN_PROGRESS for what runs now; search matches titles only), "
+                "'get' (inject_id), 'create' (title + "
                 "injector_contract_id, optional description/asset_ids/asset_group_ids/"
                 "content JSON), 'update' (inject_id + the fields to change; every "
                 "field left out keeps its stored value, asset_ids=[] clears the "
@@ -1121,6 +1137,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                     "recurrence_end": {
                         "type": "string",
                         "description": "ISO timestamp when the recurrence ends (cleared when left out).",
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": list(ATOMIC_STATUSES),
+                        "description": "'list' filter; IN_PROGRESS is QUEUING, EXECUTING or PENDING.",
                     },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},

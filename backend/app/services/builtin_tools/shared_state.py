@@ -156,8 +156,8 @@ _REPLACED_SHOWN = 5
 def _times_after_write_line(value: object, appended: object) -> str:
     """A warning line when the written value or appended items name a time later than the write (#6160).
 
-    Nothing is refused: the value is saved as written and the times are named, so the writer
-    corrects them and a reader never takes them as observed (same rule as #6088).
+    Nothing is refused: the value is saved as written and the times are named, a fact for the
+    writer to judge (same rule as #6088).
     """
     from app.services.time_after_write import value_times_after, write_note
 

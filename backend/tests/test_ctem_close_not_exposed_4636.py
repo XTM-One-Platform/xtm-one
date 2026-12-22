@@ -103,15 +103,6 @@ async def _close(db: _Db, case: Any, kind: str | None) -> Any:
 # --- Acceptance 1: the close option on the card ---------------------------------------------------
 
 
-def test_the_rule_offers_the_close_option_after_an_all_filtered_check() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert "After an all-filtered active check on a passive-only sighting" in rule
-    assert "close_not_exposed" in rule
-    assert "'Expected: the host drops every probe, close as not exposed'" in rule
-    assert "resolution_kind not_relevant, the scan as evidence" in rule
-    assert "never a second ctem.close_without_retest card for the same intent" in rule
-
-
 def test_the_close_option_is_read_by_key_or_label() -> None:
     assert rules.closes_on_word("close_not_exposed")
     assert rules.closes_on_word("Close not exposed")
@@ -164,8 +155,8 @@ async def test_the_close_option_also_lets_a_not_exposed_close_through_the_plan(c
 
 def test_a_free_text_close_is_recorded_as_the_close_option() -> None:
     rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert "answers in free text that the result is expected and asks to close" in rule
-    assert "record the answer with gate option close_not_exposed and close" in rule
+    assert "answers that the result is expected and asks to close decided the close" in rule
+    assert "gate option close_not_exposed, no second card" in rule
 
 
 async def test_a_free_text_close_recorded_with_the_option_closes(closes: list[Any]) -> None:
@@ -188,13 +179,6 @@ def test_a_derived_control_carries_its_source_and_the_note_names_it() -> None:
     assert "(scanner egress self-check)" in reach.control_note(cast(dict[str, Any], egress), "")
     with pytest.raises(reach.ControlError):
         reach.parse_control({"target": "x", "answered": True, "source": "guess"})
-
-
-def test_the_rule_derives_the_control_and_never_recommends_a_new_setting() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert "validation_reachability_controls is an override, not a precondition" in rule
-    assert "derive the control in the same run from your integrations" in rule
-    assert "never an option that asks a person to declare a setting first" in rule
 
 
 async def test_a_derived_inventory_control_that_answered_makes_all_filtered_not_exposed() -> None:

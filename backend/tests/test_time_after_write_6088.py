@@ -47,25 +47,31 @@ def test_an_offset_is_read() -> None:
     assert times_after("read at 2026-12-17T17:55:00+01:00", _AT) == []
 
 
-def test_a_planned_time_is_not_an_observation() -> None:
-    text = "token expires at 2026-12-18T09:00:00Z; next check scheduled 18:30Z; valid until 23:00 UTC"
-    assert times_after(text, _AT) == []
-
-
 def test_a_bare_time_far_ahead_is_read_as_the_day_before() -> None:
     late = datetime(2026, 12, 17, 0, 30, tzinfo=UTC)
     assert times_after("read at 23:50Z", late) == []
 
 
-def test_the_write_note_names_the_times_and_the_write() -> None:
+def test_a_time_range_is_not_an_offset() -> None:
+    """#6496: "13:21-13:23" was read as 13:21 at UTC-13:23, a day later."""
+    at = datetime(2026, 12, 21, 14, 0, tzinfo=UTC)
+    assert times_after("read 2026-12-21 13:21-13:23", at) == []
+    assert times_after("read 2026-12-21 13:21-13:23 UTC", at) == []
+    assert times_after("read 2026-12-21 09:00-09:30", at) == []
+    for offset in ("2026-12-21T13:21-05:00", "2026-12-21 13:21:00-05:00", "2026-12-21 13:21 -0500"):
+        assert times_after(f"read {offset}", at) == [offset]
+
+
+def test_the_notes_state_the_fact_and_leave_the_judgment() -> None:
+    """#6496: true for a plan, an observation and a past time whose date is too far to be read."""
     note = write_note(["17:05Z"], _AT)
-    assert "17:01:46Z" in note and "17:05Z" in note
-    assert write_note([], _AT) == ""
-
-
-def test_a_delegated_answer_with_a_later_time_gets_the_platform_line() -> None:
     line = delegated_result_note("reads were made between 16:53Z and 17:05Z", _AT.isoformat())
-    assert line.startswith("[platform]") and "17:05Z" in line and "not observed" in line
+    assert line.startswith("[platform]")
+    for text in (note, line):
+        assert "(17:01:46Z): 17:05Z." in text
+        assert "A planned time is fine." in text and "no date next to it is read as the same day's" in text
+        assert "not observed" not in text and "cannot" not in text
+    assert write_note([], _AT) == ""
 
 
 def test_a_delegated_answer_with_earlier_times_is_unchanged() -> None:

@@ -1,8 +1,8 @@
 """#6185 fix 5: the five visible answers of a CTEM gate card.
 
 Fix 5: the visible card says what this is about, why now, what exactly fails and who fixes it, what each
-option does, and what happens if nobody answers. A missing answer the agent owes is a refusal naming it;
-what happens without an answer is written by the platform on a gate card that does not say it.
+option does, and what happens if nobody answers. A missing effect is a refusal; the other answers the agent
+owes are a write warning (#6474); what happens without an answer is written by the platform.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from app.services.ctem_card_quality import (
     missing_answers,
     refuse_low_quality,
     with_unanswered_line,
+    wording_advice,
 )
 from app.services.decision_ask import MAX_CONTEXT_CHARS
 
@@ -76,20 +77,22 @@ def test_a_full_context_keeps_the_agent_text_whole_and_the_line_visible() -> Non
     assert long in out["context_full"]
 
 
-def test_a_context_opening_on_a_pronoun_has_lost_its_subject() -> None:
-    ask = _with(context="It reaches the payment servers since the update of 12 December.")
-    assert ABOUT in missing_answers(ask)
-    with pytest.raises(ValueError, match="leaves out what this decision is about"):
-        refuse_low_quality(KEY, ask)
-
-
-def test_a_context_without_a_reason_for_now_is_refused_naming_it() -> None:
+def test_a_lost_subject_or_no_reason_for_now_is_a_warning_and_the_card_passes() -> None:
+    pronoun = _with(context="It reaches the payment servers since the update of 12 December.")
+    refuse_low_quality(KEY, pronoun)
+    assert wording_advice(KEY, pronoun) == [f"The visible card may not say {ABOUT}."]
     ask = _with(
         question="Which option for the payment servers scenario?", context="The payment servers and the scenario."
     )
-    assert WHY_NOW in missing_answers(ask)
-    with pytest.raises(ValueError, match="why it is asked now"):
-        refuse_low_quality(KEY, ask)
+    refuse_low_quality(KEY, ask)
+    assert wording_advice(KEY, ask) == [f"The visible card may not say {WHY_NOW}."]
+    assert wording_advice("dev:other", ask) == []
+
+
+@pytest.mark.parametrize(("field", "empty"), [("question", ""), ("context", " "), ("options", [])])
+def test_an_empty_card_part_stays_refused(field: str, empty: object) -> None:
+    with pytest.raises(ValueError, match="is empty"):
+        refuse_low_quality(KEY, _with(**{field: empty}))
 
 
 @pytest.mark.parametrize(
@@ -119,16 +122,14 @@ def test_a_date_or_a_change_verb_is_a_reason_for_now(context: str) -> None:
     )
 
 
-def test_a_failure_with_nobody_to_repair_it_is_refused() -> None:
+def test_a_failure_with_nobody_to_repair_it_is_a_warning() -> None:
     ask = _with(context=f"{ASK['context']} The detection collector is offline.")
-    assert WHO_FIXES in missing_answers(ask)
-    with pytest.raises(ValueError, match="what exactly fails and who fixes it"):
-        refuse_low_quality(KEY, ask)
+    refuse_low_quality(KEY, ask)
+    assert wording_advice(KEY, ask) == [f"The visible card may not say {WHO_FIXES}."]
     owned = _with(
         context=f"{ASK['context']} The detection collector is offline; the OpenAEV administrator restarts it."
     )
-    assert WHO_FIXES not in missing_answers(owned)
-    refuse_low_quality(KEY, owned)
+    assert wording_advice(KEY, owned) == []
 
 
 def test_the_five_answers_are_named_in_order() -> None:

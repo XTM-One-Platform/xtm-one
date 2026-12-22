@@ -274,8 +274,10 @@ async def test_scenario_inject_and_launch_target_the_default_tenant(monkeypatch)
 
     assert transport.urls == [
         f"{BASE}/api/tenants/t1/scenarios",
-        # The inject-add reads the contract to default a technical inject's
-        # expectations; the read is tenant-scoped like every other call.
+        # The inject-add reads the action's revocation (#6468), then the contract
+        # to default a technical inject's expectations; both reads are
+        # tenant-scoped like every other call.
+        f"{BASE}/api/tenants/t1/threat_arsenals/c1/versions",
         f"{BASE}/api/tenants/t1/injector_contracts/c1",
         f"{BASE}/api/tenants/t1/scenarios/s1/injects",
         f"{BASE}/api/tenants/t1/scenarios/s1/exercise/running",
@@ -400,14 +402,16 @@ _WRITES = [
 
 
 def _without_contract_read(requests: list[tuple[str, str]], api: str) -> list[tuple[str, str]]:
-    """Drop the contract read a scenario inject create makes first (#6171).
+    """Drop the reads an inject create makes first (#6171, #6468).
 
-    The create reads its injector contract to default the expectations to the
-    registered security platforms; that read must carry the same scope as the
-    write, so it is asserted here before it is left out.
+    The create reads its action's revocation, then its injector contract to
+    default the expectations to the registered security platforms; each read
+    must carry the same scope as the write, so it is asserted here before it is
+    left out.
     """
-    if requests[:1] == [("get", f"{api}/injector_contracts/c1")]:
-        return requests[1:]
+    for path in ("threat_arsenals/c1/versions", "injector_contracts/c1"):
+        if requests[:1] == [("get", f"{api}/{path}")]:
+            requests = requests[1:]
     return requests
 
 

@@ -7137,9 +7137,7 @@ async def execute_assignment_run(
             from app.services.builtin_tools import build_ctem_case_tools, offers_ctem_case_tools
 
             if _ctem_ok and offers_ctem_case_tools(agent.slug, is_builtin=agent.is_builtin):
-                composite.add_tools(
-                    *build_ctem_case_tools(user_id=str(run.user_id), agent_id=str(agent.id), run_id=str(run.id))
-                )
+                composite.add_tools(*build_ctem_case_tools(user_id=str(run.user_id), agent_id=str(agent.id)))
             # --- CTEM signal tools (#826): the CTEM agents that see a trigger first ---
             from app.services.builtin_tools import build_ctem_signal_tools, offers_ctem_signal_tools
 

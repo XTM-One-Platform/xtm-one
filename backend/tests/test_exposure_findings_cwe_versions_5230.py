@@ -252,4 +252,5 @@ async def test_served_features_answers_the_inputs_the_manifest_names(monkeypatch
         True,
         True,
         frozenset({"weakness", "cwes", "fixAvailable"}),
+        frozenset(),
     )

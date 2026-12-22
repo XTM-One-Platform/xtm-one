@@ -30,7 +30,7 @@ import hashlib
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -69,6 +69,10 @@ COMMIT_BATCH = 25
 MAX_CASES_PER_PASS = 5
 #: #5587: the gap states whose missing fact the merged XTM One inventory can hold, by the asset field it reads.
 INVENTORY_FIELDS: dict[str, str] = {"version_unknown": "os_version"}
+
+
+#: ``covered(name, field, OpenCRQ record ids)``: whether the merged inventory holds *field* of a gap's asset.
+Cover = Callable[[str, str, Sequence[str]], bool]
 
 
 class EvidenceReadError(RuntimeError):
@@ -206,11 +210,12 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
     return out
 
 
-async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Callable[[str, str], bool]:
-    """#5587: ``covered(name, field)``: whether the merged XTM One asset named *name* holds *field*.
+async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Cover:
+    """#5587: ``covered(name, field, record_ids)``: whether the merged XTM One asset of a gap holds *field*.
 
     OpenCRQ reads one source record; the merged inventory holds the same machine from every
-    source (an MDM, an EDR), so a version OpenCRQ's record lacks may be known. The name is
+    source (an MDM, an EDR), so a version OpenCRQ's record lacks may be known. The asset that holds
+    the OpenCRQ record (*record_ids*) is read first (#6497: a rename never loses it), then the name,
     matched as the inventory's identity lookup does (hostname, FQDN, name); a value of any
     source counts. A read failure answers ``False`` for every asset: the gap is kept.
     """
@@ -232,11 +237,21 @@ async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Calla
             held[field_name] = {row[0] for row in rows.all()}
     except Exception:
         logger.warning("CTEM evidence health: the inventory cover could not be read; gaps kept", exc_info=True)
-        return lambda _name, _field: False
+        return lambda _name, _field, _record_ids: False
 
-    def covered(name: str, field_name: str) -> bool:
+    by_record: dict[str, set[uuid.UUID]] = {}
+    for asset in index.assets.values():
+        for source, external_id in asset.refs:
+            if source == PROVIDER:
+                by_record.setdefault(external_id, set()).add(asset.id)
+
+    def covered(name: str, field_name: str, record_ids: Sequence[str]) -> bool:
         ids = held.get(field_name) or set()
-        if not ids or not str(name or "").strip():
+        if not ids:
+            return False
+        if any(by_record.get(record_id, set()) & ids for record_id in record_ids):
+            return True
+        if not str(name or "").strip():
             return False
         _kind, found = index.match(name)
         return any(a.id in ids for a in found)
@@ -244,10 +259,12 @@ async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Calla
     return covered
 
 
-def _covered_gap(gap: Gap, covered: Callable[[str, str], bool] | None) -> bool:
+def _covered_gap(gap: Gap, covered: Cover | None) -> bool:
     """#5587: whether the merged inventory holds the fact *gap* says is missing."""
     field_name = INVENTORY_FIELDS.get(gap.state)
-    return bool(covered and field_name and gap.event == COVERAGE_GAP and covered(gap.subject_ref, field_name))
+    if not covered or not field_name or gap.event != COVERAGE_GAP:
+        return False
+    return covered(gap.subject_ref, field_name, [str(i) for i in gap.evidence.get("opencrq_asset_ids") or ()])
 
 
 def _clock() -> float:
@@ -285,6 +302,8 @@ def _resumed_from(
             "measured": {str(m) for m in resume.get("measured") or ()},
             "unmeasured": {str(m) for m in resume.get("unmeasured") or ()},
             "covered": {str(m) for m in resume.get("covered") or ()},
+            "version_read": {str(m) for m in resume.get("version_read") or ()},
+            "version_missing": {str(m) for m in resume.get("version_missing") or ()},
             "counts": {str(k): int(v) for k, v in (resume.get("counts") or {}).items()},
             "by_state": {str(k): int(v) for k, v in (resume.get("by_state") or {}).items()},
             "resumed": int(resume.get("resumed", 0)),
@@ -304,7 +323,7 @@ async def run_pass(
     deadline: float | None = None,
     resume: dict[str, Any] | None = None,
     keep_cursor: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-    covered: Callable[[str, str], bool] | None = None,
+    covered: Cover | None = None,
 ) -> dict[str, Any]:
     """Read every scenario's evidence health and record each gap; the caller commits.
 
@@ -346,6 +365,9 @@ async def run_pass(
     unmeasured: set[str] = started["unmeasured"] if started else set()
     # #5587: the devices found covered by the inventory; kept in the cursor so a cut pass closes them on resume.
     covered_ids: set[str] = started["covered"] if started else set()
+    # #6497: the assets OpenCRQ reads ``current`` (a machine's version is known) and those it reads without one.
+    version_read: set[str] = started["version_read"] if started else set()
+    version_missing: set[str] = started["version_missing"] if started else set()
     resumed = started["resumed"] + 1 if started else 0
     first_scenario, first_offset = (started["scenario"], started["offset"]) if started else (0, 0)
 
@@ -361,6 +383,8 @@ async def run_pass(
             "measured": sorted(measured),
             "unmeasured": sorted(unmeasured),
             "covered": sorted(covered_ids),
+            "version_read": sorted(version_read),
+            "version_missing": sorted(version_missing),
             "counts": dict(counts),
             "by_state": dict(by_state),
             "resumed": resumed,
@@ -385,6 +409,8 @@ async def run_pass(
         seen_assets, never = measured_assets(health)
         measured |= seen_assets
         unmeasured |= never
+        version_read |= _assets_in(health, "current")
+        version_missing |= _assets_in(health, "version_unknown")
         gaps = gaps_of(scenarios[index], health)
         for offset in range(offset_from, len(gaps)):
             if progressed and _past(deadline):
@@ -471,6 +497,24 @@ async def run_pass(
     )
     if covered_closed:
         counts["covered_closed"] = covered_closed
+    # #6497: a device whose version OpenCRQ now reads itself (XTM One's push, a connector) leaves the case too.
+    read_closed = await ctem_case_loop.close_covered(
+        db,
+        organization_id=organization_id,
+        covered_asset_ids=version_read - version_missing - covered_ids,
+        provider=PROVIDER,
+        reason=ctem_case_loop.VERSION_READ_BY_SOURCE,
+        events=pending,
+        now=at,
+    )
+    if read_closed:
+        counts["version_read_closed"] = read_closed
+    # #6497: one open member per device, and the title counts the devices, on the cases already open too.
+    replaced = await ctem_case_loop.settle_coverage_members(
+        db, organization_id=organization_id, provider=PROVIDER, events=pending, now=at
+    )
+    if replaced:
+        counts["replaced"] = replaced
     return {"counts": counts, "by_state": by_state, "pending": pending, "complete": True, "resumed": resumed}
 
 
@@ -505,6 +549,15 @@ def measured_assets(health: dict[str, Any]) -> tuple[set[str], set[str]]:
             continue
         (never if state == "never_measured" else measured).add(asset_id)
     return measured, never
+
+
+def _assets_in(health: dict[str, Any], state: str) -> set[str]:
+    """The supporting asset ids of one evidence health answer in *state* (pure); only ids are read, never a name."""
+    return {
+        str(asset["supportingAssetId"])
+        for asset in health.get("assets") or ()
+        if isinstance(asset, dict) and asset.get("state") == state and asset.get("supportingAssetId")
+    }
 
 
 # ── the OpenCRQ reader ──────────────────────────────────────────────────

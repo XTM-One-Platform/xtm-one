@@ -77,7 +77,9 @@ from ._common import (
 )
 from .expectation_coverage import scoped_default_expectations
 from .injects import honour_asked_targets
+from .payload_revocation import revoked_action_refusal
 from .read_scope import area_scope, count_text, with_scope
+from .run_lists import EXERCISE_STATUSES, newest_first, read_status, status_filter, status_word_hint
 
 logger = logging.getLogger(__name__)
 
@@ -1186,6 +1188,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         #   detection is scored on them; a human-response contract (email,
         #   article, challenge) keeps its own. The tool is generic (also reached
         #   over /mcp/openaev), so nothing a contract predefines is overwritten.
+        resolved_types: list[str] = []
         if expectations is not None:
             resolved_types, err = _resolve_expectation_types(expectations)
             if err:
@@ -1198,6 +1201,10 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
                     "omit it to keep the injector contract's predefined "
                     "expectations."
                 )
+        refusal = await revoked_action_refusal(_api, base_url, hdrs, injector_contract_id)
+        if refusal:
+            return refusal
+        if resolved_types:
             # Each type is the contract's own expectation object, its name as
             # the contract writes it (#2480); a type the contract does not
             # offer gets OpenAEV's default for the type.
@@ -1441,6 +1448,9 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             return targets_err
         body["inject_assets"] = assets or []
         body["inject_asset_groups"] = groups or []
+        refusal = await revoked_action_refusal(_api, base_url, hdrs, injector_contract_id)
+        if refusal:
+            return refusal
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
                 client,
@@ -1722,8 +1732,11 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             line += "\n" + state_line
         return line
 
-    async def search_openaev_exercises(search: str = "", limit: int = 20) -> str:
-        """Search for exercises (simulations) or list all."""
+    async def search_openaev_exercises(search: str = "", limit: int = 20, status: str = "") -> str:
+        """Search for exercises (simulations) or list all, last updated first."""
+        status, refusal = read_status(status, EXERCISE_STATUSES)
+        if refusal:
+            return refusal
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
                 client,
@@ -1732,19 +1745,27 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
                 _PROVIDER,
                 "search exercises",
                 headers=hdrs,
-                json=_search_body(size=min(limit, 50), text_search=search),
+                json=_search_body(
+                    size=min(limit, 50),
+                    filter_group=status_filter("exercise_status", status),
+                    text_search=search,
+                    sorts=newest_first("exercise_updated_at"),
+                ),
             )
         if err:
             return err
         resp = _require_response(resp)
         data = resp.json()
         items = data.get("content", [])
+        applied = f" with the status {status}" if status else ""
+        applied += f" for {search!r}" if search else ""
+        hint = status_word_hint(search, status, EXERCISE_STATUSES)
         return format_entity_list(
             items,
             _fmt_exercise,
             noun="exercise",
             total=data.get("totalElements"),
-            empty_msg=f"No exercises visible to this account{' for ' + repr(search) if search else ''}.",
+            empty_msg=f"No exercises visible to this account{applied}.{hint}",
         )
 
     # ── 28. Get exercise ──────────────────────────────────────────────
@@ -2602,14 +2623,19 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 28. Search exercises
         ToolDefinition(
             name="search_openaev_exercises",
-            description="Search for exercises (simulations) in OpenAEV or list all.",
+            description="Search for exercises (simulations) in OpenAEV or list all, last updated first.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "search": {
                         "type": "string",
-                        "description": "Search term (optional)",
+                        "description": "Text in the name (optional); never a status",
                         "default": "",
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": list(EXERCISE_STATUSES),
+                        "description": "Only the simulations in this status (optional); RUNNING for what runs now",
                     },
                     "limit": {
                         "type": "integer",

@@ -515,6 +515,7 @@ async def _spawn_wait_budget_continuation(
     cap_scope: str | None = None,
     health_alone: bool = False,
     call_output_schema: dict[str, Any] | None = None,
+    item_run: dict[str, Any] | None = None,
 ) -> bool:
     """Spawn one follow-up task after a wait-budget death with live children.
 
@@ -527,6 +528,7 @@ async def _spawn_wait_budget_continuation(
     only woken by the task that finally completes - learns about every file.
     ``element_scope`` is the Scope(s) the incomplete task inherited:
     the continuation is the same work and stays under the same boundary.
+    ``item_run`` names the work item the incomplete task was started for (#6475).
     """
     if not pending_ids:
         return False
@@ -546,6 +548,8 @@ async def _spawn_wait_budget_continuation(
         **({HEALTH_ALONE_KEY: True} if health_alone else {}),
         # And still answering in the shape its caller fixed.
         **({CALL_OUTPUT_SCHEMA_KEY: call_output_schema} if call_output_schema else {}),
+        # And still for the one work item it was started for, with that item's tools.
+        **(item_run or {}),
     }
     if carried_file_ids:
         extra_metadata[CARRIED_FILE_IDS_KEY] = list(carried_file_ids)
@@ -570,6 +574,7 @@ async def _spawn_wait_budget_continuation(
             file_context=file_context,
             element_scope=element_scope,
             cap_scope=cap_scope,
+            run_payload={"work_item_id": item_run["work_item_id"]} if item_run else None,
         )
         if spawned is None:
             logger.warning(
@@ -4571,6 +4576,7 @@ async def _execute_sub_agent_task(
             from app.services.background_checkpoint import TaskCheckpoint, discard_task_checkpoint
             from app.services.tracing.background_run import recording_spans
             from app.services.work_item import claims_held_by_background_task
+            from app.services.work_item_run import item_of_run, item_run_metadata, running_for_item, settle_item_run
 
             # Its completed tool rounds are checkpointed at every iteration
             # boundary, so an attempt the engine loses is resumed from them by
@@ -4622,6 +4628,7 @@ async def _execute_sub_agent_task(
                         count_llm_retries() if _evaluation_chain else contextlib.nullcontext(_task_retry_meter)
                     ) as _task_retry_meter,
                     claims_held_by_background_task(task_id),
+                    running_for_item(task.metadata_json),
                     recording_spans(task_id),
                     next_root_trace(_resumed_trace) if _resumed_trace else contextlib.nullcontext(),
                 ):
@@ -4698,6 +4705,8 @@ async def _execute_sub_agent_task(
                             error_out=turn_errors,
                             wall_clock_deadline=loop_deadline,
                             session_workspace_id=task_workspace_id,
+                            # Started by the platform for one work item: its tools for it (#6475).
+                            session_run_item_id=item_of_run(task.metadata_json),
                             on_checkpoint=_task_checkpoint.offer,
                             # Every snapshot keeps the turn's write contexts (#4036).
                             on_scope=lambda scope: setattr(_task_checkpoint, "run_scope", scope),
@@ -5011,6 +5020,9 @@ async def _execute_sub_agent_task(
                     result_text=agent_response,
                 )
 
+            if task2 is not None and not is_incomplete:
+                await settle_item_run(meta, run_ids=(task_id, assignment_run_id), answer=agent_response)
+
             terminal_event = "incomplete" if task2 is not None and task2.status == "incomplete" else "completed"
             unfinished_task = bool(
                 task2 is not None
@@ -5072,6 +5084,7 @@ async def _execute_sub_agent_task(
                     evaluation_tool_approval=_evaluation_tool_approval,
                     health_alone=bool(meta.get(HEALTH_ALONE_KEY)),
                     call_output_schema=_call_output_schema,
+                    item_run=item_run_metadata(meta),
                 )
                 if not continued and _evaluation_chain:
                     await _mark_no_continuation(db, task_id)

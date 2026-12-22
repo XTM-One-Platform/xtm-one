@@ -71,11 +71,11 @@ from .core import _SCENARIO_UPDATE_FIELDS
 from .export_targets import ExportNeutraliseError, neutralise_export
 from .injects import stored_inject_input, superseded_by
 from .read_scope import area_scope, count_text, with_scope
+from .run_lists import EXERCISE_STATUSES, empty_list, list_header, newest_first, read_status, status_filter
 
 logger = logging.getLogger(__name__)
 
 _SOURCE = "integration:openaev"
-_EXERCISE_STATUSES = ("SCHEDULED", "RUNNING", "PAUSED", "FINISHED", "CANCELED")
 
 #: Largest scenario export this tool downloads or imports.
 _MAX_SCENARIO_BYTES = 25 * 1024 * 1024
@@ -1095,13 +1095,21 @@ def register(
         action = (action or "").strip().lower()
 
         if action == "list":
+            status_u, refusal = read_status(status, EXERCISE_STATUSES)
+            if refusal:
+                return refusal
             resp, err = await _api(
                 base_url,
                 headers,
                 "post",
                 "/api/exercises/search",
                 "search simulations",
-                json=_search_body(size=min(limit, 50), text_search=search or None),
+                json=_search_body(
+                    size=min(limit, 50),
+                    filter_group=status_filter("exercise_status", status_u),
+                    text_search=search,
+                    sorts=newest_first("exercise_updated_at"),
+                ),
             )
             if err:
                 return err
@@ -1110,12 +1118,11 @@ def register(
             if not items:
                 # OpenAEV answers an empty page to a grant-limited identity (#1444).
                 scope, cause = await area_scope(headers, "assessment")
-                return with_scope(
-                    "No simulations found" + (": " + count_text(0, scope) if scope != "full" else "") + ".",
-                    scope,
-                    cause,
-                )
-            return f"Simulations ({len(items)}):\n" + "\n".join(_fmt_exercise(e, base_url) for e in items)
+                count = count_text(0, scope) if scope != "full" else ""
+                return with_scope(empty_list("simulation", status_u, search, EXERCISE_STATUSES, count), scope, cause)
+            total = data.get("totalElements") if isinstance(data, dict) else None
+            header = list_header("Simulations", len(items), total)
+            return "\n".join([header, *(_fmt_exercise(e, base_url) for e in items)])
 
         if action == "get":
             if not exercise_id:
@@ -1216,12 +1223,11 @@ def register(
         if action == "status":
             if not exercise_id or not status:
                 return (
-                    "exercise_id and status are required for 'status'. "
-                    f"Valid statuses: {', '.join(_EXERCISE_STATUSES)}."
+                    f"exercise_id and status are required for 'status'. Valid statuses: {', '.join(EXERCISE_STATUSES)}."
                 )
             status_u = status.strip().upper()
-            if status_u not in _EXERCISE_STATUSES:
-                return f"status must be one of {', '.join(_EXERCISE_STATUSES)}."
+            if status_u not in EXERCISE_STATUSES:
+                return f"status must be one of {', '.join(EXERCISE_STATUSES)}."
             resp, err = await _api(
                 base_url,
                 headers,
@@ -1790,7 +1796,9 @@ def register(
             name="manage_openaev_simulation",
             description=(
                 "Manage OpenAEV simulations (exercises - the actual runs). Actions: "
-                "'list' (search), 'get' (exercise_id), 'create' (name + optional "
+                "'list' (last updated first; status keeps the simulations in that status, "
+                "RUNNING for what runs now; search matches names only), "
+                "'get' (exercise_id), 'create' (name + optional "
                 "subtitle/description/category/main_focus/severity/tags/start_date), "
                 "'update' (exercise_id + fields), 'delete' (exercise_id; its "
                 "findings stay as history), 'duplicate' (exercise_id), 'status' (exercise_id + "
@@ -1830,7 +1838,7 @@ def register(
                     "main_focus": {"type": "string"},
                     "severity": {"type": "string", "description": "low/medium/high/critical."},
                     "tags": {"type": "array", "items": {"type": "string"}, "description": "Tag IDs."},
-                    "status": {"type": "string", "enum": list(_EXERCISE_STATUSES)},
+                    "status": {"type": "string", "enum": list(EXERCISE_STATUSES)},
                     "start_date": {"type": "string", "description": "ISO 8601 start datetime."},
                     "team_id": {"type": "string", "description": "Team ID (enable/disable players)."},
                     "team_ids": {"type": "array", "items": {"type": "string"}},

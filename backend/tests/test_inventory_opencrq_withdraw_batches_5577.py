@@ -33,8 +33,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, fail_on: int | None = None) -> list[
     async def connection(_db: Any, _user: str) -> tuple[str, dict[str, str]]:
         return "https://crq.example", {}
 
-    async def served(_base: str, _headers: Any) -> tuple[bool, bool]:
-        return True, True
+    async def served(_base: str, _headers: Any) -> tuple[bool, bool, frozenset[str], frozenset[str]]:
+        return True, True, frozenset(), frozenset()
 
     async def serves(_base: str, _headers: Any, _procedure: str) -> bool:
         return False
@@ -56,7 +56,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, fail_on: int | None = None) -> list[
         return {}, None
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", connection)
-    monkeypatch.setattr(crq, "_served", served)
+    monkeypatch.setattr(crq, "served_features", served)
     monkeypatch.setattr(crq, "_serves", serves)
     monkeypatch.setattr(crq, "_read_supporting_assets", read)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)

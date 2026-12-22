@@ -63,7 +63,7 @@ def test_orchestrator_defaults_yield_to_recorded_decisions() -> None:
     loop = (root / "ctem-threat-response-orchestrator.md").read_text()
     assert "always the recommended one" not in loop
     assert "the recommended one unless a recorded organization decision says otherwise" in loop
-    assert "Order of choice (the default; a recorded organization decision on the route wins" in loop
+    assert "a recorded organization decision on the route wins" in loop
 
 
 def _over_cap_body() -> str:

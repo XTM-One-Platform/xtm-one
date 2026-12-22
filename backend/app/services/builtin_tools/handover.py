@@ -1432,7 +1432,7 @@ def _register_task_result_readers(
                     if len(text) > DEFAULT_WINDOW_CHARS
                     else ""
                 )
-                # #6088: times the answer names after the run completed are marked, never relayed as seen.
+                # #6088: times the answer names after the run completed are named, for the reader to judge.
                 late = delegated_result_note(text, result.get("completed_at"))
                 late_line = f"  {late}\n" if late else ""
                 parts.append(

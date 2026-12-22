@@ -9,8 +9,9 @@
  * Accepted, Fixed, Not affected, drawn as one badge; the version status and the per-source chip that could contradict
  * it are gone. Hovering the badge explains it (source, product, version seen, fixed version, finding state, first and
  * last seen, why this state); pressing it opens the finding in a panel with its link at the source; the rest of the
- * row still opens the device page. A finding of another product on the device is a sub-line under its row, and a line
- * above the table says what closes the case, counted from the same rows.
+ * row still opens the device page. One asset is one line whatever its number of products (#6477): Running version leads
+ * with the product that explains the state, Fixed version is that product's fix, and the badge's tooltip and panel hold
+ * each product's finding. A line above the table says what closes the case, counted from the same rows.
  */
 import { useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -36,8 +37,12 @@ import {
   ROW_STATE_TONE,
   SOURCE_STATE_LABEL,
   STATE_REASON,
+  assetLine,
   closingCounts,
+  exposingProduct,
   noDataShort,
+  otherProductsByState,
+  rowSources,
   shownAssetRows,
   sourcesByState,
   stateReason,
@@ -87,6 +92,17 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Last seen")} value={date(s.last_seen)} />
     </dl>
   );
+  // The product that makes the row exposed comes first, then the case product's sources, then the device's others.
+  const exposing = exposingProduct(row);
+  const others = otherProductsByState(row);
+  const other = (o: (typeof others)[number], i: number) => (
+    <dl key={`other:${o.product ?? ""}:${i}`} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5" data-testid="ctem-case-asset-state-tip-other">
+      <TipFact label={t_i18n("Product")} value={o.product || t_i18n("Another product")} />
+      <TipFact label={t_i18n("Version seen")} value={o.installed_version} />
+      <TipFact label={t_i18n("Fixed version")} value={o.fixed_version} />
+      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[o.state === "exposed" ? "open" : "fixed"])} />
+    </dl>
+  );
   const dated = row.state_at && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
@@ -95,6 +111,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
           reason: dated ? t_i18n("{reason}, read on {date}", { reason: t_i18n(reason.key, values), date: dated }) : t_i18n(reason.key, values),
         })}
       </span>
+      {exposing && other(exposing, 0)}
       {sources.length > 0 ? (
         sources.map(source)
       ) : (
@@ -103,7 +120,8 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
           <TipFact label={t_i18n("Fixed version")} value={row.fixed_version} />
         </dl>
       )}
-      {(sources.length > 0 || (row.other_products ?? []).length > 0) && <span className="text-default-secondary">{t_i18n("Press to open the finding.")}</span>}
+      {others.map((o, i) => (o === exposing ? null : other(o, i)))}
+      {(sources.length > 0 || others.length > 0) && <span className="text-default-secondary">{t_i18n("Press to open the finding.")}</span>}
     </span>
   );
 }
@@ -114,7 +132,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
   const { t_i18n } = useFormatter();
-  const lead = sourcesByState(row.sources)[0];
+  const lead = sourcesByState((exposingProduct(row) ?? row).sources)[0];
   const short = noDataShort(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
@@ -122,7 +140,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
       <button
         type="button"
         onClick={() => onOpen(row)}
-        className="inline-flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus @4xl:flex-nowrap"
+        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead?.provider}
@@ -135,23 +153,6 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
         {short && <span className="content-compact text-default-secondary">{t_i18n(NO_DATA_SHORT[short])}</span>}
       </button>
     </Tip>
-  );
-}
-
-/** The findings of other products on the device, one sub-line each, under the row (#6338). */
-function OtherProductLines({ row }: { row: CtemCaseAssetRow }) {
-  const { t_i18n } = useFormatter();
-  return (
-    <ul className="flex flex-col gap-1 content-compact" data-testid="ctem-case-asset-other-products" aria-label={t_i18n("Other products on this device")}>
-      {(row.other_products ?? []).map((other, i) => (
-        <li key={`${other.product ?? ""}:${i}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-7" data-testid="ctem-case-asset-other-product" data-state={other.state}>
-          <span className="font-medium">{other.product || t_i18n("Another product")}</span>
-          {other.installed_version && <span>{t_i18n("Version seen: {version}", { version: other.installed_version })}</span>}
-          {other.fixed_version && <span>{t_i18n("Fixed version: {version}", { version: other.fixed_version })}</span>}
-          <ToneBadge tone={other.state === "exposed" ? "orange" : "green"}>{t_i18n(ROW_STATE_LABEL[other.state])}</ToneBadge>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -235,6 +236,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
     return t_i18n(reason.key, reason.values);
   };
+  const line = (r: CtemCaseAssetRow) => assetLine(r, t_i18n("Another product"));
   const providerList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
 
   const columns: DataTableColumn<CtemCaseAssetRow>[] = [
@@ -269,22 +271,28 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     {
       key: "running",
       header: "Running version",
-      // Each version names its product (#6338), as the server writes it.
+      // Each version names its product (#6338); the one that explains the row's state leads (#6477).
       cell: (r) => {
-        const text = r.running_versions.join(", ");
-        // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353).
-        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-none" /> : null;
+        const text = line(r).running.join(", ");
+        // Below 56rem the cap stays under 9rem so a two-product row and a French "No data" reason fit 1080 (UX r1 B1 on #6353);
+        // above, it grows with the table and still holds a device of many products to its line (#6477). French takes 1011 px
+        // for the other columns: 16rem fits from 80rem of table, 26rem from 90rem.
+        return text ? <TruncatedText text={text} className="block min-w-0 max-w-[9rem] @4xl:max-w-[14rem] @7xl:max-w-[16rem] @min-[90rem]:max-w-[26rem]" /> : null;
       },
-      sortValue: (r) => r.running_versions.join(", "),
-      csv: (r) => r.running_versions.join("; "),
+      sortValue: (r) => line(r).running.join(", "),
+      csv: (r) => line(r).running.join("; "),
       hideable: true,
     },
     {
       key: "fixed",
       header: "Fixed version",
-      cell: (r) => (r.fixed_version ? <span className="whitespace-nowrap">{r.fixed_version}</span> : null),
-      sortValue: (r) => r.fixed_version ?? "",
-      csv: (r) => r.fixed_version ?? "",
+      // The leading product's fix, never another product's; empty when it is not known.
+      cell: (r) => {
+        const { fixed } = line(r);
+        return fixed ? <span className="whitespace-nowrap">{fixed}</span> : null;
+      },
+      sortValue: (r) => line(r).fixed ?? "",
+      csv: (r) => line(r).fixed ?? "",
       hideable: true,
       // Below 56rem the State column says whether the fix is reached; the version itself is back from Columns (UX r1 B2 on #6315).
       hideBelow: "4xl",
@@ -341,7 +349,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     {
       key: "other_products",
       header: "Other products",
-      // Drawn as sub-lines under the row; in the CSV, one cell per row.
+      // On screen their versions sit in Running version; in the CSV, one cell per row with their fixes and states.
       exportOnly: true,
       cell: () => null,
       csv: (r) => (r.other_products ?? []).map((o) => [o.product, o.installed_version, o.fixed_version, o.state].filter(Boolean).join(" ")).join("; "),
@@ -350,7 +358,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
 
   // Typed filters, as on the Running versions table beside it (UX r1 B4 on #6315): the row state and the source.
   const states = (Object.keys(ROW_STATE_RANK) as CtemCaseAssetRowState[]).filter((s) => table.rows.some((r) => r.state === s));
-  const providers = [...new Set(table.rows.flatMap((r) => r.sources.map((s) => s.provider)))];
+  const providers = [...new Set(table.rows.flatMap((r) => rowSources(r).map((s) => s.provider)))];
   const filters: DataTableFilter<CtemCaseAssetRow>[] = [
     {
       key: "state",
@@ -366,7 +374,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
           {
             key: "source",
             label: "Source",
-            values: (r: CtemCaseAssetRow) => r.sources.map((s) => s.provider),
+            values: (r: CtemCaseAssetRow) => rowSources(r).map((s) => s.provider),
             options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
           } satisfies DataTableFilter<CtemCaseAssetRow>,
         ]
@@ -405,8 +413,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
           filters={filters}
           rowKey={(r) => r.key}
           rowHref={assetHref}
-          expandedRow={(r) => ((r.other_products ?? []).length > 0 ? <OtherProductLines row={r} /> : null)}
-          searchFields={(r) => [r.name, ...r.running_versions, ...(r.other_products ?? []).map((o) => o.product ?? "")]}
+          searchFields={(r) => [r.name, ...line(r).running]}
           searchPlaceholder={t_i18n("Search asset")}
           defaultSort={{ key: "state", direction: "asc" }}
           defaultPageSize={10}

@@ -73,7 +73,11 @@ class _OpenAEV:
 async def _add(monkeypatch: pytest.MonkeyPatch, api: _OpenAEV, **extra: Any) -> str:
     from app.integrations.providers.openaev import core
 
+    async def no_versions(*args: Any, **kw: Any) -> tuple[None, str]:
+        return None, "HTTP 404"
+
     monkeypatch.setattr(core, "scoped_safe_request", api)
+    monkeypatch.setattr(core, "_api", no_versions)
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor)
     args = {

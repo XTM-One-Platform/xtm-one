@@ -1,15 +1,15 @@
 // The one asset table of a case page (#6307, #6338): one row per asset with its one state badge, the
-// finding panel the badge opens, the other products as sub-lines, the closing line, the "Show assets not
+// finding panel the badge opens, the other products on its one line, the closing line, the "Show assets not
 // affected" switch, the ids-only notice and a line per unread source.
 
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { ROW_STATE_LABEL, closingCounts, noDataShort, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, noDataShort, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -79,6 +79,29 @@ function table(rows: CtemCaseAssetRow[], extra: Partial<CtemCaseAssetTable> = {}
   };
 }
 
+/** A finding of another product on the device. */
+function product(name: string | null, installed: string, fixed: string | null, state: "exposed" | "fixed") {
+  return {
+    product: name,
+    sources: [{ provider: DEFENDER, state: state === "exposed" ? ("open" as const) : ("fixed" as const), last_seen: null, finding_id: null, product: name }],
+    installed_version: installed,
+    fixed_version: fixed,
+    state,
+  };
+}
+
+/** The row of #6477: Chrome above its fix, WebView2 still reported open with no known fix. */
+function screenshotRow(extra: Partial<CtemCaseAssetRow> = {}): CtemCaseAssetRow {
+  return row("dexpc", "exposed", {
+    running_versions: ["Google Chrome 159.0.8154.108"],
+    fixed_version: "152.0.7977.82",
+    version_status: "fixed",
+    sources: [],
+    other_products: [product("Microsoft Edge Webview2 Runtime", "149.0.4022.80", null, "exposed")],
+    ...extra,
+  });
+}
+
 const provider = (p: string) => (p === DEFENDER ? "Microsoft Defender XDR" : p);
 
 describe("CaseAssetsCard (#6307, #6338)", () => {
@@ -117,6 +140,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(stateReason(row("a", "exposed"), provider)).toEqual({ key: "{source} reports it open", values: { source: "Microsoft Defender XDR" } });
     const otherOpen = row("b", "exposed", {
       sources: [],
+      version_status: "fixed",
       other_products: [{ product: "Visual Studio 2022", sources: [], installed_version: "17.14.25.0", fixed_version: null, state: "exposed" }],
     });
     expect(stateReason(otherOpen, provider)).toEqual({ key: "{product} is still reported open on this device", values: { product: "Visual Studio 2022" } });
@@ -149,27 +173,80 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.queryByTestId("ctem-case-asset-drawer-at-source")).toBeNull();
   });
 
-  it("shows another product's finding as a sub-line of its row, with product, version, fix and state", () => {
-    const vs = row("lapt-fili-0022", "exposed", {
-      sources: [{ provider: DEFENDER, state: "fixed", last_seen: null, finding_id: null, product: "Node.js" }],
-      other_products: [
-        {
-          product: "Visual Studio 2022",
-          sources: [{ provider: DEFENDER, state: "open", last_seen: null, finding_id: "f-vs", product: "Visual Studio 2022" }],
-          installed_version: "17.14.25.0",
-          fixed_version: "17.14.26",
-          state: "exposed",
-        },
-      ],
+  it("leads the line with the other product that exposes the row, and never shows the case product's fix beside it", () => {
+    const dexpc = screenshotRow();
+    expect(exposingProduct(dexpc)?.product).toBe("Microsoft Edge Webview2 Runtime");
+    draw(table([dexpc]));
+    const line = screen.getByTestId("ctem-case-asset-row");
+    expect(within(line).getByText("Microsoft Edge Webview2 Runtime 149.0.4022.80, Google Chrome 159.0.8154.108")).toBeTruthy();
+    expect(line.textContent).not.toContain("152.0.7977.82");
+    expect(stateReason(dexpc, provider)).toEqual({ key: "{product} is still reported open on this device", values: { product: "Microsoft Edge Webview2 Runtime" } });
+  });
+
+  it("shows the leading product's own fix when it is known", () => {
+    const line = assetLine(screenshotRow({ other_products: [product("Microsoft Edge Webview2 Runtime", "149.0.4022.80", "152.0.4111.10", "exposed")] }), "Another product");
+    expect(line.fixed).toBe("152.0.4111.10");
+  });
+
+  it("keeps the case product and its fix first when both it and another product are exposed", () => {
+    const both = row("pc-01", "exposed", { other_products: [product("Edge", "3.0.2", "3.0.13", "exposed")] });
+    expect(exposingProduct(both)).toBeNull();
+    expect(assetLine(both, "Another product")).toEqual({ running: ["Node.js 24.16.0", "Edge 3.0.2"], fixed: "24.22.1" });
+    // The inventory reads the case product below its fix, no source reports it: it still leads, as the backend's reason says.
+    expect(exposingProduct({ ...both, sources: [] })).toBeNull();
+  });
+
+  it("leads with the version a source reports open when the case product runs at two versions", () => {
+    const two = row("pc-02", "exposed", { running_versions: ["Node.js 24.30.0", "Node.js 24.16.0"] });
+    expect(assetLine(two, "Another product").running).toEqual(["Node.js 24.16.0", "Node.js 24.30.0"]);
+  });
+
+  it("keeps the case product first on a fixed row whose other product is fixed too", () => {
+    const fixed = row("pc-03", "fixed", { other_products: [product("Edge", "3.0.13", "3.0.13", "fixed")] });
+    expect(assetLine(fixed, "Another product")).toEqual({ running: ["Node.js 24.16.0", "Edge 3.0.13"], fixed: "24.22.1" });
+  });
+
+  it("orders several other products open first, and names one its source does not", () => {
+    const several = screenshotRow({
+      other_products: [product("Brotli", "1.1.0", "1.0.9", "fixed"), product(null, "2.0", null, "exposed"), product("Edge", "149.0", "152.0", "exposed")],
     });
-    draw(table([vs]));
-    const line = screen.getByTestId("ctem-case-asset-other-product");
-    expect(line.getAttribute("data-state")).toBe("exposed");
-    expect(line.textContent).toContain("Visual Studio 2022");
-    expect(line.textContent).toContain("17.14.25.0");
-    expect(line.textContent).toContain("17.14.26");
-    expect(line.textContent).toContain("Exposed");
-    expect(ROW_STATE_LABEL.exposed).toBe("Exposed (asset state)");
+    expect(assetLine(several, "Another product")).toEqual({
+      running: ["Another product 2.0", "Google Chrome 159.0.8154.108", "Edge 149.0", "Brotli 1.1.0"],
+      fixed: null,
+    });
+  });
+
+  it("follows the backend's order of readings to name the product a row is exposed on", () => {
+    const edge = [product("Edge", "149.0", null, "exposed")];
+    const retestAt = (at: string) => ({ provider: "openaev", version: "24.22.1", at, status: "fixed" as const });
+    // A retest newer than the open source settles the case product; an older one does not.
+    expect(exposingProduct(row("a", "exposed", { other_products: edge, validated: retestAt("2026-12-20T00:00:00Z") }))?.product).toBe("Edge");
+    expect(exposingProduct(row("b", "exposed", { other_products: edge, validated: retestAt("2026-12-18T00:00:00Z") }))).toBeNull();
+    // A source's "fixed" newer than the inventory's reading below the fix settles it too.
+    const sources = row("c", "fixed").sources;
+    expect(exposingProduct(row("c", "exposed", { other_products: edge, sources, reading_at: "2026-12-18T00:00:00Z" }))?.product).toBe("Edge");
+    expect(exposingProduct(row("d", "exposed", { other_products: edge, sources, reading_at: "2026-12-20T00:00:00Z" }))).toBeNull();
+  });
+
+  it("draws one line per asset, whatever its number of products", () => {
+    draw(
+      table([
+        row("pc-01", "exposed"),
+        screenshotRow(),
+        row("pc-03", "fixed", { other_products: ["A", "B", "C", "D"].map((p) => product(p, "1.0", "1.0", "fixed")) }),
+      ]),
+    );
+    const lines = screen.getAllByTestId("ctem-case-asset-row");
+    expect(lines).toHaveLength(3);
+    expect(lines[0].parentElement!.children).toHaveLength(3);
+    expect(screen.queryByTestId("data-table-expanded-row")).toBeNull();
+    expect(lines.every((l) => l.getAttribute("aria-expanded") === null)).toBe(true);
+  });
+
+  it("finds a row by another product it shows", async () => {
+    draw(table([row("pc-01", "exposed"), screenshotRow()]));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "webview2" } });
+    await waitFor(() => expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(1));
   });
 
   it("says what closes the case, from the rows", () => {
@@ -203,39 +280,24 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/^Ce qui ferme ce cas\u00a0: /);
   });
 
-  it("writes Japanese sub-lines and the two-sentence closing line with full-width colons and no space after the full stop", () => {
-    const t = table([
-      row("open-01", "exposed", {
-        other_products: [{ product: "Edge", sources: [], installed_version: "3.0.2", fixed_version: "3.0.13", state: "exposed" }],
-      }),
-      row("mac-01", "fix_unknown"),
-    ]);
+  it("writes the Japanese two-sentence closing line with full-width colons and no space after the full stop", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseAssetsCard table={t} />
+        <CaseAssetsCard table={table([row("open-01", "exposed"), row("mac-01", "fix_unknown")])} />
       </MemoryRouter>,
       { locale: "ja" },
     );
-    const line = screen.getByTestId("ctem-case-asset-other-product").textContent ?? "";
-    expect(line).toContain("検出バージョン：3.0.2");
-    expect(line).toContain("修正バージョン：3.0.13");
-    expect(line).not.toMatch(/[^\d]:/);
     const closing = screen.getByTestId("ctem-case-asset-closing").textContent ?? "";
     expect(closing).toContain("。また：");
     expect(closing).not.toMatch(/。 /);
   });
 
-  it("marks another product's sub-line with no disclosure chevron", () => {
-    draw(
-      table([
-        row("pc-01", "exposed", {
-          other_products: [{ product: "Edge", sources: [], installed_version: "1", fixed_version: "2", state: "exposed" }],
-        }),
-      ]),
-    );
-    const line = screen.getByTestId("ctem-case-asset-other-product");
-    expect(line.innerHTML).not.toMatch(/chevron/i);
-    expect(line.querySelector("button")).toBeNull();
+  it("covers the other products in the badge's tooltip, the one that exposes the row first", async () => {
+    draw(table([screenshotRow({ other_products: [product("Brotli", "1.1.0", "1.0.9", "fixed"), product("Microsoft Edge Webview2 Runtime", "149.0.4022.80", null, "exposed")] })]));
+    fireEvent.focus(screen.getByTestId("ctem-case-asset-state"));
+    const blocks = (await screen.findAllByTestId("ctem-case-asset-state-tip-other")).slice(0, 2).map((b) => b.textContent);
+    expect(blocks[0]).toBe("ProductMicrosoft Edge Webview2 RuntimeVersion seen149.0.4022.80Finding stateOpen (finding)");
+    expect(blocks[1]).toBe("ProductBrotliVersion seen1.1.0Fixed version1.0.9Finding stateFixed (finding)");
   });
 
   it("says the case closes at its next check when every row is settled", () => {

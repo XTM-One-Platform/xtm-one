@@ -53,7 +53,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, update
+from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -899,6 +899,7 @@ def _visible_clause(
         # An item filed in any live workspace, for a run acting for an
         # administrator: reads only (#4947).
         tiers.append(_acting_admin_read_clause(actor))
+        tiers.extend(_run_item_tiers(actor))
     return or_(*tiers)
 
 
@@ -1013,7 +1014,21 @@ def _writable_clause(
         tiers.append(_owner_agent_clause(actor))
         # An item another person handed to this agent (#858).
         tiers.append(_handed_to_clause(actor))
+        tiers.extend(_run_item_tiers(actor))
     return or_(*tiers)
+
+
+def _run_item_tiers(actor: CompanyManagedWriter) -> list[Any]:
+    """The one item the platform started *actor*'s run for (#6475), ``[]`` for any other run.
+
+    A run started for a person's answer or ask acts as that person, who may
+    have answered through the recipient tier and hold no write on the item's
+    workspace. The item is still the agent's: it owns, created or claimed it.
+    """
+    if actor.run_item_id is None or actor.agent_id is None:
+        return []
+    mine = (WorkItem.owner_agent_id, WorkItem.created_by_agent_id, WorkItem.claimed_by_agent_id)
+    return [and_(WorkItem.id == actor.run_item_id, or_(*(column == actor.agent_id for column in mine)))]
 
 
 def _owner_agent_clause(actor: CompanyManagedWriter | None) -> Any:
@@ -1062,19 +1077,17 @@ def _owner_agent_clause(actor: CompanyManagedWriter | None) -> Any:
     )
     assignee = or_(WorkItem.owner_agent_id == agent_id, WorkItem.claimed_by_agent_id == agent_id)
     # The workspace is the home-fleet workspace of the item's company-managed
-    # creator: where that creator filed the hand-off.
-    filed_by_its_creator = (
-        select(Fleet.id)
+    # creator: where that creator filed the hand-off. The pairs are read once
+    # per statement, never per item (#6487).
+    filed_by_its_creator = tuple_(WorkItem.workspace_id, WorkItem.created_by_agent_id).in_(
+        select(Fleet.workspace_id, FleetMember.agent_id)
         .join(FleetMember, FleetMember.fleet_id == Fleet.id)
         .join(Agent, Agent.id == FleetMember.agent_id)
         .where(
-            Fleet.workspace_id == WorkItem.workspace_id,
             Fleet.is_archived.is_(False),
-            FleetMember.agent_id == WorkItem.created_by_agent_id,
             FleetMember.role == FLEET_ROLE_MEMBER,
             Agent.is_company_managed.is_(True),
         )
-        .exists()
     )
     return and_(
         WorkItem.is_company_managed.is_(True),
@@ -1168,18 +1181,29 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     Nothing else widens: the same check refuses the hand-off at creation
     (:func:`_refuse_unreachable_owner`), so an item no tier gives its owner
     is never written.
+
+    The grants depend on the person and the agent behind an item, never on the
+    item: both sets are read once per statement (#6487). Correlated to the
+    item, they were priced for every row of the table, which put any listing
+    far above ``jit_above_cost``.
     """
     if actor is None or actor.agent_id is None:
         return false()
+    from sqlalchemy.orm import aliased
+
+    from app.models.agent import Agent
+    from app.models.user import User
+
     agent_id = actor.agent_id
+    person, creator = aliased(User), aliased(Agent)
+    granted_people = select(person.id).where(_creator_may_open_agent(person.id, agent_id))
+    handing_agents = select(creator.id).where(
+        or_(_fleets_connected(creator.id, agent_id), _creator_hands_over_to(creator.id, agent_id))
+    )
     return and_(
         WorkItem.owner_agent_id == agent_id,
         WorkItem.user_id.is_not(None),
-        or_(
-            _creator_may_open_agent(WorkItem.user_id, agent_id),
-            _fleets_connected(WorkItem.created_by_agent_id, agent_id),
-            _creator_hands_over_to(WorkItem.created_by_agent_id, agent_id),
-        ),
+        or_(WorkItem.user_id.in_(granted_people), WorkItem.created_by_agent_id.in_(handing_agents)),
     )
 
 
@@ -2586,10 +2610,8 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
-            # A mobilize card on an unconfirmed, below-bar exposure is a conditional suggestion (#5986).
-            await ctem_gate_order.refuse_unconfirmed_mobilize(db, key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-            from app.services.ctem_card_quality import refuse_low_quality
+            from app.services.ctem_card_quality import refuse_low_quality, wording_advice
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
             refuse_low_quality(
@@ -2599,11 +2621,10 @@ async def create_work_item(
                     (w.split(": ", 1)[-1] for w in composed_warnings if w.startswith(RECOMMENDATION_DROPPED_LEAD)),
                     None,
                 ),
-                # The case's own names are the matter, never acronyms to spell out (#5356).
-                case_names=await ctem_gate_order.case_names(db, key) if structured_ask else (),
-                # Acronyms are checked on what the agent wrote, never on the platform's lines (#5469).
-                written=written_ask,
             )
+            # How the card reads and what it asks on an unconfirmed exposure are the agent's call (#6474).
+            ask_warnings += wording_advice(key, written_ask)
+            ask_warnings += await ctem_gate_order.unconfirmed_mobilize_warnings(db, key, structured_ask)
             # A close its gate write would refuse is refused before the card is written or sent (#5092).
             await ctem_gate_order.refuse_close_out_of_phase(db, key, needs_human)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
@@ -3353,16 +3374,10 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
-                await ctem_gate_order.refuse_unconfirmed_mobilize(db, item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-                from app.services.ctem_card_quality import refuse_low_quality
+                from app.services.ctem_card_quality import refuse_low_quality, wording_advice
 
-                refuse_low_quality(
-                    item.correlation_key,
-                    new_ask,
-                    # The case's own names are the matter, never acronyms to spell out (#5356).
-                    case_names=await ctem_gate_order.case_names(db, item.correlation_key) if new_ask else (),
-                )
+                refuse_low_quality(item.correlation_key, new_ask)
             if needs_human and not stored_human:
                 # A close its gate write would refuse is refused before the card is sent (#5092).
                 await ctem_gate_order.refuse_close_out_of_phase(db, item.correlation_key, True)
@@ -3377,6 +3392,10 @@ async def update_work_item(
             if new_ask and human:
                 # A case the card names must exist (#2778): a warning, never a refusal.
                 ask_warnings += await ctem_gate_order.case_reference_warnings(db, item.correlation_key, new_ask, reason)
+            if ask is not None:
+                # How the card reads and what it asks on an unconfirmed exposure are the agent's call (#6474).
+                ask_warnings += wording_advice(item.correlation_key, new_ask)
+                ask_warnings += await ctem_gate_order.unconfirmed_mobilize_warnings(db, item.correlation_key, new_ask)
         why_written = (
             any(v is not None for v in (status, blockers, refs, needs_human, ask)) or owner_agent_id == ""
         )  # re-routing a blocked item or refreshing its reason (context, never the blocker) stays free;
@@ -6916,6 +6935,14 @@ async def ask_work_item(
             # owner's inbox that filters it out would leave it open in no queue.
             if await inbox_takes_item(db, item):
                 via = "inbox"
+        if answer_option is None and via == "run":
+            from app.services.work_item_answer_consumers import ask_refusal_text
+            from app.services.work_item_run import run_tools_refusal
+
+            # The run could neither read nor complete the item (#6475): said now, no run starts.
+            refused = run_tools_refusal(agent, item)
+            if refused is not None:
+                raise WorkItemAskRefusedError(ask_refusal_text(refused, agent.name))
         if answer_option is None:
             previous_status, note, item_title = await _record_ask(
                 db, item, action=action, via=via, words=words, asked_by=asked_by, agent=agent, now=now
@@ -6936,6 +6963,7 @@ async def ask_work_item(
         await work_item_note_steering.offer(str(wid), holder_run_id, note, title=item_title)
     if via == "run" and uid is not None:
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
+        from app.services.work_item_run import ASK_ORIGIN
 
         task = await create_sub_agent_task(
             None,
@@ -6944,7 +6972,7 @@ async def ask_work_item(
             target_agent_id=agent_ref["id"],
             task_description=ask_run_prompt(action, str(wid), asked_by, words),
             allow_self=True,
-            extra_metadata={"origin": "work_item_ask", "work_item_id": str(wid), "action": action},
+            extra_metadata={"origin": ASK_ORIGIN, "work_item_id": str(wid), "action": action},
             own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
         )
         # The run is tied to the item, so an answer that lands after it read it reaches it (#4626).

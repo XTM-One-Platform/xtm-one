@@ -23,12 +23,11 @@ Checked on the ask as the agent wrote it, before the platform completes it
 - options with no recommendation;
 - a context that repeats the question;
 - filler and plumbing text (``please note``, ``work item``, ``tool call``);
-- an acronym outside the common security vocabulary that the card never
-  spells out, unless the question or a name the case already carries (its
-  title, product, threat package or scenario, #5356) holds it;
-- a visible card that leaves one of the five answers out (#6185 fix 5): what
-  this is about, why now, what exactly fails and who fixes it, what each
-  option does, what happens if nobody answers (:func:`missing_answers`).
+- an empty question, context or option list.
+
+How the card reads is the agent's call (#6474): an acronym never spelled out, or
+a visible card that may not say what it is about, why now or who fixes a failure
+(:func:`missing_answers`), is a write warning (:func:`wording_advice`).
 
 The readability guard of every card (``decision_ask.unreadable_reasons``:
 UUIDs, hashes, timestamps, keys) and the run pointer refusal hold as before.
@@ -38,7 +37,7 @@ Pure; no model call.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -176,11 +175,6 @@ def _platform_line_of(text: str, name: str) -> str:
     return ""
 
 
-def _without_platform_lines(text: str) -> str:
-    """*text* without the lines the platform writes on a gate card (#5469): the agent's own text only."""
-    return "\n".join(line for line in text.splitlines() if not _is_platform_line(line))
-
-
 def _check_internal_names(ask: Mapping[str, Any]) -> None:
     # The question often carries the case's title as its source named it (a package
     # such as python_dateutil): a name the question holds is the matter, not plumbing.
@@ -307,65 +301,20 @@ def _check_filler(ask: Mapping[str, Any]) -> None:
             )
 
 
-def _sentence_of(text: str, start: int, end: int) -> str:
-    """The sentence of *text* around ``text[start:end]``, so a refusal quotes what the agent wrote (#5469)."""
-    from app.services.decision_ask import _SENTENCE_END
-
-    begin = max((m.end() for m in _SENTENCE_END.finditer(text, 0, start)), default=0)
-    stop = next((m.end() for m in _SENTENCE_END.finditer(text, end)), len(text))
-    return " ".join(text[begin:stop].split())[:160]
-
-
-def _spelled_out_texts(*asks: object) -> str:
-    """Every text of *asks* a definition may sit in: the card, the agent's written ask and their full context."""
-    from app.services.decision_ask import FULL_CONTEXT_FIELD
-
-    parts: list[str] = []
-    for ask in asks:
-        if not isinstance(ask, Mapping):
-            continue
-        parts.extend(t for _, t in _texts(ask))
-        if isinstance(ask.get(FULL_CONTEXT_FIELD), str):
-            parts.append(ask[FULL_CONTEXT_FIELD])
-    return _without_addresses(" ".join(parts))
+def _unexplained_acronyms(ask: Mapping[str, Any]) -> list[str]:
+    """The acronyms of *ask* neither common, nor in its question, nor spelled out on it, in order (pure)."""
+    question = str(ask.get("question") or "")
+    whole = _visible_text(ask)
+    return [
+        a
+        for a in dict.fromkeys(m.group(1) for m in _ACRONYM.finditer(whole))
+        if a not in KNOWN_ACRONYMS
+        and not re.search(rf"\b{a}\b", question)
+        and not re.search(rf"\(\s*{a}\s*\)|\b{a}\s*\(", whole)
+    ]
 
 
-def _check_acronyms(
-    ask: Mapping[str, Any], case_names: Iterable[str], written: Mapping[str, Any] | None = None
-) -> None:
-    # #5469: the check reads what the agent wrote (its written ask when the platform composed the card), never
-    # the lines the platform writes on it (a partial or not-playable scenario line carries the recorded reasons
-    # word for word), and a definition the agent gave counts even when the card's fit dropped it.
-    source = written if isinstance(written, Mapping) else ask
-    texts = [(f, _without_addresses(_without_platform_lines(t))) for f, t in _texts(source)]
-    whole = _spelled_out_texts(ask, written)
-    # The question names the case as its source did (a product, a vendor): checked from the context on.
-    # A name the case already carries (an all-caps threat, #5356) is the matter, not an acronym, the same way.
-    question = " ".join(
-        [
-            str(ask.get("question") or ""),
-            str(source.get("question") or ""),
-            *(n for n in case_names if isinstance(n, str)),
-        ]
-    )
-    for field, text in texts:
-        if field == "question":
-            continue
-        for match in _ACRONYM.finditer(text):
-            acronym = match.group(1)
-            if acronym in KNOWN_ACRONYMS or re.search(rf"\b{acronym}\b", question):
-                continue
-            if re.search(rf"\(\s*{acronym}\s*\)|\b{acronym}\s*\(", whole):
-                continue
-            _refuse(
-                field,
-                f"uses {acronym!r}, an acronym the card never spells out "
-                f"(in {_sentence_of(text, match.start(1), match.end(1))!r})",
-                f'Spell it out once on the card ("the full words ({acronym})") or use plain words',
-            )
-
-
-#: The five answers the visible part of a gate card gives (#6185 fix 5), in the order a refusal names them.
+#: The five answers the visible part of a gate card gives (#6185 fix 5), in the order a warning names them.
 ABOUT = "what this decision is about"
 WHY_NOW = "why it is asked now"
 WHO_FIXES = "what exactly fails and who fixes it"
@@ -437,17 +386,11 @@ def _check_answers(ask: Mapping[str, Any]) -> None:
     if is_attestation(dict(ask)):
         # An attestation asks a fact only the person knows; it has no options to weigh (#5396).
         return
-    # What happens without an answer is the platform's to say (:func:`with_unanswered_line`), never a refusal.
-    missing = [m for m in missing_answers(ask) if m != IF_UNANSWERED]
-    if missing:
-        where = "context" if missing[0] != OPTION_EFFECTS else "options"
-        _refuse(
-            where,
-            f"leaves out {', '.join(missing)}; the visible card answers {', '.join(FIVE_ANSWERS)}",
-            "Write each missing answer in plain words in the context: the first sentence names the subject "
-            '(never "it"), one sentence says why the decision is asked now, and a failing check names who '
-            "repairs it",
-        )
+    for field in ("question", "context"):
+        if not str(ask.get(field) or "").strip():
+            _refuse(field, "is empty", "Say what the decision is about and what was found, in plain words")
+    if not _options(ask):
+        _refuse("options", "is empty", "Give the choices, each with what it does")
 
 
 #: The line the platform writes on a gate card that does not say what happens without an answer (#6185 fix 5).
@@ -499,18 +442,11 @@ def refuse_low_quality(
     ask: object,
     *,
     dropped_recommendation: str | None = None,
-    case_names: Iterable[str] = (),
-    written: object = None,
 ) -> None:
     """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure.
 
     *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
-    card with no recommendation left names that cause instead of a missing recommendation. *case_names*: the
-    names the gate's case already carries (``ctem_gate_order.case_names``, #5356); an all-caps token one of them
-    holds is the case's own name, never an acronym to spell out. *written*: the ask as the agent wrote it, before
-    the platform composed *ask* (#5469): the acronym check reads that text, so a line the platform adds (a
-    partial or not-playable scenario line) never refuses the agent's card, and a definition the agent gave counts
-    even when the composed card's fit dropped its sentence.
+    card with no recommendation left names that cause instead of a missing recommendation.
     """
     from app.services.ctem_gate_order import gate_of
 
@@ -523,8 +459,24 @@ def refuse_low_quality(
     _check_recommendation(ask, dropped_recommendation)
     _check_context(ask)
     _check_filler(ask)
-    _check_acronyms(ask, case_names, written if isinstance(written, Mapping) else None)
     _check_answers(ask)
+
+
+def wording_advice(correlation_key: object, ask: object) -> list[str]:
+    """The write warnings on how a CTEM gate card the agent wrote reads, never a refusal (pure, #6474)."""
+    from app.services.ctem_gate_order import gate_of
+    from app.services.decision_ask import is_attestation
+
+    if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
+        return []
+    out: list[str] = []
+    unknown = _unexplained_acronyms(ask)
+    if unknown:
+        out.append(f"The card uses {', '.join(unknown)} without spelling it out; a reader may not know it.")
+    unsaid = [m for m in missing_answers(ask) if m in (ABOUT, WHY_NOW, WHO_FIXES)]
+    if unsaid and not is_attestation(dict(ask)):
+        out.append(f"The visible card may not say {', '.join(unsaid)}.")
+    return out
 
 
 __all__ = [
@@ -537,4 +489,5 @@ __all__ = [
     "missing_answers",
     "refuse_low_quality",
     "with_unanswered_line",
+    "wording_advice",
 ]

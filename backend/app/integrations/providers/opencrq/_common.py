@@ -47,6 +47,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.services.content_safety import prompt_label, wrap_untrusted
+from app.services.xtm_one_authorship import OPENCRQ, is_xtm_one_authored
 
 from .input_contract import InputContract
 from .procedure_manifest import ManifestProbe
@@ -1066,8 +1067,9 @@ def _fmt_supporting_asset(a: dict, base_url: str = "", tenant_id: str = "") -> s
     owner = a.get("owner") or {}
     if owner.get("name"):
         lines.append(f"  Owner: {_one_line(owner['name'], 120)}")
+    # #6497: OpenCRQ marks every tag without a connector ``isManual``, the ones XTM One pushed included.
     tags = [
-        f"{_one_line(t['name'], 80)} (hand-set)" if t.get("isManual") else _one_line(t["name"], 80)
+        f"{_one_line(t['name'], 80)} (no connector)" if t.get("isManual") else _one_line(t["name"], 80)
         for t in a.get("tags") or []
         if t.get("name")
     ]
@@ -1078,7 +1080,14 @@ def _fmt_supporting_asset(a: dict, base_url: str = "", tenant_id: str = "") -> s
         lines.append(f"  Groups: {', '.join(groups)}")
     if a.get("lastSeenAt"):
         lines.append(f"  Last seen: {str(a['lastSeenAt'])[:10]}")
-    sources = sorted({_one_line(s["source"], 60) for s in a.get("sources") or [] if s.get("source")})
+    # #6497: an XTM One observation has an ``origin`` and no connector ``source``.
+    sources = sorted(
+        {
+            _one_line(s["source"], 60) if s.get("source") else "XTM One"
+            for s in a.get("sources") or []
+            if s.get("source") or is_xtm_one_authored(s, OPENCRQ)
+        }
+    )
     if sources:
         lines.append(f"  Sources: {', '.join(sources)}")
     if a.get("applicableEvidenceCount") is not None:

@@ -44,14 +44,18 @@ attack surface pass, at most once per cadence window (Redis slot
    recorded by `system` through `record_signal`; a new one goes through the
    scope gate (`evaluate_after_record`). An asset or a sync seen in several
    scenarios is recorded once. A `version_unknown` gap whose merged XTM One
-   inventory asset (matched by identity) holds `os_version` from any source is
+   inventory asset (matched by the OpenCRQ record id, then by name) holds `os_version` from any source is
    not recorded, and the open member of that device closes
-   (`ctem_case_loop.close_covered`). A pass gates at most
+   (`ctem_case_loop.close_covered`), as does the member of a device OpenCRQ
+   now reads `current`, so with a version. A pass gates at most
    `MAX_CASES_PER_PASS` (5) case openings; the new signals past it stay `new`
    for the paced recheck. The `blind_spot` asset gaps of one cause
    (`version_unknown` or `no_source`, per source) join one
-   `restore_coverage:cause/<source>/<state>` case, every device a member, the
-   title counting them; the sweep folds the per-device coverage cases opened
+   `restore_coverage:cause/<source>/<state>` case with one open member per
+   device, the title counting the devices: a newer signal of the same device and
+   state closes the earlier member (`replace_earlier_readings`, on join), and
+   the end of a pass does the same on the cases already open
+   (`settle_coverage_members`); the sweep folds the per-device coverage cases opened
    before into it (`merge_coverage_cases`).
 4. Commit by batch: the scheduled pass commits every `COMMIT_BATCH` (25)
    recorded gaps, created or refreshed (#4056), raises their case events at

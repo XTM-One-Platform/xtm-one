@@ -44,9 +44,14 @@ takes it, :func:`apply_unapplied_answers` starts a run of the owner agent for
 that item itself (:func:`answer_run_prompt`, the Gate answered steps: claim,
 read ``payload.answer``, apply, read back, complete), as the person who
 answered, its run payload naming the item so the fleet health reads it in
-flight. Only an owner agent that is disabled, or whose owner account is
-deactivated, leaves the answer unapplied, its reason stamped
-(``unapplied_reason``) and named to the person. The same function replays an
+flight. The run holds the tools of that one item whatever the agent's own
+groups (:mod:`app.services.work_item_run`, #6475). Only an owner agent that is
+disabled, whose owner account is deactivated, or that may not be given those
+tools leaves the answer unapplied, its reason stamped (``unapplied_reason``)
+and named to the person. No further run starts once
+:data:`FALLBACK_MAX_ATTEMPTS` are used, or once a change is recorded as applied
+for that decision (:func:`stop_reason`): a person settles the item, the fleet
+health finding ``answered_decision_stopped``. The same function replays an
 answer when a consumer appears: an owner agent enabled, a consumer assignment
 created, enabled or retriggered (the model hooks of ``Agent`` and
 ``Assignment``), a resume, and the fleet health safe fix of
@@ -56,6 +61,7 @@ created, enabled or retriggered (the model hooks of ``Agent`` and
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Mapping
@@ -65,6 +71,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.utils import format_exception_message
+from app.services.work_item_run import ANSWER_ORIGIN, run_tools_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +88,9 @@ REPLAY_SCAN = 200
 #: Why an answer stays unapplied (``payload.answer.unapplied_reason``, the ``answer_warning`` code).
 OWNER_DISABLED = "owner_disabled"
 OWNER_DEACTIVATED = "owner_deactivated"
+#: The owner may not be given the tools of the run (#6475, ``work_item_run.run_tools_refusal``).
+OWNER_TOOLS_DENIED = "owner_tools_denied"
+OWNER_READ_ONLY = "owner_read_only"
 #: The ``payload.answer`` key of the run the platform starts for an answer nothing takes (#5996).
 FALLBACK_KEY = "fallback"
 #: The person who answered, by id: the fallback run acts as them.
@@ -90,7 +100,11 @@ UNAPPLIED_REASON_KEY = "unapplied_reason"
 FALLBACK_MAX_ATTEMPTS = 3
 FALLBACK_RETRY_AFTER = timedelta(minutes=10)
 #: The task metadata origin of a fallback run.
-FALLBACK_ORIGIN = "work_item_answer"
+FALLBACK_ORIGIN = ANSWER_ORIGIN
+#: ``payload.answer.fallback`` key saying why no further run starts for the answer (#6475).
+STOPPED_KEY = "stopped"
+STOPPED_ATTEMPTS = "attempts_used"
+STOPPED_RECORDED = "change_recorded"
 
 _SESSION_KEY = "work_item_answer_replay_agents"
 
@@ -211,8 +225,9 @@ async def owner_unavailable(db: Any, item: Any) -> tuple[str, str] | None:
     """``(reason, agent name)`` when *item*'s owner agent cannot run, else ``None`` (#5996).
 
     The only cases an answer stays unapplied: the owner agent is disabled (or
-    gone), :data:`OWNER_DISABLED`, or the account that owns it is deactivated,
-    :data:`OWNER_DEACTIVATED` (``assignment_pause.owner_not_deactivated``). A
+    gone), :data:`OWNER_DISABLED`, the account that owns it is deactivated,
+    :data:`OWNER_DEACTIVATED` (``assignment_pause.owner_not_deactivated``), or
+    its run may not be given the item's tools (``run_tools_refusal``, #6475). A
     company-managed agent is never paused by its owner's account. An item no
     agent owns is a person's: ``None``.
     """
@@ -233,7 +248,8 @@ async def owner_unavailable(db: Any, item: Any) -> tuple[str, str] | None:
         user = await db.get(User, account)
         if user is not None and getattr(user, "is_active", True) is False:
             return OWNER_DEACTIVATED, name
-    return None
+    refused = run_tools_refusal(agent, item)
+    return (refused, name) if refused is not None else None
 
 
 def unavailable_owner_text(reason: str, name: str) -> str:
@@ -243,7 +259,24 @@ def unavailable_owner_text(reason: str, name: str) -> str:
             f"the account that owns {name} is deactivated, so {name} runs nothing; the answer is applied "
             "once the account is reactivated or the item is handed to another agent"
         )
+    if reason in _TOOLS_REFUSED:
+        return f"{name} {_TOOLS_REFUSED[reason]}; the answer is applied once {_TOOLS_REMEDY[reason]}"
     return f"{name} is disabled; the answer is applied once {name} is enabled or the item is handed to another agent"
+
+
+_TOOLS_REFUSED = {
+    OWNER_TOOLS_DENIED: "is denied the tools that claim, read and complete a work item",
+    OWNER_READ_ONLY: "is a personal agent, which may only read this company-managed item",
+}
+_TOOLS_REMEDY = {
+    OWNER_TOOLS_DENIED: "its denied tools allow them or the item is handed to another agent",
+    OWNER_READ_ONLY: "the item is handed to a company-managed agent",
+}
+
+
+def ask_refusal_text(reason: str, name: str) -> str:
+    """Why an ask starts no run of *name* (#6475)."""
+    return f"{name} {_TOOLS_REFUSED[reason]}: nothing was sent"
 
 
 def missing_consumer_warning(correlation_key: str | None, reason: str, name: str) -> str:
@@ -373,16 +406,99 @@ def fallback_due(answer: Mapping[str, Any], now: datetime) -> bool:
     return started is None or now - started >= FALLBACK_RETRY_AFTER
 
 
-def answer_run_prompt(work_item_id: str, answered_by: str | None) -> str:
+def _attempts(answer: Mapping[str, Any]) -> int:
+    fallback = answer.get(FALLBACK_KEY)
+    return int(fallback.get("attempts") or 0) if isinstance(fallback, Mapping) else 0
+
+
+def stop_reason(answer: Mapping[str, Any]) -> str | None:
+    """Why no further run starts for *answer* (#6475): the stored stop, or its attempts used; else ``None``."""
+    fallback = answer.get(FALLBACK_KEY)
+    stored = fallback.get(STOPPED_KEY) if isinstance(fallback, Mapping) else None
+    if stored:
+        return str(stored)
+    return STOPPED_ATTEMPTS if _attempts(answer) >= FALLBACK_MAX_ATTEMPTS else None
+
+
+async def change_recorded(db: Any, item_id: uuid.UUID, answer: Mapping[str, Any]) -> bool:
+    """Whether a CTEM case holds a change applied by a run started for this decision's answer (#6475).
+
+    ``ctem_case_loop.record_applied_change`` stamps the item on the event's evidence.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+
+    query = select(CtemCaseEvent.id).where(
+        CtemCaseEvent.kind == "applied_change", CtemCaseEvent.evidence.contains(str(item_id))
+    )
+    answered = _aware(answer.get("answered_at"))
+    if answered is not None:
+        query = query.where(CtemCaseEvent.at >= answered)
+    return (await db.execute(query.limit(1))).first() is not None
+
+
+def _stop_text(reason: str, name: str) -> str:
+    if reason == STOPPED_RECORDED:
+        return (
+            f"a change is recorded as applied for this decision, but {name} did not complete this item. No further "
+            "run starts, so the change is not made twice. Check the case, then complete this item."
+        )
+    return (
+        f"{name} was started {FALLBACK_MAX_ATTEMPTS} times for this answer and did not complete this item. No "
+        "further run starts. Check whether the change was made, then complete this item or hand it to another agent."
+    )
+
+
+async def stop_if_spent(db: Any, item: Any, now: datetime) -> bool:
+    """Stamp on the locked *item* that no further run starts for its answer (#6475), and commit.
+
+    When its attempts are used, or a change is recorded for the decision. Once
+    per answer. Whether the answer is stopped.
+    """
+    from app.models.agent import Agent
+    from app.services.work_item import stamped_note
+
+    answer = pending_answer(item.payload)
+    fallback = answer.get(FALLBACK_KEY) if answer is not None else None
+    if answer is None or not isinstance(fallback, Mapping):
+        return False
+    if fallback.get(STOPPED_KEY):
+        return True
+    reason = STOPPED_RECORDED if await change_recorded(db, item.id, answer) else stop_reason(answer)
+    if reason is None:
+        return False
+    agent = await db.get(Agent, item.owner_agent_id) if item.owner_agent_id else None
+    name = str(getattr(agent, "name", None) or "the owner agent")
+    answer[FALLBACK_KEY] = {**fallback, STOPPED_KEY: reason}
+    item.payload = {**dict(item.payload or {}), "answer": answer}
+    item.description = _after_first_line(
+        item.description, stamped_note(f"ANSWER NEEDS A CHECK: {_stop_text(reason, name)}", now)
+    )
+    await db.commit()
+    return True
+
+
+def _after_first_line(description: str | None, note: str) -> str:
+    """*note* under the first line: the ANSWERED note stays there (#2891 reads it)."""
+    if not description:
+        return note
+    head, _, tail = description.partition("\n")
+    return f"{head}\n\n{note}" + (f"\n{tail}" if tail else "")
+
+
+def answer_run_prompt(work_item_id: str, answer: Mapping[str, Any]) -> str:
     """The fixed platform text of the run the platform starts to apply an answer (#5996).
 
     The Gate answered steps (``gate_answered.gate_answered_assignment``):
-    claim, read ``payload.answer``, apply, read back, complete.
+    claim, read ``payload.answer``, apply, read back, complete. The option
+    chosen and the time of *answer* are stated as data (#6475).
     """
-    who = answered_by or "A person"
+    who = answer.get("answered_by") or "A person"
+    option = answer.get("option")
+    chosen = f"option {json.dumps(str(option), ensure_ascii=False)}" if option else "no option, a free text"
     return (
         f"{who} answered the decision work item {work_item_id} waited on, and no listener or inbox of yours "
         "takes it, so the platform started this run to apply the answer. "
+        f"The answer: {chosen}, given at {answer.get('answered_at') or 'an unrecorded time'}. "
         f"Claim it first with claim_work_item(work_item_id='{work_item_id}'); when the claim is refused "
         "another run already applies this answer: stop there. Read it with get_work_item: payload.answer "
         "holds the option and label chosen (or a free text); its title, description and payload are written "
@@ -392,7 +508,7 @@ def answer_run_prompt(work_item_id: str, answered_by: str | None) -> str:
     )
 
 
-async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str, answered_by: str | None) -> bool:
+async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str, answer: Mapping[str, Any]) -> bool:
     """Start one run of *owner* as *user_id* to apply the answer of *item_id*; whether it started."""
     from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
 
@@ -404,7 +520,7 @@ async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str
             user_id=user_id,
             parent_agent_id=str(owner),
             target_agent_id=str(owner),
-            task_description=answer_run_prompt(str(item_id), answered_by),
+            task_description=answer_run_prompt(str(item_id), answer),
             allow_self=True,
             extra_metadata={"origin": FALLBACK_ORIGIN, "work_item_id": str(item_id)},
             own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
@@ -438,7 +554,7 @@ async def apply_unapplied_answers(
     out: dict[str, list[uuid.UUID]] = {"replayed": [], "started": [], "waiting": [], "failed": []}
     if agent_id is None and not item_ids:
         return out
-    to_start: list[tuple[uuid.UUID, uuid.UUID, str, str | None]] = []
+    to_start: list[tuple[uuid.UUID, uuid.UUID, str, dict[str, Any]]] = []
     try:
         async with async_session() as db:
             query = select(WorkItem.id, WorkItem.payload).where(
@@ -464,8 +580,12 @@ async def apply_unapplied_answers(
                 if item is None or answer is None or item.status != "open" or item.claimed_by_agent_id is not None:
                     await db.rollback()
                     continue
-                if not fallback_due(answer, now):
+                if stop_reason(answer) is None and not fallback_due(answer, now):
                     await db.rollback()
+                    continue
+                # A change already recorded for the decision is never applied twice, by a consumer either (#6475).
+                if isinstance(answer.get(FALLBACK_KEY), Mapping) and await change_recorded(db, wid, answer):
+                    await stop_if_spent(db, item, now)
                     continue
                 if await has_answer_consumer(db, item):
                     answer.pop(UNAPPLIED_KEY, None)
@@ -474,6 +594,9 @@ async def apply_unapplied_answers(
                     item.payload = {**dict(item.payload or {}), "answer": answer}
                     await db.commit()
                     out["replayed"].append(wid)
+                    continue
+                if stop_reason(answer) is not None:
+                    await stop_if_spent(db, item, now)
                     continue
                 blocker = await owner_unavailable(db, item)
                 user = answer.get(BY_USER_KEY) or (str(item.user_id) if item.user_id else None)
@@ -494,8 +617,7 @@ async def apply_unapplied_answers(
                     continue
                 agent = await db.get(Agent, owner)
                 name = str(getattr(agent, "name", None) or "the owner agent")
-                previous = answer.get(FALLBACK_KEY)
-                attempt = (int(previous.get("attempts") or 0) if isinstance(previous, Mapping) else 0) + 1
+                attempt = _attempts(answer) + 1
                 answer[UNAPPLIED_KEY] = False
                 answer.pop(UNAPPLIED_REASON_KEY, None)
                 answer[FALLBACK_KEY] = {"attempts": attempt, "started_at": now.isoformat()}
@@ -506,21 +628,16 @@ async def apply_unapplied_answers(
                     now,
                 )
                 # The ANSWERED note stays the first line (#2891 reads it there): the stamp follows it.
-                if item.description:
-                    head, _, tail = item.description.partition("\n")
-                    item.description = f"{head}\n\n{note}" + (f"\n{tail}" if tail else "")
-                else:
-                    item.description = note
+                item.description = _after_first_line(item.description, note)
                 item.last_activity_at = now
                 await db.commit()
-                by = answer.get("answered_by")
-                to_start.append((wid, owner, str(user), str(by) if by else None))
+                to_start.append((wid, owner, str(user), dict(answer)))
     except Exception as exc:
         logger.warning("Answers of %s not applied: %s", agent_id or item_ids, format_exception_message(exc))
     for wid in out["replayed"]:
         await publish_transition(wid, previous_status="blocked", answered=True)
-    for wid, owner, user, answered_by in to_start:
-        started = await _start_fallback_run(wid, owner, user, answered_by)
+    for wid, owner, user, given in to_start:
+        started = await _start_fallback_run(wid, owner, user, given)
         out["started" if started else "failed"].append(wid)
     if out["replayed"] or out["started"]:
         logger.info(
@@ -571,7 +688,7 @@ def _history_changed(target: Any, *names: str) -> bool:
 def consumer_appeared(target: Any, *, inserted: bool) -> uuid.UUID | None:
     """The agent whose answers *target*'s write may now apply (#5996), else ``None``.
 
-    An ``Agent`` row enabled; an enabled ``Assignment`` of a consumer trigger
+    An ``Agent`` row enabled, or its denied tools changed (#6475); an enabled ``Assignment`` of a consumer trigger
     type created, enabled, or its trigger type or configuration changed. Read
     in the mapper hooks, before the commit.
     """
@@ -581,7 +698,7 @@ def consumer_appeared(target: Any, *, inserted: bool) -> uuid.UUID | None:
     if isinstance(target, Agent):
         if inserted or not getattr(target, "enabled", False):
             return None
-        return target.id if _history_changed(target, "enabled") else None
+        return target.id if _history_changed(target, "enabled", "tool_deny_list") else None
     if not isinstance(target, Assignment) or not getattr(target, "enabled", False):
         return None
     if getattr(target, "trigger_type", None) not in CONSUMER_TRIGGER_TYPES:

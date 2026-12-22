@@ -106,6 +106,9 @@ class CompanyManagedWriter:
     # assignment owner standing in: it stays the decider even when it is the
     # seed account, the platform administrator.
     run_person_chosen: bool = False
+    # The one work item the platform started this agent's run for (#6475): the
+    # agent may read and write it whatever tiers the person it acts as holds.
+    run_item_id: uuid.UUID | None = None
 
 
 def person_writer(*, is_admin: bool) -> CompanyManagedWriter:
@@ -120,6 +123,7 @@ def agent_writer(
     acting_admin: bool = False,
     run_person_id: str | uuid.UUID | None = None,
     run_person_chosen: bool = False,
+    run_item_id: str | uuid.UUID | None = None,
 ) -> CompanyManagedWriter:
     """An agent's tools, dispatch or run: a company-managed agent writes them.
 
@@ -128,7 +132,8 @@ def agent_writer(
     an administrator) lets it read past every narrowing; *run_person_id* is
     the person an assignment run acts for, read only to route its decisions
     (``work_item_recipient``, #2422), never for file access; *run_person_chosen*
-    says it is the run's triggering or run-as user, not the owner standing in.
+    says it is the run's triggering or run-as user, not the owner standing in;
+    *run_item_id* is the work item the platform started the run for (#6475).
     """
     return CompanyManagedWriter(
         bool(is_company_managed),
@@ -137,6 +142,7 @@ def agent_writer(
         acting_admin=bool(acting_admin),
         run_person_id=_as_uuid(run_person_id),
         run_person_chosen=bool(run_person_chosen) and run_person_id is not None,
+        run_item_id=_as_uuid(run_item_id),
     )
 
 

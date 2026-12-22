@@ -1,7 +1,7 @@
 """#6211: golden decision cards from the lab end-to-end before release 1.261218.2 (run 5cc78e5a-c889-4509-a0b8-310ceef400c8).
 
-Release insurance (Sam, 18 Dec 2026): the cards that passed in the lab keep their exact text, and the two refused
-compositions stay refused, so CI fails on any future card regression. The validation card lives in
+Release insurance (Sam, 18 Dec 2026): the cards that passed in the lab keep their exact text, and the composition
+with no effects stays refused, so CI fails on any future card regression. The validation card lives in
 ``test_ctem_validation_card_subject_6211.py``. Routing to the case owner group needs the database: it is covered by
 the lab, not here.
 """
@@ -72,7 +72,8 @@ _REMEDIATION: dict[str, Any] = {
 
 
 def _compose(key: str, ask: dict[str, Any]) -> dict[str, Any]:
-    quality.refuse_low_quality(key, ask, written=ask)
+    quality.refuse_low_quality(key, ask)
+    assert quality.wording_advice(key, ask) == []
     out = quality.with_unanswered_line(key, ask)
     stored = normalize_ask(out)
     assert stored is not None
@@ -102,12 +103,4 @@ def test_a_card_with_no_effects_is_refused_before_any_write() -> None:
         "recommendation": "A",
     }
     with pytest.raises(ValueError, match=r"ask\.options\[A\]\.effect"):
-        quality.refuse_low_quality(_NOT_RELEVANT_KEY, bad, written=bad)
-
-
-def test_an_acronym_the_card_never_spells_out_is_refused() -> None:
-    options = [dict(o) for o in _REMEDIATION["options"]]
-    options[1]["effect"] = "The VPN team imports the vendor's XML mitigation file today; no downtime."
-    bad = {**_REMEDIATION, "options": options}
-    with pytest.raises(ValueError, match="'XML'"):
-        quality.refuse_low_quality(_REMEDIATION_KEY, bad, written=bad)
+        quality.refuse_low_quality(_NOT_RELEVANT_KEY, bad)

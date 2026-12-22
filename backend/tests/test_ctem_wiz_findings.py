@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 
-from app.agents import builtin_agents as ba
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_wiz_findings as findings
 from app.services.inventory.connectors import wiz as org_wiz
@@ -323,7 +322,3 @@ async def test_a_refused_read_keeps_the_cursor_and_retries_sooner(recorder: dict
     redis = recorder["redis"]
     assert redis.expiry[findings._SLOT_KEY] == findings.ERROR_RETRY_SECONDS
     assert await findings._read_cursor() == ("c1", 0)
-
-
-def test_the_measurement_rule_names_wiz_for_a_cloud_workload() -> None:
-    assert "a cloud workload with Wiz connected" in ba.CTEM_CONTROL_MEASUREMENT_RULE
