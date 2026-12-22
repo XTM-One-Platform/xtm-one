@@ -49,7 +49,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from app.core.utils import format_exception_message, is_statement_timeout
+from app.core.utils import format_exception_message
 from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
 from app.services.company_managed_writes import (
     CompanyManagedWriteRefusedError,
@@ -117,13 +117,6 @@ _TITLE_MAX_CHARS = 300
 #: The refusal of a work item id prefix whose lookup failed (a statement
 #: timeout, a lost connection): a failure is never read as "not found" (#5488).
 PREFIX_LOOKUP_FAILED_TEXT = "Error: failed to resolve the work item id prefix. Please try again, or pass the full id."
-#: What ``list_work_items`` answers when the database cancelled its read (#6487):
-#: the cause and the filters that narrow the call, never an empty list.
-LISTING_TIMED_OUT = (
-    "Error: the work item listing ran past the database time limit and was cancelled, so nothing was read: "
-    "this is not an empty list. Narrow the call and try again: owner_agent_id, an exact correlation_key, "
-    "open_only=true or a status, or a recent updated_from. Run listings one after the other, not in parallel."
-)
 
 
 def _clipped(text: str, limit: int, what: str) -> str:
@@ -157,13 +150,6 @@ OWNER_KEPT_LINE = (
     "owner_agent_id was empty: the owner is kept (an agent never clears an item's owner; "
     "name another agent to re-route it)"
 )
-
-
-def _listing_failed(exc: BaseException, verb: str) -> str:
-    """What a failed listing answers: a statement timeout names itself and how to narrow the call (#6487)."""
-    if is_statement_timeout(exc):
-        return LISTING_TIMED_OUT
-    return f"Error: failed to {verb} work items. Please try again."
 
 
 def _clearable(value: Any) -> str | None:
@@ -1611,32 +1597,36 @@ def build_work_item_tools(
                 if owner_err:
                     return owner_err.replace("Nothing was done", "Nothing was listed")
                 owner_filter = full_owner
+        from app.a2a.partner_scope import current_partner
+
+        partner = current_partner()
+        partner_limit = ""
         try:
             resolved = await coordination_scope.resolve_coordination_scope(
                 agent_id, acting_user_id, scope, acting_admin=writer.acting_admin
             )
+            if partner is not None:
+                from app.a2a.partner_runs import partner_work_items_limit
+
+                partner_limit = await partner_work_items_limit(partner)
         except Exception as exc:
             logger.error("list_work_items scope failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to resolve the scope of the listing. Please try again."
         if isinstance(resolved, str):
             return resolved
         scope_clause = resolved.work_item_clause()
-        from app.a2a.partner_scope import current_partner
-
-        partner = current_partner()
+        scope_line = resolved.label()
         if partner is not None:
             # Inside an A2A partner task: the tickets that partner's own tasks
             # filed, on top of the scope, never the run-as identity's reach.
             from sqlalchemy import and_
 
-            from app.a2a.partner_runs import partner_filing_run_ids, partner_work_items_clause
+            from app.a2a.partner_runs import partner_work_items_clause
 
-            try:
-                partner_clause = partner_work_items_clause(partner, await partner_filing_run_ids(partner))
-            except Exception as exc:
-                logger.error("list_work_items partner runs failed: %s", format_exception_message(exc), exc_info=True)
-                return _listing_failed(exc, "list")
+            partner_clause = partner_work_items_clause(partner)
             scope_clause = partner_clause if scope_clause is None else and_(scope_clause, partner_clause)
+            # The answer says so: a limited list never reads as every item (#6486).
+            scope_line = f"{scope_line if resolved.narrows else 'Scope all.'} {partner_limit}"
         filters = {
             "user_id": acting_user_id,
             "owner_agent_id": owner_filter,
@@ -1656,7 +1646,7 @@ def build_work_item_tools(
         if text:
             waits_line += f"Title or key contains {text!r}. "
         if grouping:
-            return await _grouped_work_items(count_work_items_grouped, grouping, filters, waits_line, resolved)
+            return await _grouped_work_items(count_work_items_grouped, grouping, filters, waits_line, scope_line)
         try:
             items = await list_work_items(**filters, sort=order, limit=size, offset=start)
             # A short page is the end: its total is known without a COUNT.
@@ -1665,11 +1655,11 @@ def build_work_item_tools(
             )
         except Exception as exc:
             logger.error("list_work_items tool failed: %s", format_exception_message(exc), exc_info=True)
-            return _listing_failed(exc, "list")
+            return "Error: failed to list work items. Please try again."
         if not items and not total:
             return ToolResult(
                 tool_call_id="",
-                content=f"{waits_line.format(n=0)}No work items match those filters. {resolved.label()}",
+                content=f"{waits_line.format(n=0)}No work items match those filters. {scope_line}",
                 structured=[],
             )
         from app.services.work_item_files import attachment_ids
@@ -1745,7 +1735,7 @@ def build_work_item_tools(
         sorted_by = "stale first" if stale_only else order
         lines = [
             f"{waits_line.format(n=total)}{page_line(start, kept, total, 'work items')} "
-            f"Sorted {sorted_by}. {resolved.label()}"
+            f"Sorted {sorted_by}. {scope_line}"
         ]
         if kept:
             lines.append(f"{kept} work item(s):")
@@ -1763,19 +1753,19 @@ def build_work_item_tools(
         grouping: str,
         filters: dict[str, Any],
         waits_line: str,
-        resolved: Any,
+        scope_line: str,
     ) -> str | ToolResult:
         """list_work_items(group_by=...): one line per value with its count, no item bodies."""
         try:
             rows = await counter(group_by=grouping, **filters)
         except Exception as exc:
             logger.error("list_work_items group_by failed: %s", format_exception_message(exc), exc_info=True)
-            return _listing_failed(exc, "count")
+            return "Error: failed to count work items. Please try again."
         total = sum(n for _value, n in rows)
         read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         lines = [
             f"{waits_line.format(n=total)}{total} work item(s) in {len(rows)} group(s) by {grouping}, "
-            f"read {read_at}. {resolved.label()}"
+            f"read {read_at}. {scope_line}"
         ]
         none_label = {"owner_agent_id": "(unassigned)", "key_prefix": "(no key)"}.get(grouping, "(none)")
         lines.extend(f"- {none_label if value is None else value}: {n}" for value, n in rows)

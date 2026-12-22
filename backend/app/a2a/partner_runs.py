@@ -31,12 +31,10 @@ outside the set answers exactly like an unknown id.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CTE, ColumnElement, cast, func, or_, select, text, true
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy import CTE, ColumnElement, func, or_, select
 
 from app.a2a.partner_scope import PartnerPrincipal
 
@@ -66,47 +64,23 @@ def _partner_run_tree(partner: PartnerPrincipal) -> CTE:
         )
         .cte("partner_run_tree", recursive=True)
     )
-    # OFFSET 0 keeps the lateral arm apart, so every run of the tree probes
-    # ``parent_run_id``'s index. PostgreSQL guesses a recursion at ten times its
-    # roots per level and otherwise hashes the whole run history instead (#6487).
-    spawned = select(AssignmentRun.id).where(AssignmentRun.parent_run_id == roots.c.run_id).offset(0).lateral("spawned")
-    children = select(spawned.c.id, roots.c.task_id).select_from(roots).join(spawned, true())
+    children = select(AssignmentRun.id, roots.c.task_id).join(roots, AssignmentRun.parent_run_id == roots.c.run_id)
     # UNION, not UNION ALL: a run reached twice is listed once, and the walk ends.
     # Recursive CTE: the roots, then every run whose parent is in the tree.
     return roots.union(children)
 
 
-async def partner_filing_run_ids(partner: PartnerPrincipal) -> list[uuid.UUID]:
-    """The runs of the partner's run tree that filed a work item, read once per listing (#6487).
-
-    The walk is a statement of its own: inside the listing it ran again for
-    the page and for the total, and PostgreSQL's guess of a recursion's size
-    priced both far above ``jit_above_cost``. The same guess is why this read
-    turns JIT off for its transaction: it changes no result.
-    """
-    from app.core import database
-    from app.models.work_item import WorkItem
-
-    tree = _partner_run_tree(partner)
-    filing = select(WorkItem.origin_run_id).where(WorkItem.origin_run_id.is_not(None))
-    async with database.async_session() as db:
-        await db.execute(text("SET LOCAL jit = off"))
-        rows = await db.execute(select(tree.c.run_id).where(tree.c.run_id.in_(filing)).distinct())
-        return list(rows.scalars().all())
-
-
-def partner_work_items_clause(partner: PartnerPrincipal, run_ids: Sequence[uuid.UUID]) -> ColumnElement[bool]:
+def partner_work_items_clause(partner: PartnerPrincipal) -> ColumnElement[bool]:
     """The work items the partner's own tasks filed: created by a run of its run tree.
 
     ``list_work_items`` inside a partner task reads this clause on top of its
     scope, so a partner lists the status of every ticket it filed in one call
     and never an item another partner, or the run-as identity, filed.
-    *run_ids* is :func:`partner_filing_run_ids` of the same partner, bound as
-    one array whatever its length.
     """
     from app.models.work_item import WorkItem
 
-    own = WorkItem.origin_run_id == func.any(cast(list(run_ids), ARRAY(UUID(as_uuid=True))))
+    tree = _partner_run_tree(partner)
+    own = WorkItem.origin_run_id.in_(select(tree.c.run_id))
     return or_(own, partner_fleet_work_items_clause(partner))
 
 
@@ -143,6 +117,23 @@ def partner_fleet_work_items_clause(partner: PartnerPrincipal) -> ColumnElement[
         WorkItem.owner_agent_id.in_(members),
         WorkItem.created_by_agent_id.in_(members),
         WorkItem.workspace_id.in_(workspaces),
+    )
+
+
+async def partner_work_items_limit(partner: PartnerPrincipal) -> str:
+    """The words ``list_work_items`` names :func:`partner_work_items_clause` with.
+
+    Without them the agent reads a limited list as a complete one (#6486). The
+    home fleet is named only while the clause adds its items.
+    """
+    from app.a2a.partner_fleet import partner_home_fleet_id
+
+    listed = "the items this A2A partner's tasks filed"
+    if await partner_home_fleet_id(partner) is not None:
+        listed += " and the items of the exposed agent's home fleet (partner fleet reads are on)"
+    return (
+        f"Limited to {listed}: this run answers a partner task. "
+        "Other items are not listed here; an empty list does not mean they do not exist."
     )
 
 
