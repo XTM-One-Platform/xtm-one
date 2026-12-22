@@ -212,6 +212,7 @@ async def _run_opencti(
             if writing:
                 await progress.release()
                 ids = await cti._apply(gql, part, ids, connector=connector, current=current)
+                progress.track(ids)  # #6495: kept if the run is cut, past a lost bundle too
                 # A run that could not reach OpenCTI at all (no bundle sent) stops writing; a lost bundle does not.
                 writing = not (part.error and not part.bundles_total)
             _add_page(total, part)

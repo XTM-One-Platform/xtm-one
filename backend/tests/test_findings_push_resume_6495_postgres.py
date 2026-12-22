@@ -150,7 +150,8 @@ async def _tick(db: ScratchDatabase) -> OrganizationContextSync:
 
 async def _row(db: ScratchDatabase) -> OrganizationContextSync:
     async with db.sessions() as session:
-        return (await session.execute(select(OrganizationContextSync))).scalar_one()
+        row: OrganizationContextSync = (await session.execute(select(OrganizationContextSync))).scalar_one()
+        return row
 
 
 async def _open_ids(db: ScratchDatabase) -> list[str]:
@@ -258,7 +259,7 @@ async def _statements_rows(db: ScratchDatabase, read: Any) -> list[int]:
     walked: list[int] = []
     async with db.engine.connect() as conn:
         for statement, parameters in seen:
-            plan = (await conn.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters)).scalar()
+            plan = (await conn.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters)).scalar_one()
             walked.append(_walked(plan[0]["Plan"]))
     return walked
 
