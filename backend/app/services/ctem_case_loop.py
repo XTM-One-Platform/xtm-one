@@ -2022,7 +2022,8 @@ async def open_from_signal(
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
-        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
+        # naming several CVEs is held only when each of them is settled (#6438).
         from app.services.ctem_settled_relevance import hold_on_settled
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
