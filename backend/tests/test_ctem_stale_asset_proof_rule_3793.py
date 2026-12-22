@@ -30,40 +30,21 @@ def _section(text: str, heading: str) -> str:
     return text[start : end if end != -1 else len(text)]
 
 
-def test_the_case_prompt_carries_the_stale_asset_proof_rule() -> None:
+def test_the_rule_and_the_persona_state_what_proves_a_stale_asset() -> None:
     rule = ba.CTEM_STALE_ASSET_PROOF_RULE
     assert rule in ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-    # Staleness alone never proves the scoping verdict.
-    assert "stale_asset" in rule
-    assert "staleness alone is `Verdict scoping: unproven`" in rule
-    # A proven verdict only after the source was read for that asset, the read named.
-    assert "only after the asset's source was read for that asset" in rule
-    assert "the read named in the evidence line" in rule
-    # The inventory record is not a read of the source; an unreadable source asks for evidence.
-    assert "never a read of the source" in rule
-    assert "evidence_request" in rule and "confirm the asset at its source" in rule
-    # The irreversible option: its precondition, never recommended while unproven.
-    assert _PRECONDITION in rule
-    assert "never the recommended option while the scoping verdict is unproven" in rule
-
-
-def test_the_loop_persona_states_the_rule_and_the_precondition() -> None:
     persona = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text(encoding="utf-8")
-    section = _section(persona, "## A stale_asset case: prove it at its source")
-    # Read before the threat loop scopes anything.
     assert persona.index("## A stale_asset case") < persona.index("## The loop, one case per threat")
-    assert "Staleness alone is `Verdict scoping: unproven`" in section
-    assert "the read named in the evidence line" in section
-    assert "confirm the asset at its source" in section
-    # The sources the loop cannot read are named.
-    assert "not readable by this fleet" in section and "GitHub" in section
-    assert _PRECONDITION in section
-    assert "never the recommended option while the scoping verdict is unproven" in section
-    # Step 4 (risk) carries the precondition on the irreversible option.
+    for text in (rule, _section(persona, "## A stale_asset case: prove it at its source")):
+        assert "taleness alone is `Verdict scoping: unproven`" in text
+        assert "only after the source was read for that asset" in text
+        assert "the read named in the evidence line" in text
+        assert "never a read of the source" in text and "evidence_request" in text
+        # The irreversible option: its precondition, not recommended while unproven.
+        assert _PRECONDITION in text and "not recommended while the scoping is unproven" in text
     risk = persona[persona.index("4. **Risk.**") : persona.index("5. **Mobilization.**")]
     assert _PRECONDITION in risk
-    # "An obviously stale item" (an old CVE) is not a stale asset.
-    assert "A stale asset is not a stale item" in persona
+    assert "a stale asset is not a stale item" in persona
 
 
 def test_only_the_loop_fleet_receives_stale_asset_cases() -> None:

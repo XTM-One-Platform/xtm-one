@@ -11,7 +11,6 @@ concern the asset, with the latest result and whether it can be reused.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -136,23 +135,7 @@ def test_usable_result_rules() -> None:
     assert not ok and "not scored yet" in why
 
 
-def test_the_reconciliation_names_the_coverage_read_and_the_re_run() -> None:
+def test_the_reconciliation_reuses_what_already_covers_the_asset() -> None:
     step = ba.CTEM_CONTROL_DECAY_RECONCILE
-    assert "get_openaev_asset_coverage" in step
-    assert "static and dynamic" in step and "recurrence" in step
-    assert "a scenario search by name is not this read" in step
-    assert "cites each covering scenario" in step
-    assert "proposes re-running that scenario" in step
-    assert "new one-off scan is proposed only when nothing covers the asset" in step
-    assert step in ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-
-
-def test_the_loop_persona_reads_the_coverage_before_proposing_a_scan() -> None:
-    persona = (
-        Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
-    ).read_text(encoding="utf-8")
-    start = persona.index("## A control_decay case: reconcile the controls first")
-    section = persona[start : persona.index("\n## ", start + 10)]
-    assert "`get_openaev_asset_coverage`" in section
-    assert "re-running that scenario, not a new one" in section
-    assert "only when nothing covers the asset" in section
+    assert "get_openaev_asset_coverage for what already targets it directly or through a group" in step
+    assert "A test that already covers the asset is reused or re-run, not duplicated" in step

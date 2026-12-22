@@ -31,6 +31,7 @@ Read before changing `backend/app/agents/`: agent templates, built-in agents and
 - The one exception is `admin_opt_in: True`: created disabled (pause reason `created_disabled`), never re-touched by the seed; an admin may write only `ADMIN_OPT_IN_WRITABLE_FIELDS` (`enabled`, `run_as_user_id`), gated by `is_admin_opt_in_builtin_assignment`, served as `AssignmentResponse.builtin_admin_opt_in`.
 - Execution: trigger -> `trigger_assignment()` creates the `AssignmentRun` and its `orchestration_executions` row (`run_at` carries any delay; never a Redis delay key) -> the worker's orchestration reconciler claims it and runs the agentic loop under a lease (`dev-docs/reference/backend-directory-map.md` > "How Data Flows").
 - Slugs and delays go through `app/core/utils.py` (`slugify`, `validate_slug`, `parse_delay`); shared DB lookups, the company-managed toggle and the MCP runtime builder through `app/api/v1/helpers.py`.
+- CTEM loop: the platform guards safety, truth and data integrity; what to recommend, the route and the wording are the agent's (a warning, never a refusal). An operator decision or learned lesson could carry it? Then no code (`dev-docs/ctem-cases.md`).
 
 ## Adding a template or a built-in
 

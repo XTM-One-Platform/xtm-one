@@ -41,47 +41,27 @@ def test_the_rule_covers_every_close_exposure_path() -> None:
             assert path in rule, path
 
 
-def test_a_passive_sighting_alone_is_unproven_and_files_the_validation_gate_first() -> None:
+#: What proves an exposure and what never does; how to get the proof is the agent's call (#6474).
+_FACTS = (
+    "passive sighting alone",
+    "`Verdict scoping: unproven`",
+    "only for a port an active check read open",
+    "the tool, the target, the port and the date",
+    "listed as unconfirmed",
+    "reachability control target answered in the same run",
+    "scanner egress fault, never a case result",
+    "over its own protocol",
+    "offered only for the ports an active check read open",
+    "re-tested by an active check",
+    "rests only on passive evidence is cancelled",
+    "is your judgment",
+)
+
+
+def test_the_rule_states_what_proves_an_exposure() -> None:
     rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert rule in ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-    assert "a passive sighting alone" in rule and "`Verdict scoping: unproven`" in rule
-    # Proven affected only on an active read, named, port by port.
-    assert "only for a port an active check read open" in rule
-    assert "the tool, the target, the port and the date" in rule
-    assert "listed as unconfirmed" in rule
-    # First decision: the one-off active check with the reachability control (#4305).
-    assert "the first and only decision is the validation gate" in rule
-    assert "TCP connect, -Pn" in rule and "reachability control target" in rule
-    assert "no remediation decision is filed before it" in rule
-
-
-def test_remediation_names_only_actively_open_ports_and_retests_actively() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    assert "offered only for the ports an active check read open" in rule
-    assert "stated as inconclusive, never as exposure" in rule
-    assert "is an active scan of those ports, never a passive lookup or an attack-surface pass" in rule
-
-
-def test_a_recurring_scan_is_reused_only_when_conclusive_with_a_control() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    # All filtered counts only with a control that answered in the same run.
-    assert "every port filtered while a reachability control target answered in that same run" in rule
-    assert "an all-filtered run with no control target in it is never reused or waited on" in rule
-    assert "file the one-off check with the control now" in rule
-    assert "scanner egress fault, never a case result" in rule
-    # A deferral only when the next run lands before the SLA, also from the reminder.
-    assert "next run is due well before the SLA" in rule
-    assert rule in _reminder_prompt()
-
-
-def test_a_passive_remediation_decision_is_replaced_once_and_never_refiled_on_breach() -> None:
-    rule = ba.CTEM_EXPOSURE_PROOF_RULE
-    for event in ("ctem_case.sla_breached", "ctem_case.stalled", "ctem_case.reopened"):
-        assert event in rule
-    assert "rests only on passive evidence is cancelled once" in rule
-    assert "the validation decision above is filed in its place" in rule
-    assert "files or refiles no remediation decision" in rule
-    # The rule is read before the generic sla_breached instruction of the listener.
+    for needle in _FACTS:
+        assert needle in rule, needle
     prompt = ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
     assert prompt.index(rule) < prompt.index("On ctem_case.sla_breached: the SLA is indicative")
 
@@ -97,23 +77,6 @@ def test_the_loop_persona_states_the_rule() -> None:
     persona = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text(encoding="utf-8")
     section = _section(persona, "## An exposure case: prove the port actively")
     assert persona.index("## An exposure case") < persona.index("## The loop, one case per threat")
-    for needle in (
-        "`surface_drift`",
-        "`new_exposure`",
-        "A passive sighting alone",
-        "`Verdict scoping: unproven`",
-        "only for a port an active check read open",
-        "listed as unconfirmed",
-        "the first and only decision is the validation gate",
-        "reachability control target",
-        "measures controls, not exposure",
-        "An all-filtered run with no control target in it is never reused or waited on",
-        "scanner egress fault",
-        "offered only for the ports an active check read open",
-        "never a passive lookup or an attack-surface pass",
-        "is cancelled once",
-        "files or refiles no remediation decision",
-    ):
-        assert needle in section, needle
-    # "Mobilize means act on doubt" no longer reads a passive sighting as a validation.
+    for needle in ("`surface_drift`", "`new_exposure`", *_FACTS):
+        assert needle.lower() in section.lower(), needle
     assert "A passive sighting is not a validation" in persona

@@ -33,42 +33,18 @@ def _section(text: str, heading: str) -> str:
     return text[start : end if end != -1 else len(text)]
 
 
-def test_the_loop_persona_reconciles_a_control_decay_case_before_the_loop() -> None:
+def test_the_loop_reads_the_control_sources_before_it_proposes_a_scan() -> None:
     persona = _persona()
     section = _section(persona, "## A control_decay case: reconcile the controls first")
-    # Read before the threat loop proposes a validation or a scan.
     assert persona.index("## A control_decay case") < persona.index("## The loop, one case per threat")
-    for state in ("never_measured", "attested_only", "expired"):
-        assert state in section
-    # The sources: OpenAEV on the asset, EDR / device-management coverage, what OpenCRQ holds.
-    assert "OpenAEV results on the asset" in section
-    assert "`get_asset` with the asset name" in section and "sources" in section
-    assert "get_opencrq_control_validation" in section
-    # A control found: record it in OpenCRQ through one remediation decision, never a scan.
-    assert "`ctem:remediation:` followed by the case id" in section
-    assert "update_opencrq_control_capability_assessment" in section
-    assert "manage_opencrq_scope_control_posture" in section
-    assert "never a scan" in section
-    # None found: the current behaviour. Every source checked is listed with what it returned.
-    assert "No control found anywhere: propose putting one in place" in section
-    assert "found, not found, or not readable" in section
-    # A known control past its evidence keeps its re-test.
-    assert "re-test or measure it as before" in section
-
-
-def test_the_case_prompt_names_the_reconciliation_and_the_record_in_opencrq_outcome() -> None:
-    prompt = ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-    assert ba.CTEM_CONTROL_DECAY_RECONCILE in prompt
-    step = ba.CTEM_CONTROL_DECAY_RECONCILE
-    assert "control_decay" in step and "never_measured" in step
-    assert "before any validation, scan or new control is proposed" in step
-    assert "get_asset with the asset name" in step and "get_opencrq_control_validation" in step
-    assert "record it in OpenCRQ" in step and "never a scan" in step
-    assert "put a control in place" in step
-    assert "found, not found, not readable" in step
-    # The step is read on the opened case, before the SLA and validation branches.
+    prompt, step = ba.CTEM_F1_CASE_ASSIGNMENT["prompt"], ba.CTEM_CONTROL_DECAY_RECONCILE
     assert prompt.index(step) < prompt.index("On ctem_case.sla_breached")
-    assert prompt.index(step) < prompt.index("On ctem_case.validation_finished")
+    for text in (section, step):
+        assert "Before any validation, scan or new control is proposed" in text
+        for word in ("never_measured", "attested_only", "expired", "get_asset", "get_openaev_asset_coverage"):
+            assert word in text
+        assert "get_opencrq_control_validation" in text and "not readable" in text
+        assert "tenant_wide" in text and "Recording is not proof" in text and "reused or re-run" in text
 
 
 def test_the_orchestrator_gains_no_write_binding() -> None:

@@ -52,32 +52,16 @@ lacks or under-rates becomes one `ctem:remediation:<case id>` decision to record
 it in OpenCRQ, none found keeps the decision to put a control in place, and the
 decision lists every source checked with what it returned.
 
-What measures the control (#2369, `CTEM_CONTROL_MEASUREMENT_RULE`): the loop
-chooses it from the asset type and the tenant's live integrations, read at
-decision time, a permanent control first: (1) a control an integration already
-offers for the asset (a repository with Aikido: enable Aikido scanning; an IP
-or host with a vulnerability scanner such as Tenable, Qualys, Rapid7 or Wiz:
-permanent scanning; an endpoint with an EDR: its policy or coverage; a network
-or web control with a gateway such as Zscaler: the gateway policy, measured by a
-recurring OpenAEV scenario through it with PREVENTION expectations); (2) a
-recurring OpenAEV scenario at a period below `evidence_health.max_age_days`,
-with DETECTION or PREVENTION expectations on a covered technique or OpenAEV
-generic vulnerability scanning (CVE output, which OpenCRQ books); (3) a one-off
-only when neither fits, with the reason (its result expires and the pass opens
-the case again). A port-only scan with no expectation and no CVE output reaches
-OpenCRQ as nothing: never the measurement, never reused as evidence. A
-compensating control at the edge (#3929: the gateway classifies or blocks the
-threat's URLs, read with its tools at decision time) is cited as "blocked at the
-edge" with the rule or category; it lowers the urgency and can be the interim
-remediation, never the measurement and never a close on its own. Several
-options may be offered, the recommended one first, each saying permanent or
-one-off and what OpenCRQ will and will not update; nothing applicable at all:
-"no measuring source connected" and the integration to connect, no scan. The
-platform puts a line first on the `ctem:validation:<case id>` card of a
-`control_decay` case stating permanent versus one-off and what OpenCRQ updates,
-the re-run period applying to a recurring option only
-(`ctem_control_measurement.complete_gate_ask`, called from the work item write,
-from the case and the profile's re-test delay).
+What measures the control (#2369, `CTEM_CONTROL_MEASUREMENT_RULE`) states the
+facts, not a route: a DETECTION or PREVENTION expectation result on a covered
+technique, or CVE findings from a scan that reads versions. A port-only scan, a
+clean unauthenticated scan and a block at the edge (#3929) are never the
+measurement. The route is the agent's judgment and a recorded organization
+decision wins (#6474); the routes by asset type and the scanning know-how are in
+the seeded skill `ctem-proof-know-how`. The platform puts a line first on the
+`ctem:validation:<case id>` card of a `control_decay` case stating permanent
+versus one-off and what OpenCRQ updates
+(`ctem_control_measurement.complete_gate_ask`).
 
 A `never_measured` case (#2461) closes only on a first measurement OpenCRQ books
 for the asset: a DETECTION or PREVENTION expectation result on a covered

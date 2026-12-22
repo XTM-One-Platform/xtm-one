@@ -3585,7 +3585,8 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "ctem.validation.non_readonly waits for this case, file the re-run of the validation its "
             "validations list names as one decision item keyed `ctem:validation:` followed by the "
             "case_id (what runs, with the ids of the injects it runs, also set as approved_inject_ids on its payload with the scenario id as validation_scenario_id, on which targets: on a bounded case its own assets with no scope choice; "
-            "else the default scope first and recommended, a sample of "
+            "else the default scope first and recommended (a recorded organization decision wins), "
+            "a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. "
             + RETEST_RETIRED_INJECT_RULE
@@ -3700,106 +3701,50 @@ CTEM_GATE_ANSWERED = GATE_ANSWERED
 CTEM_KEY_PREFIX = "ctem:"
 
 
-#: What measures a control in OpenCRQ (#2369): chosen from the asset type and the tenant's live
-#: integrations, a permanent control first, a recurring OpenAEV scenario next, a one-off last; a
-#: port-only scan reaches OpenCRQ as nothing, and a one-off result expires after
-#: evidence_health.max_age_days (path 9 opens again).
+#: What measures a control in OpenCRQ (#2369): the facts that count as evidence. The route is the
+#: agent's judgment; the routes by asset type are in the skill ``ctem-proof-know-how``.
 CTEM_CONTROL_MEASUREMENT_RULE = (
-    "Choose the measurement like an analyst, from the asset type and the integrations the tenant has "
-    "connected, read at decision time (the integrations and tools you hold, get_asset on the asset and "
-    "search_software for the security products the organization runs), never from a fixed recipe, in "
-    "this order: (1) a permanent "
-    "control an integration already offers for this kind of asset (a repository with Aikido connected: "
-    "enable Aikido scanning on it; an IP or host with a vulnerability scanner such as Tenable, Qualys, "
-    "Rapid7 or Wiz: permanent scanning of the asset in it; a cloud workload with Wiz connected: the "
-    "Wiz scan of its cloud account, whose findings carry the CVE and the installed version; an "
-    "endpoint with an EDR: the policy or "
-    "coverage that measures the control; a network or web control with a secure web gateway or firewall "
-    "such as Zscaler connected: the gateway policy that blocks the threat's domains, URLs or ports, "
-    "measured by a recurring OpenAEV scenario whose injects reach them through the gateway with "
-    "PREVENTION expectations); (2) a recurring OpenAEV scenario at a period below "
-    "evidence_health.max_age_days, on the recurring scenario or asset group already targeting the asset "
-    "when one exists: injects with DETECTION or PREVENTION expectations on a technique the control "
-    "covers (read from OpenCRQ), or OpenAEV generic vulnerability scanning (CVE output, which OpenCRQ "
-    "books); (3) a one-off test only when (1) and (2) are impossible, the decision saying why no "
-    "permanent control fits. A port-only scan with no expectation and no CVE output is exposure, never "
-    "the measurement, and never counted as reusable evidence. A compensating control at the edge (the "
-    "gateway classifies the threat's URLs as a threat, a URL filtering or firewall rule or the blocklist "
-    "blocks them, read with the gateway's tools at decision time) is cited in the decision as 'blocked at "
-    "the edge' with the rule or category that blocks; it lowers the urgency and can be the recommended "
-    "interim remediation, but it is never the measurement OpenCRQ books and never closes the case on its "
-    "own: only an OpenAEV PREVENTION result through the gateway does. Several options may be offered, the "
-    "recommended one first; each says whether it is permanent or one-off, what it measures, and what "
-    "OpenCRQ will update (the technique test result, or CVE findings) and will not (other controls; "
-    "nothing from a port-only scan). Before you recommend, compare what a pass of each option proves "
-    "with what closes the case, and say it in the option's effect: 'closes the case' or 'does not close "
-    "the case'. A never_measured case closes only when OpenCRQ books a first measurement for the asset "
-    "(a DETECTION or PREVENTION expectation result on a covered technique, or CVE findings from a scan "
-    "that reads versions); a clean unauthenticated scan gives it nothing to book, so its pass does not "
-    "close the case, and OpenCRQ never takes an OpenAEV result written back by you as evidence. An option "
-    "whose pass does not close the case is never the recommended one; when no option on the instance can "
-    "close it, the first and only decision is the structural one (connect a source that reads versions "
-    "or measures the control), any interim scan offered inside that same decision as an extra that does "
-    "not close the case, never as a gate of its own before it. A scanner connected as a signal source "
-    "(list_ctem_signal_sources on code_flaw or new_vulnerability: a GitHub Dependabot or code scanning "
-    "listener, a Defender, Tenable or other scanner sync) is a measuring source even when the software "
-    "inventory lists no scanner product; the card names the connected ones. A repository the "
-    "integration cannot read is an access gap to fix on the integration, never a missing source. "
-    "Nothing applies at all (no integration "
-    "and no OpenAEV path): the decision says no measuring source connected, names it as the root cause "
-    "and the integration to connect, no scan."
+    "A control is measured by a DETECTION or PREVENTION expectation result on a technique it covers, or by "
+    "CVE findings from a scan that reads versions. It is never measured by a port-only scan (that is "
+    "exposure), a clean unauthenticated scan, an OpenAEV result you write back to OpenCRQ, or a block at "
+    "the edge: a gateway rule lowers the urgency and can be the interim remediation, and only an OpenAEV "
+    "PREVENTION result through the gateway measures it. Choose the route like an analyst, from the asset "
+    "type and the integrations connected, read at decision time; a recorded organization decision on the "
+    "route wins. A measurement that keeps running outlives a one-off, whose evidence expires after "
+    "evidence_health.max_age_days. Each option says whether it is permanent or one-off, what OpenCRQ will "
+    "update, and whether its pass 'closes the case' or 'does not close the case'. When nothing connected "
+    "can measure the control, say no measuring source connected and name the integration that would. The "
+    "skill `ctem-proof-know-how` holds the routes by asset type."
 )
 
-#: The reconciliation step of a ``control_decay`` case (#2354): "no current evidence in OpenCRQ"
-#: is not "no control", so the existing control sources are read before any scan is proposed.
+#: The reconciliation of a ``control_decay`` case (#2354): "no current evidence in OpenCRQ" is not
+#: "no control", so the existing control sources are read before a scan is proposed.
 CTEM_CONTROL_DECAY_RECONCILE = (
-    "A case whose trigger_path is control_decay (never_measured, attested_only or expired) is "
-    "reconciled before any validation, scan or new control is proposed: read, read-only, the "
-    "control sources you hold for its asset (the OpenAEV results on the asset, the EDR and "
-    "device-management coverage in the organization inventory, get_asset with the asset name, which "
-    "names every source that reports it, and in any such integration you hold) and what OpenCRQ holds "
-    "for the control "
-    "(get_opencrq_control_validation). In OpenAEV read what already targets the asset with "
-    "get_openaev_asset_coverage: its asset groups, static and dynamic, and the scenarios (with "
-    "their recurrence), simulations and atomic testings that target it directly or through those "
-    "groups, with the latest result on the asset; a scenario search by name is not this read. "
-    "The decision cites each covering scenario: its usable latest result is the evidence, an "
-    "unusable one is named with why and the decision proposes re-running that scenario, and a "
-    "new one-off scan is proposed only when nothing covers the asset. A control found that "
-    "OpenCRQ lacks or "
-    "under-rates gets one decision keyed `ctem:remediation:` followed by the case id proposing to "
-    "record it in OpenCRQ (manage_opencrq_scope_control_posture on the case's scope first; "
-    "update_opencrq_control_capability_assessment rates every scenario linked to the capability, so "
-    "that option sets tenant_wide and waits for a person), the source as justification, never a scan; "
-    "recording it is not proof: the case resolves only on a passing validation or "
-    "ctem.close_without_retest; none found "
-    "gets the decision to put a control in place and measure it; the decision lists every source "
-    "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
+    "A case whose trigger_path is control_decay (never_measured, attested_only or expired) says OpenCRQ "
+    "holds no current evidence, never that no control exists. Before any validation, scan or new control "
+    "is proposed, read what the sources you hold say about the asset (get_asset, "
+    "get_openaev_asset_coverage for what already targets it directly or through a group, "
+    "get_opencrq_control_validation) and list each one in the decision with what it returned (found, not "
+    "found, not readable). A test that already covers the asset is reused or re-run, not duplicated. A "
+    "control OpenCRQ lacks or under-rates is proposed for recording there, the source as justification, "
+    "in one decision keyed `ctem:remediation:` followed by the case id; a rating that reaches every "
+    "scenario of the organization (update_opencrq_control_capability_assessment) sets tenant_wide and "
+    "waits for a person. Recording is not proof: the case resolves only on a passing validation or "
+    "ctem.close_without_retest. " + CTEM_CONTROL_MEASUREMENT_RULE
 )
 
 
-#: The scoping proof rule of a ``stale_asset`` case (path 6, #3793): staleness alone proves
-#: nothing (the asset may be unmaintained, gone, renamed, transferred, or its source stopped
-#: reporting it), so two runs on the same facts write the same verdict, and an irreversible
-#: option never rests on an unproven scoping.
+#: What proves a ``stale_asset`` case (path 6, #3793): staleness alone proves nothing, and an
+#: irreversible option never rests on an unproven scoping.
 CTEM_STALE_ASSET_PROOF_RULE = (
-    "A case whose trigger_path is stale_asset (an inventory asset unseen past the stale threshold, "
-    "or orphaned) is scoped on one rule: staleness alone is `Verdict scoping: unproven`. "
-    "`proven affected` (the asset still exists at its source and is unmaintained) or `proven not "
-    "affected` (the asset is gone at its source, the record only needs cleaning up) is written only "
-    "after the asset's source was read for that asset in this loop, the read named in the evidence "
-    "line (the source, the tool and what it returned). get_asset on the inventory names the sources "
-    "that reported the asset and when they last saw it: that is the inventory's record, never a "
-    "read of the source. The loop reads a source only through an integration tool this run holds "
-    "that answers for that asset (an OpenAEV asset through the OpenAEV tools; a source such as "
-    "GitHub, a cloud account or a device-management console is not readable by this fleet unless "
-    "such a tool is in your list or a member listed under 'Fleet sources' holds it, which then "
-    "reads it for you): when none does, the verdict stays unproven and the case gets an "
-    "evidence_request with update_ctem_case, 'confirm the asset at its source', naming the source "
-    "and the asset. An option that archives, decommissions or deletes the asset is irreversible "
-    "and carries the precondition 'asset existence and state confirmed at its source'; it is never "
-    "the recommended option while the scoping verdict is unproven: the recommendation is then the "
-    "read at the source, or a ticket to the asset's owner team to confirm it."
+    "A case whose trigger_path is stale_asset is proven at the asset's source: staleness alone is "
+    "`Verdict scoping: unproven`. `proven affected` (it still exists there, unmaintained) or `proven not "
+    "affected` (it is gone there) is written only after the source was read for that asset, the read named "
+    "in the evidence line. get_asset is the inventory's record, never a read of the source. When neither "
+    "a tool of yours reads that source nor a member listed under 'Fleet sources' holds it, ask for the "
+    "fact with an evidence_request. An option that archives, decommissions or deletes the asset is "
+    "irreversible, carries the precondition 'asset "
+    "existence and state confirmed at its source' and is not recommended while the scoping is unproven."
 )
 
 #: #4840: a dependency CVE reaches the open upgrade case of its fix by the fix's key, whatever the gate held it on.
@@ -3811,57 +3756,24 @@ CTEM_DEPENDENCY_CVE_JOIN_RULE = (
     "by itself; never open a second case or file a decision for it, read it among the case's CVEs."
 )
 
-#: The scoping proof rule of an exposure case (paths surface_drift and new_exposure, every
-#: close_exposure case, #4306): a passive internet-scan sighting proves nothing about a port
-#: today, so two runs on the same facts write the same verdict and the same first decision,
-#: and no port closure or decommission is proposed on a port no active check read open.
+#: What proves an exposure case (every close_exposure case, #4306): a passive sighting proves nothing
+#: about a port today, so nothing is closed or decommissioned on a port no active check read open.
 CTEM_EXPOSURE_PROOF_RULE = (
     "A case whose trigger_path is surface_drift or new_exposure (any case whose remediation is "
-    "close_exposure) is scoped on one rule: a passive sighting alone (an internet-scan lookup, an "
-    "attack-surface pass, a cached banner, a last_seen that is the lookup time) is `Verdict "
-    "scoping: unproven`. `proven affected` is written only for a port an active check read open: "
-    "an OpenAEV inject or simulation result, or a host-side read in this loop, named in the "
-    "evidence line (the tool, the target, the port and the date); a port seen only passively is "
-    "listed as unconfirmed. While the scoping is unproven, the first and only decision is the "
-    "validation gate (`ctem:validation:` followed by the case id) for a one-off active port check "
-    "of the case's assets and ports (TCP connect, -Pn, the case's ports) with the organization's "
-    "reachability control target scanned in the same run, so an all-filtered result is decidable; "
-    "the profile's validation_reachability_controls is an override, not a precondition: when it is "
-    "empty, derive the control in the same run from your integrations (a host of the OpenAEV or "
-    "attack-surface inventory known to answer on a port, else the scanner's own egress self-check) "
-    "and pass it as control with its source (inventory or egress_self_check), never an option that "
-    "asks a person to declare a setting first when such a control can be derived; "
-    "no remediation decision is filed before it. A recurring scan already covering the asset is "
-    "reused or waited on (a `ctem-loop-reminder:` timer) only when its last run on that group "
-    "was conclusive for the case's hosts (a port read open or closed, or every port filtered "
-    "while a reachability control target answered in that same run) and its next run is due "
-    "well before the SLA; an all-filtered run with no control target in it is never reused or "
-    "waited on: file the one-off check with the control now; a control that failed in that run "
-    "is a scanner egress fault, never a case result. A remediation option (port closure, "
-    "decommission) is offered only for the ports an active check read open; an inconclusive "
-    "check is stated as inconclusive, never as exposure. After an all-filtered active check on a "
-    "passive-only sighting, the next decision always also offers the option key close_not_exposed, "
-    "'Expected: the host drops every probe, close as not exposed' (effect: closes the case "
-    "resolved, resolution_kind not_relevant, the scan as evidence), next to the re-run options; a "
-    "person who chooses it, or answers in free text that the result is expected and asks to close, "
-    "decided the close: record the answer with gate option close_not_exposed and close, never a "
-    "second ctem.close_without_retest card for the same intent. The re-test written in a remediation "
-    "decision is an active scan of those ports, never a passive lookup or an attack-surface "
-    "pass re-reading them. On ctem_case.sla_breached, ctem_case.stalled or ctem_case.reopened of "
-    "such a case: an open `ctem:remediation:` decision for it that rests only on passive "
-    "evidence is cancelled once with a note saying the exposure was never actively confirmed, "
-    "and the validation decision above is filed in its place; while the scoping is unproven, "
-    "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
-    "breach and files or keeps the validation decision. When the reachability control is "
-    "missing from a recurring port-scan scenario, the validation decision may also propose "
-    "adding it, so that scenario's results become reusable. The protocol of each port is carried "
-    "(#4623): for a UDP port (161/udp) the one-off check is a UDP-capable check, Nmap -sU -p "
-    "and the port number, or a service-specific UDP probe, never a TCP connect; a TCP-only recurring scan never "
-    "covers a UDP port (nor a UDP-only scan a TCP port); the validation is recorded with "
-    "control.ports naming each port read with its protocol, and a check that never read a port "
-    "over its own protocol is recorded inconclusive. When the OpenAEV instance holds no "
-    "UDP-capable inject contract, the validation gate says so and recommends its ticket instead "
-    "option (ticket_instead)."
+    "close_exposure) is proven by an active check: `proven affected` is written only for a port an active "
+    "check read open, named in the evidence line (the tool, the target, the port and the date). A passive "
+    "sighting alone (an internet-scan lookup, an attack-surface pass, a cached banner) is `Verdict "
+    "scoping: unproven`, its ports listed as unconfirmed. An all-filtered result says something only when "
+    "a reachability control target answered in the same run; a control that did not answer is a scanner "
+    "egress fault, never a case result. A check reads a port over its own protocol, or is inconclusive for "
+    "it (record control.ports with each port and its protocol); inconclusive is stated as inconclusive, "
+    "never as exposure. A port closure or a decommission is "
+    "offered only for the ports an active check read open, and re-tested by an active check: an open "
+    "`ctem:remediation:` decision that rests only on passive evidence is cancelled with that reason, and a "
+    "missed SLA files none. A person who answers that the result is expected and asks to close decided the "
+    "close: record it with the gate option close_not_exposed, no second card. How to get the proof (a check "
+    "through the `ctem:validation:` gate, a scan already running, a ticket to the owner) is your judgment; "
+    "the skill `ctem-proof-know-how` holds the scanning know-how."
 )
 
 
@@ -4518,7 +4430,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, the ids of "
             "the injects it runs, also set as approved_inject_ids on its payload with the scenario id as validation_scenario_id, and what they will do to which targets, "
             "the schedule; on a bounded case its own assets with no "
-            "scope choice, else the default scope first and recommended, a "
+            "scope choice, else the default scope first and recommended (a recorded organization "
+            "decision wins), a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. "
             + RETEST_RETIRED_INJECT_RULE
@@ -5692,6 +5605,26 @@ BUILTIN_SKILLS: list[dict] = [
         "bind_to_agent_slugs": [
             "remediation-rule-type-detector",
             "remediation-splunk-rule-generator",
+        ],
+    },
+    {
+        # What the proof rules of the CTEM loop leave to judgment (#6474): routes by asset type, scanning facts.
+        "slug": "ctem-proof-know-how",
+        "name": "CTEM Proof Know-How",
+        "description": (
+            "Know-how for proving a CTEM case: the usual routes to measure a control by asset type, how to "
+            "make a port scan readable (reachability control, UDP), what OpenCRQ books from OpenAEV. Load it "
+            "when choosing a measurement or an exposure check."
+        ),
+        "compatibility": "ctem",
+        "content": "ctem-proof-know-how",
+        "tags": ["builtin", "ctem", "validation"],
+        "platform_targets": ["xtm_one", "dev"],
+        "bind_to_agent_slugs": [
+            "ctem-threat-response-orchestrator",
+            "ctem-vuln-prioritization-orchestrator",
+            "openaev-scenario-creator",
+            "ctem-validation-analyst",
         ],
     },
     {
