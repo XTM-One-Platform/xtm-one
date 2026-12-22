@@ -927,6 +927,28 @@ async def test_chat_file_message_keeps_its_markdown_structure():
 
 
 @pytest.mark.asyncio
+async def test_chat_file_message_shows_text_in_angle_brackets() -> None:
+    from app.integrations.providers import microsoft as ms
+
+    ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
+    executor = CallableToolExecutor()
+    recorder = _Recorder([_FILE_ITEM, _FILE_ITEM, *_CHAT_SHARE_RESPONSES, {"id": "msg1"}])
+    with patch.object(ms._common, "safe_request", new=recorder):
+        ms.build_tools("dummy-token", executor)
+        await executor._handlers["send_microsoft_chat_file"](
+            chat_id="19:chat@thread.v2",
+            file_id=ref.file_id,
+            message="EDIT: <your text>, List<String>",
+            file_context=FileContext.from_file_refs([ref]),
+        )
+
+    posts = [call for call in recorder.calls if call["url"].endswith("/messages")]
+    assert [post["json"]["body"]["content"] for post in posts] == [
+        "<p>EDIT: &lt;your text&gt;, List&lt;String&gt;</p>" + _FILE_CARD_TAG
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reply_to", ["", "1696582800000"])
 async def test_channel_file_message_keeps_its_markdown_structure(reply_to):
     from app.integrations.providers import microsoft as ms
