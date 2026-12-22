@@ -3093,8 +3093,10 @@ def build_ctem_case_tools(
         """Fold duplicate cases into *target_id* on the rules of POST /ctem-cases/merge (#2037).
 
         Every case named must be one the acting person sees and acts on; the
-        survivor keeps its state, owner and SLA and takes the keys, members,
-        history and signals of the others, so a reconcile maps them to it.
+        survivor keeps its state, owner and scoping verdict and takes the keys,
+        members, history and signals of the others, so a reconcile maps them to
+        it. It takes the most urgent priority and its earliest SLA, except from a
+        case scoped proven not affected (#5690, #6450).
         """
         from app.core.database import async_session
         from app.models.user import User
@@ -5439,7 +5441,7 @@ def build_ctem_case_tools(
             name="merge_ctem_cases",
             description=(
                 "Merge duplicate CTEM cases of one fix into target_id (held, else oldest): it keeps "
-                "state, owner, SLA, takes keys, issues, history; never reopens them."
+                "state, owner, verdict, takes keys, issues, history, top priority + SLA (not if proven not affected)."
             ),
             input_schema={
                 "type": "object",

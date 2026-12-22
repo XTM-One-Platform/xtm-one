@@ -33,6 +33,12 @@ from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseE
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
+from app.services.ctem_case_scoping_origin import (
+    current_scoping,
+    mark_merged_scoping,
+    not_affected_cases,
+    own_events,
+)
 from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
@@ -178,6 +184,8 @@ def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> 
 
 def _take_priority(target: CtemCase, merged: list[CtemCase]) -> str | None:
     """#5690: the survivor of a merge takes the most urgent severity and its earliest SLA; never relaxes.
+
+    *merged* leaves out the cases scoped ``proven not affected`` (#6450): their urgency is settled.
 
     The severity is the most urgent of the survivor and the *merged* cases; the SLA the earliest
     ``sla_due_at`` among the cases holding that severity; the due date, when the survivor has none,
@@ -734,8 +742,9 @@ async def not_relevant_close_context(
     """``(scoping, gate_answered)`` for an agent's ``not_relevant`` close (#6415, ``rules.not_relevant_close_refusal``).
 
     *scoping* is ``{verdict, score, bar, below_bar_settled}`` of the newest scoping verdict: the one *note*
-    states in this same write (with its *relevance* record), else the newest stored ``Verdict scoping:``
-    note and the ``relevance`` event written at its instant. A record without the flag takes it from the
+    states in this same write (with its *relevance* record), else the case's current stored one
+    (``ctem_case_scoping_origin.current_scoping``: never a folded case's over its own, #6450) and the
+    ``relevance`` event written at its instant. A record without the flag takes it from the
     newest earlier record with the same score and bar (the same scoring, restated); a verdict with no record
     takes the newest stored record's flag, except ``proven not affected`` (an exposure proof settles it).
     *gate_answered*: a person answered a ``ctem.`` gate of the case (a ``gate`` event ``answered``).
@@ -758,24 +767,20 @@ async def not_relevant_close_context(
         and str(getattr(row, "from_value", None) or "").startswith("ctem.")
         for row in rows
     )
+    verdict = loop.scoping_verdict(note)
+    current = current_scoping(rows) if verdict is None else None
+    if verdict is None and current is None:
+        return None, gate_answered
     stored: list[tuple[Any, dict[str, Any]]] = []
-    for row in rows:
+    for row in current[1] if current is not None else own_events(rows):
         if getattr(row, "kind", None) == loop.RELEVANCE_KIND:
             read = loop.relevance_of(getattr(row, "evidence", None))
             if read:
                 stored.append((rules.as_utc(getattr(row, "at", None)), read))
     records = [record for _, record in stored]
-    verdict = loop.scoping_verdict(note)
-    record: dict[str, Any] | None = relevance if verdict is not None else None
-    if verdict is None:
-        notes = [
-            row
-            for row in rows
-            if getattr(row, "kind", None) == "note" and loop.scoping_verdict(getattr(row, "reason", None))
-        ]
-        if not notes:
-            return None, gate_answered
-        newest = notes[-1]
+    record: dict[str, Any] | None = relevance if current is None else None
+    if current is not None:
+        newest = current[0]
         verdict = loop.scoping_verdict(newest.reason)
         at = rules.as_utc(getattr(newest, "at", None))
         record = next((r for when, r in reversed(stored) if when is not None and when == at), None)
@@ -1694,7 +1699,10 @@ async def merge_cases(
 
     #5690: the survivor takes the most urgent severity of itself and the merged cases with the earliest
     SLA of that severity, and the earliest due date of the merged cases when it has none
-    (:func:`_take_priority`); never relaxes. One ``note`` event records what it took.
+    (:func:`_take_priority`); never relaxes. One ``note`` event records what it took. #6450: a merged case
+    whose scoping verdict is ``proven not affected`` gives none of them, and the scoping events of every
+    merged case are marked with their case, so the survivor's own verdict stays the current one
+    (``ctem_case_scoping_origin``).
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -1716,9 +1724,11 @@ async def merge_cases(
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
     # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
-    taken = _take_priority(target, [cases[s] for s in wanted])
+    settled = await not_affected_cases(db, wanted)
+    taken = _take_priority(target, [cases[s] for s in wanted if s not in settled])
     if taken:
         db.add(_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
+    await mark_merged_scoping(db, wanted)
     from app.services import ctem_case_owner
 
     # #5460: the survivor's own owner event, read before the merged cases' events join its history.

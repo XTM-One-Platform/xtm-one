@@ -5280,7 +5280,8 @@ def breached(case: CtemCase, now: datetime) -> bool:
     )
 
 
-#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the newest one holding.
+#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the case's own newest one
+#: holding over a folded case's (``ctem_case_scoping_origin.current_scoping``, #6450).
 _SCOPING_VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
 #: The verdicts of the scoping phase.
 SCOPING_UNPROVEN = "unproven"
@@ -7623,8 +7624,14 @@ async def _fold_keeping_urgency(
     reason: str,
     now: datetime,
 ) -> bool:
-    """:func:`_fold_cases`, then, as for any join, the most urgent severity and the earliest SLA win (#5409)."""
-    joined = [survivor, *others]
+    """:func:`_fold_cases`, then, as for any join, the most urgent severity and the earliest SLA win (#5409).
+
+    #6450: a folded case scoped ``proven not affected`` gives neither, as in ``merge_cases``.
+    """
+    from app.services.ctem_case_scoping_origin import not_affected_cases
+
+    settled = await not_affected_cases(db, [c.id for c in others])
+    joined = [survivor, *(c for c in others if c.id not in settled)]
     severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
     slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
     if not await _fold_cases(db, organization_id, vertical, survivor, others, reason, now):
@@ -8152,8 +8159,11 @@ async def below_bar_cves(db: AsyncSession, organization_id: uuid.UUID, vertical:
         .scalars()
         .all()
     )
+    from app.services.ctem_case_scoping_origin import merged_from
+
     newest: dict[Any, dict[str, Any]] = {}
-    for row in records:
+    # #6450: a case's own records come after those of the cases folded into it, so its own newest holds.
+    for row in sorted(records, key=lambda r: merged_from(r) is None):
         if getattr(row, "kind", None) != RELEVANCE_KIND:
             continue
         record = relevance_of(getattr(row, "evidence", None))

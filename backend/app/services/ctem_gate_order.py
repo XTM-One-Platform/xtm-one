@@ -1010,21 +1010,20 @@ UNCONFIRMED_LEAD = "Exposure not confirmed"
 
 
 def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
-    """``{score, bar}`` when the case's newest scoping verdict is ``unproven`` and its newest relevance record is
-    below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given.
+    """``{score, bar}`` when the case's current scoping verdict is ``unproven`` and its newest relevance record is
+    below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given, the case's own
+    before those of a case folded into it (#6450).
     """
     from app.services.ctem_case_loop import RELEVANCE_KIND, SCOPING_UNPROVEN, relevance_of, scoping_verdict
+    from app.services.ctem_case_scoping_origin import current_scoping
     from app.services.ctem_settled_relevance import settled_score
 
-    def _at(row: Any) -> datetime:
-        return _utc(getattr(row, "at", None)) or datetime.min.replace(tzinfo=UTC)
-
-    rows = sorted(events, key=_at)
-    verdicts = [scoping_verdict(getattr(r, "reason", None)) for r in rows if getattr(r, "kind", None) == "note"]
-    verdicts = [v for v in verdicts if v]
-    if not verdicts or verdicts[-1] != SCOPING_UNPROVEN:
+    current = current_scoping(events)
+    if current is None or scoping_verdict(current[0].reason) != SCOPING_UNPROVEN:
         return None
-    records = [relevance_of(getattr(r, "evidence", None)) for r in rows if getattr(r, "kind", None) == RELEVANCE_KIND]
+    records = [
+        relevance_of(getattr(r, "evidence", None)) for r in current[1] if getattr(r, "kind", None) == RELEVANCE_KIND
+    ]
     records = [r for r in records if r]
     if not records:
         return None
