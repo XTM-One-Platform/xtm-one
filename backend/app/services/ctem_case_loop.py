@@ -2022,7 +2022,8 @@ async def open_from_signal(
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
-        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
+        # naming several CVEs is held only when each of them is settled (#6438).
         from app.services.ctem_settled_relevance import hold_on_settled
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
@@ -4144,6 +4145,7 @@ def record_applied_change(
     import json
 
     from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem_detection_platform import detection_platform
 
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
@@ -4165,6 +4167,10 @@ def record_applied_change(
         )
     at = now or datetime.now(UTC)
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
+    # #6381: one key per platform, whatever words the run wrote it in; the text stays the event's ``from``.
+    platform = detection_platform(integration)
+    if platform:
+        detail["platform"] = platform
     techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
     if techniques:
         detail["techniques"] = techniques
@@ -5280,8 +5286,7 @@ def breached(case: CtemCase, now: datetime) -> bool:
     )
 
 
-#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the case's own newest one
-#: holding over a folded case's (``ctem_case_scoping_origin.current_scoping``, #6450).
+#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the newest one holding.
 _SCOPING_VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
 #: The verdicts of the scoping phase.
 SCOPING_UNPROVEN = "unproven"
@@ -7624,14 +7629,8 @@ async def _fold_keeping_urgency(
     reason: str,
     now: datetime,
 ) -> bool:
-    """:func:`_fold_cases`, then, as for any join, the most urgent severity and the earliest SLA win (#5409).
-
-    #6450: a folded case scoped ``proven not affected`` gives neither, as in ``merge_cases``.
-    """
-    from app.services.ctem_case_scoping_origin import not_affected_cases
-
-    settled = await not_affected_cases(db, [c.id for c in others])
-    joined = [survivor, *(c for c in others if c.id not in settled)]
+    """:func:`_fold_cases`, then, as for any join, the most urgent severity and the earliest SLA win (#5409)."""
+    joined = [survivor, *others]
     severities = [c.severity for c in joined if c.severity in _SEVERITY_RANK]
     slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
     if not await _fold_cases(db, organization_id, vertical, survivor, others, reason, now):
@@ -8159,11 +8158,8 @@ async def below_bar_cves(db: AsyncSession, organization_id: uuid.UUID, vertical:
         .scalars()
         .all()
     )
-    from app.services.ctem_case_scoping_origin import merged_from
-
     newest: dict[Any, dict[str, Any]] = {}
-    # #6450: a case's own records come after those of the cases folded into it, so its own newest holds.
-    for row in sorted(records, key=lambda r: merged_from(r) is None):
+    for row in records:
         if getattr(row, "kind", None) != RELEVANCE_KIND:
             continue
         record = relevance_of(getattr(row, "evidence", None))
