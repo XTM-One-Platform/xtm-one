@@ -1018,6 +1018,9 @@ async def test_a_run_built_from_a_page_answer_asks_nothing_itself(monkeypatch):
         placebo_comparison_id=None,
         # Created before runs recorded their launch.
         launch_id=None,
+        # The agent as configured, not a variant.
+        variant_id=None,
+        variant_snapshot=None,
     )
     response = await evaluations_api._build_run_response(
         _Db(), run, missing_snapshots=[], held_reasons={eid: "ai_disabled"}

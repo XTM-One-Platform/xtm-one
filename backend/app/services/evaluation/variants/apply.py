@@ -30,6 +30,7 @@ from app.models.evaluation import EvaluationRun, EvaluationVariant
 from app.models.prompt import Prompt
 from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
+from app.services.evaluation.overrides import EvaluationOverrides
 from app.services.evaluation.variants.ops import Change, check_changes
 
 
@@ -171,10 +172,11 @@ async def variant_overrides(
 
     changes = snapshot_changes(snapshot)
     applied = dict(overrides)
+    current = EvaluationOverrides(overrides)
     stored = _stored_changes(snapshot)
-    skill_versions = dict(applied.get("skill_versions") or {})  # type: ignore[call-overload]
-    substitutes = dict(applied.get("skill_substitutes") or {})  # type: ignore[call-overload]
-    removed_skills = [str(skill_id) for skill_id in applied.get("skill_ids_removed") or []]  # type: ignore[attr-defined]
+    skill_versions = dict(current.get("skill_versions") or {})  # type: ignore[call-overload]
+    substitutes = dict(current.get("skill_substitutes") or {})  # type: ignore[call-overload]
+    removed_skills = [str(skill_id) for skill_id in current.get("skill_ids_removed") or []]  # type: ignore[attr-defined]
     for change in changes:
         kind, element_id = change.target.kind, change.target.element_id
         if kind in ("temperature", "reasoning_effort", "max_iterations", "guardrails"):
