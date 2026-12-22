@@ -26,7 +26,9 @@ def _decision(context: str = CONTEXT, **ask: Any) -> SimpleNamespace:
 
 def _visible(context: str, entries: list[dict[str, Any]]) -> str:
     """The visible context of folding *entries* at once, from the original text."""
-    return fold._with_folded_line({"context": context}, entries)["context"]  # type: ignore[index]
+    ask = fold._with_folded_line({"context": context}, entries)
+    assert isinstance(ask, dict)
+    return str(ask["context"])
 
 
 def _text_after_line(context: str) -> str:
