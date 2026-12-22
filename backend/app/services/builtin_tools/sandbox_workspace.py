@@ -3655,6 +3655,8 @@ def build_sandbox_workspace_tools(
         source=source,
         # A call with a run_id and no stop only waits for a command already running: a read a resumed turn may repeat.
         read_only_call=_run_command_waits_only,
+        # The command's files are saved to the workspace when it ends, which is during that wait.
+        awaits_writes=True,
         # A check run checks the tree the edit tools change: run, edit, run is never an identical repeat (#175).
         recheck_after_write=True,
         # A repeat of a call whose check ended before the worker restart is answered with its saved result.
@@ -4546,6 +4548,8 @@ def build_sandbox_workspace_tools(
             source=source,
             # A poll by run_id only waits for a job already started.
             read_only_call=lambda arguments: bool(str(arguments.get("run_id") or "").strip()),
+            # The rebased files land in the workspace during that poll.
+            awaits_writes=True,
             landed_probe=_rebase_landed,
         ),
         ToolDefinition(

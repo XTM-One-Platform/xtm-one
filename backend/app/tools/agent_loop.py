@@ -149,6 +149,7 @@ from app.tools.base import (
     WriteCoalescing,
     WriteReadBack,
     build_llm_tool_names,
+    call_keeps_cached_reads,
     clip_head_and_tail,
     declared_aliases,
     declared_cosmetic_arguments,
@@ -2644,6 +2645,8 @@ class _ToolSurface:
 
     effective_tools: list[ToolDefinition] | None
     name_map: _ExecutorNameMap
+    #: The definitions as handed in, by ORIGINAL name.
+    definitions: dict[str, ToolDefinition]
     schema_map: dict[str, dict[str, Any]]
     coalescing_map: dict[str, WriteCoalescing]
     execution_timeouts: dict[str, int]
@@ -2698,6 +2701,7 @@ def _build_tool_surface(tools: list[ToolDefinition] | None) -> _ToolSurface:
     return _ToolSurface(
         effective_tools=effective_tools,
         name_map=name_map,
+        definitions={t.name: t for t in tools or ()},
         schema_map={td.name: td.input_schema for td in effective_tools or []},
         coalescing_map={td.name: td.coalesce for td in effective_tools or [] if td.coalesce is not None},
         execution_timeouts={td.name: td.execution_timeout for td in effective_tools or [] if td.execution_timeout > 0},
@@ -4643,7 +4647,8 @@ def _is_write_tool(tool_name: str) -> bool:
 
     Mutating tools must ALWAYS execute (never be served from or stored in the
     dedup cache) AND must invalidate the read cache when they run — see
-    ``_is_dedup_exempt`` and the invalidate-on-write logic in the loop.
+    ``_is_dedup_exempt`` and the loop's ``_clears_read_cache``, where a call
+    its definition declares read-only leaves the cache as it is.
     """
     return _tool_rw_class(tool_name) == "write"
 
@@ -12037,6 +12042,15 @@ async def run_agent_loop(
             return None
         return entry
 
+    def _clears_read_cache(orig_name: str, arguments: dict[str, Any] | None) -> bool:
+        """Whether an executed call drops every cached read: a write may have changed what they show.
+
+        A tool whose name the classifier does not know reads as a write; its
+        definition's read-only declaration wins (#4596), read from the current
+        surface, which a refresh inside the turn rebuilds. No declaration: a write.
+        """
+        return _is_write_tool(orig_name) and not call_keeps_cached_reads(_surface.definitions.get(orig_name), arguments)
+
     def _forget_reads_after_pause() -> None:
         """A pause that really waited: every cached read may be stale now.
 
@@ -18133,7 +18147,9 @@ async def run_agent_loop(
                     # mutation may still have applied server-side.  A write
                     # also resets the near-duplicate counts: re-reading after
                     # a mutation is legitimate, not a loop.
-                    if _tc_is_write:
+                    # A call its tool declares read-only is no write, whatever
+                    # its name reads as (``_clears_read_cache``, #4596).
+                    if _clears_read_cache(_tc_orig_name, tc.arguments):
                         tool_result_cache.clear()
                         near_duplicate_counts.clear()
                     # The breaker's reset needs the write to have TAKEN EFFECT
@@ -18617,10 +18633,15 @@ async def run_agent_loop(
                 # leaks into the next iteration.  The full ``.clear()`` is
                 # correct and cheap: writes are far rarer than reads, so
                 # re-executing a few reads is negligible next to correctness.
+                # A call its tool declares read-only is no write, whatever its
+                # name reads as (``_clears_read_cache``, #4596).
                 _executed_names = [
                     _tool_name_map.get(tool_calls[_ci].name, tool_calls[_ci].name) for _ci in _exec_indices
                 ]
-                if any(_is_write_tool(_name) for _name in _executed_names):
+                if any(
+                    _clears_read_cache(_name, tool_calls[_ci].arguments)
+                    for _ci, _name in zip(_exec_indices, _executed_names, strict=True)
+                ):
                     tool_result_cache.clear()
                     near_duplicate_counts.clear()
                 if any(_loop_breaker_write_resets(_name) for _name in _effective_writes):

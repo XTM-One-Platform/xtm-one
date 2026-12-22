@@ -23,6 +23,8 @@ Dedup eligibility is read/write aware (reuses the security-graded
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, FileRef
@@ -544,6 +546,88 @@ async def test_write_execution_invalidates_read_cache_sequential(_quiet_langfuse
     )
     # c3 re-executed -> no cache marker.
     assert _DEDUP_CACHE_MARKER not in _tool_messages(messages, "c3")[0].content
+
+
+_UNKNOWN_VERB = "inspect_my_traces"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [True, False], ids=["parallel", "sequential"])
+@pytest.mark.parametrize(
+    ("declared", "arguments", "served"),
+    [
+        pytest.param({"read_only": True}, {}, True, id="read-only"),
+        pytest.param({"read_only_call": lambda a: a.get("mode") == "get"}, {"mode": "get"}, True, id="read-only-call"),
+        pytest.param({"read_only_call": lambda a: a.get("mode") == "get"}, {"mode": "set"}, False, id="writing-call"),
+        pytest.param({}, {}, False, id="undeclared"),
+        pytest.param({"read_only": True, "awaits_writes": True}, {}, False, id="waits-for-a-write"),
+        pytest.param({"read_only": True}, {"to_workset": {}}, False, id="stores-in-the-workset"),
+    ],
+)
+async def test_an_unknown_verb_keeps_the_read_cache_only_when_declared_read_only(
+    _quiet_langfuse: None, parallel: bool, declared: dict[str, Any], arguments: dict[str, Any], served: bool
+) -> None:
+    """#4596: the name classifier reads an unknown verb as a write. The tool's
+    own declaration for that call decides whether the cached reads survive it."""
+    assert _is_write_tool(_UNKNOWN_VERB), "the premise"
+    executed: list[str] = []
+    callable_exec = CallableToolExecutor()
+    for name in ("search_things", "get_other", _UNKNOWN_VERB):
+
+        async def _handler(_name: str = name, **kwargs: Any) -> str:
+            executed.append(_name)
+            return f"result of {_name}"
+
+        callable_exec.register(name, _handler)
+    composite = CompositeToolExecutor()
+    composite.add_tools(
+        [
+            ToolDefinition(name="search_things", description="d"),
+            ToolDefinition(name="get_other", description="d"),
+            ToolDefinition(name=_UNKNOWN_VERB, description="d", **declared),
+        ],
+        callable_exec,
+    )
+    middle = [ToolCall(id="c2", name=_UNKNOWN_VERB, arguments=arguments)]
+    if parallel:
+        middle.append(ToolCall(id="c2b", name="get_other", arguments={}))
+    llm = _ScriptedLLM(
+        [
+            _tool_call_response(ToolCall(id="c1", name="search_things", arguments={"q": "x"})),
+            _tool_call_response(*middle),
+            _tool_call_response(ToolCall(id="c3", name="search_things", arguments={"q": "x"})),
+            ChatResponse(content="Done.", model="stub"),
+        ]
+    )
+    messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
+    await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+    )
+
+    assert executed.count(_UNKNOWN_VERB) == 1
+    assert executed.count("search_things") == (1 if served else 2)
+    assert _tool_messages(messages, "c3")[0].content.startswith(_DEDUP_CACHE_MARKER) is served
+
+
+def test_the_tools_that_wait_for_a_workspace_job_declare_awaits_writes() -> None:
+    """A poll of a check run or of a rebase ends when the job's files land: a
+    ``sandbox_read_file`` from before the poll must run again (#4596)."""
+    from pathlib import Path
+
+    from app.services.builtin_tools import sandbox_workspace as sw
+
+    assert not _is_write_tool("sandbox_read_file"), "the premise: a read the cache would replay"
+    source = Path(sw.__file__).read_text(encoding="utf-8")
+    for name, end in (
+        ("sandbox_run_command", "landed_probe=_run_command_landed"),
+        ("sandbox_checkout_rebase", "landed_probe=_rebase_landed"),
+    ):
+        start = source.index(f'name="{name}"')
+        assert "awaits_writes=True" in source[start : source.index(end, start)], name
 
 
 # ─────────────────────────────────────────────────────────────────────────
