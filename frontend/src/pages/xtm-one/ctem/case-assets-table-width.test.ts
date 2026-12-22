@@ -1,6 +1,7 @@
 // The case asset table fits its box at 1080 in every language (B1 of UX round 1 on #6353, S2 retest clause h of #6345:
 // fr drew 803 px in a 796 px wrapper). Below 56rem of table the "No data" reason wraps under its badge and the Running
-// version cell truncates at 9rem with the shared tooltip; at 56rem and wider both keep one line.
+// version cell truncates at 9rem with the shared tooltip; at 56rem and wider the badge keeps one line and the cell a wider
+// cap, so a device of many products never pushes the table past its box (#6477).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,10 +31,11 @@ describe("CaseAssetsCard table width", () => {
     expect(badge).toContain("@4xl:flex-nowrap");
   });
 
-  it("truncates the Running version at 9rem under 56rem of table, whole at 56rem and wider", () => {
+  it("truncates the Running version at 9rem under 56rem of table, and at a wider cap above", () => {
     const running = column("running");
     expect(running).toContain("<TruncatedText");
-    expect(running).toMatch(/min-w-0 max-w-\[9rem\] @4xl:max-w-none/);
+    expect(running).toMatch(/min-w-0 max-w-\[9rem\] @4xl:max-w-\[\d+rem\] @7xl:max-w-\[\d+rem\]/);
+    expect(running).not.toContain("max-w-none");
     expect(running).not.toContain("max-w-[12rem]");
   });
 });
