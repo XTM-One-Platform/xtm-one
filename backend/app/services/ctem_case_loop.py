@@ -2022,7 +2022,8 @@ async def open_from_signal(
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
-        # case not_relevant with a not-relevant record) opens nothing either, active or passive.
+        # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
+        # naming several CVEs is held only when each of them is settled (#6438).
         from app.services.ctem_settled_relevance import hold_on_settled
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
@@ -4144,6 +4145,7 @@ def record_applied_change(
     import json
 
     from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem_detection_platform import detection_platform
 
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
@@ -4165,6 +4167,10 @@ def record_applied_change(
         )
     at = now or datetime.now(UTC)
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
+    # #6381: one key per platform, whatever words the run wrote it in; the text stays the event's ``from``.
+    platform = detection_platform(integration)
+    if platform:
+        detail["platform"] = platform
     techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
     if techniques:
         detail["techniques"] = techniques

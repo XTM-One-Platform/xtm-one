@@ -326,6 +326,9 @@ async def run_general_chat(
     # on the reply.
     withheld_integration_bindings: list[dict] = []
     invalid_integration_bindings: list[dict] = []
+    # The providers whose tools this turn is given: a note about one skipped
+    # integration says its provider's other ones work.
+    available_integration_providers: set[str] = set()
     if session_integration_ids is not None:
         # The session's integrations replace the configured ones, restricted to
         # what the chatting user may see and use.
@@ -736,6 +739,7 @@ async def run_general_chat(
     # --- Integration tools ---
     if ga_integration_bindings:
         try:
+            from app.services.integration_credentials import providers_with_tools
             from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
 
             # Integration tool building can refresh expiring OAuth tokens
@@ -767,6 +771,7 @@ async def run_general_chat(
             invalid_integration_bindings = list(_ga_build_context.get("missing_integration_bindings") or [])
             if integ_defs:
                 composite.add_tools(integ_defs, integ_exec)
+                available_integration_providers = providers_with_tools(integ_defs)
         except Exception as e:
             # GA runs with NO integration tools. ERROR-level because the
             # user-visible symptom ("Filigran AI did nothing") has no
@@ -1205,7 +1210,10 @@ async def run_general_chat(
         from app.services.prompt_guard import insert_before_safety_anchor
 
         system_prompt = insert_before_safety_anchor(
-            system_prompt, format_unshared_oauth_prompt_note(withheld_integration_bindings)
+            system_prompt,
+            format_unshared_oauth_prompt_note(
+                withheld_integration_bindings, available_providers=available_integration_providers
+            ),
         )
     if invalid_integration_bindings:
         from app.services.integration_credentials import (
@@ -1214,7 +1222,10 @@ async def run_general_chat(
         from app.services.prompt_guard import insert_before_safety_anchor
 
         system_prompt = insert_before_safety_anchor(
-            system_prompt, format_invalid_integration_prompt_note(invalid_integration_bindings)
+            system_prompt,
+            format_invalid_integration_prompt_note(
+                invalid_integration_bindings, available_providers=available_integration_providers
+            ),
         )
 
     # ── System prompt size observability ─────────────────────────────
