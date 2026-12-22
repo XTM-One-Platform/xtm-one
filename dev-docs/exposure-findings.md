@@ -241,7 +241,10 @@ so the next attempt goes on after the last accepted page and a finding sent by
 a cut run is still withdrawn once it is closed. A resumed run read the tail
 alone: it withdraws nothing, the next read from the first finding does. One
 page read walks `SCAN_ROWS` (5,000) rows at most, whatever its filters reject,
-so a page may be short or empty and still name a next cursor. A pushed finding
+so a page may be short or empty and still name a next cursor. The bound holds
+only on an ordered index walk, so these reads run in `in_index_order`: with a
+sort allowed, a planner that expects few rows reads all that remain and sorts
+them. A pushed finding
 is stamped `last_used_at` by its row id, every 6 hours at most
 (`mark_ids_used`), never by its finding key, which many assets share.
 

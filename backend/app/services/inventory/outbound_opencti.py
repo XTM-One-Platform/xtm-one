@@ -594,7 +594,15 @@ def finding_pages(
 
     from app.models.exposure_finding import ExposureFinding
     from app.services.exposure_distribution import FindingPager
-    from app.services.exposure_findings import SCAN_ROWS, after_cursor, count_after, filter_clauses, scan_end, up_to
+    from app.services.exposure_findings import (
+        SCAN_ROWS,
+        after_cursor,
+        count_after,
+        filter_clauses,
+        in_index_order,
+        scan_end,
+        up_to,
+    )
 
     f = ExposureFinding
     flt = finding_filter(filters)
@@ -618,10 +626,11 @@ def finding_pages(
         if cursor is not None:
             page = page.where(after_cursor(cursor))
         # #6495: one statement walks a bounded number of rows, whatever its filters reject; a page may be short.
-        end = await scan_end(db, organization_id, cursor, max(SCAN_ROWS, FINDINGS_PAGE))
-        if end is not None:
-            page = page.where(up_to(end))
-        rows = (await db.execute(page.order_by(f.last_seen_at.desc(), f.id.desc()).limit(FINDINGS_PAGE))).all()
+        async with in_index_order(db):
+            end = await scan_end(db, organization_id, cursor, max(SCAN_ROWS, FINDINGS_PAGE))
+            if end is not None:
+                page = page.where(up_to(end))
+            rows = (await db.execute(page.order_by(f.last_seen_at.desc(), f.id.desc()).limit(FINDINGS_PAGE))).all()
         # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
         out: list[dict[str, Any]] = []
         for row in rows:

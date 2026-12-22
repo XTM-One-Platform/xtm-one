@@ -31,7 +31,8 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -1444,6 +1445,22 @@ def after_cursor(cursor: tuple[datetime, uuid.UUID]) -> Any:
 SCAN_ROWS = 5_000
 
 
+@asynccontextmanager
+async def in_index_order(db: AsyncSession) -> AsyncIterator[None]:
+    """The reads of the block follow the index that holds their order, never a sort of every row left (#6495).
+
+    A ``LIMIT`` bounds an ordered index walk, not a sort. Where the planner expects few rows (statistics missing or
+    behind, or the end of the table) it reads all that remain through another index and sorts them: 20,300 rows for a
+    bound of 1,000. ``enable_sort`` is off for this transaction alone and put back after the block; when a read fails,
+    the rollback puts it back.
+    """
+    previous = (
+        await db.execute(select(func.current_setting("enable_sort"), func.set_config("enable_sort", "off", True)))
+    ).one()[0]
+    yield
+    await db.execute(select(func.set_config("enable_sort", previous, True)))
+
+
 async def scan_end(
     db: AsyncSession, organization_id: uuid.UUID, cursor: tuple[datetime, uuid.UUID] | None, rows: int = SCAN_ROWS
 ) -> tuple[datetime, uuid.UUID] | None:
@@ -1451,7 +1468,7 @@ async def scan_end(
 
     #6495: a page read walks the order until it has filled its page, so a long run of rows its filters reject made
     one statement as long as the run. A read bounded by this position walks *rows* rows at most. Answered from
-    ``ix_exposure_findings_org_last_seen`` alone.
+    ``ix_exposure_findings_org_last_seen`` alone, inside :func:`in_index_order`.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
@@ -1502,10 +1519,14 @@ async def list_findings(
     page = select(F).where(*clauses)
     if cursor is not None:
         page = page.where(after_cursor(cursor))
-    end = await scan_end(db, organization_id, cursor, scan_rows) if scan_rows else None
-    if end is not None:
-        page = page.where(up_to(end))
-    rows = list((await db.execute(page.order_by(F.last_seen_at.desc(), F.id.desc()).limit(limit + 1))).scalars().all())
+    page = page.order_by(F.last_seen_at.desc(), F.id.desc()).limit(limit + 1)
+    end = None
+    if scan_rows:
+        async with in_index_order(db):
+            end = await scan_end(db, organization_id, cursor, scan_rows)
+            rows = list((await db.execute(page.where(up_to(end)) if end is not None else page)).scalars().all())
+    else:
+        rows = list((await db.execute(page)).scalars().all())
     more = len(rows) > limit
     rows = rows[:limit]
     answer: dict[str, Any] = {"findings": [to_dict(r) for r in rows]}

@@ -244,23 +244,19 @@ async def test_no_connection_is_held_while_opencrq_is_called(db: ScratchDatabase
 
 
 async def _statements_rows(db: ScratchDatabase, read: Any) -> list[int]:
-    """The rows each SELECT of *read* walked, from ``EXPLAIN ANALYZE`` of the statement as sent."""
-    seen: list[tuple[str, Any]] = []
+    """The rows each SELECT of *read* walked: ``EXPLAIN ANALYZE`` just before it, in its own transaction."""
+    walked: list[int] = []
 
-    def before(_c: Any, _cur: Any, statement: str, parameters: Any, _ctx: Any, _many: Any) -> None:
+    def before(conn: Any, _cur: Any, statement: str, parameters: Any, _ctx: Any, _many: Any) -> None:
         if statement.startswith("SELECT") and "FROM exposure_findings" in statement:
-            seen.append((statement, parameters))
+            plan = conn.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters).scalar_one()
+            walked.append(_walked(plan[0]["Plan"]))
 
     event.listen(db.engine.sync_engine, "before_cursor_execute", before)
     try:
         await read()
     finally:
         event.remove(db.engine.sync_engine, "before_cursor_execute", before)
-    walked: list[int] = []
-    async with db.engine.connect() as conn:
-        for statement, parameters in seen:
-            plan = (await conn.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters)).scalar_one()
-            walked.append(_walked(plan[0]["Plan"]))
     return walked
 
 
@@ -270,9 +266,10 @@ def _walked(node: dict[str, Any]) -> int:
     return sum(_walked(child) for child in node.get("Plans", []))
 
 
+@pytest.mark.parametrize("analyzed", [True, False])  # without statistics the planner prefers a sort of every row left
 @pytest.mark.parametrize("module", ["opencrq", "opencti"])
 async def test_a_page_read_across_a_long_run_of_rejected_rows_stays_bounded(
-    db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch, module: str
+    db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch, module: str, analyzed: bool
 ) -> None:
     monkeypatch.setattr(ef, "SCAN_ROWS", 1_000)
     pages, size = (ev, "PAGE_SIZE") if module == "opencrq" else (outbound_opencti, "FINDINGS_PAGE")
@@ -280,10 +277,11 @@ async def test_a_page_read_across_a_long_run_of_rejected_rows_stays_bounded(
     await _insert(db, rows=150, integration="a", at=NOW)
     await _insert(db, rows=20_000, integration="b", state="fixed", at=NOW - timedelta(minutes=1))
     await _insert(db, rows=150, integration="c", at=NOW - timedelta(minutes=2))
-    async with db.engine.connect() as conn:
-        await (await conn.execution_options(isolation_level="AUTOCOMMIT")).execute(
-            text("VACUUM (ANALYZE, PARALLEL 0) exposure_findings")
-        )
+    if analyzed:
+        async with db.engine.connect() as conn:
+            await (await conn.execution_options(isolation_level="AUTOCOMMIT")).execute(
+                text("VACUUM (ANALYZE, PARALLEL 0) exposure_findings")
+            )
     read: list[str] = []
 
     async def whole() -> None:
@@ -292,6 +290,7 @@ async def test_a_page_read_across_a_long_run_of_rejected_rows_stays_bounded(
             async for page in pager.pages_iter():
                 read.extend(f["id"] for f in page)
             assert pager.whole
+            assert (await session.execute(text("SHOW enable_sort"))).scalar_one() == "on"  # put back after each page
 
     walked = await _statements_rows(db, whole)
     assert read == await _open_ids(db)  # every open finding once, in order: the bound skips none
