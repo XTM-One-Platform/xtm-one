@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
+from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody
 
 #: A per-target correlation suffix keeps one ticket per (case, target): ``xtm-ctem-<case16>`` + ``-<target>``.
 TARGET_SEPARATOR = "-"
@@ -556,6 +557,15 @@ class GitHubIssuesAdapter:
     async def rewrite_body(self, key: str, draft: Any) -> None:
         """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
         await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
+
+    async def read_body(self, key: str) -> RemoteBody:
+        """#6448: the issue body as it is now, and whether the issue carries a correlation label of the sync."""
+        issue = await self._call("get", self._issue_path(key), f"read the body of {key}")
+        labels = [label.get("name") if isinstance(label, dict) else label for label in issue.get("labels") or []]
+        return RemoteBody(
+            text=str(issue.get("body") or ""),
+            stamped=any(str(label or "").startswith(CORRELATION_LABEL_PREFIX) for label in labels),
+        )
 
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})

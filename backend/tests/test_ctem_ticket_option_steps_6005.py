@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
@@ -34,9 +35,11 @@ class _RewriteAdapter(FakeAdapter):
         super().__init__()
         self.drafts: list[tuple[str, tk.TicketDraft]] = []
         self.rewrite_fail = fail
+        self.body = ""
 
     async def create(self, draft: tk.TicketDraft) -> tk.RemoteTicket:
         self.drafts.append(("create", draft))
+        self.body = draft.description
         created: tk.RemoteTicket = await super().create(draft)
         return created
 
@@ -44,6 +47,10 @@ class _RewriteAdapter(FakeAdapter):
         if self.rewrite_fail:
             raise tk.TicketingError(self.rewrite_fail)
         self.drafts.append(("rewrite", draft))
+        self.body = draft.description
+
+    async def read_body(self, key: str) -> ownership.RemoteBody:
+        return ownership.RemoteBody(self.body, stamped=True)
 
 
 def _db() -> AsyncSession:
@@ -156,9 +163,8 @@ async def test_a_body_left_unchanged_says_why() -> None:
     await tk.ensure_ticket(_db(), case, _ad(adapter), SYNC, integration="jira", now=NOW, steps=B_ONLY)
     written, note = await tk.rewrite_steps(_db(), case, _ad(FakeAdapter()), SYNC, A_ONLY, now=NOW)
     assert not written and "cannot be rewritten" in note
-    written, note = await tk.rewrite_steps(
-        _db(), case, _ad(_RewriteAdapter(fail="Jira refused")), SYNC, A_ONLY, now=NOW
-    )
+    adapter.rewrite_fail = "Jira refused"
+    written, note = await tk.rewrite_steps(_db(), case, _ad(adapter), SYNC, A_ONLY, now=NOW)
     assert not written and "refused" in note and tk.recorded_plan(tk.managed_ticket(case)) == B_ONLY
 
 

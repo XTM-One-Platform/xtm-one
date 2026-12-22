@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_gate_order
+from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
 
@@ -82,6 +83,9 @@ class Adapter:
     async def rewrite_body(self, key: str, draft: tk.TicketDraft) -> None:
         self.rewrites += 1
         self.body = draft.description
+
+    async def read_body(self, key: str) -> ownership.RemoteBody:
+        return ownership.RemoteBody(self.body, stamped=True)
 
     async def add_labels(self, key: str, labels: list[str]) -> None:
         self.labels = list(dict.fromkeys([*self.labels, *labels]))
@@ -160,7 +164,10 @@ def _three(*, pre_fix: bool = False) -> tuple[list[CtemCase], Session, Adapter]:
     correlation = tk.correlation_of(b)
     for case in (a, b, c):
         _link(case, correlation, body_format=tk.BODY_FORMAT if pre_fix else None)
-    return [a, b, c], Session([a, b, c]), Adapter()
+    adapter = Adapter()
+    # The ticket the sync opened for B alone, with the label it opened it with.
+    adapter.body = tk.draft_of(b, SYNC, base_url=BASE, now=NOW).description
+    return [a, b, c], Session([a, b, c]), adapter
 
 
 def _assert_shared(cases: list[CtemCase], adapter: Adapter) -> None:
@@ -197,7 +204,7 @@ async def test_a_ticket_shared_by_three_cases_has_one_rendering_in_any_sync_orde
 @pytest.mark.asyncio
 async def test_a_pre_fix_shared_ticket_is_rebuilt_once_at_its_next_sync() -> None:
     cases, db, adapter = _three(pre_fix=True)
-    adapter.body = "the body of case C alone"
+    adapter.body = tk.draft_of(cases[2], SYNC, base_url=BASE, now=NOW).description
     await tk.sync_case(db, cases[2], adapter, SYNC, integration="jira", base_url=BASE, now=NOW)  # type: ignore[arg-type]
     _assert_shared(cases, adapter)
     assert adapter.rewrites == 1
