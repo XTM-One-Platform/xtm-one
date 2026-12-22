@@ -56,8 +56,6 @@ def test_patch_case_keeps_the_version_evidence_option_and_recommends_it() -> Non
     assert measurement.option_outcome(out["options"][0]) == "closes"
     assert measurement.option_outcome(out["options"][1]) == "not_closing"
     assert measurement.option_outcome(out["options"][2]) == "not_closing"
-    # The recommendation never sits on an option that announces it does not close the case.
-    assert measurement.closing_recommendation(out)["recommendation"] == out["recommendation"]
 
 
 def test_patch_case_keeps_the_agent_recommendation_among_closing_options() -> None:
@@ -79,9 +77,8 @@ def test_patch_case_keeps_the_agent_recommendation_among_closing_options() -> No
 
 
 def test_patch_case_without_a_closing_option_recommends_the_read_only_version_check() -> None:
-    # #2970: the version read-back is offered and recommended, never the payload build of the stock completion.
-    # #5322: the agent's launch is kept, but before any completion the version check is advised over it.
-    ask = {**_PATCH_ASK, "options": [{"key": "A", "label": "Launch", "effect": "runs it"}]}
+    # #2970: with no agent recommendation, the version read-back, never the payload build of the stock completion.
+    ask = {**_PATCH_ASK, "options": [{"key": "A", "label": "Launch", "effect": "runs it"}], "recommendation": None}
     out = _complete(ask, patch_case=True)
     assert [o["label"] for o in out["options"]] == ["Launch", scenario_mod.VERSION_CHECK_OPTION["label"]] + [
         o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS

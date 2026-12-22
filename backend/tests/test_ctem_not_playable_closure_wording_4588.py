@@ -72,12 +72,15 @@ def test_validation_options_end_with_one_not_closing_sentence_and_no_contrary_cl
     assert by_label["Sample validation"]["effect"].startswith("Runs on 3 endpoints.")
 
 
-def test_the_version_read_closes_and_is_recommended() -> None:
-    options, recommendation = _options(_ASK)
+def test_the_version_read_closes_and_is_recommended_without_an_agent_pick() -> None:
+    options, recommendation = _options({**_ASK, "recommendation": ""})
     version = next(o for o in options if o["label"] == "Read the installed version")
     assert version["effect"].endswith("Its pass closes the case.")
     assert version["effect"].count("closes the case") == 1
     assert recommendation == version["key"]
+    # #6474: the agent's own pick is never moved.
+    options, recommendation = _options(_ASK)
+    assert next(o for o in options if o["key"] == recommendation)["label"] == "Validate on the reduced scenario"
 
 
 def test_a_claim_alone_never_makes_a_validation_option_close_a_patch_case() -> None:

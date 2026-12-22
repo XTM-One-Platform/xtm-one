@@ -133,9 +133,8 @@ _PACKAGE = {
 }
 
 
-def test_not_playable_card_states_it_and_advises_the_completion_over_a_launch() -> None:
+def test_not_playable_card_states_it_and_keeps_the_agent_recommendation() -> None:
     # #4817: only a scenario with no playable technique gets the not-playable card.
-    # #5322: the agent's launch is kept, the completion recommended before any completion pass.
     db, case = _Db(), _case()
     _record(db, case, techniques_playable=0, playable_tests="")
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
@@ -149,7 +148,7 @@ def test_not_playable_card_states_it_and_advises_the_completion_over_a_launch() 
         "Validate manually",
         "Reject and clean up",
     ]
-    assert out["recommendation"] == "B"
+    assert out["recommendation"] == "A"
     # The launch question is replaced: the card says the scenario is not playable.
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "launch" not in out["question"].lower()
