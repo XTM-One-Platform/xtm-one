@@ -331,6 +331,64 @@ def _md_inline(text: str) -> list[dict[str, Any]]:
     return nodes
 
 
+_ADF_MARKS = {"strong": "**", "em": "_", "strike": "~~", "code": "`"}
+#: The ADF containers :func:`adf_to_marked_text` writes without naming them: their text says what they hold.
+_ADF_PLAIN = frozenset({"doc", "paragraph", "heading", "bulletList", "orderedList", "listItem", "codeBlock"})
+
+
+def _adf_run(node: dict[str, Any]) -> tuple[str, str, str]:
+    """The opening marks, the text and the closing marks of one ADF text node."""
+    marks = [m for m in node.get("marks") or [] if isinstance(m, dict)]
+    kinds = [str(m.get("type") or "") for m in marks]
+    signs = "".join(sorted(_ADF_MARKS.get(kind, f"<{kind}>") for kind in kinds if kind != "link"))
+    href = next((str((m.get("attrs") or {}).get("href") or "") for m in marks if m.get("type") == "link"), "")
+    return (f"{signs}[", node.get("text", ""), f"]({href}){signs}") if href else (signs, node.get("text", ""), signs)
+
+
+def adf_to_marked_text(node: Any) -> str:
+    """An ADF tree as text that keeps what a person can change in it (#6448).
+
+    Unlike :func:`adf_to_text`, a struck, bold or linked text keeps its marks, a list its order, and a node
+    that holds no text (an image, a date, a task's box) is named, so two bodies that differ read differently.
+    Consecutive runs with the same marks are joined: the split of a text into nodes is Jira's own.
+    """
+    if not isinstance(node, dict):
+        return str(node or "")
+    kind = str(node.get("type") or "")
+    if kind == "hardBreak":
+        return "\n"
+    if kind == "rule":
+        return "---\n"
+    out: list[str] = []
+    if kind not in _ADF_PLAIN:
+        attrs = node.get("attrs") or {}
+        named = " ".join(str(attrs[k]) for k in ("id", "url", "text", "state", "timestamp") if attrs.get(k))
+        out.append(f"[{kind}{' ' + named if named else ''}]")
+    open_run: tuple[str, str, str] | None = None
+    for index, child in enumerate(node.get("content") or []):
+        if isinstance(child, dict) and child.get("type") == "text":
+            run = _adf_run(child)
+            if open_run is not None and (open_run[0], open_run[2]) == (run[0], run[2]):
+                open_run = (run[0], open_run[1] + run[1], run[2])
+                continue
+            if open_run is not None:
+                out.append("".join(open_run))
+            open_run = run
+            continue
+        if open_run is not None:
+            out.append("".join(open_run))
+            open_run = None
+        if kind == "orderedList":
+            out.append(f"{int((node.get('attrs') or {}).get('order') or 1) + index}. ")
+        elif kind == "bulletList":
+            out.append("- ")
+        out.append(adf_to_marked_text(child))
+    if open_run is not None:
+        out.append("".join(open_run))
+    text = "".join(out)
+    return text if kind in {"doc", "bulletList", "orderedList", "listItem"} or text.endswith("\n") else text + "\n"
+
+
 def markdown_to_adf(text: str) -> dict[str, Any]:
     """A small Markdown subset as an Atlassian Document Format doc (#5688), so a Jira body reads like GitHub's.
 

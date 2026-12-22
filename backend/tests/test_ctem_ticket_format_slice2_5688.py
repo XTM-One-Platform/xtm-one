@@ -12,6 +12,7 @@ import pytest
 
 from app.integrations.providers.jira._common import markdown_to_adf
 from app.models.ctem_case import CtemCase
+from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
@@ -180,11 +181,18 @@ class _Adapter:
     def __init__(self, fail: bool = False) -> None:
         self.written: list[tuple[str, tk.TicketDraft]] = []
         self.fail = fail
+        self.body = (
+            "Why:\nCTEM case: " + BRACKETED + "\nCorrelation: xtm-ctem-abc (keep it: XTM One finds this ticket by it)"
+        )
 
     async def rewrite_body(self, key: str, draft: tk.TicketDraft) -> None:
         if self.fail:
             raise tk.TicketingError("Jira refused")
         self.written.append((key, draft))
+        self.body = draft.description
+
+    async def read_body(self, key: str) -> ownership.RemoteBody:
+        return ownership.RemoteBody(self.body, stamped=True)
 
 
 @pytest.fixture
