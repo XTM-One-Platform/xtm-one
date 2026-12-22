@@ -2590,7 +2590,10 @@ async def get_case(
     events = list(
         (
             await db.execute(
-                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id).order_by(CtemCaseEvent.at.desc())
+                select(CtemCaseEvent)
+                .where(CtemCaseEvent.case_id == case.id)
+                # The id settles entries of one instant (#6473), so chained history pages serve each once.
+                .order_by(CtemCaseEvent.at.desc(), CtemCaseEvent.id.desc())
             )
         ).scalars()
     )

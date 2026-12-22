@@ -1732,6 +1732,8 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
         named["merged_from"] = origin
         reason = f"From a case merged into this one: {reason}" if reason else reason
     return {
+        # The entry's own id (#6473): what a decision item names and get_ctem_case reads back.
+        "id": str(row.id) if getattr(row, "id", None) else None,
         **named,
         "at": row.at.isoformat() if row.at else None,
         "actor": row.actor,

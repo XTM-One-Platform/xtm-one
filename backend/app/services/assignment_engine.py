@@ -8386,6 +8386,7 @@ async def execute_assignment_run(
                             tool_call_id=m.get("tool_call_id"),
                             name=m.get("name"),
                             not_run=m.get("not_run"),
+                            tool_reveal=m.get("tool_reveal"),
                         )
                     )
                 messages = restored

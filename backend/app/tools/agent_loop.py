@@ -11436,12 +11436,15 @@ async def run_agent_loop(
         # (the groups stay one ``load_tools`` away), never the turn.
         try:
             _preloaded_groups = tool_gate.preload_from_transcript(messages)
+            _declared_groups: list[str] = []
             if preload_tool_groups:
                 # Declared groups go last: an LRU eviction under the cap
                 # keeps them over the transcript's.
-                for _gid in tool_gate.preload_groups(preload_tool_groups):
+                _declared_groups = tool_gate.preload_groups(preload_tool_groups)
+                for _gid in _declared_groups:
                     if _gid not in _preloaded_groups:
                         _preloaded_groups.append(_gid)
+            tool_gate.restore_reveals(messages, _declared_groups)
         except Exception:
             logger.warning("Progressive tool disclosure: transcript preload failed", exc_info=True)
             _preloaded_groups = []
@@ -16150,6 +16153,11 @@ async def run_agent_loop(
                             content=meta_result,
                             tool_call_id=meta_tc.id,
                             name=meta_tc.name,
+                            tool_reveal=(
+                                {"tools": _reveal.loaded, "notes": _reveal.has_notes or bool(_search_query)}
+                                if _reveal.loaded
+                                else None
+                            ),
                         )
                     )
                     await _emit(

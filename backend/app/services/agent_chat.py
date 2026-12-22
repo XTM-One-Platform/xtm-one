@@ -596,6 +596,7 @@ def strip_file_content_from_history(
                 # file block is being stripped, nothing else about the message.
                 thinking=msg.thinking,
                 _provider_extra=msg._provider_extra,
+                tool_reveal=msg.tool_reveal,
             )
         )
     return cleaned

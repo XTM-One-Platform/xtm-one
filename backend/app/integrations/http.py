@@ -176,6 +176,50 @@ def is_not_found_error(err: str | None) -> bool:
     return _NOT_FOUND_WORDING in err or "404" in err
 
 
+def _response_header(resp: Any, name: str) -> str:
+    """A response header's text, ``""`` when absent (a plain ``dict`` of headers is read in both cases)."""
+    headers = getattr(resp, "headers", None) or {}
+    value = headers.get(name) or headers.get(name.lower())
+    return value.strip() if isinstance(value, str) else ""
+
+
+def is_rate_limited_response(resp: Any) -> bool:
+    """Whether *resp* is a rate limit: a 429, or a 403 that says so (#5286, #6471).
+
+    GitHub answers both its primary and its secondary rate limit with a 403. It
+    is told from a permission refusal by ``X-RateLimit-Remaining: 0``, a
+    ``Retry-After`` header, or "rate limit" in the provider's message.
+    """
+    if resp.status_code == 429:
+        return True
+    if resp.status_code != 403:
+        return False
+    if _response_header(resp, "X-RateLimit-Remaining") == "0" or _response_header(resp, "Retry-After"):
+        return True
+    try:
+        return "rate limit" in _raw_error_detail(resp).lower()
+    except Exception:  # an unreadable body says nothing
+        return False
+
+
+def _requested_wait_seconds(resp: Any) -> float | None:
+    """The wait a rate-limited 403 asks for, unclamped; ``None`` when its headers give none.
+
+    ``Retry-After`` in seconds, else the time left until ``X-RateLimit-Reset``
+    (an epoch) once the quota is spent.
+    """
+    try:
+        if retry_after := _response_header(resp, "Retry-After"):
+            wait = float(retry_after)
+            return wait if math.isfinite(wait) and wait >= 0 else None
+        if _response_header(resp, "X-RateLimit-Remaining") == "0":
+            wait = float(_response_header(resp, "X-RateLimit-Reset")) - time.time()
+            return wait if math.isfinite(wait) and wait > 0 else None
+    except ValueError:
+        return None
+    return None
+
+
 def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
     """Build a human-readable error string from a non-success HTTP response.
 
@@ -203,6 +247,10 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
     if status == 403:
         detail = _extract_error_detail(resp)
         hint = f" Detail: {detail}" if detail else ""
+        if is_rate_limited_response(resp):
+            wait = _requested_wait_seconds(resp)
+            advice = "Wait before trying again." if wait is None else f"Try again in {math.ceil(wait)} seconds."
+            return f"Error: {provider} rate limit exceeded while trying to {action}. {advice}{hint}"
         return (
             f"Error: {provider} access denied while trying to {action} — "
             f"insufficient permissions or scopes. The user should check the "
@@ -1156,6 +1204,12 @@ async def safe_request(
     ``"after N retries"`` log label so the exhaustion path is visible in
     logs.
 
+    **A rate limit sent as 403** (GitHub, see :func:`is_rate_limited_response`)
+    is retried the same way when its headers ask for a wait of at most
+    :data:`_RATE_LIMIT_MAX_DELAY`. A longer wait, or none given (GitHub then
+    asks for minutes), is answered at once: a retry before the wait is over
+    is refused again and can extend the limit.
+
     **Transient-error retry (opt-in)**: when the caller passes
     ``retry_statuses`` (typically :data:`TRANSIENT_RETRY_STATUSES` =
     502/503/504), responses with those statuses are retried with the same
@@ -1269,20 +1323,27 @@ async def safe_request(
 
         if resp.status_code >= 500:
             seen["5xx"] += 1
-        is_rate_limited = resp.status_code == 429
+        is_rate_limited = is_rate_limited_response(resp)
+        is_limited_403 = is_rate_limited and resp.status_code == 403
         seen["429"] += int(is_rate_limited)
         if is_rate_limited:
             # The assignment whose run met it halves its concurrency for a while.
             await _note_integration_rate_limit()
         is_transient = bool(retry_statuses and resp.status_code in retry_statuses)
         has_retries_left = attempt < _RATE_LIMIT_MAX_RETRIES
+        requested_wait = _requested_wait_seconds(resp) if is_limited_403 else None
+        if is_limited_403 and (requested_wait is None or requested_wait > _RATE_LIMIT_MAX_DELAY):
+            has_retries_left = False
 
         if (is_rate_limited or is_transient) and has_retries_left:
             # ``_parse_retry_after`` already clamps to _RATE_LIMIT_MAX_DELAY
             # and sanitises NaN/inf/negative inputs, so ``retry_after`` is
             # always a non-negative finite number bounded by the same cap
             # as the exponential backoff.
-            retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+            # A 403's wait was read above and is within the same cap.
+            retry_after = (
+                requested_wait if requested_wait is not None else _parse_retry_after(resp.headers.get("Retry-After"))
+            )
             cap = min(_RATE_LIMIT_MAX_DELAY, _RATE_LIMIT_BASE_DELAY * (2**attempt))
             # Decorrelated jitter: anchor at the Retry-After floor but draw
             # uniformly above it so N concurrent callers with the same
@@ -1297,7 +1358,7 @@ async def safe_request(
                 method,
                 log_path,
                 f"retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {wait:.1f}s",
-                label=("rate limit (429)" if is_rate_limited else f"transient error ({resp.status_code})"),
+                label=f"{'rate limit' if is_rate_limited else 'transient error'} ({resp.status_code})",
             )
             await asyncio.sleep(wait)
             continue
@@ -1308,14 +1369,17 @@ async def safe_request(
                 err = platform_token_rejected(provider)
             # Suppress the warning for statuses the caller flagged as expected
             # (e.g. a 404 probe before falling back to another path). The error
-            # string is still returned so the caller can branch on it.
-            if not (expected_statuses and resp.status_code in expected_statuses):
-                # When ``is_rate_limited`` / ``is_transient`` is True at this
+            # string is still returned so the caller can branch on it. An expected
+            # 403 is a refusal: a rate limit sent as 403 is still logged.
+            if is_limited_403 or not (expected_statuses and resp.status_code in expected_statuses):
+                # When a 429 or ``is_transient`` / ``is_transient`` is True at this
                 # point the retries are necessarily exhausted
                 # (``has_retries_left`` is False), so surface that explicitly
                 # in the log so operators can spot sustained throttling or a
                 # genuinely down upstream without crawling per-attempt lines.
-                if is_rate_limited:
+                if is_limited_403:
+                    label = f"rate limit (403) after {attempt} retries"
+                elif is_rate_limited:
                     label = f"rate limit exceeded after {_RATE_LIMIT_MAX_RETRIES} retries"
                 elif is_transient:
                     label = f"transient error ({resp.status_code}) persisted after {_RATE_LIMIT_MAX_RETRIES} retries"
