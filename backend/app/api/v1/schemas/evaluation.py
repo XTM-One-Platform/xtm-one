@@ -1266,18 +1266,17 @@ def _checked_changes(changes: list[dict[str, object]]) -> None:
 
 
 class PackagedVariantSnapshot(BaseModel):
-    """A variant run's ``variant_snapshot``: the variant as it ran, kept as sent, read, never replayed."""
+    """A variant run's ``variant_snapshot``: the variant as it ran, kept as sent.
+
+    Only its shape is checked: a run of a variant is never replayed, so a change the catalog no longer
+    takes must not refuse the package that recorded it.
+    """
 
     model_config = ConfigDict(extra="allow")
 
     name: str = Field(min_length=1, max_length=100)
     revision: PackageInt = 1
     changes: list[dict[str, object]] = Field(max_length=MAX_CHANGES_PER_VARIANT)
-
-    @model_validator(mode="after")
-    def _changes_of_the_catalog(self) -> "PackagedVariantSnapshot":
-        _checked_changes(self.changes)
-        return self
 
 
 class PackagedVariant(BaseModel):

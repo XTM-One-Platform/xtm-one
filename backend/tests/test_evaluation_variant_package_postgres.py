@@ -208,6 +208,33 @@ async def test_a_variant_the_imported_agent_refuses_is_dropped_and_said():
     )
 
 
+async def test_a_run_s_snapshot_is_imported_as_it_ran_even_when_the_catalog_no_longer_takes_it():
+    """A snapshot is read, never replayed: only its shape is checked, so an older package still imports."""
+    retired = {"name": "Cooler", "revision": 1, "changes": [{"op": "set", "target": "retired_setting", "value": 1}]}
+    async with _scratch("variant_package_retired_change") as scratch:
+        seeded = await _variants_and_runs(scratch)
+        async with _client(scratch.sessions, seeded.admin) as client:
+            exported = await client.get(_url(seeded, "/export"))
+        package = _rewritten(exported.content, lambda member, data: _snapshots(member, data, retired))
+        async with _client(scratch.sessions, seeded.admin) as client:
+            imported = await client.post(
+                "/api/v1/evaluations/import", files={"file": ("e.zip", package, "application/zip")}
+            )
+        assert imported.status_code == 201, imported.text
+        runs = await _imported_runs(scratch.sessions, uuid.UUID(imported.json()["id"]))
+
+    assert [run.variant_snapshot for run in runs if run.variant_snapshot] == [retired] * 4
+
+
+def _snapshots(member: str, data: dict, snapshot: dict) -> dict:
+    if member != "evaluation.json":
+        return data
+    runs = [
+        {**run, "variant_snapshot": snapshot} if run.get("variant_snapshot") else run for run in data["evaluation_runs"]
+    ]
+    return {**data, "evaluation_runs": runs}
+
+
 def _agent_temperature(member: str, data: dict, value: float) -> dict:
     return (
         {**data, "agent": {**data["agent"], "temperature": value}}

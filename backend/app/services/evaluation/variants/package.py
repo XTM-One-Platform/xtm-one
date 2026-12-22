@@ -13,15 +13,8 @@
 
 """An evaluation package's variants (dev-docs/evaluation-variants.md, section 5; dev-docs/reference/evaluations.md §11).
 
-The export writes every variant of the evaluation beside its agent's index in
-the package, and a ``deleted`` entry for a variant that is gone but whose runs
-the package carries: its runs stay apart from the reference and from each
-other's. The import recreates the variants on the imported agents. A change
-that names something of the exporting instance (a Prompt or a skill by id, a
-persona version) cannot mean the same here and is dropped; so is a change the
-imported agent refuses, as saving it would be refused. Each drop is said in
-the import's warnings, and a variant left with no change is not created: its
-runs keep their snapshot, readable, under an id of their own.
+A change naming something of the exporting instance (a Prompt, a skill, a persona version) cannot mean the
+same here: the import drops it and says so, and a variant left with no change is not created.
 """
 
 from __future__ import annotations
