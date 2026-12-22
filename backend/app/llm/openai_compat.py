@@ -1092,6 +1092,12 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         )
         return drop_claude_assistant_tail(oai_messages, model), pdf_tokens
 
+    async def _reference_tools(
+        self, oai_messages: list[dict], messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None
+    ) -> list[dict]:
+        """*oai_messages* naming the tools revealed mid-run, for an endpoint that takes it."""
+        return oai_messages
+
     async def _prepare_messages(
         self, messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None, kwargs: dict
     ) -> tuple[list[dict], BlocksReplay | None]:
@@ -1101,6 +1107,8 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         with ``disable_thinking``, as the Anthropic provider does; Gemini's
         signatures still are, as the Gemini provider does."""
         oai_messages, pdf_tokens = await self._build_messages(messages, model)
+        # Before the replay: its fingerprints are of the messages as sent.
+        oai_messages = await self._reference_tools(oai_messages, messages, model, tools)
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
             text_chars=text_chars,
@@ -1113,7 +1121,12 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         if not self.replays_thinking_blocks:
             return oai_messages, None
         replay = BlocksReplay.build(
-            oai_messages, messages, self.provider_name, model, blocks=not kwargs.get("disable_thinking")
+            oai_messages,
+            messages,
+            self.provider_name,
+            model,
+            tools=tools,
+            blocks=not kwargs.get("disable_thinking"),
         )
         limit = self._resolve_context_window(model) * self._OVERFLOW_THRESHOLD
         # The blocks go first; the signatures, small, only when they alone do not fit.

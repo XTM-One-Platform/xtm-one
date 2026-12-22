@@ -10,6 +10,8 @@ They currently control:
   and the `reasoning_effort` of OpenAI, SpaceXAI and Mistral (below)
 - whether an Anthropic model takes a `system` message inside `messages`
   (`in_place_system_messages`, `supports_in_place_system_messages()`)
+- whether a Claude model refuses a replayed thinking block once its history
+  changed (`binds_thinking_blocks`, read by the AI Gateway replay)
 - the Claude Sonnet 5.5 request limits (forced `tool_choice`, Bedrock
   structured outputs, below)
 - the models a declining Claude model hands a request to

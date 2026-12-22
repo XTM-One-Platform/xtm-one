@@ -410,3 +410,124 @@ async def test_each_turn_of_a_multi_turn_round_gets_its_own_blocks():
     gateway = _Gateway(_ok())
     await gateway.provider().chat(messages, model=MODEL, tools=[TOOL])
     assert [t["thinking_blocks"] for t in gateway.assistant_turns()] == [[BLOCK, REDACTED], [other]]
+
+
+# Some Claude models refuse a block once anything before it changed, so for those the
+# blocks go back only over a history the request left as it was (#6478).
+
+BINDING = "claude-opus-5-6"
+SYSTEM = ChatMessage(role="system", content="Persona.")
+OTHER_TOOL = ToolDefinition(name="news", description="News", input_schema={"type": "object", "properties": {}})
+
+
+def _tool_answer(call_id: str) -> httpx.Response:
+    message = _tool_call_message([BLOCK])
+    message["tool_calls"][0]["id"] = call_id
+    return httpx.Response(200, json=_completion(message, "tool_calls"))
+
+
+async def _loop_step(
+    provider, history: list[ChatMessage], call_id: str, tools: list[ToolDefinition], model: str = BINDING
+) -> None:
+    """One agent-loop iteration: the model asks for a tool, the result is appended."""
+    response = await provider.chat(history, model=model, tools=tools)
+    turn = ChatMessage(role="assistant", content="", tool_calls=response.tool_calls)
+    turn._provider_extra = response._provider_extra
+    history.append(turn)
+    history.append(ChatMessage(role="tool", content=f"result of {call_id}", tool_call_id=call_id))
+
+
+def _sent_blocks(gateway: _Gateway) -> list[bool]:
+    return ["thinking_blocks" in turn for turn in gateway.assistant_turns()]
+
+
+def _edit_result(history: list[ChatMessage], tools: list) -> None:
+    history[3].content = "[Earlier result cleared]"
+
+
+def _edit_system(history: list[ChatMessage], tools: list) -> None:
+    history[0] = ChatMessage(role="system", content="Persona. Another catalogue.")
+
+
+def _add_tool(history: list[ChatMessage], tools: list) -> None:
+    tools.append(OTHER_TOOL)
+
+
+def _strip_tools(history: list[ChatMessage], tools: list) -> None:
+    tools.clear()
+
+
+def _append_nudge(history: list[ChatMessage], tools: list) -> None:
+    history.append(ChatMessage(role="system", content="Wrap up."))
+
+
+@pytest.mark.parametrize(
+    ("edit", "replayed"),
+    [
+        (_append_nudge, [True, True]),
+        # The first turn was made before the edited result, the second one after it.
+        (_edit_result, [True, False]),
+        (_edit_system, [False, False]),
+        (_add_tool, [False, False]),
+        (_strip_tools, [False, False]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_blocks_go_back_only_over_an_unchanged_history(edit, replayed):
+    gateway = _Gateway(_tool_answer("call_1"), _tool_answer("call_2"), _ok())
+    provider = gateway.provider()
+    history = [SYSTEM, ChatMessage(role="user", content="Weather?")]
+    tools = [TOOL]
+    await _loop_step(provider, history, "call_1", tools)
+    await _loop_step(provider, history, "call_2", tools)
+
+    edit(history, tools)
+    await provider.chat(history, model=BINDING, tools=tools or None)
+
+    assert _sent_blocks(gateway) == replayed
+    assert len(gateway.sent) == 3, "an edited history must not cost a refused request"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_made_after_the_edit_gets_its_blocks_back():
+    gateway = _Gateway(_tool_answer("call_1"), _tool_answer("call_2"), _tool_answer("call_3"), _ok())
+    provider = gateway.provider()
+    history = [SYSTEM, ChatMessage(role="user", content="Weather?")]
+    await _loop_step(provider, history, "call_1", [TOOL])
+    await _loop_step(provider, history, "call_2", [TOOL])
+    history[3].content = "[Earlier result cleared]"
+    await _loop_step(provider, history, "call_3", [TOOL])
+
+    await provider.chat(history, model=BINDING, tools=[TOOL])
+
+    assert _sent_blocks(gateway) == [True, False, True]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_made_by_the_retry_without_blocks_gets_its_own_back():
+    """The retry's fingerprint is of what it sent, cache markers aside."""
+    gateway = _Gateway(_tool_answer("call_1"), httpx.Response(400, json=REFUSED_BLOCKS), _tool_answer("call_2"), _ok())
+    provider = gateway.provider()
+    history = [SYSTEM, ChatMessage(role="user", content="Weather?")]
+    await _loop_step(provider, history, "call_1", [TOOL])
+    await _loop_step(provider, history, "call_2", [TOOL])
+
+    await provider.chat(history, model=BINDING, tools=[TOOL])
+
+    assert _sent_blocks(gateway) == [False, True]
+
+
+@pytest.mark.parametrize("model", [MODEL, "claude-haiku-4-5", "claude-opus-5-5", "claude-fable-5-1"])
+@pytest.mark.asyncio
+async def test_a_model_that_does_not_bind_blocks_keeps_them_after_an_edit(model):
+    """A budget-thinking model without its latest blocks has its thinking turned off by the gateway."""
+    gateway = _Gateway(_tool_answer("call_1"), _tool_answer("call_2"), _ok())
+    provider = gateway.provider()
+    history = [SYSTEM, ChatMessage(role="user", content="Weather?")]
+    await _loop_step(provider, history, "call_1", [TOOL], model)
+    await _loop_step(provider, history, "call_2", [TOOL], model)
+
+    history[3].content = "[Earlier result cleared]"
+    await provider.chat(history, model=model, tools=[TOOL, OTHER_TOOL])
+
+    assert _sent_blocks(gateway) == [True, True]

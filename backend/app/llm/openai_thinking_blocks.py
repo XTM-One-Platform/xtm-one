@@ -5,7 +5,9 @@ wire (the AI Gateway's ``thinking_blocks`` and ``tool_calls[].extra_content.goog
 
 Anthropic refuses a tool-use continuation without its blocks, and Gemini loses
 its reasoning between steps without its signatures, so the current tool round's
-turns get theirs back; a refused replay is retried once without them.
+turns get theirs back; a refused replay is retried once without them. Some
+Claude models bind a block to the tools and messages before it: for those a
+turn's blocks are only re-sent while the request leaves both as they were.
 """
 
 from __future__ import annotations
@@ -15,9 +17,11 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from app.llm.anthropic_thinking_replay import THINKING_BLOCK_TYPES, block_chars
+from app.llm.anthropic_thinking_replay import THINKING_BLOCK_TYPES, MessagesDigest, block_chars, digest
 from app.llm.base import ChatMessage
-from app.tools.base import ToolCall
+from app.llm.model_capabilities import binds_thinking_blocks
+from app.llm.tool_references import referenced_names
+from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +37,8 @@ class ThinkingBlocks:
     provider: str
     model: str
     call_ids: tuple[str, ...]
+    #: Fingerprint of the tools and messages the blocks were made from, as sent.
+    prefix: tuple[str, str] = ("", "")
     #: Set once a request carrying the blocks was refused: never sent again.
     refused: bool = False
     #: Gemini's ``(call id, thought_signature)`` pairs.
@@ -115,6 +121,12 @@ def _current_round(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
         i -= 1
 
 
+def _tools_digest(tools: Sequence[ToolDefinition] | None, oai_messages: list[dict]) -> str:
+    """The tools in the request's prefix: a deferred one is in the message that references it."""
+    deferred = referenced_names(oai_messages)
+    return digest([(t.name, t.description, t.input_schema) for t in tools or [] if t.name not in deferred])
+
+
 @dataclass(slots=True)
 class BlocksReplay:
     """One request's replay: what it sends, and the same messages without blocks."""
@@ -128,6 +140,10 @@ class BlocksReplay:
     retired: list[ThinkingBlocks] = field(default_factory=list)
     #: False when thinking is off: the turns' blocks are not sent, only their signatures.
     with_blocks: bool = True
+    #: :func:`_tools_digest` of the request.
+    tools: str = ""
+    #: ``id`` of the turns whose history changed since their blocks were made.
+    stale: set[int] = field(default_factory=set)
 
     @classmethod
     def build(
@@ -137,6 +153,7 @@ class BlocksReplay:
         provider: str,
         model: str,
         *,
+        tools: Sequence[ToolDefinition] | None = None,
         blocks: bool = True,
     ) -> BlocksReplay:
         """Put back the blocks of every current-round turn captured from this
@@ -155,28 +172,39 @@ class BlocksReplay:
                 and kept.call_ids == tuple(tc.id for tc in msg.tool_calls or [])
             )
             wanted.append(kept if usable else None)
-        replay = cls(provider, model, oai_messages, oai_messages, with_blocks=blocks)
+        bound = binds_thinking_blocks(model)
+        digest_of_tools = _tools_digest(tools, oai_messages) if bound else ""
+        replay = cls(provider, model, oai_messages, oai_messages, with_blocks=blocks, tools=digest_of_tools)
         if not any(wanted):
             return replay
-        out = list(oai_messages)
+        paired: list[tuple[int, ThinkingBlocks]] = []
         turns = iter(wanted)
-        for i in range(len(out) - 1, -1, -1):
-            entry = out[i]
+        for i in range(len(oai_messages) - 1, -1, -1):
+            entry = oai_messages[i]
             if entry.get("role") != "assistant" or not entry.get("tool_calls"):
                 continue
             kept = next(turns, None)
-            if kept is None or kept.call_ids != tuple(tc.get("id") for tc in entry["tool_calls"]):
-                continue
+            if kept is not None and kept.call_ids == tuple(tc.get("id") for tc in entry["tool_calls"]):
+                paired.append((i, kept))
+        out = list(oai_messages)
+        # Oldest first: a later turn's prefix holds the earlier ones as sent.
+        before = MessagesDigest(out) if bound else None
+        for i, kept in reversed(paired):
+            if before and kept.blocks and kept.prefix != (replay.tools, before.before(i)):
+                replay.stale.add(id(kept))
             send_blocks = replay._sends_blocks(kept)
             send_signatures = replay._sends_signatures(kept)
             if not send_blocks and not send_signatures:
                 continue
+            entry = out[i]
             if send_signatures:
                 entry = {**entry, "tool_calls": _with_signatures(entry["tool_calls"], dict(kept.signatures))}
             if send_blocks:
                 entry = {**entry, "thinking_blocks": [dict(b) for b in kept.blocks]}
             out[i] = entry
             replay.sent.append(kept)
+        if replay.stale:
+            logger.debug("Thinking blocks left out of %d turn(s): their history changed", len(replay.stale))
         if replay.sent:
             replay.messages = out
         return replay
@@ -200,10 +228,16 @@ class BlocksReplay:
         kept_signatures = tuple((call, signatures[call]) for call in calls if call in (signatures or {}))
         if not blocks and not kept_signatures:
             return None
-        return {EXTRA_KEY: ThinkingBlocks(tuple(blocks), self.provider, self.model, calls, signatures=kept_signatures)}
+        bound = blocks and binds_thinking_blocks(self.model)
+        prefix = (self.tools, MessagesDigest(self.messages).full()) if bound else ("", "")
+        return {
+            EXTRA_KEY: ThinkingBlocks(
+                tuple(blocks), self.provider, self.model, calls, prefix=prefix, signatures=kept_signatures
+            )
+        }
 
     def _sends_blocks(self, kept: ThinkingBlocks) -> bool:
-        return self.with_blocks and bool(kept.blocks) and not kept.refused
+        return self.with_blocks and bool(kept.blocks) and not kept.refused and id(kept) not in self.stale
 
     def _sends_signatures(self, kept: ThinkingBlocks) -> bool:
         return bool(kept.signatures) and not kept.signatures_refused
@@ -262,5 +296,6 @@ class BlocksReplay:
         self.retired = [kept for kept, blocks, _ in turns if blocks]
         self.with_blocks = False
         self.sent = [] if strip else [kept for kept in self.sent if self._sends_signatures(kept)]
-        self.messages = [_without_replay(m, signatures=strip) for m in sent]
-        return self.messages
+        # The fingerprint is taken without the cache markers *sent* carries.
+        self.messages = [_without_replay(m, signatures=strip) for m in self.messages]
+        return [_without_replay(m, signatures=strip) for m in sent]

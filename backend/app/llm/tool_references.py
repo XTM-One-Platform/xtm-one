@@ -113,14 +113,19 @@ def reference_openai_results(
     return out
 
 
-def defer_referenced_tools(tools: list[dict[str, Any]], oai_messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """OpenAI function *tools*, those a result of *oai_messages* references deferred."""
-    names = {
-        part.get("tool_name")
+def referenced_names(oai_messages: Iterable[dict[str, Any]]) -> set[str]:
+    """The tools a ``tool`` result of *oai_messages* references."""
+    return {
+        part["tool_name"]
         for entry in oai_messages
         if entry.get("role") == "tool" and _is_references(entry.get("content"))
         for part in entry["content"]
     }
+
+
+def defer_referenced_tools(tools: list[dict[str, Any]], oai_messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """OpenAI function *tools*, those a result of *oai_messages* references deferred."""
+    names = referenced_names(oai_messages)
     if not names:
         return tools
     return [{**t, "defer_loading": True} if t.get("function", {}).get("name") in names else t for t in tools]
