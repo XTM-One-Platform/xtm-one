@@ -5695,6 +5695,11 @@ async def run_agent_chat(
 
         _turn_stages.mark("scope_and_bindings")
         _invalid_integration_note = ""
+        from app.services.integration_credentials import providers_with_tools
+
+        # The providers whose tools this turn is given: a note about one skipped
+        # integration says its provider's other ones work.
+        _available_providers: set[str] = set()
         # The integration build of this turn, replayed when a tool of the turn
         # changes an integration it is bound to (#1874); None: no refresh.
         _rebuild_integration_tools: RebuildIntegrations | None = None
@@ -5716,6 +5721,7 @@ async def run_agent_chat(
             integ_defs, integ_exec = prebuilt_integration_tools[0], prebuilt_integration_tools[1]
             if integ_defs:
                 composite.add_tools(integ_defs, integ_exec)
+                _available_providers = providers_with_tools(integ_defs)
             # What that build collected for the built-in tools (the bound platform's names,
             # its ATT&CK source): the extraction an evaluation runs is the one a chat runs.
             from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY as _ATTACK_KEY
@@ -5773,16 +5779,10 @@ async def run_agent_chat(
                 ),
                 context=_integration_build_context,
             )
-            # A bound integration its stored configuration leaves without a
-            # credential is told to the model, never a silent absence (#9898).
             from app.services.integration_credentials import (
                 format_invalid_integration_prompt_note,
+                unavailable_integration_reasons,
             )
-
-            _invalid_integration_note = format_invalid_integration_prompt_note(
-                _integration_build_context.get("missing_integration_bindings")
-            )
-            from app.services.integration_credentials import unavailable_integration_reasons
 
             composite.withhold_integrations(
                 unavailable_integration_reasons(_integration_build_context.get("missing_integration_bindings"))
@@ -5795,6 +5795,13 @@ async def run_agent_chat(
 
                     integ_defs = filter_integration_tools(integ_defs, integ_allowed)
                 composite.add_tools(integ_defs, integ_exec)
+                _available_providers = providers_with_tools(integ_defs)
+            # A bound integration its stored configuration leaves without a
+            # credential is told to the model, never a silent absence (#9898).
+            _invalid_integration_note = format_invalid_integration_prompt_note(
+                _integration_build_context.get("missing_integration_bindings"),
+                available_providers=_available_providers,
+            )
 
             _refresh_bindings = dict(effective_bindings)
             _refresh_context = dict(_integration_build_context)
@@ -5958,7 +5965,9 @@ async def run_agent_chat(
 
             system_prompt = insert_before_safety_anchor(
                 system_prompt,
-                format_unshared_oauth_prompt_note(_withheld_integration_bindings),
+                format_unshared_oauth_prompt_note(
+                    _withheld_integration_bindings, available_providers=_available_providers
+                ),
             )
         if _invalid_integration_note:
             from app.services.prompt_guard import insert_before_safety_anchor
