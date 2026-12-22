@@ -143,12 +143,12 @@ def test_agent_completion_option_is_kept_once_a_completion_ran() -> None:
 
 
 def test_zero_of_18_is_the_not_playable_card_with_the_agent_launches_kept() -> None:
-    # #5322: validation is advice: the agent's launches stay, the completion is recommended first.
+    # #5322, #6474: validation is advice: the agent's launches and its recommendation stay.
     found = _found({"techniques_total": 18, "techniques_playable": 0})
     out = scenario_mod.complete_ask(_LAUNCH_ASK, found, None, "APT-X")
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "Launch on the target groups" in _labels(out) and "Launch on the Windows sample" in _labels(out)
-    assert _recommended(out)["label"] == "Complete the scenario, then validate"
+    assert _recommended(out)["label"] == "Launch on the target groups"
     assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
 
 

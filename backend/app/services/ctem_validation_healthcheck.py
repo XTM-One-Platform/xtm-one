@@ -727,7 +727,7 @@ def _platform_leads() -> tuple[str, ...]:
         ctem_validation_scenario.NOT_PLAYABLE_LEAD,
         ctem_validation_scenario.PARTIAL_LEAD,
         ctem_validation_scenario.OTHER_SCENARIO_LEAD,
-        ctem_validation_scenario.OVERLAP_LEAD,
+        "Overlap:",  # A line the platform wrote on cards filed before #6381, never the agent's subject.
     )
 
 
@@ -786,8 +786,13 @@ def _subject_first(
     return with_full_context(led, whole)
 
 
+def add_warning(text: str) -> None:
+    """Leave a write warning for the filing agent, read by :func:`take_warnings`."""
+    _LAST_WARNINGS.set((*_LAST_WARNINGS.get(), text))
+
+
 def take_warnings() -> list[str]:
-    """The write warnings :func:`apply_errors` left for the filing agent in this task, cleared (#6185)."""
+    """The write warnings the card completion left for the filing agent in this task, cleared (#6185)."""
     found = list(_LAST_WARNINGS.get())
     _LAST_WARNINGS.set(())
     return found
@@ -983,7 +988,7 @@ def apply_errors(
     )
     if undeclared:
         # #6185: a lint for the filing agent, never card prose for the person.
-        _LAST_WARNINGS.set((*_LAST_WARNINGS.get(), UNDECLARED_WARNING))
+        add_warning(UNDECLARED_WARNING)
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
         out["options"] = _mark_unscored(

@@ -261,6 +261,37 @@ def test_a_seed_run_keeps_every_customer_field_and_restores_the_mechanics(monkey
     assert agent.llm_model == "customer-model"
 
 
+def test_an_upgrade_brings_the_identity_provider_slot_and_step_to_a_seeded_loop(monkeypatch):
+    """#6465: a CTEM loop seeded before the release gets both at the next boot, its own layer kept.
+
+    The persona is locked by the product (a rewrite is refused, see
+    ``test_a_persona_rewrite_beside_a_customer_field_is_refused_by_name``), so the
+    seed never overwrites an administrator's text: that text is the organization notes.
+    """
+    from app.agents.builtin_agents import BUILTIN_AGENTS
+    from app.agents.builtin_fleets import BUILTIN_FLEETS
+    from app.services.builtin_customer_layer import persona_with_customer_notes
+    from app.services.fleet_capability_slots import slots_for_role
+
+    data = next(a for a in BUILTIN_AGENTS if a["slug"] == "ctem-remediation-coordinator")
+    intune = str(uuid.uuid4())
+    agent = _seeded_builtin(
+        persona="The persona of the previous release.",
+        integration_bindings={"intune": [intune]},
+        integration_read_only={"intune": [intune]},
+        customer_notes="Pilot groups start with PILOT-.",
+    )
+    _sync(agent, data, monkeypatch)
+    assert "Identity provider capability" in agent.persona
+    assert agent.integration_bindings == {"intune": [intune]}
+    assert agent.integration_read_only == {"intune": [intune]}
+    assert agent.customer_notes == "Pilot groups start with PILOT-."
+    assert persona_with_customer_notes(agent, agent.persona).endswith("Pilot groups start with PILOT-.")
+    loop = next(f for f in BUILTIN_FLEETS if f["slug"] == "ctem-loop")
+    role = next(m["role_label"] for m in loop["members"] if m["agent"] == data["slug"])
+    assert "identity_provider" in slots_for_role(role)
+
+
 def test_a_seed_run_keeps_template_bindings_a_person_set(monkeypatch):
     agent = _seeded_builtin(
         integration_template_bindings=["opencti", "jira"],

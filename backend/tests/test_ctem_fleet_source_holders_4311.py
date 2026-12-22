@@ -32,6 +32,7 @@ _CATALOG = {
     "intune": {"name": "Microsoft Intune", "integration_types": ["endpoint_management", "compliance"]},
     "opencti": {"name": "OpenCTI", "integration_types": ["threat_intel"]},
     "jira": {"name": "Jira", "integration_types": ["ticketing"]},
+    "entra": {"name": "Microsoft Entra ID", "integration_types": ["identity", "iam", "directory"]},
 }
 
 
@@ -72,6 +73,18 @@ def test_every_capability_is_listed_edr_and_device_management_first() -> None:
     assert set(fsh.FACT_SOURCE_CAPABILITIES) == set(fsh.CAPABILITIES)
     member = fsh.MemberSources(agent_id="m", name="Mobilization", bindings={"jira": ["j"], "defender": ["d"]})
     assert [h.capability for h in fsh.source_holders([member], _CATALOG)] == ["edr_xdr", "ticketing", "siem"]
+
+
+def test_the_member_holding_entra_is_listed_under_identity_provider() -> None:
+    """#6465: the orchestrator is told whom to ask for a group's members, a risk state or the audit log."""
+    member = fsh.MemberSources(
+        agent_id="mob", name="Remediation Coordinator", role_label="Mobilization", bindings={"entra": ["e-1"]}
+    )
+    holders = fsh.source_holders([member], _CATALOG, exclude_agent_id="loop")
+    assert [(h.capability, h.agent_id, h.providers) for h in holders] == [("identity_provider", "mob", ("entra",))]
+    block = fsh.render_block(holders, _CATALOG)
+    assert "- Identity provider: Remediation Coordinator (Mobilization)" in block
+    assert "Microsoft Entra ID" in block
 
 
 def test_a_binding_change_shows_at_the_next_read() -> None:

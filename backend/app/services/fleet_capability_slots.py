@@ -94,6 +94,15 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "integration_types": ("endpoint_management",),
         "read_only_by_default": True,
     },
+    # The directory (Entra ID, Okta): who is in the group a policy targets, a user's risk state,
+    # the directory audit log (#6465). Typed ``iam`` / ``directory``, never ``identity``, which
+    # the A2A trust entries and a secrets manager also carry. Read-only by default: resetting a
+    # password, revoking sessions or changing a group's members stays the operator's choice.
+    "identity_provider": {
+        "label": "Identity provider",
+        "integration_types": ("iam", "directory"),
+        "read_only_by_default": True,
+    },
     "siem": {"label": "SIEM", "integration_types": ("siem",)},
     # Open-web research (Brave Search, Google Search): vendor advisories, fixed versions,
     # public exploits, in-the-wild reporting (#2728). Optional: an empty slot fails nothing.
@@ -110,7 +119,16 @@ ROLE_SLOTS: dict[str, tuple[str, ...]] = {
     # Search engine (#2728): the roles that gain from open-web research, each told how
     # by the ctem-web-research skill (WEB_RESEARCH_ROLES).
     # Device management (#4771): the configuration and compliance policies of a workstation fix.
-    "Mobilization": ("ticketing", "notification", "edr_xdr", "siem", "device_management", "search_engine"),
+    # Identity provider (#6465): the members of the group a device policy change targets.
+    "Mobilization": (
+        "ticketing",
+        "notification",
+        "edr_xdr",
+        "siem",
+        "device_management",
+        "identity_provider",
+        "search_engine",
+    ),
     "Validation": ("edr_xdr", "scanner", "easm", "application_security", "search_engine"),
     "Triage": (
         "vulnerability_intelligence",

@@ -317,6 +317,23 @@ An assistant who works for someone answers threads that exist only in that perso
 - **Which forwards are trusted.** The quoted header is text any sender can write in an email. The agent reads the original participants from it only when the forward was sent from the mailbox's own domain. A message with a forward subject from any other sender is answered to that sender, the agent is told the header was not trusted, and with `send` set the reply stays a draft unless `to` names the recipients the user confirmed. Such a reply never joins the thread the forward's headers name: it threads on the message the mailbox holds.
 - **Draft or sent.** The reply is a draft by default, which the agent sends later with `send_microsoft_draft` or which the person sends from Outlook; sent that way, it threads on the forwarded copy, and the agent is told so. With `send` set, the agent sends it at once, once the user has given the go. A reply sent this way joins the original thread for its correspondents (its `In-Reply-To` and `References` name the original message, not the forwarded copy); the copy is kept in Sent Items. A reply to a message forwarded by another tool than `forward_microsoft_email` joins the thread when the forward kept its references, and the agent is told when it cannot.
 
+### Microsoft Entra ID: groups, risk state and audit logs for the CTEM loop
+
+The CTEM loop reads the identity provider through its **Remediation Coordinator**: who is in the group a device policy change targets, a user's risk state and who confirmed or dismissed it, the directory audit log. An administrator connects Microsoft Entra ID (or Okta) as a company-managed integration, then binds it to the **Identity provider** capability on the fleet's page. A binding made there is read-only: the agent cannot reset a password, revoke sessions or change a group until an administrator makes the binding read-write.
+
+The reads need these Microsoft Graph permissions, with admin consent:
+
+| Read | Permission | Microsoft Entra ID licence |
+|------|------------|----------------------------|
+| Groups and their members, nested groups included | `Group.Read.All` | None. A group with hidden membership also needs `Member.Read.Hidden` |
+| Names of the users and devices in a group | `User.Read.All`, `Device.Read.All` | None. Without them, a member can come back as an id alone |
+| Risky users and their risk history | `IdentityRiskyUser.Read.All` | P2 |
+| Risk detections | `IdentityRiskEvent.Read.All` | P1 or P2, P2 for the full detail |
+| Directory audit logs | `AuditLog.Read.All` | Every edition has audit logs; Microsoft documents the Graph read for P1 or P2 tenants |
+
+- **API Key mode** (application permissions) uses the permissions granted to the app registration, so this read-only list is enough.
+- **OAuth mode** (sign-in) asks for the integration's full set of permissions, writes included, and is bounded by the roles of the person who signs in: `Security Reader` covers the risk and audit reads.
+
 ### Platform email
 
 The **Platform email** integration lets agents send email from the platform's own address, through the SMTP server the deployment configures (`SMTP_HOSTNAME` and the other `SMTP_*` variables), in the layout of the platform's own emails. It has no credential of its own.

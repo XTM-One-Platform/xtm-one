@@ -419,11 +419,11 @@ async def _open_gate(db: AsyncSession, case_id: uuid.UUID) -> bool:
     return row is not None
 
 
-async def _autonomy_waits(db: AsyncSession, case: CtemCase) -> bool:
-    """Whether the remediation decision gate waits for a person at the owning fleet's level (fail closed).
+async def autonomy_waits(db: AsyncSession, case: CtemCase, gate_key: str | None = None) -> bool:
+    """Whether *gate_key* (default: the remediation decision) waits for a person at the owning fleet's level.
 
     The level is the one of the fleet that owns the case (its trigger path, #3611), as the
-    decision tool reads it; no fleet, an unreadable catalog or an undeclared gate: it waits.
+    decision tool reads it; no fleet, an unreadable catalog or an undeclared gate: it waits (fail closed).
     """
     from app.services import ctem_case_routing
     from app.services import ctem_remediation_decision as decision_rules
@@ -442,7 +442,7 @@ async def _autonomy_waits(db: AsyncSession, case: CtemCase) -> bool:
     if not found:
         return True
     level, gates = found
-    gate = next((g for g in gates if g.get("key") == decision_rules.GATE_KEY), None)
+    gate = next((g for g in gates if g.get("key") == (gate_key or decision_rules.GATE_KEY)), None)
     return True if gate is None else gate_waits(level, gate)
 
 
@@ -547,7 +547,7 @@ async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
     A reopened case whose loop has filed no decision since the reopen holds as if gated (#4231).
     """
     gated = await _open_gate(db, case.id) or await _reopened_ungated(db, case.id)
-    return gated and await _autonomy_waits(db, case)
+    return gated and await autonomy_waits(db, case)
 
 
 async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:

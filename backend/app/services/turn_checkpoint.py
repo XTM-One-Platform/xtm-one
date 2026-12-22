@@ -458,6 +458,8 @@ def _entries(messages: list[ChatMessage]) -> list[dict]:
             entry["wait_cut"] = _json_value(message.wait_cut)
         if message.in_flight_seen is not None:
             entry["in_flight_seen"] = _json_value(message.in_flight_seen)
+        if message.tool_reveal:
+            entry["tool_reveal"] = _json_value(message.tool_reveal)
         entries.append(entry)
     return entries
 
@@ -1101,6 +1103,7 @@ def _messages(entries: object) -> list[ChatMessage]:
                 not_run=_text(entry.get("not_run")),
                 wait_cut=entry.get("wait_cut") if isinstance(entry.get("wait_cut"), dict) else None,
                 in_flight_seen=_seen_of(entry.get("in_flight_seen")),
+                tool_reveal=entry.get("tool_reveal") if isinstance(entry.get("tool_reveal"), dict) else None,
             )
         )
     return messages

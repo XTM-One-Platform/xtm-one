@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""A never_measured gate never recommends an option whose clean result cannot close the case (#2461)."""
+"""A never_measured gate says what closes the case; the recommendation stays the agent's (#2461, #6474)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.services import ctem_case_loop, work_item
 from app.services import ctem_control_measurement as measurement
+from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
@@ -107,37 +108,17 @@ def test_the_card_line_says_what_closes_a_never_measured_case() -> None:
     assert len(line) < measurement._MAX_CONTEXT_CHARS
 
 
-def test_the_recommendation_moves_to_the_option_that_closes_the_case() -> None:
-    ask = measurement.closing_recommendation(_SCAN_FIRST)
-    assert ask["recommendation"] == "B"
-    assert ask["options"] == _SCAN_FIRST["options"]
-
-
-def test_a_recommendation_with_no_closing_alternative_is_kept() -> None:
-    only_scan = dict(_SCAN_FIRST, options=[_SCAN_FIRST["options"][0], _SCAN_FIRST["options"][2]])
-    assert measurement.closing_recommendation(only_scan)["recommendation"] == "A"
-    closing_first = dict(_SCAN_FIRST, recommendation="B")
-    assert measurement.closing_recommendation(closing_first)["recommendation"] == "B"
-
-
 @pytest.mark.usefixtures("_max_age")
-async def test_the_gate_of_a_never_measured_case_is_completed_and_recommends_the_closing_option() -> None:
+async def test_the_agent_recommendation_is_stored_unchanged_with_a_warning() -> None:
     case = _case()
+    healthcheck.take_warnings()
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
     assert ask["context"].splitlines()[0] == measurement.never_measured_line(10)
-    assert ask["recommendation"] == "B"
+    assert (ask["recommendation"], ask["options"]) == ("A", _SCAN_FIRST["options"])
+    assert healthcheck.take_warnings() == [measurement.not_closing_warning(_SCAN_FIRST)]
+    assert measurement.not_closing_warning(dict(_SCAN_FIRST, recommendation="B")) is None
     # Written once, and a second write of the same card keeps it.
     assert await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", ask) == ask
-
-
-@pytest.mark.usefixtures("_max_age")
-async def test_a_rewritten_ask_that_already_has_the_line_is_still_corrected() -> None:
-    case = _case()
-    first = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
-    again = dict(first, recommendation="A")
-    fixed = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", again)
-    assert fixed["recommendation"] == "B"
-    assert fixed["context"] == first["context"]
 
 
 @pytest.mark.usefixtures("_max_age")

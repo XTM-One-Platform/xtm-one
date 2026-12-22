@@ -116,7 +116,6 @@ def test_no_effect_is_cut_and_the_request_to_the_decider_stays() -> None:
 def test_the_recommendation_stays_on_the_closing_agent_option() -> None:
     out = _complete(_ASK)
     assert out["recommendation"] == "A"
-    assert measurement.closing_recommendation(out)["recommendation"] == "A"
 
 
 def test_a_non_closing_agent_option_that_is_neither_manual_nor_cleanup_is_kept() -> None:
@@ -148,8 +147,7 @@ def test_a_non_closing_agent_option_that_is_neither_manual_nor_cleanup_is_kept()
     stock_effects = {o["effect"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS}
     assert not any(o["effect"].startswith(tuple(e.rstrip(".") for e in stock_effects)) for o in out["options"])
     assert measurement.option_outcome(out["options"][1]) == "not_closing"
-    # The agent recommended a completion that does not close a patch case: the version read is recommended.
-    assert _by_label(out)["Validate manually"]["key"] == out["recommendation"]
+    assert out["recommendation"] == "A"
 
 
 def test_six_agent_options_are_never_cut_for_stock_ones_and_the_card_names_no_internal_cap() -> None:

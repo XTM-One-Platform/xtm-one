@@ -329,17 +329,29 @@ class _SearchJira:
 
 async def test_jql_matches_searches_the_issue_key_anded_with_the_free_jql():
     fake = _SearchJira(issues=[{"id": "10001"}])
-    assert await jira_webhooks.jql_matches(fake, "OPS-7", 'status = "Awaiting approval"') is True
+    assert await jira_webhooks.jql_matches(fake, "OPS-7", "10001", 'status = "Awaiting approval"') is True
     assert fake.calls == [
         (
             "post",
             "search/jql",
-            {"jql": 'issuekey = "OPS-7" AND (status = "Awaiting approval")', "fields": ["id"], "maxResults": 1},
+            {
+                "jql": 'issuekey = "OPS-7" AND (status = "Awaiting approval")',
+                "fields": ["id"],
+                "maxResults": 1,
+                "reconcileIssues": [10001],
+            },
         )
     ]
-    assert await jira_webhooks.jql_matches(_SearchJira(), "OPS-7", "labels = x") is False
-    assert await jira_webhooks.jql_matches(_SearchJira(err="Jira API error (400)"), "OPS-7", "bad") is None
-    assert await jira_webhooks.jql_matches(_SearchJira(), "", "labels = x") is None
+    assert await jira_webhooks.jql_matches(_SearchJira(), "OPS-7", 10001, "labels = x") is False
+    assert await jira_webhooks.jql_matches(_SearchJira(err="Jira API error (400)"), "OPS-7", "10001", "bad") is None
+    assert await jira_webhooks.jql_matches(_SearchJira(), "", "10001", "labels = x") is None
+
+
+@pytest.mark.parametrize("issue_id", [None, "", "OPS-7", "-1", "1.5", True, "²"])
+async def test_jql_matches_gives_no_verdict_without_a_numeric_issue_id(issue_id):
+    fake = _SearchJira()
+    assert await jira_webhooks.jql_matches(fake, "OPS-7", issue_id, "labels = x") is None
+    assert fake.calls == []
 
 
 class _Wf:
@@ -433,6 +445,49 @@ async def test_a_delivery_the_free_jql_matches_runs(monkeypatch):
     result = await jira_webhooks.dispatch_delivery("i-1", _delivery())
     assert result["count"] == 1 and seen["runs"] == ["jira:OPS-7:history:555"]
     assert seen["filtered"] == []
+
+
+class _StaleIndexJira(_SearchJira):
+    """The search index still holds the old field values: only a reconciled search finds the issue."""
+
+    async def __call__(self, method, path, body):
+        self.calls.append((method, path, body))
+        return {"issues": [{"id": "10001"}] if body.get("reconcileIssues") == [10001] else []}, None
+
+
+async def test_a_matching_change_runs_while_the_search_index_is_stale(monkeypatch):
+    seen = _patch_dispatch(monkeypatch, _jql_assignment(), _StaleIndexJira())
+    result = await jira_webhooks.dispatch_delivery("i-1", _delivery())
+    assert result["count"] == 1 and seen["runs"] == ["jira:OPS-7:history:555"]
+    assert seen["filtered"] == []
+
+
+async def test_the_second_of_two_deliveries_runs_when_it_makes_the_issue_match(monkeypatch, caplog):
+    search = _SearchJira(issues=[])
+    seen = _patch_dispatch(monkeypatch, _jql_assignment(), search)
+    with caplog.at_level("INFO", logger=jira_webhooks.logger.name):
+        assert (await jira_webhooks.dispatch_delivery("i-1", _delivery()))["count"] == 0
+    dropped = [r.getMessage() for r in caplog.records if "does not match the jql" in r.getMessage()]
+    assert len(dropped) == 1
+    assert all(part in dropped[0] for part in ("a-1", "OPS-7", "jira:OPS-7:history:555"))
+    # A Jira automation sets the custom field seconds later.
+    search.issues = [{"id": "10001"}]
+    second = _delivery(changelog={"id": "556", "items": [{"field": "Approver team", "toString": "Legal"}]})
+    assert (await jira_webhooks.dispatch_delivery("i-1", second))["count"] == 1
+    assert seen["runs"] == ["jira:OPS-7:history:556"]
+    assert seen["filtered"] == [("a-1", 1)]
+    assert [call[2]["reconcileIssues"] for call in search.calls] == [[10001], [10001]]
+
+
+async def test_a_delivery_without_a_numeric_issue_id_is_left_to_the_poll(monkeypatch, caplog):
+    search = _SearchJira(issues=[])
+    seen = _patch_dispatch(monkeypatch, _jql_assignment(), search)
+    delivery = _delivery()
+    del delivery["issue"]["id"]
+    with caplog.at_level("WARNING", logger=jira_webhooks.logger.name):
+        assert (await jira_webhooks.dispatch_delivery("i-1", delivery))["count"] == 0
+    assert search.calls == [] and seen == {"runs": [], "filtered": [], "claimed": []}
+    assert "issue OPS-7 carries no numeric id" in caplog.text
 
 
 async def test_a_failed_jql_check_leaves_the_delivery_to_the_poll(monkeypatch):

@@ -594,13 +594,9 @@ def _message(resp: Any) -> str:
 
 def rate_limited(resp: Any) -> bool:
     """#5286: a 429, or a 403 that is GitHub's primary or secondary rate limit, never a permission (pure)."""
-    if resp.status_code == 429:
-        return True
-    if resp.status_code != 403:
-        return False
-    if _header(resp, "X-RateLimit-Remaining") == "0" or _header(resp, "Retry-After"):
-        return True
-    return "rate limit" in _message(resp).lower()
+    from app.integrations.http import is_rate_limited_response
+
+    return is_rate_limited_response(resp)
 
 
 def _wait_s(resp: Any, attempt: int) -> float:

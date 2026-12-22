@@ -30,7 +30,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +44,9 @@ from app.services.time_after_write import planned_times_of, times_after, write_n
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_history import HistoryRead
 
 
 def _option_text(name: str) -> dict[str, Any]:
@@ -1088,8 +1091,11 @@ def _written(event: Any) -> dict[str, Any]:
     (``ctem_case_loop.record_threat_package``): it is named field by field (#2429), so no
     reader takes the coverage id for a previous value.
     """
+    # The id get_ctem_case reads the entry back by (#6473).
+    entry_id = str(event.id) if getattr(event, "id", None) else None
     if event.kind == "threat_package":
         return {
+            "id": entry_id,
             "kind": event.kind,
             "grouping_id": event.to_value,
             "coverage_id": event.from_value,
@@ -1097,6 +1103,7 @@ def _written(event: Any) -> dict[str, Any]:
             "reason": (event.reason or "")[:300] or None,
         }
     return {
+        "id": entry_id,
         "kind": event.kind,
         "from": event.from_value,
         "to": event.to_value,
@@ -1349,10 +1356,17 @@ def build_ctem_case_tools(
         return primary.id, normalize_vertical(getattr(user, "ctem_vertical", None))
 
     async def _shown(
-        db: AsyncSession, case_id: uuid.UUID, org_id: uuid.UUID, vertical: str, *, lock: bool = False
+        db: AsyncSession,
+        case_id: uuid.UUID,
+        org_id: uuid.UUID,
+        vertical: str,
+        *,
+        lock: bool = False,
+        history: HistoryRead | None = None,
     ) -> Any:
         """(stored case, members, rendering) for the acting user, ``None`` when they see none of it.
 
+        With *history* (#6473) the rendering is the history it asks and nothing else, or the words of a miss.
         *lock* (#2373): a write reads the case row locked until its commit, so a
         concurrent write of the same case waits and then reads what this one wrote.
         """
@@ -1378,6 +1392,12 @@ def build_ctem_case_tools(
         rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
         if rendered is None:
             return None
+        from app.services import ctem_case_history as case_history
+
+        if history is not None:
+            # The history alone (#6473), on a case this person is served.
+            return case, rows, case_history.history_answer(case, events, view, history, budget=_ANSWER_BUDGET)
+        rendered.update(case_history.first_page_facts(events, _HISTORY_PAGE))
         from app.services import ctem_case_version_history as version_history
 
         # The list's asset-count rule on the single read (#1704), on every event of the case.
@@ -1551,12 +1571,25 @@ def build_ctem_case_tools(
                 exc, "CTEM case list failed", "Error: the cases could not be read right now. Say so; do not guess them."
             )
 
-    async def _get(case_id: str = "", issues_offset: int = 0, issues_limit: int = 0, issue_fields: str = "") -> str:
+    async def _get(
+        case_id: str = "",
+        issues_offset: int = 0,
+        issues_limit: int = 0,
+        issue_fields: str = "",
+        history_offset: int = 0,
+        history_limit: int = 0,
+        history_kind: str = "",
+        history_id: str = "",
+    ) -> str:
         from app.core.database import async_session
+        from app.services.ctem_case_history import history_options
 
         if not str(case_id or "").strip():
             return CASE_ID_HINT
         limit, fields, bad = issue_page_options(issues_limit, issue_fields)
+        if bad:
+            return bad
+        history, bad = history_options(history_offset, history_limit, history_kind, history_id)
         if bad:
             return bad
         started = time.perf_counter()
@@ -1568,7 +1601,7 @@ def build_ctem_case_tools(
                 wanted, why = await resolve_case_id(db, case_id, org_id)
                 if wanted is None:
                     return why
-                shown = await _shown(db, wanted, org_id, vertical)
+                shown = await _shown(db, wanted, org_id, vertical, history=history)
                 if shown is None:
                     from app.services.ctem_case_delete import deleted_case_answer
 
@@ -1576,6 +1609,8 @@ def build_ctem_case_tools(
                     return await deleted_case_answer(db, wanted) or await missing_case_answer(
                         db, case_id, wanted, org_id
                     )
+                if history is not None:
+                    return shown[2] if isinstance(shown[2], str) else _dump(shown[2])
                 from app.services import ctem_case_versions as case_versions
 
                 # The versions the case's product runs on the assets (#1252), and
@@ -2116,19 +2151,16 @@ def build_ctem_case_tools(
                 # A compact answer (#2092): what this call wrote, never the whole case re-read
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []
+                others: list[dict[str, Any]] = []
                 try:
                     after = (await store.events_of(db, [case.id])).get(case.id, [])
-                    written = [_written(e) for e in after if e.id not in known]
+                    new = [e for e in after if e.id not in known]
+                    written = [_written(e) for e in new]
+                    applied = next((str(e.id) for e in new if e.kind == "applied_change"), None)
+                    if applied:
+                        others = view_of.same_technique_changes(view_of.applied_detection_changes_of(after), applied)
                 except Exception:
-                    after = []
                     logger.info("CTEM case update: written events unreadable for %s", wanted, exc_info=True)
-                removals: list[dict[str, Any]] = []
-                if applied_change is not None and after and scope is not None:
-                    # #6111: a deployed change that duplicates an older one is its own removal decision,
-                    # never an action asked on the validation card that no option carries.
-                    from app.services.ctem_overlap_removal import file_overlap_removals
-
-                    removals = await file_overlap_removals(case, after, user_id=scope, agent_id=agent_id)
                 if isinstance(applied_change, dict) and str(applied_change.get("kind") or "").strip() == (
                     "detection_rule"
                 ):
@@ -2185,7 +2217,8 @@ def build_ctem_case_tools(
                             **({"cves_recorded": mapped_written} if mapped_written else {}),
                             **({"fixed_versions": case.fixed_versions} if fixes_written else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
-                            **({"overlap_removals": removals} if removals else {}),
+                            # #6381: facts, never a verdict: the agent compares the rules, asks or leaves them.
+                            **({"other_changes_same_technique": others} if others else {}),
                         }
                     }
                 )
@@ -3094,8 +3127,10 @@ def build_ctem_case_tools(
         """Fold duplicate cases into *target_id* on the rules of POST /ctem-cases/merge (#2037).
 
         Every case named must be one the acting person sees and acts on; the
-        survivor keeps its state, owner and SLA and takes the keys, members,
-        history and signals of the others, so a reconcile maps them to it.
+        survivor keeps its state, owner and scoping verdict and takes the keys,
+        members, history and signals of the others, so a reconcile maps them to
+        it. It takes the most urgent priority and its earliest SLA, except from a
+        case scoped proven not affected (#5690, #6450).
         """
         from app.core.database import async_session
         from app.models.user import User
@@ -5077,6 +5112,13 @@ def build_ctem_case_tools(
                         "enum": list(_ISSUE_FIELDS),
                         "description": "compact: id, name, CVE and scores per issue.",
                     },
+                    "history_offset": {
+                        "type": "integer",
+                        "description": "History alone, from this entry (history_next_offset).",
+                    },
+                    "history_limit": {"type": "integer", "description": "Entries a page, 1 to 100 (default 20)."},
+                    "history_kind": {"type": "string", "description": "One kind of entry, e.g. applied_change."},
+                    "history_id": {"type": "string", "description": "One entry by its id."},
                 },
                 "required": ["case_id"],
             },
@@ -5439,8 +5481,8 @@ def build_ctem_case_tools(
         ToolDefinition(
             name="merge_ctem_cases",
             description=(
-                "Merge duplicate CTEM cases of one fix into target_id (held, else oldest): it keeps "
-                "state, owner, SLA, takes keys, issues, history; never reopens them."
+                "Merge duplicate cases into target_id (held, else oldest): keeps state, owner, verdict; takes "
+                "keys, history, priority unless not affected; never reopens."
             ),
             input_schema={
                 "type": "object",

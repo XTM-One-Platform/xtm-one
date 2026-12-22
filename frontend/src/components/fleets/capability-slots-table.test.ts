@@ -177,6 +177,7 @@ describe("capability types table (#1201)", () => {
       "vulnerability_intelligence",
       "asset_inventory",
       "device_management",
+      "identity_provider",
       "siem",
       "search_engine",
     ])
@@ -208,6 +209,7 @@ describe("capability types table (#1201)", () => {
     "Vulnerability intelligence",
     "Asset inventory",
     "Device management",
+    "Identity provider",
     "SIEM",
     "Search engine",
   ];

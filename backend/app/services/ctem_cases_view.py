@@ -32,6 +32,7 @@ import logging
 import re
 import time
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -48,7 +49,8 @@ from app.models.user import User
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
-from app.services.ctem_detection_platform import detection_platform, platform_name
+from app.services.ctem_case_scoping_origin import current_scoping, merged_from
+from app.services.ctem_detection_platform import detection_platform
 
 logger = logging.getLogger(__name__)
 
@@ -1723,7 +1725,15 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
             "grouping_id": None if hidden else row.to_value,
             "coverage_id": None if hidden else row.from_value,
         }
+    reason = row.reason
+    origin = merged_from(row)
+    if origin is not None:
+        # #6450: a verdict a merge brought in names the case it was written on, so no reader takes it as this one's.
+        named["merged_from"] = origin
+        reason = f"From a case merged into this one: {reason}" if reason else reason
     return {
+        # The entry's own id (#6473): what a decision item names and get_ctem_case reads back.
+        "id": str(row.id) if getattr(row, "id", None) else None,
         **named,
         "at": row.at.isoformat() if row.at else None,
         "actor": row.actor,
@@ -1731,9 +1741,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
         "issue": issue,
         "issue_label": label,
         "issue_path_label": path_label,
-        "from": None if hidden else row.from_value,
+        "from": None if hidden or origin is not None else row.from_value,
         "to": None if hidden else row.to_value,
-        "reason": None if hidden else row.reason,
+        "reason": None if hidden else reason,
         "evidence": None if hidden else row.evidence,
     }
 
@@ -1936,14 +1946,6 @@ def _platform_of(change: Mapping[str, Any]) -> str:
     return str(change.get("platform") or "") or detection_platform(text) or text.lower()
 
 
-def _maybe_same_platform(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Whether two changes may sit on one platform (#6381): the same key, or a text that names no provider. Pure."""
-    if _platform_of(a) == _platform_of(b):
-        return True
-    known = [c.get("platform") or detection_platform(str(c.get("integration") or "").strip()) for c in (a, b)]
-    return not all(known)
-
-
 def retired_rule_ids(changes: list[dict[str, Any]]) -> dict[str, frozenset[str]]:
     """The ids of each change a later change of the same integration replaced, by change identity (#6381). Pure.
 
@@ -1967,45 +1969,6 @@ def retired_rule_ids(changes: list[dict[str, Any]]) -> dict[str, frozenset[str]]
     return out
 
 
-def deployed_rules(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One change per distinct deployment of *changes*, live only, oldest first (#6381). Pure.
-
-    A change whose ids are all carried by another change on the same platform is the same deployment
-    recorded twice, whatever the kind each was recorded under, never a duplicate of it: the same ids
-    recorded again keep the oldest record, a text that names no known platform included; a combined
-    record (ids A, B, C) whose ids are all recorded again one by one gives way to the per-rule records,
-    which say which technique each rule detects; a per-rule record of a combined record not itemised
-    that way gives way to the combined one. Then a change with a rule a later change replaced
-    (:func:`retired_rule_ids`) is left out: that rule is gone from the platform, and which technique it
-    detected is not recorded apart, so the change is neither cover nor a duplicate to remove. The
-    structure is read on every change, replaced ones included.
-    """
-    kept: list[dict[str, Any]] = []
-    for n, change in enumerate(changes):
-        ids = _rule_ids(change)
-        if not ids:
-            kept.append(change)
-            continue
-        if any(_rule_ids(c) == ids and _maybe_same_platform(c, change) for c in changes[:n]):
-            continue
-        peers = [c for c in changes if c is not change and _platform_of(c) == _platform_of(change) and _rule_ids(c)]
-        narrower = [c for c in peers if _rule_ids(c) < ids]
-        if narrower and frozenset().union(*(_rule_ids(c) for c in narrower)) >= ids:
-            continue
-        wider = [c for c in peers if ids < _rule_ids(c)]
-        itemised = [
-            w
-            for w in wider
-            if frozenset().union(*(_rule_ids(c) for c in [*peers, change] if _rule_ids(c) < _rule_ids(w)))
-            >= _rule_ids(w)
-        ]
-        if len(itemised) < len(wider):
-            continue
-        kept.append(change)
-    retired = retired_rule_ids(changes)
-    return [c for c in kept if not retired.get(_change_identity(c))]
-
-
 def covering_changes(changes: list[dict[str, Any]], technique: object, asset: object = "") -> list[dict[str, Any]]:
     """The deployed changes of *changes* on *technique* whose scope takes in *asset* (#6043). Pure.
 
@@ -2017,244 +1980,54 @@ def covering_changes(changes: list[dict[str, Any]], technique: object, asset: ob
     wanted = normalised_technique(str(technique or ""))
     if not _TECHNIQUE_ID.fullmatch(wanted):
         return []
-    host = str(asset or "").strip().lower()
-    found: list[dict[str, Any]] = []
     retired = retired_rule_ids(changes)
-    for change in changes:
-        if retired.get(_change_identity(change)):
-            continue
-        same = any(t == wanted or wanted.startswith(f"{t}.") for t in change.get("techniques") or [])
-        scope = str(change.get("asset") or "").strip().lower()
-        if same and (not scope or not host or scope == host):
-            found.append(change)
-    return found
+    return [c for c in changes if not retired.get(_change_identity(c)) and _on_technique(c, wanted, asset)]
+
+
+def _on_technique(change: Mapping[str, Any], technique: str, asset: object) -> bool:
+    """Whether *change* names *technique* or its parent, on a scope that takes in *asset* (#6043). Pure."""
+    scope, host = (str(a or "").strip().lower() for a in (change.get("asset"), asset))
+    named = any(t == technique or technique.startswith(f"{t}.") for t in change.get("techniques") or [])
+    return named and (not scope or not host or scope == host)
 
 
 def _change_identity(change: Mapping[str, Any]) -> str:
-    """The identity of a deployed change in an overlap group: its event id, else the object itself (#6111)."""
+    """The identity of a deployed change: its event id, else the object itself (#6111)."""
     return str(change.get("event_id") or id(change))
 
 
-def overlap_groups(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The overlap groups of the deployed changes, one per set of members and scope (#6043, #6111). Pure.
+def same_technique_changes(changes: list[dict[str, Any]], event_id: str) -> list[dict[str, Any]]:
+    """The other live detection changes on a technique and scope of the change *event_id* (#6381). Pure.
 
-    ``{changes, techniques, scope}``: two or more changes (oldest first, as *changes* lists them) on the
-    same techniques and asset scope (``None``: tenant-wide). A pair sharing four techniques is one group
-    on the four, never four groups; a third change sharing two of them is a second group on those two.
-    #6381: the members are the distinct live deployments (:func:`deployed_rules`), never two records of
-    one rule and never a rule replaced since.
+    Facts for the agent that recorded it, never a verdict: a shared technique does not say that two rules
+    detect the same thing. An id a later change replaced is left out, and so is a change with no id left.
+    ``ids_in_other_changes`` are the ids another live change records too, so a rollback may revert both.
     """
-    by_technique: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for change in deployed_rules(changes):
-        scope = str(change.get("asset") or "").strip().lower()
-        for technique in change.get("techniques") or []:
-            members = by_technique.setdefault((technique, scope), [])
-            if change not in members:
-                members.append(change)
-    merged: dict[tuple[str, frozenset[str]], dict[str, Any]] = {}
-    for (technique, scope), members in by_technique.items():
-        if len(members) < 2:
-            continue
-        group = merged.setdefault(
-            (scope, frozenset(_change_identity(c) for c in members)),
-            {"changes": members, "techniques": [], "scope": members[0].get("asset") or None},
-        )
-        if technique not in group["techniques"]:
-            group["techniques"].append(technique)
-    return list(merged.values())
-
-
-def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """The groups of two or more deployed changes on one technique and asset scope (#6043), oldest first. Pure.
-
-    Deduplicated by membership (#6111, :func:`overlap_groups`): the newer changes of a group duplicate
-    its first, each removed under its own ``ctem.production_change``, never new coverage to validate.
-    """
-    return [group["changes"] for group in overlap_groups(changes)]
-
-
-def _uncovered_by_older(
-    change: Mapping[str, Any],
-    changes: list[dict[str, Any]],
-    retired: Mapping[str, frozenset[str]] | None = None,
-) -> list[str]:
-    """The techniques of *change* no older change of *changes* covers on its scope (#6111). Pure.
-
-    An older change covers a technique when it names it or its parent, on the same asset scope or
-    tenant-wide. Removing *change* drops the detection of what this returns. #6381: only an older
-    change whose every rule is still deployed covers: one with a rule replaced since (*retired*, by
-    change identity) no longer says which of its techniques stay detected.
-    """
-    identity = _change_identity(change)
-    older: list[dict[str, Any]] = []
-    for candidate in changes:
-        if _change_identity(candidate) == identity:
-            break
-        if (retired or {}).get(_change_identity(candidate)):
-            continue
-        older.append(candidate)
-    scope = str(change.get("asset") or "").strip().lower()
-    out: list[str] = []
-    for technique in change.get("techniques") or []:
-        covered = any(
-            str(o.get("asset") or "").strip().lower() in ("", scope)
-            and any(t == technique or technique.startswith(f"{t}.") for t in o.get("techniques") or [])
-            for o in older
-        )
-        if not covered:
-            out.append(technique)
-    return out
-
-
-def _held_elsewhere(change: Mapping[str, Any], deployed: list[dict[str, Any]]) -> frozenset[str]:
-    """The rule ids of *change* another change of *deployed* holds, on what may be the same platform (#6381). Pure."""
-    held: set[str] = set()
-    for other in deployed:
-        if _change_identity(other) != _change_identity(change) and _maybe_same_platform(other, change):
-            held |= _rule_ids(other)
-    return frozenset(held) & _rule_ids(change)
-
-
-def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The deployed changes that duplicate an older one, once each (#6111). Pure.
-
-    ``{newer, first, techniques, scope, uncovered, remove_ids, shared_ids}``: *newer* a later member of an
-    overlap group, *first* that group's oldest change, the techniques and scope of the first group naming
-    it, and the techniques of *newer* no older change names (``[]`` when they name them all): removing a
-    partial duplicate drops their detection. The same technique id is never the same coverage: the two
-    queries are not compared here. #6381: ``shared_ids`` are the ids of *newer* another deployed change
-    holds too, on what may be the same platform; they stay deployed, so ``remove_ids`` leaves them out and
-    a change made of nothing else is no duplicate to remove.
-    """
-    seen: set[str] = set()
-    out: list[dict[str, Any]] = []
-    # #6381: coverage is read on the distinct live deployments, never on every record of the case.
-    deployed = deployed_rules(changes)
     retired = retired_rule_ids(changes)
-    for group in overlap_groups(changes):
-        first = group["changes"][0]
-        for newer in group["changes"][1:]:
-            identity = _change_identity(newer)
-            if identity in seen or identity == _change_identity(first):
-                continue
-            seen.add(identity)
-            shared = _held_elsewhere(newer, deployed)
-            ids = [i for i in dict.fromkeys(str(i).strip() for i in newer.get("ids") or []) if i]
-            remove_ids = [i for i in ids if i not in shared]
-            if ids and not remove_ids:
-                continue
-            out.append(
-                {
-                    "newer": newer,
-                    "first": first,
-                    "techniques": group["techniques"],
-                    "scope": group["scope"],
-                    "uncovered": _uncovered_by_older(newer, deployed, retired),
-                    "remove_ids": remove_ids,
-                    "shared_ids": [i for i in ids if i in shared],
-                }
-            )
-    return out
-
-
-def _readable_rule_id(rule_id: str) -> str:
-    """A rule id as a card may show it: whole, else by its last characters (a UUID, a long number). Pure."""
-    from app.services.decision_ask import unreadable_reasons
-
-    return rule_id if not unreadable_reasons(rule_id) else f"ending in {rule_id[-6:]}"
-
-
-def _change_day(change: Mapping[str, Any]) -> str:
-    """The day a change was recorded, in words, ``""`` when unknown. Pure."""
-    try:
-        at = datetime.fromisoformat(str(change.get("at") or ""))
-    except ValueError:
-        return ""
-    return f"{at.day} {at:%B %Y}"
-
-
-#: Rule ids one name lists before it counts the rest.
-_LABEL_IDS_SHOWN = 5
-
-
-def change_label(change: Mapping[str, Any], changes: list[dict[str, Any]] | None = None) -> str:
-    """How a card names a deployed detection change (#6111). Pure.
-
-    #6381: always by the ids its integration returned (``rule 784``, ``rules 744, 745``; an id a person
-    cannot read by its last characters), with the day it was recorded when another deployment of
-    *changes* has the same ids. A change with no id is named by its platform and day. Never by its rank
-    alone: "change 1" does not say which rule stays.
-    """
-    ids = [i for i in dict.fromkeys(str(i).strip() for i in change.get("ids") or []) if i]
-    day = _change_day(change)
-    noun = "rule" if change.get("kind") == "detection_rule" else str(change.get("kind") or "change").replace("_", " ")
-    if ids:
-        shown = ", ".join(_readable_rule_id(i) for i in ids[:_LABEL_IDS_SHOWN])
-        more = f" and {len(ids) - _LABEL_IDS_SHOWN} more" if len(ids) > _LABEL_IDS_SHOWN else ""
-        label = f"{noun}{'s' if noun == 'rule' and len(ids) > 1 else ''} {shown}{more}"
-        shared = any(
-            _change_identity(c) != _change_identity(change) and _rule_ids(c) == _rule_ids(change)
-            for c in deployed_rules(changes or [])
+    live: list[dict[str, Any]] = []
+    for change in changes:
+        gone = retired.get(_change_identity(change), frozenset())
+        ids = [i for i in dict.fromkeys(change["ids"]) if i not in gone]
+        if ids or not gone:
+            live.append({**change, "ids": ids})
+    recorded = next((c for c in live if c["event_id"] == event_id), None)
+    if recorded is None:
+        return []
+    held = Counter((_platform_of(c), i) for c in live for i in c["ids"])
+    return [
+        {
+            "ids": c["ids"],
+            "ids_in_other_changes": [i for i in c["ids"] if held[_platform_of(c), i] > 1],
+            "platform": c["platform"] or c["integration"],
+            **{k: c[k] for k in ("kind", "techniques", "asset", "pushed", "rollback", "at")},
+        }
+        for c in live
+        if c is not recorded
+        and (
+            any(_on_technique(c, t, recorded["asset"]) for t in recorded["techniques"])
+            or any(_on_technique(recorded, t, c["asset"]) for t in c["techniques"])
         )
-        if not shared:
-            return label
-    else:
-        label = f"the {noun}"
-    via = f" via {platform_name(str(change['integration']))}" if change.get("integration") else ""
-    return f"{label}{via}{f' recorded on {day}' if day else ''}"
-
-
-#: Overlap groups one validation card names at most (#6043).
-_OVERLAP_GROUPS_SHOWN = 3
-
-
-#: The state of a duplicate's removal decision (``ctem_overlap_removal.removal_states``).
-REMOVAL_OPEN = "open"
-REMOVAL_DECIDED = "decided"
-
-
-def overlap_sentence(events: list[CtemCaseEvent], removals: Mapping[str, str] | None = None) -> str:
-    """The sentence a validation gate of the case carries when two deployed detection changes overlap (#6043). Pure.
-
-    ``""`` when none do. One part per overlap group, deduplicated by membership (#6111), naming its
-    changes and which one is the newer. #6381: a shared technique id does not say that one rule repeats the
-    other, so the sentence says their queries were not compared and never asks for a removal. *removals* maps a duplicate's event id to the state of its
-    removal decision (``ctem_overlap_removal.removal_states``): the card says the removal is tracked only
-    for an open decision, says it was answered for a decided one, and otherwise that no decision is filed
-    and both stay until one is. A partial duplicate names the techniques it alone covers.
-    """
-    changes = applied_detection_changes_of(events)
-    groups = overlap_groups(changes)
-    if not groups:
-        return ""
-    parts = []
-    for group in groups[:_OVERLAP_GROUPS_SHOWN]:
-        names = [change_label(c, changes) for c in group["changes"]]
-        listed = ", ".join(names[:-1]) + f" and {names[-1]}"
-        parts.append(f"{listed} on {', '.join(group['techniques'])} ({group['scope'] or 'tenant-wide'})")
-    tracked: list[str] = []
-    decided: list[str] = []
-    unfiled: list[str] = []
-    for duplicate in overlap_duplicates(changes):
-        name = change_label({**duplicate["newer"], "ids": duplicate["remove_ids"]}, changes)
-        if duplicate.get("uncovered"):
-            name = f"{name} (it alone covers {', '.join(duplicate['uncovered'])})"
-        state = (removals or {}).get(str(duplicate["newer"].get("event_id") or ""))
-        bucket = tracked if state == REMOVAL_OPEN else decided if state == REMOVAL_DECIDED else unfiled
-        if name not in bucket:
-            bucket.append(name)
-    clauses = ["They share a technique; their queries were not compared."]
-    if tracked:
-        clauses.append(
-            f"The removal of {', '.join(tracked)} is tracked as its own production change with its rollback."
-        )
-    if decided:
-        clauses.append(f"The removal of {', '.join(decided)} was already answered on its production change.")
-    if unfiled:
-        clauses.append(
-            f"No production change is filed yet on the removal of {', '.join(unfiled)}: keep every rule until one is."
-        )
-    return f"Overlap: {'; '.join(parts)}. {' '.join(clauses)} The later rule is not new coverage to validate."
+    ]
 
 
 #: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat
@@ -2635,7 +2408,8 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
 
-    The verdict from the newest ``Verdict scoping:`` note; the score and bar from the ``relevance``
+    The verdict from the case's current ``Verdict scoping:`` note (its own newest, never a folded case's
+    over it: ``ctem_case_scoping_origin.current_scoping``, #6450); the score and bar from the ``relevance``
     event written with it, at the same instant (#5329): the analyst's structured figures, never the
     note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
     relevance panel shows of that record (#5355, ``ctem_case_loop.relevance_explained``): the factors,
@@ -2645,12 +2419,14 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """
     from app.services import ctem_case_loop as loop
 
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest = max(notes, key=lambda row: _aware(row.at), default=None)
-    if newest is None:
+    current = current_scoping(row for row in events if row.at is not None)
+    if current is None:
         return None
+    newest, written = current
     at = _aware(newest.at)
-    records = [row for row in events if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at]
+    records = [
+        row for row in written if row.kind == loop.RELEVANCE_KIND and row.at is not None and _aware(row.at) == at
+    ]
     relevance = loop.relevance_of(records[-1].evidence) if records else None
     headline = loop.scoping_headline(newest.reason, relevance)
     if not headline:
@@ -2814,20 +2590,21 @@ async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
 def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the agent read for the newest exposure verdict (#5355): ``{recorded, sources, unreadable, at}``.
 
-    The ``exposure_read`` event written with the newest ``Verdict scoping:`` note, at the same
-    instant. A verdict with no such record (a case scoped before #5355) serves ``recorded`` false and
-    empty lists: the panel says the sources were not recorded, never reads them from the note.
+    The ``exposure_read`` event written with the case's current ``Verdict scoping:`` note (the one
+    :func:`scoping_of` serves), at the same instant. A verdict with no such record (a case scoped before
+    #5355) serves ``recorded`` false and empty lists: the panel says the sources were not recorded, never
+    reads them from the note.
     ``None`` before any scoping verdict. A read path: nothing is written.
     """
     from app.services import ctem_case_loop as loop
 
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest = max(notes, key=lambda row: _aware(row.at), default=None)
-    if newest is None:
+    current = current_scoping(row for row in events if row.at is not None)
+    if current is None:
         return None
+    newest, written = current
     at = _aware(newest.at)
     records = [
-        row for row in events if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
+        row for row in written if row.kind == loop.EXPOSURE_READ_KIND and row.at is not None and _aware(row.at) == at
     ]
     record = loop.exposure_read_of(records[-1].evidence) if records else None
     if record is None:
