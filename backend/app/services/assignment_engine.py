@@ -44,7 +44,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, func, not_, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.orm.exc import StaleDataError
@@ -131,6 +131,7 @@ from app.services.attempt_charges import (
     take_lost_charge,
     without_charge_state,
 )
+from app.services.builtin_overrides import is_seeded_assignment
 from app.services.builtin_tools import (
     filter_integration_tools,
     make_task_condition,
@@ -5771,7 +5772,8 @@ async def execute_assignment_run(
         # again under the row lock held until the "running" commit below, so a
         # fold committed before is in the prompt and one waiting on the lock
         # finds the run started and queues the next run.
-        if event_coalescing.context_key(getattr(run, "trigger_context", None)) is not None:
+        _context = getattr(run, "trigger_context", None)
+        if event_coalescing.context_key(_context) or event_coalescing.entity_context_key(_context):
             fresh_payload = (
                 await db.execute(
                     select(AssignmentRun.trigger_payload)
@@ -10793,6 +10795,35 @@ def _with_partner_scope(payload: dict | None) -> dict | None:
     return partner_scoped_payload(payload)
 
 
+def _is_seeded_event_assignment(assignment: Any, agent: Any) -> bool:
+    """Whether *assignment* is a built-in seeded ``integration_event`` assignment (#6507).
+
+    Read from the seed, not from the row: existing deployments get the
+    behaviour with no change to their assignments.
+    """
+    return (
+        getattr(assignment, "trigger_type", None) == "integration_event"
+        and not getattr(assignment, "operator_added", False)
+        and is_seeded_assignment(agent, assignment)
+    )
+
+
+def _with_entity_key(assignment: Any, agent: Any, payload: dict | None, trigger_context: dict | None) -> dict | None:
+    """*trigger_context* with the entity key of a pushed event of a seeded assignment (#6507).
+
+    Unchanged for any other assignment, an event naming no single entity, and a
+    trigger with a batch window, whose run carries several events.
+    """
+    key = event_coalescing.pushed_entity_key(trigger_context, payload)
+    if (
+        key is None
+        or not _is_seeded_event_assignment(assignment, agent)
+        or event_batching.window_seconds(assignment.trigger_config, trigger_context)
+    ):
+        return trigger_context
+    return {**(trigger_context or {}), event_coalescing.ENTITY_CONTEXT_KEY: key}
+
+
 async def trigger_assignment(
     assignment: Assignment,
     agent: Agent,
@@ -10925,6 +10956,7 @@ async def trigger_assignment(
             # A delivery started here holds its ordering key like one the queue
             # starts, so the next one of the same key waits for it.
             trigger_context = assignment_dispatch.with_ordering_key(assignment.trigger_config, payload, trigger_context)
+            trigger_context = _with_entity_key(assignment, agent, payload, trigger_context)
             # A chat message's run waits out the coalescing window, so the
             # next message of the same sender joins its turn.
             if extra_delay_seconds <= 0 and chat_turn_coalescing.is_conversation_event(trigger_context, payload):
@@ -11293,9 +11325,9 @@ class QueuedTriggerResult:
       is the ``skipped`` run that records the refusal. Nothing executes.
     - ``"coalesced"``   — a chat message merged into the waiting turn of a run
       of the same conversation and sender (``services/chat_turn_coalescing.py``),
-      or a polled event folded into the queued run of its coalesce key
-      (``services/event_coalescing.py``); ``run_id`` is that run. No run is
-      created.
+      or an event folded into the waiting run of its coalesce key, or of its
+      entity (``services/event_coalescing.py``); ``run_id`` is that run. No run
+      is created.
     - ``"steered"``     — a chat message handed to the running turn of its
       conversation and sender, injected at the loop's next iteration
       (``services/chat_turn_steering.py``); ``run_id`` is that run. No
@@ -11841,6 +11873,22 @@ async def trigger_or_queue_assignment(
             )
             return QueuedTriggerResult(status="coalesced", run_id=folded_into)
 
+    trigger_context = _with_entity_key(assignment, agent, payload, trigger_context)
+    entity_key = event_coalescing.entity_context_key(trigger_context)
+    if entity_key is not None:
+        replaced = await _replace_waiting_delivery(db, assignment, entity_key, payload, trigger_context)
+        if replaced is not None:
+            await db.commit()
+            await _release_event_claim(assignment.agent_id, dedup_key)
+            logger.info(
+                "Assignment '%s' (%s): a later event of %s replaced the payload of waiting run %s",
+                assignment.name,
+                assignment.id,
+                entity_key,
+                replaced,
+            )
+            return QueuedTriggerResult(status="coalesced", run_id=replaced)
+
     batch_window = event_batching.window_seconds(assignment.trigger_config, trigger_context)
     if batch_window:
         # An observer with a batch window (``services/event_batching.py``): the
@@ -12030,6 +12078,43 @@ async def _fold_into_queued_run(
     run.trigger_payload = event_coalescing.merged_payload(run.trigger_payload or {}, payload or {})
     if debounced:
         await _extend_coalesce_hold(db, run, payload)
+    await db.flush()
+    return str(run.id)
+
+
+async def _replace_waiting_delivery(
+    db: AsyncSession,
+    assignment: Assignment,
+    entity_key: str,
+    payload: dict[str, Any] | None,
+    trigger_context: dict[str, Any] | None,
+) -> str | None:
+    """Give the waiting run of *entity_key* the latest delivery of its entity; its id, or ``None`` (#6507).
+
+    Only a run that never started: one handed back by its worker waits as
+    ``pending`` too, but its checkpoint already read the earlier payload, so the
+    new event queues behind it. The row is locked as in
+    :func:`_fold_into_queued_run`. Flushes, the caller commits.
+    """
+    run = (
+        await db.execute(
+            select(AssignmentRun)
+            .where(
+                AssignmentRun.assignment_id == assignment.id,
+                AssignmentRun.status.in_(event_coalescing.FOLDABLE_STATUSES),
+                AssignmentRun.started_at.is_(None),
+                not_(_resuming_run_clause()),
+                AssignmentRun.trigger_context[event_coalescing.ENTITY_CONTEXT_KEY].as_string() == entity_key,
+            )
+            .order_by(AssignmentRun.created_at.asc())
+            .limit(1)
+            .with_for_update(key_share=True)
+        )
+    ).scalar_one_or_none()
+    if run is None:
+        return None
+    run.trigger_payload = dict(payload or {})
+    run.trigger_context = {**(run.trigger_context or {}), **(trigger_context or {})}
     await db.flush()
     return str(run.id)
 
@@ -12320,6 +12405,7 @@ async def queue_busy_integration_event(
     trigger_context: dict | None = None,
     on_full: str = "hand_back",
     queue_behind_unstarted: bool = False,
+    always_queue: bool = False,
 ) -> QueuedTriggerResult:
     """Start or queue an integration event its assignment was busy for.
 
@@ -12333,6 +12419,7 @@ async def queue_busy_integration_event(
     (``trigger_or_queue_assignment``) that the reconciler starts as slots free,
     and the queue's drop policies do not apply to it. An idle assignment never
     reaches this, so its events run exactly as before either way.
+    *always_queue* queues whatever the setting says.
 
     When the queue is at ``ASSIGNMENT_QUEUE_MAX_DEPTH``, *on_full* says what keeps
     the event:
@@ -12352,7 +12439,7 @@ async def queue_busy_integration_event(
         db=db,
         trigger_context=trigger_context,
         overflow="reject" if on_full == "hand_back" else "persist",
-        queue=settings.integration_event_queue_enabled,
+        queue=always_queue or settings.integration_event_queue_enabled,
         queue_behind_unstarted=queue_behind_unstarted,
     )
 
@@ -12372,8 +12459,10 @@ async def queue_busy_pushed_event(
     after the overlap guard skipped the delivery. The run started in a free
     slot, or the queued one. A delivery behind runs that no worker has started
     yet is queued behind them whatever ``INTEGRATION_EVENT_QUEUE_ENABLED`` says
-    (#5934). ``None`` when every slot is taken by a started run and the queue
-    is off: the skip stands, and it is never silent: a ``skipped`` run records
+    (#5934), and so is every delivery of a built-in seeded assignment (#6507):
+    its one-run cap keeps an event storm off the worker pool, and the events it
+    holds back wait their turn. ``None`` when every slot is taken by a started
+    run and the queue is off: the skip stands, and it is never silent: a ``skipped`` run records
     the delivery (its payload, ``overlap_suppressed``), listed with the lost
     runs of Platform Health and re-run from there, and ``run.suppressed`` is
     raised.
@@ -12386,6 +12475,7 @@ async def queue_busy_pushed_event(
         trigger_context=trigger_context,
         on_full="persist",
         queue_behind_unstarted=True,
+        always_queue=_is_seeded_event_assignment(assignment, agent),
     )
     if result.run_id is None and result.status == "dropped" and result.reason is None:
         await _record_suppressed_delivery(db, assignment, agent, payload, trigger_context)

@@ -1241,7 +1241,8 @@ class Settings(BaseSettings):
     # notification, a provider or agent webhook - that arrive while every slot
     # of their assignment is taken (``assignment_max_concurrent_runs``). False
     # (default): the overlap guard skips them, as it always did (a Slack event
-    # is left to the poller). True: they queue, past the queue cap if
+    # is left to the poller), except on a built-in seeded assignment, which
+    # always queues them (#6507). True: they queue, past the queue cap if
     # need be, and start as slots free. Polled events (email, Teams, Slack
     # messages) always queue, whatever this says: a full queue gives
     # them back to their poller, which fetches them again later.

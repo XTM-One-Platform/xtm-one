@@ -3542,7 +3542,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                     if run_id is None:
                         # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                         # event has no poller to fetch it again, so it is queued, past
-                        # the cap if need be; off, the skip stands.
+                        # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                         run_id = await queue_busy_pushed_event(
                             wf, agent, payload, db=db, trigger_context=prov_trigger_context
                         )
@@ -3749,7 +3749,7 @@ async def _handle_hubspot_webhook(
                     if run_id is None:
                         # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                         # event has no poller to fetch it again, so it is queued, past
-                        # the cap if need be; off, the skip stands.
+                        # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                         run_id = await queue_busy_pushed_event(
                             wf, agent, payload, db=db, trigger_context=trigger_context
                         )
@@ -4401,7 +4401,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                         if run_id is None:
                             # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                             # event has no poller to fetch it again, so it is queued, past
-                            # the cap if need be; off, the skip stands.
+                            # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                             run_id = await queue_busy_pushed_event(
                                 wf, agent, payload, db=db, trigger_context=wh_trigger_context
                             )
@@ -4590,7 +4590,7 @@ async def _handle_hubspot_assignment_webhook(
                 if run_id is None:
                     # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                     # event has no poller to fetch it again, so it is queued, past
-                    # the cap if need be; off, the skip stands.
+                    # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                     run_id = await queue_busy_pushed_event(wf, agent, payload, db=db, trigger_context=trigger_context)
             except AssignmentOwnerDeactivatedError:
                 # Owner deactivated since the check above: the rest of
@@ -5361,7 +5361,7 @@ async def receive_assignment_webhook(
                 if run_id is None:
                     # Busy: with INTEGRATION_EVENT_QUEUE_ENABLED on a pushed
                     # event has no poller to fetch it again, so it is queued, past
-                    # the cap if need be; off, the skip stands.
+                    # the cap if need be; off, the skip stands but for a seeded assignment (#6507).
                     run_id = await queue_busy_pushed_event(
                         wf, agent, payload, db=db, trigger_context=wf_trigger_context
                     )
