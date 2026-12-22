@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301, #6306, #6328, #6334) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237, #6238, #6263, #6302, #6301, #6306, #6328, #6334, #6450) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -61,6 +61,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_has_lens_repair import run_upgrade_repair as has_lens
     from app.services.ctem_lookup_wait_repair import run_upgrade_repair as lookup_wait
     from app.services.ctem_mapped_cve_repair import run_upgrade_repair as mapped_cve
+    from app.services.ctem_merge_urgency_repair import run_upgrade_repair as merge_urgency
     from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
     from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
     from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
@@ -104,6 +105,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-split-fold-repair", run_split_fold_repair),
         # #5690: the open cases a split or a merge left with no severity take their members' or sources'.
         ("ctem-priority-fill-repair", run_priority_fill_repair),
+        # #6450: the priority and SLA a merge took from a case proven not affected, put back.
+        ("ctem-merge-urgency-repair", merge_urgency),
         # #5572: the per-device patch cases of one CVE or fix folded, one card per survivor, accepted risk kept.
         ("ctem-device-case-fold-repair", device_case_fold),
         # #4968: the waiting PIR desk cards land in their CTEM case before the #4388 fold reads the cases.

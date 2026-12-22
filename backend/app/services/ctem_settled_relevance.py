@@ -212,7 +212,8 @@ async def settled_record(db: AsyncSession, case: Any) -> dict[str, Any] | None:
         await db.execute(
             select(CtemCaseEvent)
             .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == RELEVANCE_KIND)
-            .order_by(CtemCaseEvent.at.desc())
+            # #6450: its own first: a record a merge moved in carries the folded case in ``from_value``.
+            .order_by(CtemCaseEvent.from_value.is_not(None), CtemCaseEvent.at.desc())
             .limit(1)
         )
     ).scalars()
