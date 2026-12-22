@@ -142,9 +142,10 @@ def _wire_rows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_a_full_page_seeds_every_complete_cve_and_names_the_cut_one(
-    opencti: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+    opencti: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, clock: _Clock
 ) -> None:
     # The issue's unit acceptance: 25 CVEs in one round trip, one over the page.
+    # #6488: on the virtual clock, a runner stall never spends the 5 s bulk read budget.
     _wire_rows(monkeypatch)
     rows = _rows(25)
     db = _session(rows)
@@ -154,7 +155,7 @@ async def test_a_full_page_seeds_every_complete_cve_and_names_the_cut_one(
         rows,
         profiles=None,
         release=False,
-        deadline=time.monotonic() + 10,
+        deadline=clock.monotonic() + 10,
         states=("to_validate",),
         stats=stats,
     )
@@ -169,7 +170,7 @@ async def test_a_full_page_seeds_every_complete_cve_and_names_the_cut_one(
     assert opencti[:2] == [("vulnerabilities", 25), ("has", 25)] and len(opencti) == 2 + 25
 
 
-async def test_the_scores_of_the_cut_cve_are_still_seeded(opencti: list[tuple[str, int]]) -> None:
+async def test_the_scores_of_the_cut_cve_are_still_seeded(opencti: list[tuple[str, int]], clock: _Clock) -> None:
     answer, how = await cve.cves_bulk(None, "reader", [HEAVY, _ref(1)])  # type: ignore[arg-type]
     assert how == cve.LOOKUP_READ
     assert answer[HEAVY][0] is None and answer[HEAVY][1][0]["x_opencti_cvss_base_score"] == 7.5
@@ -303,7 +304,7 @@ async def test_lookup_retry_batch_500_budget_20s_decides_the_batch_past_one_heav
     assert phases["prefetch"] < 5.0 and spent < 10.0
 
 
-async def test_one_row_read_is_bounded_by_the_row_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_one_row_read_is_bounded_by_the_row_limit(monkeypatch: pytest.MonkeyPatch, clock: _Clock) -> None:
     seen: list[float | None] = []
 
     async def _remote(_db: Any, _row: Any, facts: Any, *_a: Any, **_kw: Any) -> Any:
@@ -323,7 +324,7 @@ async def test_one_row_read_is_bounded_by_the_row_limit(monkeypatch: pytest.Monk
     monkeypatch.setattr(store, "_primary_assets", _none)
     monkeypatch.setattr(store, "_with_remote_software", _remote)
     rows = _rows(2)
-    deadline = time.monotonic() + 10
+    deadline = clock.monotonic() + 10
     prepared = await store.prepare_cve_reads(
         _session(rows),
         rows,
