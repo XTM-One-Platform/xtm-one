@@ -302,9 +302,13 @@ _INLINE_CODE_RE = re.compile(r"(`+).*?\1")
 #: Markdown / image link. Protected during autolink so an existing
 #: ``[label](url)`` is not rewritten around its destination URL.
 _MD_LINK_RE = re.compile(r"!?\[(?:[^\]]*)\]\([^)]+\)")
+#: Stands for a ``<`` to show as text while a body is converted: neither
+#: Markdown nor an HTML parser reads it, inside code or outside. It becomes
+#: ``&lt;`` once the output is final.
+_SHOWN_LT = "\U0010fffd"
 #: Bare http(s) URL. Trailing punctuation is stripped after the match
 #: (see :func:`_split_trailing_url_punct`).
-_HTTP_URL_RE = re.compile(r"https?://[^\s<>`'\"\]]+", re.IGNORECASE)
+_HTTP_URL_RE = re.compile(rf"https?://[^\s<>`'\"\]{_SHOWN_LT}]+", re.IGNORECASE)
 #: Trailing characters that are almost never part of a URL (sentence
 #: punctuation, unmatched closers). A balanced ``)`` inside the URL is kept
 #: so Wikipedia-style ``https://en.wikipedia.org/wiki/Foo_(bar)`` stays intact.
@@ -353,7 +357,8 @@ def _unwrap_code_urls_line(line: str) -> str:
         inner = match.group(0)[len(ticks) : -len(ticks)]
         stripped = inner.strip()
         url, trailing = _split_trailing_url_punct(stripped)
-        if inner != stripped or not _looks_like_http_url(url):
+        if inner != stripped or "<" in inner or not _looks_like_http_url(url):
+            # ``https://host/<id>`` is a pattern to read, not an address.
             return match.group(0)
         return f"[{url}]({url}){trailing}"
 
@@ -1023,6 +1028,108 @@ def _escape_unbalanced_block_tags(body: str) -> str:
     return "\n".join(out)
 
 
+#: Tags whose balance :func:`_escape_unbalanced_block_tags` settles.
+_BLOCK_TAG_NAME_RE = re.compile(r"table|thead|tbody|tr|th|td|p|div|h[1-6]|ul|ol|li|blockquote|pre")
+#: Elements with no closing tag that mean something without an attribute.
+_BARE_VOID_TAG_NAME_RE = re.compile(r"br|hr|wbr|col")
+#: Elements an HTML document may leave open.
+_IMPLICIT_END_TAG_NAME_RE = re.compile(r"html|head|body|dl|dt|dd|tfoot|caption|colgroup|option|optgroup|rt|rp")
+#: The HTML elements the sanitizer does not keep (their tags are dropped, their
+#: text stays) and Teams' own tags. With :data:`_ALLOWED_TAGS`, every name that
+#: can be markup: any other name in angle brackets is text.
+_DROPPED_TAG_NAME_RE = re.compile(
+    r"abbr|acronym|address|area|article|aside|audio|base|bdi|bdo|big|button|canvas|center|cite|data|datalist"
+    r"|details|dfn|dialog|fieldset|figcaption|figure|font|footer|form|frame|frameset|header|hgroup|img|input|ins"
+    r"|kbd|label|legend|link|main|map|mark|menu|meta|meter|nav|noframes|noscript|output|param|picture|progress|q"
+    r"|ruby|samp|search|section|select|slot|small|source|sub|summary|sup|template|textarea|time|title|track|tt"
+    r"|var|video|svg|g|path|circle|ellipse|line|polyline|polygon|rect|defs|use|text"
+    r"|at|attachment|emoji|codeblock"
+)
+#: The start of a tag as an HTML parser reads it: slash, name, the rest and,
+#: when the tag is complete, its ``>``.
+_TAG_START_RE = re.compile(r"<(/?)([A-Za-z][^\s<>/]*)([^<>]*)(>?)")
+_TAG_ATTRIBUTE_RE = re.compile(r"[\s/][A-Za-z_:][\w:.-]*\s*=(?!=)")
+#: Tags of the Office namespaces (``<o:p>``) that pasted Outlook HTML carries.
+_OFFICE_TAG_RE = re.compile(r"(?:o|v|w|m|x|st1):[A-Za-z]", re.IGNORECASE)
+#: ``<https://...>`` and ``<name@example.com>``, as Python-Markdown reads them.
+_MD_AUTOLINK_RE = re.compile(r"<(?:(?:https?|ftps?)://[^<>]*|[^<> !]+@[^@<> ]+)>", re.IGNORECASE)
+
+
+def _code_spans(body: str) -> list[tuple[int, int]]:
+    """The ``(start, end)`` of the fenced lines and inline code spans of *body*."""
+    lines = body.split("\n")
+    in_code = _code_fence_mask(lines)
+    spans: list[tuple[int, int]] = []
+    offset = 0
+    for idx, line in enumerate(lines):
+        if in_code[idx]:
+            spans.append((offset, offset + len(line)))
+        else:
+            spans.extend((offset + m.start(), offset + m.end()) for m in _INLINE_CODE_RE.finditer(line))
+        offset += len(line) + 1
+    return spans
+
+
+def _show_text_in_angle_brackets(body: str, *, html_document: bool = False) -> str:
+    """Mark the ``<`` of each ``<word ...>`` that is text, not markup.
+
+    A placeholder (``<your text>``) or a type name (``List<String>``) reads as
+    an unknown tag, which the sanitizer and Teams both drop with no trace. Its
+    ``<`` becomes :data:`_SHOWN_LT`, for the caller to write as ``&lt;``.
+
+    A tag stays live when it is removed with its content (``<script>``), when
+    it carries an attribute, or when it is opened and closed. With
+    *html_document* a tag the sanitizer keeps, or one HTML lets a document
+    leave open, needs no closing tag. Code and Markdown link addresses are left
+    as written; an HTML document has neither.
+    """
+    code = [] if html_document else _code_spans(body)
+    tokens: list[re.Match[str]] = []
+    upcoming = 0
+    for match in _TAG_START_RE.finditer(body):
+        start = match.start()
+        while upcoming < len(code) and code[upcoming][1] <= start:
+            upcoming += 1
+        if upcoming < len(code) and code[upcoming][0] <= start:
+            continue
+        if not html_document and (_MD_AUTOLINK_RE.match(body, start) or body.endswith("](", 0, start)):
+            continue
+        tokens.append(match)
+
+    paired: set[int] = set()
+    opened: dict[str, list[int]] = {}
+    for match in tokens:
+        slash, name, _, closed = match.groups()
+        if not closed:
+            continue
+        waiting = opened.setdefault(name.lower(), [])
+        if not slash:
+            waiting.append(match.start())
+        elif waiting:
+            paired.update((waiting.pop(), match.start()))
+
+    def _is_markup(match: re.Match[str]) -> bool:
+        name = match.group(2).lower()
+        if name in _CLEAN_CONTENT_TAGS or _BLOCK_TAG_NAME_RE.fullmatch(name) or _OFFICE_TAG_RE.match(name):
+            return True
+        if _BARE_VOID_TAG_NAME_RE.fullmatch(name):
+            return True
+        may_stay_open = bool(_IMPLICIT_END_TAG_NAME_RE.fullmatch(name))
+        if not (may_stay_open or name in _ALLOWED_TAGS or _DROPPED_TAG_NAME_RE.fullmatch(name)):
+            return False
+        if match.start() in paired or _TAG_ATTRIBUTE_RE.search(match.group(3)):
+            return True
+        return html_document and (may_stay_open or name in _ALLOWED_TAGS)
+
+    pieces: list[str] = []
+    pos = 0
+    for match in tokens:
+        if not _is_markup(match):
+            pieces += (body[pos : match.start()], _SHOWN_LT)
+            pos = match.start() + 1
+    return "".join(pieces) + body[pos:]
+
+
 def looks_like_html_teams(body: str) -> bool:
     """Return ``True`` when *body* already contains block-level HTML.
 
@@ -1175,7 +1282,7 @@ def _replace_images(html: str, taken: list[MessageImage] | None) -> str:
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup.find_all("img"):
         url = str(tag.get("src") or "").strip()
-        alt = str(tag.get("alt") or "").strip()
+        alt = str(tag.get("alt") or "").strip().replace(_SHOWN_LT, "<")
         parent = tag.parent
         if taken is not None and is_trusted_media_url(url, trusted_media_hosts()):
             known = any(image.url == url for image in taken)
@@ -1403,6 +1510,9 @@ def markdown_to_teams_html(
     * Bare ``https://...`` URLs, and the same URL wrapped in backticks, become
       clickable ``<a href>`` links. Fenced code, existing Markdown links, and
       live ``<a>`` / remaining ``<code>`` / ``<pre>`` are left alone.
+    * Text in angle brackets that is no markup (``<your text>``,
+      ``List<String>``) is shown as written on both paths, never dropped as an
+      unknown tag (see :func:`_show_text_in_angle_brackets`).
     * Plain text still produces valid HTML (paragraphs with ``<br>`` breaks).
     * Every line starts at column 0: the whitespace after a ``<br>`` or at the
       start of a block (which Teams shows as an indent) is dropped on both
@@ -1455,11 +1565,13 @@ def markdown_to_teams_html(
             # Agent-authored HTML: well-form (close tags, escape bare ``&``),
             # autolink bare / <code>-wrapped URLs, then sanitize. No
             # re-spacing - the agent controls its own layout.
+            shown = _show_text_in_angle_brackets(body, html_document=True)
             return _sanitize(
                 _autolink_html(
-                    _strip_line_break_whitespace(_replace_images(_wellform_html(body), images), formatter="html")
+                    _strip_line_break_whitespace(_replace_images(_wellform_html(shown), images), formatter="html")
                 )
-            )
+            ).replace(_SHOWN_LT, "&lt;")
+        prose = _show_text_in_angle_brackets(prose)
         html = _sanitize(
             _replace_images(
                 _markdown_to_html(
@@ -1471,7 +1583,7 @@ def markdown_to_teams_html(
             )
         )
         html = _apply_table_styles(html)
-        return _strip_line_break_whitespace(_apply_block_spacing(html))
+        return _strip_line_break_whitespace(_apply_block_spacing(html)).replace(_SHOWN_LT, "&lt;")
     except Exception:
         logger.warning(
             "Teams HTML normalization failed; falling back to escaped text",
@@ -1492,7 +1604,8 @@ def markdown_to_teams_text(body: str) -> str:
     Framework renders those). Fenced code blocks are preserved verbatim
     (tables, ``#`` lines, and URLs inside them are not rewritten). A block tag
     named in running text (``a <p>`` with no ``</p>``) is escaped so the
-    reader sees the tag as text instead of losing it.
+    reader sees the tag as text instead of losing it, and so is any other text
+    in angle brackets that is no markup (``<your text>``, ``List<String>``).
 
     Fail-open: returns the original body unchanged if normalization raises.
     """
@@ -1500,9 +1613,10 @@ def markdown_to_teams_text(body: str) -> str:
         return body or ""
 
     try:
-        text = _linkify_markdown(_normalize_markdown_blocks(_escape_unbalanced_block_tags(body)))
+        prose = _show_text_in_angle_brackets(_escape_unbalanced_block_tags(body))
+        text = _linkify_markdown(_normalize_markdown_blocks(prose))
         text = _tables_to_records(text)
-        return _collapse_blank_runs(_downgrade_headings(text))
+        return _collapse_blank_runs(_downgrade_headings(text)).replace(_SHOWN_LT, "&lt;")
     except Exception:
         logger.warning(
             "Teams text normalization failed; returning original body",

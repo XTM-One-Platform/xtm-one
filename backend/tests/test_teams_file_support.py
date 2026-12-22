@@ -16,6 +16,7 @@ Covers:
 import base64
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -400,8 +401,8 @@ def _make_executor(**kwargs) -> CallableToolExecutor:
 
 
 class _Recorder:
-    def __init__(self, responses):
-        self.calls = []
+    def __init__(self, responses: list[Any]) -> None:
+        self.calls: list[dict[str, Any]] = []
         self._responses = responses
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
@@ -924,6 +925,28 @@ async def test_chat_file_message_keeps_its_markdown_structure():
     for tag in ("<strong>", "<ul>", "<li>", "<a ", "<table"):
         assert tag in body["content"]
     assert "**" not in body["content"]
+
+
+@pytest.mark.asyncio
+async def test_chat_file_message_shows_text_in_angle_brackets() -> None:
+    from app.integrations.providers import microsoft as ms
+
+    ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
+    executor = CallableToolExecutor()
+    recorder = _Recorder([_FILE_ITEM, _FILE_ITEM, *_CHAT_SHARE_RESPONSES, {"id": "msg1"}])
+    with patch.object(ms._common, "safe_request", new=recorder):
+        ms.build_tools("dummy-token", executor)
+        await executor._handlers["send_microsoft_chat_file"](
+            chat_id="19:chat@thread.v2",
+            file_id=ref.file_id,
+            message="EDIT: <your text>, List<String>",
+            file_context=FileContext.from_file_refs([ref]),
+        )
+
+    posts = [call for call in recorder.calls if call["url"].endswith("/messages")]
+    assert [post["json"]["body"]["content"] for post in posts] == [
+        "<p>EDIT: &lt;your text&gt;, List&lt;String&gt;</p>" + _FILE_CARD_TAG
+    ]
 
 
 @pytest.mark.asyncio

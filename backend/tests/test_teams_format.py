@@ -21,7 +21,10 @@ from __future__ import annotations
 import html as _html
 import re
 
+import pytest
+
 from app.services.teams_format import (
+    MessageImage,
     build_graph_chat_body,
     looks_like_escaped_html_teams,
     looks_like_html_teams,
@@ -1022,6 +1025,87 @@ def test_real_html_with_a_bold_paragraph_still_passes_through():
     html = markdown_to_teams_html(body, assume_html=True)
     assert "<ul><li>a</li><li>b</li></ul>" in html
     assert "<br" not in html
+
+
+# ---------------------------------------------------------------------------
+# Text in angle brackets is shown, never dropped as an unknown tag
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        ("EDIT: <your text>: I post your version", "EDIT: <your text>: I post your version"),
+        ("- EDIT: <your text>: ok\n- other", "EDIT: <your text>: ok"),
+        ("List<String> and value <name>.", "List<String> and value <name>."),
+        ("Map<String, List<Integer>> here", "Map<String, List<Integer>> here"),
+        # Names that are HTML elements, but neither closed nor given an attribute.
+        ("Reply <code> or <a short title>, Foo<S>", "Reply <code> or <a short title>, Foo<S>"),
+        ("Set <title>, <link> and <img>", "Set <title>, <link> and <img>"),
+        ("if a <b and c> d, see <b>bold</b>", "if a <b and c> d, see bold"),
+        ("Open https://example.com/<id>/edit", "Open https://example.com/<id>/edit"),
+        ("| a |\n|---|\n| <x y> |", "<x y>"),
+        ("<p>Reply <your text> to List<String></p>", "Reply <your text> to List<String>"),
+        ("<p>See <https://example.com> or <me@example.com></p>", "See <https://example.com> or <me@example.com>"),
+        ("&lt;p&gt;Reply &lt;your text&gt;&lt;/p&gt;", "Reply <your text>"),
+    ],
+)
+def test_text_in_angle_brackets_is_shown(body: str, shown: str) -> None:
+    for html in (markdown_to_teams_html(body), build_graph_chat_body(body, "html")["content"]):
+        assert shown in _html.unescape(_visible_text(html)), html
+
+
+def test_placeholder_is_written_as_entities_in_the_message() -> None:
+    html = build_graph_chat_body("EDIT: <your text>: I post your version")["content"]
+    assert html == "<p>EDIT: &lt;your text&gt;: I post your version</p>"
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["`<your text>`", "```\n<your text>\n```", "para\n\n    <your text>", "`https://example.com/<your text>`"],
+)
+def test_angle_brackets_in_code_are_escaped_once(body: str) -> None:
+    html = markdown_to_teams_html(body)
+    assert "<code>" in html and "&lt;your text&gt;" in html, html
+    assert "&amp;" not in html, html
+
+
+def test_markup_in_angle_brackets_stays_markup() -> None:
+    # Removed with their content, closed or not.
+    for tag in ("script", "style", "iframe"):
+        assert "hidden" not in markdown_to_teams_html(f"a <{tag}>hidden</{tag}> b")
+        assert "hidden" not in markdown_to_teams_html(f"a <{tag}>hidden")
+        assert "hidden" not in markdown_to_teams_html(f"<p>a</p><{tag}>hidden</{tag}>")
+    assert 'href="mailto:me@example.com"' in markdown_to_teams_html("Write <me@example.com>")
+    assert 'href="https://example.com/a"' in markdown_to_teams_html("See <https://example.com/a>")
+    assert 'href="https://example.com/a b"' in markdown_to_teams_html("[l](<https://example.com/a b>)")
+    assert markdown_to_teams_html("a ![pic](https://example.com/i.png) b") == "<p>a pic b</p>"
+    assert markdown_to_teams_html('<p>a <img src="https://example.com/i.png" alt="pic"> b</p>') == "<p>a pic b</p>"
+    assert markdown_to_teams_html('<at id="0">Bob</at> hi') == "<p>Bob hi</p>"
+    assert markdown_to_teams_html('one<br>two <font color="red">red</font> <sub>2</sub>') == "<p>one<br/>two red 2</p>"
+    assert "&lt;" not in markdown_to_teams_html("<html><body><p>a<br>b<o:p></o:p></p><dl><dt>c<dd>d</dl></body></html>")
+
+
+def test_mention_beside_a_placeholder_is_placed() -> None:
+    html = build_graph_chat_body('<at id="0">x</at>: <your text>', mention_texts=["Bob"])["content"]
+    assert html == '<p><at id="0">Bob</at>: &lt;your text&gt;</p>'
+
+
+def test_carded_image_keeps_angle_brackets_in_its_alt_text() -> None:
+    images: list[MessageImage] = []
+    build_graph_chat_body("![<name>](https://media2.giphy.com/media/a/g.gif)", images=images)
+    assert [image.alt_text for image in images] == ["<name>"]
+
+
+def test_bot_text_escapes_angle_brackets_outside_code() -> None:
+    text = markdown_to_teams_text(
+        "EDIT: <your text>, Map<String, List<Integer>>, https://example.com/<id>\n"
+        "`<in code>` <at>Bob</at> <https://example.com/a> a<br>b\n\n```\n<in fence>\n```"
+    )
+    assert "EDIT: &lt;your text>, Map&lt;String, List&lt;Integer>>, " in text
+    assert "[https://example.com/](https://example.com/)&lt;id>" in text
+    for kept in ("`<in code>`", "<at>Bob</at>", "a<br>b", "\n<in fence>\n"):
+        assert kept in text, text
 
 
 # ---------------------------------------------------------------------------
