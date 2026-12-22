@@ -61,6 +61,9 @@ describe("a refused ask says why (#4111)", () => {
     expect(askRefusal("this work item waits for a decision with no recommended option: pick one on its card")).toBe("decide");
     expect(askRefusal("already sent, waiting for Loop")).toBe("already");
     expect(askRefusal("Loop is disabled: enable it, or reassign the work item")).toBe("other");
+    // The run could not be given the item's tools (#6475): the texts of ask_refusal_text.
+    expect(askRefusal("Loop is denied the tools that claim, read and complete a work item: nothing was sent")).toBe("tools");
+    expect(askRefusal("Loop is a personal agent, which may only read this company-managed item: nothing was sent")).toBe("tools");
   });
 });
 
