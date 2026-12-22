@@ -38,7 +38,6 @@ from app.services.video_studio import (
     render_history,
     render_preflight,
     render_process,
-    resources,
     timeline,
 )
 from app.services.video_studio.spec import parse_video_spec, validate_video_spec
@@ -179,7 +178,12 @@ async def test_a_page_and_its_frame_server_release_what_an_ended_scene_held(monk
     await compositor._release_page_caches(page)
     assert sent == ["HeapProfiler.collectGarbage", "Memory.simulatePressureNotification"]
     trimmed: list[bool] = []
-    monkeypatch.setattr(resources, "release_freed_memory", lambda: trimmed.append(True) or True)
+
+    def trim() -> bool:
+        trimmed.append(True)
+        return True
+
+    monkeypatch.setattr(compositor, "release_freed_memory", trim)
     await page.server.release(["clip/s1"])
     assert trimmed == [True]
     # A render process - a preview's too - starts with two glibc heaps unless the worker's environment sets its own.

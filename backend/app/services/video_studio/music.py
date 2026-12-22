@@ -1708,9 +1708,9 @@ async def make_score_bed(
         try:
             notes = await _joined_score(score, out_path, source_paths=source_paths, workdir=workdir)
         finally:
-            from app.services.video_studio import resources
+            from app.core.process_memory import release_freed_memory
 
-            await asyncio.to_thread(resources.release_freed_memory)
+            await asyncio.to_thread(release_freed_memory)
     await render_cache.put_file("beds", key, out_path, suffix=".wav")
     notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
     return notes
