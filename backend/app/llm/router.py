@@ -2436,6 +2436,7 @@ class FailoverLLMProvider(BaseLLMProvider):
         prepared: Mapping[str, BaseLLMProvider] | None = None,
     ) -> None:
         self.primary = primary
+        self.embed_batch_size = getattr(primary, "embed_batch_size", BaseLLMProvider.embed_batch_size)
         self._fallbacks = fallbacks
         self._fallback_configs = fallback_configs
         # Instances whose vault-held key was read for this call, by config id
@@ -3375,6 +3376,9 @@ class FailoverLLMProvider(BaseLLMProvider):
     async def embed(self, text, model=None):
         """Embedding does not failover — delegates to primary."""
         return await self.primary.embed(text, model=model)
+
+    async def embed_batch(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        return await self.primary.embed_batch(texts, model=model)
 
     async def list_models(self):
         """List models from all providers."""
