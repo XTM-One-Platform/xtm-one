@@ -38,9 +38,10 @@ Rules here, no model call, run by the scheduled case sweep
   The ``stalled`` event is itself activity, so a case still waiting on nobody
   is raised again one stall window later, never every tick.
 - A case a loop run is still working waits on that run (#4885): a queued or
-  running assignment run ordered by the case id or by one of its ``ctem:`` gate
-  keys, or a pending background task such a run spawned, keeps it out of both
-  branches. Once the run ends with nothing filed, the next sweep raises it.
+  running assignment run ordered by the case id, by one of its ``ctem:`` gate
+  keys or by its reminder key (#6505), or a pending background task such a run
+  spawned, keeps it out of both branches. Once the run ends with nothing filed,
+  the next sweep raises it.
 - An open case no loop run worked for :func:`stall_hours`, in its state for as long,
   that waits on neither, is stalled whatever its activity, once per window (#5306):
   a loop run that ended on a refused gate card leaves the case waiting on nobody
@@ -411,9 +412,10 @@ def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
 def _run_of_case(run: Any, case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: *run* (an ``AssignmentRun`` alias) works the case (#4885).
 
-    Its ordering key is the case id (the case listener, ``CTEM_CASE_ORDERING_KEY``) or a ``ctem:``
-    key of the case (the gate-answered listener orders by the gate's key), or it is a platform
-    event about the case (a split batch orders by its batch run).
+    Its ordering key is the case id (the case listener, ``CTEM_CASE_ORDERING_KEY``), a ``ctem:``
+    key of the case (the gate-answered listener orders by the gate's key) or a reminder key of the
+    case (the reminder listener orders by its timer's key, #6505), or it is a platform event about
+    the case (a split batch orders by its batch run).
     """
     from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
 
@@ -421,6 +423,7 @@ def _run_of_case(run: Any, case_id_text: ColumnElement[str]) -> ColumnElement[bo
     return or_(
         key == case_id_text,
         key.like(literal(f"{GATE_KEY_PREFIX}%", String) + case_id_text),
+        *(key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES),
         and_(
             run.trigger_context["object_type"].as_string() == "ctem_case",
             run.trigger_context["object_id"].as_string() == case_id_text,
