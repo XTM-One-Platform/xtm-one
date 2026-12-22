@@ -2627,6 +2627,10 @@ class StepsDelivery:
     error: str = ""
 
 
+#: The line :func:`ctem_ticketing_targets.assets_block` ends a long list with.
+_CSV_LINE = re.compile(r"^(\d+) more assets in the attached CSV \((\d+) in all\)\.$")
+
+
 async def _plan_comment(
     db: AsyncSession,
     case: CtemCase,
@@ -2647,7 +2651,8 @@ async def _plan_comment(
         f"XTM One: {case_reference(case, base_url)} is worked on this ticket. "
         "The ticket's own text, fields and status are left to its owner."
     )
-    assets = list(asset_lines)
+    # The CSV of a long list is attached to a ticket the sync opens, never to this one: the rest is on the case.
+    assets = [_CSV_LINE.sub(r"\1 more assets, listed on the case (\2 in all).", line) for line in asset_lines]
     if not assets:
         scope = await ctem_case_versions.ticket_scope(db, case)
         if scope and scope["names"]:
