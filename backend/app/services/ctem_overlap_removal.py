@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The removal of a duplicate detection change, tracked as its own production change (#6111).
+"""The removal of an overlapping detection change, tracked as its own production change (#6111).
 
 Two deployed detection changes of a case on the same techniques and asset scope overlap (#6043): the
-newer one duplicates the first (doubled alerts, two rollback paths). The validation gate used to ask a
+newer one may duplicate the first (doubled alerts, two rollback paths). The validation gate used to ask a
 person to remove it, an action none of its options carried and nothing tracked. Now:
 
 - each newer change of an overlap group (:func:`app.services.ctem_cases_view.overlap_duplicates`) is
@@ -14,6 +14,12 @@ person to remove it, an action none of its options carried and nothing tracked. 
   or re-file ends it, and no card of the case folds into it
   (``work_item_case_decision_fold.decides_card``);
 - the validation gate's lead only points to it (``ctem_cases_view.overlap_sentence``).
+
+#6381: the removal is a question, never a recommendation. A shared technique id does not say that the kept
+rule detects what the removed one does, so the card says the queries were not compared, shows what was
+recorded for each rule and recommends keeping both. The removal never names a rule another deployed change
+holds (``remove_ids`` of :func:`app.services.ctem_cases_view.overlap_duplicates`), and a change made of such
+rules only files nothing.
 
 The builders here are pure; :func:`file_overlap_removals` writes, after the change is committed.
 """
@@ -35,14 +41,22 @@ DECLINED = "declined"
 MAX_REMOVALS = 5
 
 
-def removal_rule(duplicate: dict[str, Any]) -> str:
-    """The rule the removal decision is keyed on: the newer change's rule id, else its event id. Pure.
+def _remove_ids(duplicate: dict[str, Any]) -> list[str]:
+    """The rule ids the removal of *duplicate* is about: those no other deployed change holds (#6381). Pure."""
+    ids = duplicate.get("remove_ids")
+    if ids is None:
+        ids = (duplicate.get("newer") or {}).get("ids")
+    return [str(i).strip() for i in ids or [] if str(i).strip()]
 
-    A newer change returning the same ids as the change it duplicates is keyed on its event id: the
-    rule id alone would name the change to keep too.
+
+def removal_rule(duplicate: dict[str, Any]) -> str:
+    """The rule the removal decision is keyed on: the first rule id to remove, else the change's event id. Pure.
+
+    A newer change returning the same ids as the change it overlaps (two platforms numbering their rules
+    alike) is keyed on its event id: the rule id alone would name the change to keep too.
     """
     newer, first = duplicate.get("newer") or {}, duplicate.get("first") or {}
-    ids = [str(i).strip() for i in newer.get("ids") or [] if str(i).strip()]
+    ids = _remove_ids(duplicate)
     same = ids == [str(i).strip() for i in first.get("ids") or [] if str(i).strip()]
     if ids and not same and newer.get("kind") == "detection_rule":
         return ids[0]
@@ -65,7 +79,9 @@ def removal_entry(duplicate: dict[str, Any], case_id: object, case_title: object
         "case_title": str(case_title or "")[:200],
         "gap": f"{OVERLAP_REMOVAL}:{newer.get('event_id') or removal_rule(duplicate)}",
         "remove_event_id": newer.get("event_id"),
-        "remove_ids": list(newer.get("ids") or [])[:20],
+        "remove_ids": _remove_ids(duplicate)[:20],
+        # #6381: rules of the same recorded change that another deployed change holds: they stay deployed.
+        "keep_ids": list(duplicate.get("shared_ids") or [])[:20],
         "remove_integration": newer.get("integration"),
         "remove_kind": newer.get("kind"),
         "rollback": newer.get("rollback"),
@@ -76,78 +92,110 @@ def removal_entry(duplicate: dict[str, Any], case_id: object, case_title: object
     }
 
 
+#: Techniques a sentence of the card lists before it counts the rest.
+_TECHNIQUES_SHOWN = 6
+
+
+def _listed(techniques: list[str]) -> str:
+    more = len(techniques) - _TECHNIQUES_SHOWN
+    return ", ".join(techniques[:_TECHNIQUES_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def _several_rules(change: dict[str, Any]) -> bool:
+    """Whether *change* holds several rules with no record of which technique each one detects (#6381). Pure."""
+    return len(change.get("ids") or []) > 1
+
+
 def removal_ask(
     duplicate: dict[str, Any], changes: list[dict[str, Any]], case_title: object
 ) -> tuple[dict[str, Any], str, str]:
     """(ask, title, description) of the removal decision of *duplicate*. Pure.
 
-    The card names the changes in words (``ctem_cases_view.change_label``); the ids, the event ids and the
-    rollback as written go in the description, where a person never has to read them on the card.
+    The card names both sides by their rule ids (``ctem_cases_view.change_label``) and opens on what the
+    removal can lose, so the card's cut never drops it; the event ids and the rollback as written go in the
+    description. #6381: the queries of the two rules are not compared, so it recommends keeping both.
     """
-    from app.services.builtin_tools.ctem_cases import gap_ask_context
+    from app.services.builtin_tools.ctem_cases import gap_ask
     from app.services.ctem_cases_view import change_label
     from app.services.decision_ask import fit
 
     newer, first = duplicate.get("newer") or {}, duplicate.get("first") or {}
-    removed, kept = change_label(newer, changes), change_label(first, changes)
-    techniques = ", ".join(duplicate.get("techniques") or [])
+    remove_ids, shared = _remove_ids(duplicate), [str(i) for i in duplicate.get("shared_ids") or []]
+    removed, kept = change_label({**newer, "ids": remove_ids}, changes), change_label(first, changes)
+    techniques = _listed(duplicate.get("techniques") or [])
     scope = duplicate.get("scope") or "tenant-wide"
-    uncovered = ", ".join(duplicate.get("uncovered") or [])
+    uncovered = _listed(duplicate.get("uncovered") or [])
+    staying = change_label({**newer, "ids": shared}) if shared else ""
+    facts = [f"{removed} and {kept} are both mapped to {techniques}; their queries were not compared."]
     if uncovered:
-        coverage = (
-            f"Removing the newer one drops the detection of {uncovered}, which {kept} does not cover: keep both, "
-            "or deploy that coverage first."
-        )
-        apply_effect = (
-            f"{removed} is removed through its security platform with its recorded rollback and read back; {kept} "
-            f"stays deployed and {uncovered} is no longer detected."
+        facts.insert(
+            0,
+            f"Removing {removed} drops the detection of {uncovered}, which {kept} does not cover: keep both, or "
+            "deploy that coverage first.",
         )
     else:
-        coverage = "Removing the newer one keeps the coverage."
-        apply_effect = (
-            f"{removed} is removed through its security platform with its recorded rollback and read back; {kept} "
-            "stays deployed."
+        facts.append(f"Removing {removed} can lose a detection that {kept} does not make.")
+    if shared:
+        facts.append(f"The recorded rollback also reverts {staying}, which must stay deployed.")
+    if _several_rules({"ids": remove_ids}):
+        facts.append(
+            f"{removed} were recorded as one change: which of them detects {techniques} is not recorded, so the "
+            "removal can also revert rules that detect something else."
         )
-    question = fit(f"Remove the duplicate detection change {removed}, which repeats {kept}?", 500)
-    title = fit(f"Production change: remove the duplicate detection change {removed}", 200)
-    ask = {
-        "question": question,
-        "context": gap_ask_context(
-            case_title,
-            f"Two deployed detection changes overlap on {techniques} ({scope}): {removed} duplicates {kept}, so "
-            f"every detection alerts twice and has two rollback paths. {coverage}",
-        ),
-        "options": [
-            {
-                "key": APPLY,
-                "label": "Remove the duplicate",
-                "effect": apply_effect,
-            },
-            {
-                "key": KEEP_BOTH,
-                "label": "Keep both",
-                "effect": "Both changes stay deployed; your reason is recorded on the decision.",
-                "needs_text": True,
-            },
-            {"key": DECLINED, "label": "Declined", "effect": "Nothing is removed."},
-        ],
-        "recommendation": KEEP_BOTH if uncovered else APPLY,
-    }
+    if _several_rules(first):
+        facts.append(f"{kept} were recorded as one change: which of them detects {techniques} is not recorded.")
+    facts.append(f"Scope: {scope}.")
+    recorded = [
+        f"Recorded for {name}: {change.get('pushed') or 'nothing'}"
+        for name, change in ((kept, first), (removed, newer))
+    ]
+    lost = f"{uncovered} is no longer detected" if uncovered else f"what only {removed} detects is lost"
+    question = fit(f"Remove {removed}, mapped to the same technique as {kept}, or keep both?", 500)
+    title = fit(f"Production change: remove {removed} or keep it beside {kept}", 200)
+    ask = gap_ask(
+        case_title,
+        " ".join([*facts, *recorded]),
+        {
+            "question": question,
+            "options": [
+                {
+                    "key": APPLY,
+                    "label": fit(f"Remove {removed}", 120),
+                    "effect": fit(
+                        f"{removed} is removed through its security platform and read back; {kept} stays deployed and "
+                        f"{lost}.",
+                        400,
+                    ),
+                },
+                {
+                    "key": KEEP_BOTH,
+                    "label": "Keep both",
+                    "effect": "Every rule stays deployed; your reason is recorded on the decision.",
+                    "needs_text": True,
+                },
+                {"key": DECLINED, "label": "Declined", "effect": "Nothing is removed."},
+            ],
+            "recommendation": KEEP_BOTH,
+        },
+    )
     body = [
-        f"Production change: remove the duplicate detection change {removed} (event "
-        f"{newer.get('event_id') or 'unknown'}, ids {', '.join(map(str, newer.get('ids') or [])) or 'none'}, via "
-        f"{newer.get('integration') or 'unknown'}).",
-        f"It duplicates {kept} (event {first.get('event_id') or 'unknown'}, ids "
-        f"{', '.join(map(str, first.get('ids') or [])) or 'none'}) on {techniques} ({scope}).",
+        f"Production change: remove {removed} (event {newer.get('event_id') or 'unknown'}, ids to remove "
+        f"{', '.join(remove_ids) or 'none'}, via {newer.get('integration') or 'unknown'}), or keep it beside {kept} "
+        f"(event {first.get('event_id') or 'unknown'}, ids {', '.join(map(str, first.get('ids') or [])) or 'none'}, via "
+        f"{first.get('integration') or 'unknown'}).",
+        *facts,
+        *recorded,
         f"Rollback of the change to remove, as recorded: {newer.get('rollback') or 'none recorded'}.",
+        *([f"Partial duplicate: {removed} alone covers {uncovered}."] if uncovered else []),
         *(
-            [f"Partial duplicate: {removed} alone covers {uncovered}; removing it drops that detection."]
-            if uncovered
+            [f"Never run that rollback as written: ids {', '.join(shared)} belong to another deployed change and stay."]
+            if shared
             else []
         ),
-        "Answered apply: remove it through the member holding its platform with that rollback, read it back and "
-        "note the result on this item; keep_both or declined: note it, nothing to change. This decision opens no "
-        "gap: answering, folding or re-filing a gap or a validation gate of the case never ends it.",
+        "Answered apply: through the member holding its platform, remove the ids to remove only, never an id another "
+        "deployed change of the case holds, read back that the kept rules are still deployed and note the result on "
+        "this item; keep_both or declined: note it, nothing to change. This decision opens no gap: answering, folding "
+        "or re-filing a gap or a validation gate of the case never ends it.",
     ]
     return ask, title, "\n\n".join(body)
 
@@ -160,7 +208,7 @@ def removal_payload(
         "gate": gate,
         "rule_id": removal_rule(duplicate),
         "root_cause": OVERLAP_REMOVAL,
-        "change": f"remove the duplicate detection change {removal_rule(duplicate)}",
+        "change": f"remove the overlapping detection change {removal_rule(duplicate)}",
         "rollback": entry.get("rollback"),
         "ctem_case_id": entry["case_id"],
         "changes": [entry],
@@ -296,7 +344,7 @@ async def file_overlap_removals(
                         str(item["id"]),
                         user_id=str(user_id),
                         payload={**stored, "changes": merged},
-                        note=f"Joined: the duplicate detection change {change_label(duplicate['newer'], changes)} "
+                        note=f"Joined: the overlapping detection change {change_label(duplicate['newer'], changes)} "
                         f"of case {case.id}.",
                         stamp_note=True,
                         writer=writer,

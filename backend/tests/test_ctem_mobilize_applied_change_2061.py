@@ -95,7 +95,11 @@ def test_an_applied_change_is_written_on_the_case_and_moves_it_to_remediating() 
     (event,) = db.events("applied_change")
     assert (event.from_value, event.to_value) == ("edr: Defender (lab)", "ioc_prevention")
     assert event.reason == _CHANGE["pushed"]
-    assert json.loads(event.evidence or "") == {"ids": ["ind-1", "ind-2", "ind-3"], "rollback": _CHANGE["rollback"]}
+    assert json.loads(event.evidence or "") == {
+        "ids": ["ind-1", "ind-2", "ind-3"],
+        "rollback": _CHANGE["rollback"],
+        "platform": "defender",
+    }
     assert case.state == "remediating"
     assert audit.KIND_PHASE["applied_change"] == audit.KIND_PHASE["ticket"] == "remediation"
 
