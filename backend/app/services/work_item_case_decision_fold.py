@@ -147,6 +147,8 @@ APPLIED_GAP_OUTCOMES: frozenset[str] = frozenset({"done", "apply", "applied", "d
 #: The lead of the line the kept decision's card shows about its folded drafts.
 FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
+#: Where the folded drafts start in a Full context, its own folded line removed; first when the decision had no text.
+_FOLDED_DRAFTS = re.compile(r"(?:\A\n?|\n\n)Folded draft ")
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: #6052: the one production change decision of an endpoint prevention control; it names no case either.
@@ -499,31 +501,54 @@ def _folded_draft_text(entry: Mapping[str, Any]) -> str:
     return str(entry.get("text") or "").strip()
 
 
+def _card_text(ask: Mapping[str, Any], whole: str) -> str:
+    """The text a decision's card context is rebuilt from, without its folded-drafts line (#6517). Pure.
+
+    *whole*, the uncut context, when the visible one was cut out of it: a second fold, or a redrafted
+    card, never starts from a text already cut. Else the visible text: what a writer put under Full
+    context alone (a moved recommendation, #6185) stays there.
+    """
+    from app.services.decision_ask import CUT_MARK, lead_then_fit
+
+    def flat(text_: str) -> str:
+        return " ".join(text_.split())
+
+    context = str(ask.get("context") or "")
+    shown = "\n".join(_without_folded_lines(context)).strip()
+    if not flat(whole).startswith(flat(shown.removesuffix(CUT_MARK))):
+        return shown
+    line = next((part for part in context.split("\n") if part.startswith(FOLDED_CONTEXT_LEAD)), "")
+    cut = (
+        shown.endswith(CUT_MARK)
+        # A context sliced at the cap before #6517, mid-word and unmarked.
+        or len(context) >= _ASK_CONTEXT_CHARS
+        or flat(lead_then_fit(line, whole, _ASK_CONTEXT_CHARS)) == flat(context)
+    )
+    return whole if cut else shown
+
+
 def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> object:
     """*ask* with its folded-drafts line first in the context and the drafts under Full context. Pure.
 
-    The card's context keeps its cap; ``context_full`` (#2800) carries the line, the decision's
-    own whole context, then each folded draft, so the person reads the texts they approve.
+    The card's context keeps its cap in whole sentences (#6517); ``context_full`` (#2800) carries the
+    line, the decision's own whole context, then each folded draft, so the person reads the texts
+    they approve.
     """
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS, lead_then_fit
 
     line = folded_context_line(artefacts)
     if not isinstance(ask, Mapping) or line is None:
         return ask
-    shown = "\n".join(p for p in _without_folded_lines(ask.get("context")) if p.strip())
-    whole = (
-        "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context")))
-        .split("\n\nFolded draft ", 1)[0]
-        .replace(FULL_CONTEXT_CUT_MARKER, "")
-    )
+    unfolded = "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context")))
+    whole = _FOLDED_DRAFTS.split(unfolded, maxsplit=1)[0].replace(FULL_CONTEXT_CUT_MARKER, "").strip()
     drafts = [f"Folded draft {entry.get('key')}:\n{_folded_draft_text(entry)}" for entry in artefacts]
-    full = "\n\n".join(p for p in (f"{line}\n{whole.strip()}".strip(), *drafts) if p)
+    full = "\n\n".join(p for p in (f"{line}\n{whole}".strip(), *drafts) if p)
     if len(full) > MAX_FULL_CONTEXT_CHARS:
         # Never a silent cut: the person approving the card is told the shown draft stops here.
         full = full[: MAX_FULL_CONTEXT_CHARS - len(FULL_CONTEXT_CUT_MARKER)] + FULL_CONTEXT_CUT_MARKER
     return {
         **ask,
-        "context": f"{line}\n{shown}".strip()[:_ASK_CONTEXT_CHARS],
+        "context": lead_then_fit(line, _card_text(ask, whole), _ASK_CONTEXT_CHARS),
         FULL_CONTEXT_FIELD: full,
     }
 

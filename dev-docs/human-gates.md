@@ -124,7 +124,9 @@ widened):
   card's 800 characters, the card shows the cut text and every card surface
   folds the whole text under "Full context"; the write result says the context
   was cut and that the rest lives in `ask.context_full` (`decision_ask.cut_warnings`).
-  A context that fits carries no `context_full`.
+  A context that fits carries no `context_full`. The line naming the cards folded
+  into a CTEM decision leads the same way (#6517): whole sentences after it, read
+  again from the uncut text at each further fold.
 - One deadline per work-item decision (#2924): a `due_at` earlier than
   `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
   `ask.deadline` at the create or update write
