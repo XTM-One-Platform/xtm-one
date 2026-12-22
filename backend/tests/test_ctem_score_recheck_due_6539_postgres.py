@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import importlib.util
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import select, text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
@@ -18,6 +22,11 @@ from app.services import ctem_scope_gate_store as store
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
+
+_REVISION = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "s6539scorei1_ctem_signals_score_recheck_index.py"
+)
+_INDEXES = text("SELECT indexname, indexdef FROM pg_indexes WHERE indexname LIKE 'ix_ctem_signals_score%'")
 
 
 async def test_a_hold_seen_every_hour_and_a_verdict_marked_due_are_selected() -> None:
@@ -71,3 +80,29 @@ async def test_a_hold_seen_every_hour_and_a_verdict_marked_due_are_selected() ->
             )
         assert found == {"held-seen-hourly", "scored-due", "threat-due"}
         assert definition is not None and "gate_attempted_at" in definition
+
+
+async def test_the_revision_swaps_the_indexes_both_ways_and_builds_what_the_model_declares() -> None:
+    spec = importlib.util.spec_from_file_location("s6539scorei1", _REVISION)
+    assert spec is not None and spec.loader is not None
+    revision = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(revision)
+
+    def run(sync_conn: Any, step: Any) -> None:
+        context = MigrationContext.configure(sync_conn)
+        with Operations.context(context), context.begin_transaction():
+            step()
+
+    async with scratch_database("score6539mig", tables=[Base.metadata.tables["ctem_signals"]]) as db:
+
+        async def after(step: Any = None) -> dict[str, str]:
+            async with db.engine.connect() as conn:
+                if step is not None:
+                    await conn.run_sync(run, step)
+                return {name: definition for name, definition in (await conn.execute(_INDEXES)).all()}
+
+        declared = await after()
+        assert set(declared) == {"ix_ctem_signals_score_recheck"}
+        assert set(await after(revision.downgrade)) == {"ix_ctem_signals_score_missing"}
+        assert await after(revision.upgrade) == declared
+        assert await after(revision.upgrade) == declared  # idempotent
