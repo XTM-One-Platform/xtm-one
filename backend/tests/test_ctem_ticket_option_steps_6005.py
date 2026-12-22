@@ -5,7 +5,7 @@
   answered option's own list, never another option's steps.
 - A flat payload list ties no step to an option: the caller's ``steps`` win over it, and the
   source of the steps written is named (``option_steps``, ``payload``, ``argument``).
-- A sync of an open ticket with ``steps`` rewrites its steps section, or says why the body is unchanged.
+- A sync of an open ticket with ``steps`` rewrites its steps section, or says why nothing was written.
 - A body rewrite reproduces the steps the ticket was written with, never the decision's flat list.
 - The seeded orchestrators write per-option steps; the coordinator follows the new precedence.
 """
@@ -143,29 +143,29 @@ async def test_a_created_ticket_lists_the_steps_given_and_records_them() -> None
 async def test_a_sync_with_steps_rewrites_the_steps_section() -> None:
     adapter, case = _RewriteAdapter(), _case()
     await tk.ensure_ticket(_db(), case, _ad(adapter), SYNC, integration="jira", now=NOW, steps=[*SHARED, *B_ONLY])
-    written, note = await tk.rewrite_steps(_db(), case, _ad(adapter), SYNC, [*SHARED, *A_ONLY], now=NOW)
-    assert written and note == tk.STEPS_REWRITTEN
+    done = await tk.deliver_steps(_db(), case, _ad(adapter), SYNC, [*SHARED, *A_ONLY], now=NOW)
+    assert done.rewritten and done.note == tk.STEPS_REWRITTEN
     kind, draft = adapter.drafts[-1]
     assert kind == "rewrite" and _steps_in(draft.description) == [*SHARED, *A_ONLY]
     assert draft.description.endswith(tk.reference_line(tk.correlation_of(case)))
     assert tk.recorded_plan(tk.managed_ticket(case)) == [*SHARED, *A_ONLY]
-    # The same steps again: the body is left unchanged, and the note says why.
-    written, note = await tk.rewrite_steps(_db(), case, _ad(adapter), SYNC, [*SHARED, *A_ONLY], now=NOW)
-    assert not written and note.startswith("steps: body unchanged") and "already lists" in note
+    # The same steps again: nothing is written, and the note says why.
+    done = await tk.deliver_steps(_db(), case, _ad(adapter), SYNC, [*SHARED, *A_ONLY], now=NOW)
+    assert not done.rewritten and done.note.startswith("steps: nothing written") and "already lists" in done.note
 
 
 @pytest.mark.asyncio
 async def test_a_body_left_unchanged_says_why() -> None:
     case = _case()
-    written, note = await tk.rewrite_steps(_db(), case, _ad(_RewriteAdapter()), SYNC, A_ONLY, now=NOW)
-    assert not written and "no ticket" in note
+    done = await tk.deliver_steps(_db(), case, _ad(_RewriteAdapter()), SYNC, A_ONLY, now=NOW)
+    assert not done.rewritten and "no ticket" in done.note
     adapter = _RewriteAdapter()
     await tk.ensure_ticket(_db(), case, _ad(adapter), SYNC, integration="jira", now=NOW, steps=B_ONLY)
-    written, note = await tk.rewrite_steps(_db(), case, _ad(FakeAdapter()), SYNC, A_ONLY, now=NOW)
-    assert not written and "cannot be rewritten" in note
+    done = await tk.deliver_steps(_db(), case, _ad(FakeAdapter()), SYNC, A_ONLY, now=NOW)
+    assert not done.rewritten and "cannot be rewritten" in done.note
     adapter.rewrite_fail = "Jira refused"
-    written, note = await tk.rewrite_steps(_db(), case, _ad(adapter), SYNC, A_ONLY, now=NOW)
-    assert not written and "refused" in note and tk.recorded_plan(tk.managed_ticket(case)) == B_ONLY
+    done = await tk.deliver_steps(_db(), case, _ad(adapter), SYNC, A_ONLY, now=NOW)
+    assert not done.rewritten and "refused" in done.note and tk.recorded_plan(tk.managed_ticket(case)) == B_ONLY
 
 
 @pytest.mark.asyncio

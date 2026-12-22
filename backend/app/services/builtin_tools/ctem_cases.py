@@ -2966,8 +2966,9 @@ def build_ctem_case_tools(
         live managed ticket followed status-only beside the new one (retired only when gone); with *recreate*
         too, it is replaced and retired. The answer's notes say which ticket stays followed.
         #4801, #6005: a ticket the call opens carries the answered option's own steps, else the *steps* given,
-        else the decision's flat list; the answer names ``steps_source``. A sync with *steps* rewrites the open
-        ticket's steps section, or its notes say why the body is unchanged.
+        else the decision's flat list; the answer names ``steps_source``. A sync, a relink or an adoption with
+        *steps* rewrites the steps section of a ticket the sync created and puts them in one comment on any other
+        (#6448, ``steps_rewritten``, ``steps_commented``), or its notes say why nothing was written.
         #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
         if detach and (create or recreate or str(relink_key or "").strip()):
@@ -3039,7 +3040,7 @@ def build_ctem_case_tools(
                     shown_priority=str((shown[2] or {}).get("priority") or ""),
                     **_move_args(moving, adopting),
                     **_relink_args(relink_key, recreate),
-                    rewrite_with=given if not opens and not (moving or adopting) else [],
+                    rewrite_with=given if not opens else [],
                 )
                 # #6005 review: named only when a ticket was opened with the plan, never on a refusal or on
                 # the case's existing ticket answered again (its body is unchanged).

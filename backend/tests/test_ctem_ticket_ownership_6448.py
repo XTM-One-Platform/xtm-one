@@ -345,10 +345,8 @@ async def test_nothing_is_written_when_the_owner_cannot_be_read(sync: Sync, monk
 async def test_a_sync_with_steps_leaves_a_linked_description_alone() -> None:
     case, tracker = _case(), Tracker()
     await _relink(case, tracker)
-    written, note = await tk.rewrite_steps(
-        cast(AsyncSession, Session(case)), case, tracker, SYNC, STEPS, base_url=BASE, now=NOW
-    )
-    assert not written and ownership.KEPT_LINKED in note and tracker.body == HAND
+    done = await tk.deliver_steps(cast(AsyncSession, Session(case)), case, tracker, SYNC, STEPS, base_url=BASE, now=NOW)
+    assert done.commented and not done.rewritten and tracker.body == HAND
 
 
 @pytest.mark.asyncio
@@ -471,13 +469,13 @@ async def test_a_description_edited_by_hand_stays_and_the_new_plan_is_one_commen
     db = cast(AsyncSession, Session(case))
     assert _record(case)["origin"] == ownership.CREATED
     # Untouched, the plan is rewritten in place.
-    written, _note = await tk.rewrite_steps(db, case, tracker, SYNC, ["Take a snapshot"], base_url=BASE, now=NOW)
-    assert written and "1. Take a snapshot" in tracker.body and "Take a backup" not in tracker.body
+    done = await tk.deliver_steps(db, case, tracker, SYNC, ["Take a snapshot"], base_url=BASE, now=NOW)
+    assert done.rewritten and "1. Take a snapshot" in tracker.body and "Take a backup" not in tracker.body
     edited = tracker.body = tracker.body.replace("Take a snapshot", "~~Take a snapshot~~ declined")
     await sync(case, tracker, NOW + timedelta(minutes=1))
     for _again in range(2):
-        written, note = await tk.rewrite_steps(db, case, tracker, SYNC, STEPS, base_url=BASE, now=NOW)
-        assert not written and ownership.KEPT_EDITED in note and "comment" in note
+        done = await tk.deliver_steps(db, case, tracker, SYNC, STEPS, base_url=BASE, now=NOW)
+        assert not done.rewritten and ownership.KEPT_EDITED in done.note and "comment" in done.note
         await sync(case, tracker, NOW + timedelta(minutes=2))
     assert tracker.body == edited and len(tracker.comments) == 1
     assert "1. Take a backup" in tracker.comments[0] and f"/ctem/cases/{case.id}" in tracker.comments[0]
