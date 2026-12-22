@@ -153,7 +153,7 @@ def test_the_prescribed_append_bounds_the_proposals() -> None:
     value: dict[str, Any] = {}
     archived: list[Any] = []
     for n in range(50):
-        dropped: dict[str, list] = {}
+        dropped: dict[str, list[Any]] = {}
         value, _ = apply_list_ops(
             value,
             append={desk.PROPOSALS: [{"simulation_id": f"sim-{n}"}]},
