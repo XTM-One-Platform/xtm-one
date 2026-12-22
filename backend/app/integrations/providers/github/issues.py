@@ -201,7 +201,10 @@ def register(
         if e := _common.repo_error(repo):
             return e
         async with egress_client(timeout=30) as client:
-            q = f"repo:{repo} is:issue state:{state}"
+            q = f"repo:{repo} is:issue"
+            # GitHub search has no ``state:all``: it matches nothing, without an error.
+            if state in ("open", "closed"):
+                q += f" state:{state}"
             if query:
                 q += f" {query}"
             if labels:

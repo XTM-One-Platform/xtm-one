@@ -3133,3 +3133,23 @@ async def test_search_github_issues_structures_each_match():
     ]
     data, readable = structured_result(result)
     assert readable is True and condition_met(data, "non_empty") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("open", "repo:acme/api is:issue state:open sandbox"),
+        ("closed", "repo:acme/api is:issue state:closed sandbox"),
+        ("all", "repo:acme/api is:issue sandbox"),
+    ],
+)
+async def test_search_github_issues_sends_a_state_qualifier_only_for_open_and_closed(state: str, expected: str) -> None:
+    """GitHub search has no ``state:all``: sent, it matches nothing (#6443)."""
+    fn = _get_fn(_executor(), "search_github_issues")
+    request = AsyncMock(return_value=(_mock_response({"items": [], "total_count": 0}), None))
+    with patch("app.integrations.providers.github._common.safe_request", request):
+        await fn(repo="acme/api", query="sandbox", state=state)
+
+    request.assert_awaited_once()
+    assert request.await_args_list[0].kwargs["params"]["q"] == expected
