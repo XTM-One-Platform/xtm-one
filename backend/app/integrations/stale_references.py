@@ -6,10 +6,12 @@ An integration provider knows two things the run executing it does not: that a
 call failed because the resource it names does not exist (a 404 on the
 resource's own path), and whether that miss is SUSTAINED - the same resource,
 through the same integration, missing in separate runs. That second fact is
-what tells a configured reference that went stale (a Notion database deleted,
-or no longer shared with the integration) from the agent's own typo. The
-provider cannot act on it: whether a run fails, and whether an automation
-should stop, belongs to whoever runs it.
+what tells a reference that went stale (a Notion database deleted, or no
+longer shared with the integration) from the agent's own typo. It does not say
+where the id came from: the agent may have followed a link it met in data. The
+provider cannot act on either: whether a run fails, and whether an automation
+should stop, belongs to whoever runs it and knows its configuration
+(:func:`references_named_in`).
 
 This module is the one channel between the two. The runner binds a collector
 for the run (:func:`collect_stale_references` - a ``ContextVar``: tasks copy
@@ -100,6 +102,19 @@ class StaleReferenceCollector:
         return tuple(self._references.values())
 
 
+def _comparable(value: str) -> str:
+    """*value* as ids are compared: a link writes an id without its dashes."""
+    return _normalized(value).replace("-", "")
+
+
+def references_named_in(
+    references: Iterable[StaleReference], texts: Iterable[str | None]
+) -> tuple[StaleReference, ...]:
+    """The *references* whose id is written in one of *texts*, in their order."""
+    haystacks = [_comparable(text) for text in texts if text]
+    return tuple(ref for ref in references if any(_comparable(ref.resource_id) in text for text in haystacks))
+
+
 _collector: ContextVar[StaleReferenceCollector | None] = ContextVar("stale_reference_collector", default=None)
 
 
@@ -180,7 +195,7 @@ def _runs_phrase(reference: StaleReference) -> str:
 
 
 class StaleIntegrationReferenceError(Exception):
-    """An otherwise finished run hit a sustained stale integration reference.
+    """An otherwise finished run hit a sustained stale reference its configuration names.
 
     Raised by the assignment engine once the agent loop returned; the message
     is what the run records as its error, and it names each resource, its

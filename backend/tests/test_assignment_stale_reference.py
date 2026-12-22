@@ -22,7 +22,9 @@ Covered:
   * the engine: the run is recorded failed through the classifier with the
     agent's summary and files kept, the action goes back through the bounded
     pool (not free), nothing is retried, the streak is tracked on a session of
-    its own; a run without the signal is unchanged;
+    its own; a run without the signal is unchanged; only an id the run's
+    configuration names counts (prompts, gate, trigger config, persona,
+    skills, dashes ignored), one met in data leaves the run completed;
   * the streak: N-1 -> reported, not paused; N -> paused, audited, notified
     once; a scheduled success or another cause resets it; 0 disables;
     overlapping runs pause once; resuming starts afresh; manual, webhook and
@@ -800,7 +802,7 @@ def _engine_objects():
         name="Sync Excel -> Notion prod-tracker (hourly)",
         trigger_type="schedule",
         trigger_config={"cron": "0 * * * *"},
-        prompt="Sync the Excel export into the Notion prod tracker.",
+        prompt=f"Sync the Excel export into the Notion prod tracker {DATABASE_ID}.",
         enabled=True,
         dry_run=False,
         timeout_seconds=300,
@@ -827,6 +829,7 @@ async def _drive_run(
     monkeypatch,
     *,
     report_integration_id: str | None,
+    report_resource_ids: tuple[str, ...] = (DATABASE_ID,),
     tracking_session=None,
     produced_file_id: str | None = None,
     engine_objects: tuple | None = None,
@@ -839,9 +842,10 @@ async def _drive_run(
     """Run ``execute_assignment_run`` end to end with a fake agent loop.
 
     The loop reports a sustained stale reference through the provider channel
-    (as the Notion detector does mid-run) when *report_integration_id* is set,
-    and produces a file when *produced_file_id* is set. Every session opened
-    after the run's own is *tracking_session* when one is given.
+    (as the Notion detector does mid-run) for each of *report_resource_ids*
+    when *report_integration_id* is set, and produces a file when
+    *produced_file_id* is set. Every session opened after the run's own is
+    *tracking_session* when one is given.
     *engine_objects* replaces the ``(run, assignment, agent)`` rows and
     *on_loop* is called inside the loop, where the run's tools execute.
     *attempt* is the orchestration attempt running it, *deadline_at* its
@@ -866,7 +870,8 @@ async def _drive_run(
         if on_loop is not None:
             on_loop()
         if report_integration_id is not None:
-            _report(integration_id=report_integration_id)
+            for resource_id in report_resource_ids:
+                _report(integration_id=report_integration_id, resource_id=resource_id)
         if produced_file_id is not None:
             kwargs["file_context"].add(
                 FileRef(
@@ -996,6 +1001,194 @@ async def test_a_reference_through_an_integration_the_run_is_not_bound_to_is_ign
 
     assert run.status == "completed", run.error
     mocks["track"].assert_not_awaited()
+
+
+UNNAMED_PROMPT = "Open the page linked in the work item and summarise it. If it cannot be read, say so."
+
+
+def _objects_naming_nothing():
+    """The engine rows of an assignment whose configuration names no resource."""
+    run, assignment, agent = _engine_objects()
+    assignment.prompt = UNNAMED_PROMPT
+    return run, assignment, agent
+
+
+def _resolved_skill(**overrides):
+    from app.services.builtin_tools import ResolvedSkill
+
+    values = {
+        "id": uuid.UUID("5a1f7c52-0f0e-4d6b-9d57-0c1f3c1b7a11"),
+        "name": "tracker",
+        "raw_name": "tracker",
+        "description": None,
+        "compatibility": None,
+        "content": "Update the tracker.",
+        "always_load": False,
+        "version_number": None,
+        "resource_paths": (),
+    }
+    values.update(overrides)
+    return ResolvedSkill(**values)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["trigger_payload", "rendered_prompt", "tool_result"])
+async def test_a_missing_id_met_only_in_data_leaves_the_run_completed(monkeypatch, source):
+    """Following a link is normal agent work: the owner has nothing to fix."""
+    from app.services.event_bus import ASSIGNMENT_RUN_COMPLETED, ASSIGNMENT_RUN_FAILED
+
+    run, assignment, agent = _objects_naming_nothing()
+    if source != "tool_result":
+        run.trigger_payload = {"link": f"https://www.notion.so/{DATABASE_KEY}"}
+    if source == "rendered_prompt":
+        # The id reaches the prompt the model reads through a placeholder only.
+        assignment.prompt = "Summarise {{trigger.link}}."
+
+    run, session, mocks = await _drive_run(
+        monkeypatch, report_integration_id=INTEGRATION_ID, engine_objects=(run, assignment, agent)
+    )
+
+    assert run.status == "completed", run.error
+    assert run.failure_cause is None and run.error is None
+    assert run.result_summary == SUMMARY
+    # No notice and no streak: both live behind the tracker.
+    mocks["track"].assert_not_awaited()
+    mocks["refund_pool"].assert_not_awaited()
+    assert session.added == []
+    events = [call.args[0] for call in mocks["event_bus"].emit.await_args_list]
+    assert ASSIGNMENT_RUN_COMPLETED in events and ASSIGNMENT_RUN_FAILED not in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "field", "value"),
+    [
+        ("assignment", "prompt", f"Sync into https://www.notion.so/acme/Tracker-{DATABASE_KEY.upper()}?pvs=4"),
+        ("assignment", "activation_prompt", f"Is {DATABASE_ID} due? Answer YES or NO."),
+        ("assignment", "trigger_config", {"cron": "0 * * * *", "filter": {"database": [DATABASE_KEY]}}),
+        ("agent", "persona", f"You keep the tracker {DATABASE_ID}."),
+        ("agent", "guardrails", f"Write to {DATABASE_ID} only."),
+    ],
+    ids=["prompt-without-dashes", "activation-prompt", "trigger-config", "persona", "guardrails"],
+)
+async def test_a_missing_id_written_in_the_configuration_fails_the_run(monkeypatch, row, field, value):
+    run, assignment, agent = _objects_naming_nothing()
+    setattr({"assignment": assignment, "agent": agent}[row], field, value)
+
+    run, _session, mocks = await _drive_run(
+        monkeypatch,
+        report_integration_id=INTEGRATION_ID,
+        engine_objects=(run, assignment, agent),
+        patches={"app.services.assignment_engine._run_activation_gate": AsyncMock(return_value="YES")},
+    )
+
+    assert run.status == "failed", run.error
+    assert run.failure_cause == FailureCause.STALE_INTEGRATION_REFERENCE.value
+    mocks["track"].assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_id_written_in_an_attached_skill_fails_the_run(monkeypatch):
+    run, assignment, agent = _objects_naming_nothing()
+    skill = _resolved_skill(content=f"The tracker is {DATABASE_ID}.")
+    agent.skill_ids = [str(skill.id)]
+
+    run, _session, mocks = await _drive_run(
+        monkeypatch,
+        report_integration_id=INTEGRATION_ID,
+        engine_objects=(run, assignment, agent),
+        patches={
+            "app.services.builtin_tools.build_skill_access_context": AsyncMock(return_value=None),
+            "app.services.builtin_tools.resolve_agent_skills": AsyncMock(return_value=[skill]),
+        },
+    )
+
+    assert run.status == "failed", run.error
+    assert run.failure_cause == FailureCause.STALE_INTEGRATION_REFERENCE.value
+    mocks["track"].assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_error_names_only_the_configured_reference(monkeypatch):
+    run, _session, mocks = await _drive_run(
+        monkeypatch,
+        report_integration_id=INTEGRATION_ID,
+        report_resource_ids=(RELATED_PAGE_ID, DATABASE_ID),
+    )
+
+    assert run.status == "failed", run.error
+    assert DATABASE_ID in run.error and RELATED_PAGE_ID not in run.error
+    error = mocks["track"].await_args.kwargs["error"]
+    assert [ref.resource_id for ref in error.references] == [DATABASE_ID]
+
+
+async def _configured(db, *, skills=(), elements=None, variables=None, **fields):
+    """``_configured_stale_references`` for one missing id, on rows naming nothing else."""
+    from app.services.assignment_engine import _configured_stale_references
+
+    _run, assignment, agent = _objects_naming_nothing()
+    for name, value in fields.items():
+        setattr(agent if hasattr(agent, name) else assignment, name, value)
+    kept = await _configured_stale_references(
+        db,
+        (_reference(),),
+        assignment=assignment,
+        agent=agent,
+        skills=skills,
+        element_bindings=elements,
+        variables=variables or {},
+    )
+    return [ref.resource_id for ref in kept]
+
+
+class _ConfigurationSession(_EngineSession):
+    """Answers every read with *rows*, or raises *error*."""
+
+    def __init__(self, rows=(), error: Exception | None = None):
+        super().__init__(None, None, None)
+        self._answer, self._error = list(rows), error
+
+    async def execute(self, stmt, *_args, **_kwargs):
+        self.statements.append(stmt)
+        if self._error is not None:
+            raise self._error
+        return _EngineResult(rows=self._answer)
+
+
+@pytest.mark.asyncio
+async def test_the_activation_check_the_scope_and_a_platform_variable_are_configuration():
+    db = _ConfigurationSession()
+    check = {"tool": "query_notion_database", "arguments": {"database_id": DATABASE_ID}}
+    variable = "0b9d2c1e-6a53-4c51-8f0e-2f8d5a7c9e10"
+
+    assert await _configured(db, activation_check=check) == [DATABASE_ID]
+    assert await _configured(db, elements={"notion:database": [DATABASE_ID]}) == [DATABASE_ID]
+    named = await _configured(
+        db, persona=f"The tracker is {{{{var_id.{variable}}}}}.", variables={variable: DATABASE_KEY}
+    )
+    assert named == [DATABASE_ID]
+    assert await _configured(db) == []
+    # Nothing attached: the rows already loaded answer alone.
+    assert db.statements == []
+
+
+@pytest.mark.asyncio
+async def test_an_attached_prompt_and_a_skill_package_file_are_configuration():
+    prompt = SimpleNamespace(name="Tracker", description=None, content=f"Write to {DATABASE_KEY}.")
+    prompt_ids = ["7d0c1b1a-52b6-4b7e-8f55-3f1f0f6f2c01"]
+    packaged = _resolved_skill(resource_paths=("references/tracker.md",))
+
+    assert await _configured(_ConfigurationSession([prompt]), prompt_ids=prompt_ids) == [DATABASE_ID]
+    files = [b"\xff\xfe\x00", f"Tracker: {DATABASE_ID}".encode()]
+    assert await _configured(_ConfigurationSession(files), skills=[packaged]) == [DATABASE_ID]
+    assert await _configured(_ConfigurationSession([b"Tracker: ask."]), skills=[packaged]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_configuration_that_cannot_be_read_rules_no_reference_out():
+    db = _ConfigurationSession(error=RuntimeError("connection lost"))
+
+    assert await _configured(db, prompt_ids=["7d0c1b1a-52b6-4b7e-8f55-3f1f0f6f2c01"]) == [DATABASE_ID]
 
 
 @pytest.mark.asyncio
