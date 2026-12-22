@@ -368,7 +368,7 @@ async def record(
             )
             ref = f"{SIGNAL_REF}:{row.id}"
             # #6416: a re-sighting names the case it joined (read before the gate moves it), so the agent can split it.
-            joined = None if created else (getattr(row, "joined_case", None) or await _joined_case(db, row))
+            joined = None if created else await joined_case(db, row)
             outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
             opened = getattr(row, "case_id", None)
             if pending is not None:
@@ -393,10 +393,17 @@ async def record(
     return event, why
 
 
-async def _joined_case(db: AsyncSession, row: Any) -> dict[str, Any]:
-    """#6416: the case a re-seen signal belongs to and its state (``None`` both when it is in none)."""
+async def joined_case(db: AsyncSession, row: Any) -> dict[str, Any]:
+    """#6416: the case a re-seen signal belongs to and its state (``None`` both when it is in none).
+
+    Read before the scope gate runs on *row*: a changed claim on a closed case already left that case, which
+    ``record_signal`` names on the row it answers.
+    """
     from app.models.ctem_case import CtemCase
 
+    left: dict[str, Any] | None = getattr(row, "joined_case", None)
+    if left:
+        return left
     case_id = getattr(row, "case_id", None)
     case_row = await db.get(CtemCase, case_id) if case_id is not None else None
     if case_row is None:
@@ -411,6 +418,13 @@ JOINED_NOTE = (
 )
 #: #6416: added when that signal's case was closed and the signal went back to the scope gate.
 BACK_TO_GATE_NOTE = "; its case was closed, so the signal went back to the scope gate"
+
+
+def joined_answer(joined: dict[str, Any]) -> dict[str, Any]:
+    """#6416: what a write answers for a finding that joined a signal already recorded (:func:`joined_case`). Pure."""
+    named = f" and its case {joined['case_id']} ({joined['case_state']})" if joined.get("case_id") else ""
+    note = JOINED_NOTE.format(case=named) + (BACK_TO_GATE_NOTE if joined.get("back_to_gate") else "")
+    return {"joined_existing_signal": True, "joined_case": joined, "note": note}
 
 
 def outcome_of(
@@ -436,10 +450,7 @@ def outcome_of(
     if case_id:
         out["case_id"] = str(case_id)
     if joined is not None and not why:
-        out["joined_existing_signal"] = True
-        out["joined_case"] = joined
-        named = f" and its case {joined['case_id']} ({joined['case_state']})" if joined.get("case_id") else ""
-        out["note"] = JOINED_NOTE.format(case=named) + (BACK_TO_GATE_NOTE if joined.get("back_to_gate") else "")
+        out.update(joined_answer(joined))
     if why:
         out["status"] = REFUSED_PREMISE if refused else UNRECORDED
         out["why"] = why

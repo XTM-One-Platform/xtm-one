@@ -9,13 +9,16 @@
 - a claimed finding keeps its first ``summary``; a different later one is appended, bounded;
 - a re-sighting with a changed summary writes a case event naming both summaries; on a closed case the
   signal goes back to the scope gate;
-- the case write's answer for a side finding that joined a signal names that signal's case and state.
+- the case write's answer for a side finding that joined a signal names that signal's case and state;
+- a claim whose evidence names neither a technique nor a title is keyed on its subject label when the label
+  says what was found; a listener's delivery never is.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -134,13 +137,16 @@ def test_the_case_event_names_both_summaries(state: str, reason: str) -> None:
 class _Db:
     """The reads the #6416 helpers make: the stored keys of a recorder, a case by id; the events added."""
 
-    def __init__(self, stored: dict[str, dict[str, Any]] | None = None, case: Any = None) -> None:
+    def __init__(
+        self, stored: dict[str, dict[str, Any]] | None = None, case: Any = None, label: str | None = None
+    ) -> None:
         self.stored = stored or {}
+        self.label = label
         self.case = case
         self.added: list[Any] = []
 
     async def execute(self, _statement: Any) -> Any:
-        return SimpleNamespace(all=lambda: list(self.stored.items()))
+        return SimpleNamespace(all=lambda: [(key, evidence, self.label) for key, evidence in self.stored.items()])
 
     async def get(self, _model: Any, ident: Any) -> Any:
         return self.case if self.case is not None and self.case.id == ident else None
@@ -180,6 +186,92 @@ async def test_a_changed_summary_is_written_on_the_case_and_a_closed_case_sends_
     assert [e.kind for e in db.added] == ["signal"]
     assert row.joined_case == {"case_id": str(case.id), "case_state": state, "back_to_gate": back}
     assert (row.state, row.case_id) == (("new", None) if back else ("case_opened", case.id))
+
+
+PORT = "Remote access port reachable from the internet"
+TOOL = "Unsanctioned remote access tool, no approval record found"
+FACTS = {"rule": "remote-tools", "counts": {"processes": 4}}
+
+
+def test_a_claim_with_no_title_is_keyed_on_the_label_that_says_what_was_found() -> None:
+    port = signals.normalize(_exposure(FACTS, subject_label=PORT), claimed=True)
+    tool = signals.normalize(_exposure(FACTS, subject_label=TOOL), claimed=True)
+    assert len({port.dedupe_key, tool.dedupe_key, "new_exposure:asset:laptop-42"}) == 3
+    assert tool.legacy_dedupe_key == "new_exposure:asset:laptop-42"
+    # Case and spacing do not split it; the same words as a title are the same finding.
+    again = signals.normalize(_exposure(FACTS, subject_label=f"  {TOOL.upper()} "), claimed=True)
+    titled = signals.normalize(_exposure({"title": TOOL}, subject_label="LAPTOP-42"), claimed=True)
+    assert again.dedupe_key == titled.dedupe_key == tool.dedupe_key
+    # A technique still wins over the label, and a listener's delivery keeps the key it always had.
+    assert str(signals.normalize(_exposure(NETWORK, subject_label=TOOL), claimed=True).dedupe_key).endswith("t1071.001")
+    assert signals.normalize(_exposure(FACTS, subject_label=TOOL)).dedupe_key == "new_exposure:asset:laptop-42"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"subject_label": "laptop-42"},
+        {"subject_label": None},
+        {"source_external_id": "alert-7"},
+        {"evidence": {"cve": "CVE-2026-1234"}},
+        {"trigger_path": "stale_asset"},
+        {"trigger_path": "new_vulnerability", "subject_kind": "vulnerability", "subject_ref": "CVE-2026-1234"},
+        {"trigger_path": "relevant_threat", "subject_kind": "threat", "subject_ref": "Example Group"},
+    ],
+    ids=["display-name", "none", "source-object", "cve", "stale-asset", "vulnerability", "threat"],
+)
+def test_a_label_never_enters_the_key_of_a_finding_already_identified(change: dict[str, Any]) -> None:
+    base = _exposure(FACTS, subject_label=TOOL)
+    inp = replace(base, **change)
+    assert signals.normalize(inp, claimed=True).dedupe_key == signals.normalize(inp).dedupe_key
+
+
+async def test_a_signal_under_the_legacy_key_is_met_for_the_same_label_only() -> None:
+    clean = signals.normalize(_exposure(FACTS, subject_label=TOOL), claimed=True)
+    legacy = "new_exposure:asset:laptop-42"
+    for label, key in ((TOOL, legacy), (PORT, clean.dedupe_key), (None, clean.dedupe_key)):
+        db: Any = _Db({legacy: {"summary": "x"}}, label=label)
+        assert (await signals._same_finding_key(db, ORG, "user-1", clean, claimed=True)).dedupe_key == key
+
+
+def test_a_claim_changed_without_a_summary_is_told_by_its_label_or_title() -> None:
+    stored = _exposure({"summary": "Port open"}, subject_label=PORT)
+    fresh = _exposure(FACTS, subject_label=TOOL)
+    assert signals.changed_claim(stored, fresh) == ("Port open", TOOL)
+    assert signals.changed_claim(_exposure({"title": PORT}), _exposure({"title": TOOL})) == (PORT, TOOL)
+    # The same label, a label where there was nothing to compare, and one already noted are no change.
+    assert signals.changed_claim(stored, _exposure(FACTS, subject_label=PORT.lower())) is None
+    assert signals.changed_claim(_exposure({}), fresh) is None
+    noted = signals.merge_evidence(stored.evidence, FACTS, keep_first_summary=True, fresh_claim=TOOL)
+    assert (noted["summary"], noted[signals.LATER_SUMMARIES_EVIDENCE]) == ("Port open", [TOOL])
+    assert signals.changed_claim(replace(stored, evidence=noted), fresh) is None
+    # The same summary under a reworded label is the same finding; a CVE is compared on its summary alone.
+    assert signals.changed_claim(stored, _exposure({"summary": "port OPEN"}, subject_label=TOOL)) is None
+    cve = {"cve": "CVE-2026-1234"}
+    assert signals.changed_claim(_exposure(cve, subject_label=PORT), _exposure(cve, subject_label=TOOL)) is None
+
+
+def test_a_long_later_summary_is_known_when_it_comes_back() -> None:
+    long = {"summary": "word " * 300}
+    merged = signals.merge_evidence({"summary": "A"}, long, keep_first_summary=True)
+    assert signals.new_summary(merged, long) is None
+
+
+async def test_the_record_tools_answer_the_case_a_known_signal_is_in() -> None:
+    from app.services.builtin_tools.ctem_signals import joined_fields
+
+    case = SimpleNamespace(id=uuid.uuid4(), state="resolved")
+    db: Any = _Db(case=case)
+    row = SimpleNamespace(case_id=case.id)
+    assert await joined_fields(db, row, created=True) == {}
+    out = await joined_fields(db, row, created=False)
+    assert out["joined_existing_signal"] is True and str(case.id) in out["note"]
+    assert out["joined_case"] == {"case_id": str(case.id), "case_state": "resolved", "back_to_gate": False}
+    # In no case: one flag, no note. Sent back to the gate: the case it left is named.
+    assert await joined_fields(db, SimpleNamespace(case_id=None), created=False) == {"joined_existing_signal": True}
+    left = {"case_id": str(case.id), "case_state": "resolved", "back_to_gate": True}
+    moved = await joined_fields(db, SimpleNamespace(case_id=None, joined_case=left), created=False)
+    assert moved["joined_case"] == left and "went back to the scope gate" in moved["note"]
 
 
 def test_side_findings_on_one_asset_with_different_techniques_are_two_signals() -> None:

@@ -355,6 +355,20 @@ def run_recorder() -> tuple[str | None, str | None]:
     return str(scope.agent_id), (str(scope.run_id) if scope.run_id else None)
 
 
+async def joined_fields(db: Any, row: Any, *, created: bool) -> dict[str, Any]:
+    """#6416: what a record answers when the signal was already recorded: that it joined it, and the case it is in.
+
+    ``{}`` on a first sighting; the case, its state and how to record a different finding apart only when the
+    signal is (or was, before a changed claim sent it back to the gate) in a case. Read before the gate runs.
+    """
+    from app.services import ctem_case_side_findings as side
+
+    if created:
+        return {}
+    joined = await side.joined_case(db, row)
+    return side.joined_answer(joined) if joined.get("case_id") else {"joined_existing_signal": True}
+
+
 def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The two signal tools, acting for *user_id*: an administrator lists the organization's signals.
 
@@ -446,6 +460,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                                 recorded_by_agent_id=agent_id,
                                 recorded_by_run_id=run_id,
                             )
+                            joined = await joined_fields(db, row, created=created)
                             pendings.append(await ctem_scope_gate_store.evaluate_after_record(db, row, created=created))
                     except store.SignalIntakePausedError as exc:
                         # #2821: kept for the replay at resume (no retry), or refused when it could not be kept.
@@ -467,6 +482,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         "state": row.state,
                         "seen_count": row.seen_count,
                         "case_id": str(row.case_id) if row.case_id else None,
+                        **joined,
                     }
                     result["facts_read"] = facts_read(raw.get("evidence"))
                     hint = evidence_hint(raw.get("evidence"), row.decision, row.dedupe_key)
@@ -548,6 +564,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 )
                 from app.services import ctem_case_loop, ctem_scope_gate_store
 
+                joined = await joined_fields(db, row, created=created)
                 pending = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
                 await db.commit()
                 await ctem_case_loop.publish_pending(pending)
@@ -556,6 +573,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "created": created,
                     "signal": signals.to_dict(row),
                     "facts_read": facts_read(evidence),
+                    **joined,
                 }
                 hint = evidence_hint(evidence, row.decision, row.dedupe_key)
                 if hint:
