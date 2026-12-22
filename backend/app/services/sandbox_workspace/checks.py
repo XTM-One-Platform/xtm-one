@@ -150,6 +150,14 @@ class CheckSpec:
     #: With ``files``: the changed files outside ``cwd`` are passed too, relative to it (``../x.yml``), for a
     #: script that maps the whole change to a repository-wide selection (the merge queue's test selection).
     affected_whole_repository: bool = False
+    #: The options of the check whose value is the next argument (``--budget 60``): with ``affected_narrows_args``
+    #: that value is never read as a path, so options alone, values included, still run on the whole change (#6442).
+    value_options: tuple[str, ...] = ()
+    #: The option that runs one share of the whole run, ``i/n`` as its value (``--part``), and the exit code by which
+    #: a whole run says it was not run because it is over one call's budget (``0``: none). A pre-push guard counts
+    #: every share 1/n to n/n passed on one tree as its whole run (:mod:`~app.services.sandbox_workspace.prepush`).
+    parts_option: str = ""
+    parts_exit: int = 0
     #: Run the install check of the same directory and image first when its dependencies are not installed in
     #: the container (``false`` for a check that needs none, such as a linter of plain files).
     install_first: bool = True
@@ -446,6 +454,23 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             raise ChecksError(f"[check.{name}] affected_whole_repository must be true or false.")
         if whole_repository and mode != "files":
             raise ChecksError(f'[check.{name}] affected_whole_repository applies to affected = "files" only.')
+        value_options = raw.get("value_options", [])
+        if (
+            not isinstance(value_options, list)
+            or not all(isinstance(o, str) and o.startswith("-") and "=" not in o for o in value_options)
+            or len(value_options) > MAX_AFFECTED_GLOBS
+        ):
+            raise ChecksError(
+                f'[check.{name}] value_options must be a list of at most {MAX_AFFECTED_GLOBS} options such as "--budget".'
+            )
+        parts_option = raw.get("parts_option", "")
+        if not isinstance(parts_option, str) or (parts_option and parts_option not in value_options):
+            raise ChecksError(f"[check.{name}] parts_option must be one of the check's value_options.")
+        parts_exit = raw.get("parts_exit", 0)
+        if isinstance(parts_exit, bool) or not isinstance(parts_exit, int) or not 0 <= parts_exit <= 255:
+            raise ChecksError(f"[check.{name}] parts_exit must be an exit code, 0 to 255.")
+        if parts_exit and not parts_option:
+            raise ChecksError(f"[check.{name}] parts_exit applies to a check that declares parts_option.")
         install_first = raw.get("install_first", True)
         if not isinstance(install_first, bool):
             raise ChecksError(f"[check.{name}] install_first must be true or false.")
@@ -505,6 +530,9 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             whole_timeout=min(whole_timeout, timeout_raw, MAX_TIMEOUT),
             affected_narrows_args=narrows,
             affected_whole_repository=whole_repository,
+            value_options=tuple(value_options),
+            parts_option=parts_option,
+            parts_exit=parts_exit,
             install_first=install_first,
             fallback_image=fallback_image,
             fallback_when=fallback_when,
@@ -839,6 +867,8 @@ def describe_checks(specs: dict[str, CheckSpec], *, compact: bool = False) -> st
             affected += f" [args narrowed to the changed {spec.affected}; {WHOLE_ARG}: as given]"
         if spec.affected_whole_repository:
             affected += " [the changed files of the whole repository, relative to its directory]"
+        if spec.parts_option:
+            affected += f" [{spec.parts_option}=i/n: one share of the whole run]"
         if spec.git_repo:
             affected += " [in a throwaway git repository of the checkout]"
         if spec.stores:

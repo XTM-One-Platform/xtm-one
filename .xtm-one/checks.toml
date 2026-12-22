@@ -1771,9 +1771,11 @@ report_path = ".xtm/tripwires.xml"
 # unit job runs. args ["--list"] with no file: the selection of the change, nothing run.
 # A change the queue runs whole for (a conftest.py, the dependencies) is named, not run.
 # A pre-push guard (#2073): a pull request's CI runs no backend suite, so a Python change pushed without
-# this selection passing went red in the queue only. Its run without args (on the change) counts.
+# this selection passing went red in the queue only. Its run without args (on the change) counts, and so do the
+# parts 1/n to n/n (parts_option) once all passed on one tree: a run over the budget exits parts_exit and names
+# them. value_options: the value of --part or --budget is not a path, so the change still follows it (#6442).
 [check.backend-queue-tests]
-description = "the backend unit tests the merge queue would run for the change (tests/selection.py), run before the push; no args: the change; args: --list (the selection only), --part i/n (one share of a selection over the 900 s budget, exit 3 names the parts), --budget 0 (no budget) or changed paths from backend/"
+description = "the backend unit tests the merge queue would run for the change (tests/selection.py), run before the push; no args: the change; args: --list (the selection only), --part=i/n (one share of a selection over the 900 s budget, exit 3 names the parts; all of them passed count as the whole run), --budget=0 (no budget) or changed paths from backend/"
 argv = ["python", "-m", "scripts.queue_tests"]
 cwd = "backend"
 timeout = 1800
@@ -1784,6 +1786,9 @@ affected = "files"
 affected_by_default = true
 affected_narrows_args = true
 affected_whole_repository = true
+value_options = ["--part", "--budget"]
+parts_option = "--part"
+parts_exit = 3
 pre_push = ["*.py"]
 
 # The formatter: CI gates it (the Backend lint job runs ruff format --check .).

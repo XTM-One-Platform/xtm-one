@@ -383,6 +383,102 @@ async def test_a_backend_change_without_the_queue_selection_is_named_and_its_run
     )
 
 
+PARTS = (
+    QUEUE
+    + b"""value_options = ["--part", "--budget"]
+parts_option = "--part"
+parts_exit = 3
+"""
+)
+QUEUE_ARGV = ("python", "-m", "scripts.queue_tests")
+
+
+def _parts_session() -> _Session:
+    session = _Session()
+    session.files[f"repo/{CHECKS_FILE}"] = CHECKS + PARTS
+    session.edit("backend/app/x.py", b"x = 2\n")
+    return session
+
+
+async def _queue_run(session: _Session, *args: str, exit_code: int = 0, on_change: bool = True) -> bool:
+    return await prepush.record_run(
+        session,
+        "repo",
+        check="backend-queue-tests",
+        argv=(*QUEUE_ARGV, *args, "app/x.py"),
+        exit_code=exit_code,
+        on_change=on_change,
+    )
+
+
+async def _said(session: _Session) -> str:
+    return await prepush.commit_warning(session, session.record, await session.changes())
+
+
+@pytest.mark.asyncio
+async def test_every_part_passed_on_one_tree_counts_as_the_whole_run() -> None:
+    """#6442: a selection over one call's budget exits 3 and names its parts; all of them green clear the guard."""
+    session = _parts_session()
+    assert await _queue_run(session, exit_code=3)
+    assert 'is over one call\'s budget on this tree: run every part its output names (args ["--part=i/n"])' in (
+        await _said(session)
+    )
+    assert await _queue_run(session, "--part=1/3")
+    assert await _queue_run(session, "--part", "3/3")
+    assert "did not pass every part on this tree (not run: --part=2/3)" in await _said(session)
+    # The bare call again only names the parts: it ran nothing, so it drops none.
+    assert await _queue_run(session, exit_code=3)
+    assert await _queue_run(session, "--part=2/3")
+    assert await _said(session) == ""
+
+
+@pytest.mark.asyncio
+async def test_a_failed_part_is_named_until_it_passes() -> None:
+    session = _parts_session()
+    await _queue_run(session, "--part=1/2", exit_code=1)
+    await _queue_run(session, "--part=2/2")
+    assert "did not pass every part on this tree (failed: --part=1/2)" in await _said(session)
+    await _queue_run(session, "--part=1/2")
+    assert await _said(session) == ""
+
+
+@pytest.mark.asyncio
+async def test_parts_of_another_tree_or_another_split_never_add_up() -> None:
+    session = _parts_session()
+    await _queue_run(session, "--part=1/2")
+    session.edit("backend/app/x.py", b"x = 3\n")
+    await _queue_run(session, "--part=2/2")
+    assert "not run: --part=1/2" in await _said(session)
+    # 1/3 beside 2/2 is not a whole run: the shares of the other split are dropped.
+    await _queue_run(session, "--part=1/3")
+    assert "not run: --part=2/3, --part=3/3" in await _said(session)
+
+
+@pytest.mark.asyncio
+async def test_a_part_on_named_files_or_with_another_option_is_not_kept() -> None:
+    session = _parts_session()
+    assert not await _queue_run(session, "--part=1/1", on_change=False)
+    assert not await _queue_run(session, "--part=1/1", "--list")
+    assert not await _queue_run(session, "--list")
+    assert not await _queue_run(session, "--part=2/1")
+    assert "backend-queue-tests never ran" in await _said(session)
+
+
+def test_parts_and_value_options_are_validated() -> None:
+    head = '[check.x]\nargv = ["true"]\n'
+    for bad, named in (
+        ('value_options = "--part"', "value_options"),
+        ('value_options = ["part"]', "value_options"),
+        ('parts_option = "--part"', "parts_option"),
+        ("parts_exit = 3", "parts_exit"),
+        ('value_options = ["--part"]\nparts_option = "--part"\nparts_exit = 256', "parts_exit"),
+    ):
+        with pytest.raises(ChecksError, match=named):
+            load_checks(f"{head}{bad}\n")
+    spec = load_checks((CHECKS + PARTS).decode())["backend-queue-tests"]
+    assert (spec.value_options, spec.parts_option, spec.parts_exit) == (("--part", "--budget"), "--part", 3)
+
+
 def test_the_queue_selection_check_is_a_pre_push_guard_of_backend_python() -> None:
     from pathlib import Path
 

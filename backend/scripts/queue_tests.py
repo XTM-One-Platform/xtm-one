@@ -23,25 +23,37 @@ The check declares ``affected_whole_repository``: a changed file outside
 and counts in the selection as the queue counts it (a test naming a compose
 file or a workflow). A deleted file is not passed. The first line says so.
 
-The selection runs as the queue's unit job runs it: pytest-xdist workers with
-``--dist loadgroup`` (``WORKERS`` at most) and the stall guard of
-``tests/stall_guard.py`` (``PYTEST_STALL_SECONDS``, 300 s unless set). The
-seconds the selection weighs are read from ``tests/shard_durations.json``
-(:mod:`tests.sharding`) and printed. A selection heavier than ``--budget``
-seconds (``BUDGET_SECONDS`` by default) is not run in one call: the script
-names the parts and exits 3; ``--part i/n`` runs one share, dealt out by
-:func:`tests.sharding.shard_files` so the parts weigh about the same.
+Memory is per process, and the sandbox has 4 GiB (#6442). The selection runs in
+pytest processes one after the other, each giving its memory back at exit:
+
+- the files that read ``tests/app_sources.py`` (2.5 to 2.9 GB of parsed source
+  each, #6190) ``GATE_BATCH`` at a time, without xdist, as ``scripts/batch_pytest.py``
+  runs them;
+- the others ``BATCH`` at a time as the queue's unit job runs them: pytest-xdist
+  workers with ``--dist loadgroup`` (``WORKERS`` at most). They are handed over as
+  CI hands them, a ``PYTEST_SELECTED_FILES`` list: every worker collects, and pytest
+  takes about 50 s to collect 80 files named as arguments, 14 s from the list.
+
+Every process has the stall guard of ``tests/stall_guard.py``
+(``PYTEST_STALL_SECONDS``, 300 s unless set). The seconds the selection weighs are
+read from ``tests/shard_durations.json`` (:mod:`tests.sharding`) and printed. A
+selection heavier than ``--budget`` seconds (``BUDGET_SECONDS`` by default) is not
+run in one call: the script names the parts and exits 3; ``--part=i/n`` runs one
+share, dealt out by :func:`tests.sharding.shard_files` so the parts weigh about the
+same. The pre-push guard counts the parts 1/n to n/n passed on one tree as the whole
+run (``parts_option`` in ``.xtm-one/checks.toml``).
 
 Usage, from ``backend/``::
 
     python -m scripts.queue_tests app/x.py tests/test_y.py
     python -m scripts.queue_tests --list app/x.py   # the selection, nothing run
-    python -m scripts.queue_tests --part 1/3 app/x.py
-    python -m scripts.queue_tests --budget 0 app/x.py   # no budget: the whole selection
+    python -m scripts.queue_tests --part=1/3 app/x.py
+    python -m scripts.queue_tests --budget=0 app/x.py   # no budget: the whole selection
 
-Exit: pytest's own, 0 when nothing is selected or with ``--list``, 2 on an
-unknown or malformed option, 3 when the selection is over the budget and no
-part is named.
+Exit: 0 when every pytest process passed, else the first failure's; 0 when nothing
+is selected or with ``--list``; 2 on an unknown or malformed option, and on ``--part``
+or ``--budget`` with no changed file (a run was asked for, nothing would be tested);
+3 when the selection is over the budget and no part is named.
 """
 
 from __future__ import annotations
@@ -51,6 +63,7 @@ import os
 import posixpath
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 
 #: What the queue's unit job passes besides the files (``ci.yml``, Run unit tests).
@@ -59,9 +72,13 @@ PYTEST = ("-m", "pytest", "-m", "not integration", "-q")
 #: import (a frontend fixture), and one such collection error would stop every other file from
 #: running. The error is still reported and still makes the exit code non-zero.
 CONTINUE = ("--continue-on-collection-errors",)
-#: The most xdist workers a sandbox run takes: each one collects its files (about 1.6 GB for the
-#: whole suite, ``tests/sharding.py``), so more would trade speed for the container's memory.
-WORKERS = 4
+#: The most xdist workers a sandbox run takes: the python-dev container has 2 CPUs and 4 GiB, and each
+#: worker collects every file of its process, so more would cost memory and time.
+WORKERS = 2
+#: Files of one pytest process (the workers of one process hold what its files import until it ends).
+BATCH = 200
+#: Files reading the parsed source of one pytest process.
+GATE_BATCH = 1
 #: Seconds of one worker a selection may weigh before it is run in parts (``--part``).
 BUDGET_SECONDS = 900.0
 #: The unit job's stall bound (``ci.yml``): a hung test ends its worker with its stacks.
@@ -80,31 +97,39 @@ class Options:
     listing: bool = False
     part: tuple[int, int] | None = None
     budget: float = BUDGET_SECONDS
+    #: ``--part`` or ``--budget`` was given: the call asks for a run.
+    asks_run: bool = False
     errors: list[str] = field(default_factory=list)
 
 
 def parse_args(args: list[str]) -> Options:
-    """Read ``--list``, ``--part i/n`` and ``--budget SECONDS``; anything else starting with ``-`` is an error."""
+    """Read ``--list``, ``--part=i/n`` and ``--budget=SECONDS`` (or the value as the next argument).
+
+    Anything else starting with ``-`` is an error.
+    """
     from tests.sharding import parse_shard
 
     options = Options()
     queue = list(args)
     while queue:
         arg = queue.pop(0)
+        name, joined, value = arg.partition("=")
         if arg == "--list":
             options.listing = True
-        elif arg in ("--part", "--budget"):
-            if not queue:
-                options.errors.append(f"{arg} takes a value")
-                continue
-            value = queue.pop(0)
+        elif name in ("--part", "--budget"):
+            options.asks_run = True
+            if not joined:
+                if not queue:
+                    options.errors.append(f"{name} takes a value")
+                    continue
+                value = queue.pop(0)
             try:
-                if arg == "--part":
+                if name == "--part":
                     options.part = parse_shard(value)
                 else:
                     options.budget = float(value)
             except ValueError as exc:
-                options.errors.append(f"{arg} {value}: {exc}")
+                options.errors.append(f"{name} {value}: {exc}")
         elif arg.startswith("-"):
             options.errors.append(f"unknown option {arg}")
         else:
@@ -116,7 +141,17 @@ def unit_files(changed: list[str]) -> tuple[str | None, dict[str, str], list[str
     """``(why every file runs or None, {selected file: reason}, the files the unit job runs)``.
 
     *changed* are paths from ``backend/``, as the check hands them (``../x`` for a file outside it).
+    The selection is made in a process of its own: its graph of every source left about 750 MB in this one,
+    beside a test file that peaks at 2.9 GB (#6442).
     """
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_select, changed).result()
+
+
+def _select(changed: list[str]) -> tuple[str | None, dict[str, str], list[str]]:
+    """:func:`unit_files`, in the calling process."""
     from tests.selection import Graph, _marks_whole_file, select_backend
 
     graph = Graph.read()
@@ -150,17 +185,54 @@ def workers() -> int:
     return max(1, min(WORKERS, os.cpu_count() or 1))
 
 
-def pytest_argv(python: str, files: list[str]) -> list[str]:
-    """The unit job's command on *files*: xdist workers grouped as on CI, collection errors reported."""
-    return [python, *PYTEST, "-n", str(workers()), "--dist", "loadgroup", *CONTINUE, *files]
+def is_gate(path: str) -> bool:
+    """Whether the test file *path* reads the parsed source (``scripts/batch_pytest.py``)."""
+    from scripts.batch_pytest import reads_parsed_source
+
+    return reads_parsed_source(path)
+
+
+def run_files(python: str, files: list[str]) -> int:
+    """Run *files* in pytest processes one after the other, bounded in memory; the first failure's exit code."""
+    from scripts.batch_pytest import NO_TESTS, batches, exit_code
+
+    gates = {path for path in files if is_gate(path)}
+    groups = batches(files, BATCH, gate_size=GATE_BATCH, is_gate=gates.__contains__)
+    env = {**os.environ, "PYTEST_STALL_SECONDS": os.environ.get("PYTEST_STALL_SECONDS") or STALL_SECONDS}
+    codes: list[int] = []
+    failed: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="queue-tests-") as directory:
+        for index, group in enumerate(groups, start=1):
+            if group[0] in gates:
+                argv, called, shown = [python, *PYTEST, *CONTINUE, *group], env, " ".join(group)
+            else:
+                selected = os.path.join(directory, f"selected-{index}.txt")
+                with open(selected, "w", encoding="utf-8") as handle:
+                    handle.write("\n".join(group) + "\n")
+                argv = [python, *PYTEST, "-n", str(workers()), "--dist", "loadgroup", *CONTINUE, "tests"]
+                called, shown = {**env, "PYTEST_SELECTED_FILES": selected}, f"{len(group)} file(s)"
+            print(f"queue_tests: process {index}/{len(groups)}: {shown}", flush=True)
+            code = subprocess.run(argv, check=False, env=called).returncode
+            codes.append(code)
+            if code not in (0, NO_TESTS):
+                failed.append(f"{index} ({shown}, exit {code})")
+    final = exit_code(codes)
+    said = f"failed: {'; '.join(failed)}" if failed else "every process passed"
+    print(f"queue_tests: {len(files)} file(s) in {len(groups)} pytest process(es), {said}. Exit {final}.", flush=True)
+    return final
 
 
 def main(argv: list[str] | None = None, *, python: str = sys.executable) -> int:
     options = parse_args(list(sys.argv[1:] if argv is None else argv))
     if options.errors:
-        print(f"queue_tests: {'; '.join(options.errors)}. Options: --list, --part i/n, --budget SECONDS.")
+        print(f"queue_tests: {'; '.join(options.errors)}. Options: --list, --part=i/n, --budget=SECONDS.")
         return 2
     print(SCOPE.format(n=len(options.files)))
+    if not options.files and options.asks_run and not options.listing:
+        print(
+            "queue_tests: --part and --budget run the selection of a change, and no changed file was given. Nothing run."
+        )
+        return 2
     if not options.files:
         print("queue_tests: no changed file, the queue selects no backend test for it.")
         return 0
@@ -191,12 +263,11 @@ def main(argv: list[str] | None = None, *, python: str = sys.executable) -> int:
         parts = math.ceil(total / options.budget)
         print(
             f"queue_tests: the selection is over the {options.budget:.0f} s budget: run it in {parts} parts, "
-            f'args ["--part", "1/{parts}"] to ["--part", "{parts}/{parts}"] (or ["--budget", "0"] for one call). '
+            f'args ["--part=1/{parts}"] to ["--part={parts}/{parts}"] (or ["--budget=0"] for one call). '
             "Nothing run."
         )
         return 3
-    env = {**os.environ, "PYTEST_STALL_SECONDS": os.environ.get("PYTEST_STALL_SECONDS") or STALL_SECONDS}
-    return subprocess.run(pytest_argv(python, run), check=False, env=env).returncode
+    return run_files(python, run)
 
 
 if __name__ == "__main__":
