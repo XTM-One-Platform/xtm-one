@@ -110,7 +110,7 @@ async def opencrq(db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch) -> _Open
     monkeypatch.setattr(crq_api, "_trpc", module.trpc)
     monkeypatch.setattr(crq_api, "_resolve_tenant", answers(("t", None)))
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", answers(("https://crq", {})))
-    monkeypatch.setattr(outbound_opencrq, "served_features", answers((True, True, frozenset())))
+    monkeypatch.setattr(outbound_opencrq, "served_features", answers((True, True, frozenset(), frozenset())))
     monkeypatch.setattr(outbound_opencrq, "_xtm_one_assets", answers(ASSETS))
     monkeypatch.setattr(push, "_organization_id", answers(ORG))
     monkeypatch.setattr(osync, "_take_lock", answers(True))
