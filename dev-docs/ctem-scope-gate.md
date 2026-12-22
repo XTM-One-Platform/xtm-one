@@ -173,9 +173,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   the vulnerability's own signal, never the `has` relationship signal keyed on
   the CVE, so without it a hold "until a score is read" never ended.
   `recheck_score_missing_due` takes the `score_missing` vulnerability watchlist
-  signals of every organization last read more than 24 h ago
+  signals of every organization last decided more than 24 h ago
   (`SCORE_MISSING_RECHECK_AFTER`; EPSS is published once a day), 500 oldest
-  first, on the partial index `ix_ctem_signals_score_missing`. Their scores are
+  first, on the partial index `ix_ctem_signals_score_recheck`. The age is read
+  on the recheck clock (`recheck_clock`, #6539): a re-sighting moves
+  `updated_at`, so a hold seen more than once a day never aged in. Their scores are
   read first, in bulk and without the software (`_screen_scores`: OpenCTI, then
   OpenCRQ for what it left empty). A row still unscored
   (`ctem_scope_gate.held_for_missing_score`, the threshold order of `decide`)
@@ -186,6 +188,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   rest. A backlog of CVEs no source scores is held by design, so the pass is
   judged on its outcome (`get_ctem_pass_outcomes`), never on the `score_missing`
   total.
+  #6539: a decision taken with no remote read (a re-sighting inside
+  `local_record_time_gate`) that needs a score and did not read it never
+  replaces a verdict that weighed the scores (`keeps_scored_verdict`): the
+  signal keeps its state and decision. Its scores are due for this pass
+  (`note_scores_due`: `decision.scores_due_since`) when the sighting changed a
+  field the gate reads, or when the verdict is over 24 h old, so a rising EPSS
+  still confirms a signal that keeps being seen (#2581). The pass reads such a
+  row with the `score_missing` ones; with no score read it keeps the verdict and
+  is read again a day later. A verdict taken before the score thresholds (not in
+  the inventory, version not affected) is not kept, and a KEV flag in the
+  evidence is decided at once.
   #5723: a signal its own agent recorded (`recorded_by` equal to
   `recorded_by_agent_id`, a side finding written by `update_ctem_case` before
   #5723) is read with the evaluator, else the fallback reader, like a `system`

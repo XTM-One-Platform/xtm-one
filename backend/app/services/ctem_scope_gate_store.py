@@ -39,7 +39,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import SCORE_MISSING_WHERE, CtemSignal
+from app.models.ctem_signal import SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -2965,6 +2965,58 @@ def re_decided_on_sighting(row: CtemSignal) -> bool:
     return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row)
 
 
+def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
+    """#6539: whether a score the policy needs on *facts* was not asked for (pure).
+
+    A read that was taken, answered or not, is no unread score: only OpenCTI not asked, or OpenCRQ not asked for
+    what OpenCTI answered without.
+    """
+    if not _needs_scores(profile, facts):
+        return False
+    if not facts.score_lookup:
+        return True
+    return facts.score_lookup == gate.LOOKUP_READ and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
+
+
+def _weighed_scores(record: Any) -> bool:
+    """#6539: whether the decision *record* reached the score thresholds (it then says how their read went; pure)."""
+    reconcile = record.get("reconcile") if isinstance(record, dict) else None
+    return isinstance(reconcile, dict) and "score_lookup" in reconcile
+
+
+def keeps_scored_verdict(row: Any, record: dict[str, Any], profile: Any, facts: gate.SignalFacts) -> bool:
+    """#6539: whether *row* keeps its verdict over *record*, a decision taken with no remote read (pure).
+
+    The #6236 rule on the scores: both decisions reached the score thresholds and the new one had not read a score
+    it needs. A decision settled before the thresholds (an asset no longer in the inventory, a version not
+    affected) or on a KEV flag of the evidence needs no score and is written as it is.
+    """
+    if row.state == "new" or not _weighed_scores(row.decision) or not _weighed_scores(record):
+        return False
+    if any(check.get("rule") == "kev_always_in" for check in record.get("policy_checks") or ()):
+        return False
+    return _scores_unread(profile, facts)
+
+
+def note_scores_due(row: Any, at: datetime) -> None:
+    """#6539: make a row that kept its verdict due for :func:`recheck_score_missing_due` when it has to be read again.
+
+    When the sighting changed a field the gate reads (a CVSS, a fix...), and when the verdict is older than
+    :data:`SCORE_MISSING_RECHECK_AFTER`: a new EPSS must still confirm a signal that keeps being seen (#2581).
+    A ``score_missing`` hold is selected at that age on its own. A row already due keeps its place.
+    """
+    record = row.decision
+    if record.get(SCORES_DUE_KEY):
+        return
+    cutoff = at - SCORE_MISSING_RECHECK_AFTER
+    clock = getattr(row, "gate_attempted_at", None)
+    aged = clock is None or clock < cutoff
+    if not getattr(row, "gate_fields_changed", False) and (not aged or record.get("reason_code") == SCORE_MISSING_CODE):
+        return
+    row.decision = {**record, SCORES_DUE_KEY: at.isoformat()}
+    row.gate_attempted_at = clock if clock is not None and aged else cutoff
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -2986,7 +3038,8 @@ async def evaluate(
 
     *remote_reads* False (a pass that holds signal row locks, #1953) skips the
     OpenCTI read of the software of the signal's CVEs (#2171) and uses only what
-    :func:`prepare_cve_reads` read before the pass.
+    :func:`prepare_cve_reads` read before the pass. #6539: such a decision never replaces a verdict
+    that weighed the scores when it did not read a score it needs (:func:`keeps_scored_verdict`).
 
     With *events* (``ctem_case_loop.PendingEvents``), a verdict that changes a
     verdict the signal already had adds ``ctem_signal.triaged`` (#1409); the first
@@ -3070,18 +3123,29 @@ async def evaluate(
         row.state = "new"
         mark_gate_attempt(row, at)
         return None
-    row.state = decision.state
-    row.decision = decision.record
-    # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
-    # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
-    # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
-    from app.services.ctem_has_lens_repair import settled_lens
+    # #6539: a pass that takes no remote read never replaces a verdict that weighed the scores with one taken
+    # without them: the row keeps its state and decision, and its scores are read again when they are due.
+    kept = (
+        not remote_reads
+        and not restore
+        and isinstance(facts, gate.SignalFacts)
+        and keeps_scored_verdict(row, decision.record, profile, facts)
+    )
+    if kept:
+        note_scores_due(row, at)
+    else:
+        row.state = decision.state
+        row.decision = decision.record
+        # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
+        # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
+        # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
+        from app.services.ctem_has_lens_repair import settled_lens
 
-    if isinstance(facts, gate.SignalFacts):
-        lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
-        if lens != facts.lens:
-            row.lens = lens
-    mark_gate_attempt(row, at)
+        if isinstance(facts, gate.SignalFacts):
+            lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
+            if lens != facts.lens:
+                row.lens = lens
+        mark_gate_attempt(row, at)
     # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
     try:
         # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
@@ -3105,7 +3169,7 @@ async def evaluate(
             signals.signal_event_data(row, triaged=True, previous_verdict=before),
             signals.signal_event_id(signals.SIGNAL_TRIAGED, row, f"{before}>{after}@{at.isoformat()}"),
         )
-    return decision
+    return None if kept else decision
 
 
 async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, record: dict[str, Any]) -> None:
@@ -3184,7 +3248,8 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
             # #4280: no OpenCTI read on the inbox's record path: drain_new decides it with bulk reads.
             recorded(None)
             return pending
-        # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried).
+        # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried), an
+        # unread score keeps the verdict that weighed the scores (#6539).
         remote = False
     # #4671: the parts of this step, named apart in the signal inbox's pass log ("gate reads", "gate
     # resolve", "gate decide", ..., "gate case open"): the step was 11 to 34 s a pass on ctem.one
@@ -4766,11 +4831,20 @@ def score_recheck_due() -> bool:
 
 
 def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
-    """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` before *cutoff*."""
+    """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` since before *cutoff*.
+
+    #6539: or marked due by a sighting (:func:`note_scores_due`), on any path. On the recheck clock
+    (:func:`recheck_clock`): every sighting moves ``updated_at``, so a hold seen more than once a day never aged in.
+    """
+    from sqlalchemy import or_
+
     return (
-        text(SCORE_MISSING_WHERE),
-        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
-        CtemSignal.updated_at < cutoff,
+        text(SCORE_RECHECK_WHERE),
+        or_(
+            CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
+            CtemSignal.decision[SCORES_DUE_KEY].as_string().is_not(None),
+        ),
+        recheck_clock() < cutoff,
     )
 
 
@@ -4794,6 +4868,9 @@ async def recheck_score_missing_due(
     200 rows a run on ctem.one, and the same oldest rows came back each time: 106 rows decided in 24 h of 471
     runs while 56,000 waited. A row not read in time keeps its place (``deferred``). Every step is committed as
     it ends and counted in *progress*. A signal the gate confirms waits for the case sweep.
+
+    #6539: a row that kept its scored verdict through a sighting and is due (:func:`note_scores_due`) is read here
+    too; with no score read this time it keeps that verdict and is read again a day later.
     """
     at = now or datetime.now(UTC)
     size = max(1, int(batch))
@@ -4804,7 +4881,7 @@ async def recheck_score_missing_due(
             await db.execute(
                 select(CtemSignal)
                 .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
-                .order_by(CtemSignal.updated_at)
+                .order_by(recheck_clock())
                 .limit(size)
             )
         ).scalars()
@@ -4821,7 +4898,7 @@ async def recheck_score_missing_due(
     if unscored:
         await db.execute(
             update(CtemSignal)
-            .where(CtemSignal.id.in_([row.id for row in unscored]), CtemSignal.state == "watchlist")
+            .where(CtemSignal.id.in_([row.id for row in unscored]), CtemSignal.state.in_(GATED_STATES))
             .values(updated_at=at, gate_attempted_at=at)
             .execution_options(synchronize_session=False)
         )

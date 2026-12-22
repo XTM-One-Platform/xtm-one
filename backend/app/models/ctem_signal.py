@@ -62,9 +62,14 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
 
-#: #6320: the rows of ``ix_ctem_signals_score_missing``. The score recheck selects with this very text: a bound
+#: #6539: the decision key of a signal that kept its scored verdict and whose scores are due to be read again.
+SCORES_DUE_KEY = "scores_due_since"
+#: #6320: the rows of ``ix_ctem_signals_score_recheck``. The score recheck selects with this very text: a bound
 #: parameter in its place would keep the planner from proving the index's predicate.
-SCORE_MISSING_WHERE = "state = 'watchlist' AND (decision ->> 'reason_code') = 'score_missing'"
+SCORE_RECHECK_WHERE = (
+    "((state = 'watchlist' AND (decision ->> 'reason_code') = 'score_missing')"
+    f" OR (state <> 'case_opened' AND (decision ->> '{SCORES_DUE_KEY}') IS NOT NULL))"
+)
 
 
 class CtemSignal(Base):
@@ -91,8 +96,14 @@ class CtemSignal(Base):
         # walks this index instead of sorting every to_validate row's decision (migration s6010retryidx1).
         Index("ix_ctem_signals_state_updated", "state", "updated_at"),
         # #6320: the score recheck's selection, oldest first, without reading the decision of every other watchlist
-        # row (129,500 of 189,000 on ctem.one are ``score_below_policy``, never moved by it) (migration s6320scorei1).
-        Index("ix_ctem_signals_score_missing", "updated_at", postgresql_where=text(SCORE_MISSING_WHERE)),
+        # row (129,500 of 189,000 on ctem.one are ``score_below_policy``, never moved by it). #6539: on the recheck
+        # clock, which a re-sighting never moves, and with the rows marked due (migration s6539scorei1, which
+        # replaced ix_ctem_signals_score_missing).
+        Index(
+            "ix_ctem_signals_score_recheck",
+            text("coalesce(gate_attempted_at, updated_at)"),
+            postgresql_where=text(SCORE_RECHECK_WHERE),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -133,5 +144,6 @@ class CtemSignal(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
     #: #4972: the clock of the ``new`` recheck: set at the first sighting and moved only by a gate decision
     #: attempt (a decision, a deferred row rotated, a row that failed), never by a re-sighting, which moves
-    #: ``updated_at``. Null on a row an older build wrote: the recheck then reads ``updated_at``.
+    #: ``updated_at``. Null on a row an older build wrote: the recheck then reads ``updated_at``. #6539: the clock
+    #: of the score recheck too; a sighting that makes the scores of a kept verdict due sets it back.
     gate_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=_now)

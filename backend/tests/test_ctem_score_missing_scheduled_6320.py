@@ -131,7 +131,9 @@ def test_selection_is_every_score_missing_vulnerability_hold_older_than_the_cuto
     assert "'watchlist'" in sql
     assert "'score_missing'" in sql
     assert "'code_flaw'" in sql and "'new_vulnerability'" in sql
-    assert "updated_at <" in sql and "2026-12-19 10:00:00" in sql
+    # #6539: on the recheck clock, which a re-sighting never moves.
+    assert "coalesce(ctem_signals.gate_attempted_at, ctem_signals.updated_at) <" in sql
+    assert "2026-12-19 10:00:00" in sql
     # Every organization: the scheduled pass is not scoped to one.
     assert "organization_id" not in sql
 
@@ -160,7 +162,7 @@ async def test_only_the_rows_whose_hold_ends_reach_the_gate(world: dict[str, Any
     sql = str(
         selected.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})  # type: ignore[no-untyped-call]
     )
-    assert "LIMIT 200" in sql and "ORDER BY ctem_signals.updated_at" in sql
+    assert "LIMIT 200" in sql and "ORDER BY coalesce(ctem_signals.gate_attempted_at" in sql
     # The rows still unscored go to the back of the queue in one write.
     assert str(rotated).startswith("UPDATE ctem_signals SET")
     assert rotated.compile().params["updated_at"] == NOW

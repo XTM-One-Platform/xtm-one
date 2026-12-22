@@ -75,14 +75,14 @@ async def test_the_selection_walks_its_index_and_a_run_moves_the_batch(monkeypat
         statement = (
             select(CtemSignal)
             .where(*store.score_missing_due_filter(cutoff))
-            .order_by(CtemSignal.updated_at)
+            .order_by(store.recheck_clock())
             .limit(store.SCORE_MISSING_RECHECK_BATCH)
         )
         dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
         sql = str(statement.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
         async with db.engine.connect() as conn:
             plan = "\n".join(row[0] for row in (await conn.execute(text("EXPLAIN " + sql.replace(":", "\\:")))).all())
-        assert "ix_ctem_signals_score_missing" in plan, plan
+        assert "ix_ctem_signals_score_recheck" in plan, plan
         assert "Sort" not in plan, plan
 
         moved = []
