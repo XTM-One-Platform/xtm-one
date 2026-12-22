@@ -105,6 +105,13 @@ ABANDONED_GAPS = "abandoned_gaps"
 ABANDONED_KEEP_LAST = 50
 #: The mark of a gap whose re-test cannot run: its source scenario or simulation is gone (#4897).
 RETEST_UNAVAILABLE = "retest_unavailable"
+#: The one counter of the gaps a passing re-test closed (#6449), under ``counters`` of STATE_KEY.
+COUNTERS = "counters"
+CLOSED_BY_RETEST = "gaps_closed_by_retest"
+#: The agent-fix proposals of the pairs that never ran (#6449), and their bound and archive.
+PROPOSALS = "not_executed_proposals"
+PROPOSALS_KEEP_LAST = 20
+PROPOSALS_ARCHIVE_KEY = f"{STATE_KEY}:proposals-archive"
 #: The one shape and write rule of the open gaps list (#4897): every prompt that writes it says so.
 OPEN_GAPS_RULE = (
     f"The {OPEN_GAPS} list of shared state {STATE_KEY} holds one entry per gap: each entry carries key, the "
@@ -113,7 +120,9 @@ OPEN_GAPS_RULE = (
     "item), root_cause and, once due, retest_id; never another shape. Write it with set_shared_state "
     f'append_json {{"{OPEN_GAPS}": [...]}} and unique_by_json {{"{OPEN_GAPS}": "key"}}, change one entry with '
     f'update_json matched on its key, remove one with remove_json {{"{OPEN_GAPS}": [{{"key": ...}}]}}; never '
-    "rewrite the list whole."
+    "rewrite the list whole. A gap a passing re-test closes is removed and counted in the same "
+    f'set_shared_state call: remove_json with increment_json {{"{COUNTERS}.{CLOSED_BY_RETEST}": 1}}, once per '
+    "closed gap (the number of gaps when the call removes several); no other key counts closures."
 )
 #: The reconciliation of the open gaps (#4897), run before every weekly plan: a gap leaves the list
 #: when its remediation can no longer close it, never only on a passing re-test.

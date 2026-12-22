@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.integrations.providers.opencti import build_tools, health_reads
+from app.integrations.providers.opencti import audit, build_tools, health_reads
 from app.services.health import module_analyst
 from app.services.tool_classification import infer_tool_type
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -89,7 +89,7 @@ def test_no_query_of_the_reads_is_a_mutation():
         health_reads._SERIES_QUERY,
         health_reads._DATA_TOTALS_QUERY,
         health_reads._WORKS_QUERY,
-        health_reads._ERROR_RATE_QUERY,
+        audit.STATUS_DISTRIBUTION_QUERY,
         health_reads._COUNT_QUERY,
         *(health_reads._feed_query(root) for root in health_reads._FEED_ROOTS.values()),
     ]
@@ -389,20 +389,27 @@ async def test_data_health_keeps_going_past_a_refused_read(monkeypatch: pytest.M
 
 
 async def test_error_rate_reads_activity_errors_per_day(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[dict[str, Any] | None] = []
+    seen: list[dict[str, Any]] = []
 
     async def fake(
         client: Any, base_url: str, headers: Any, query: str, variables: dict[str, Any] | None = None
     ) -> tuple[dict[str, Any], str | None]:
-        seen.append(variables)
-        return {"auditsTimeSeries": [{"date": "2026-11-21T00:00:00.000Z", "value": 7}]}, None
+        seen.append(variables or {})
+        rows = [{"label": "Success", "value": 40}, {"label": "Error", "value": len(seen)}]
+        return {"auditsDistribution": rows}, None
 
     out = await _call(monkeypatch, fake, "get_opencti_error_rate")
-    assert out == "OpenCTI activity entries in error per day (7 in 1 days): 2026-11-21 7"
-    assert seen[0] is not None and seen[0]["filters"] == health_reads._ERROR_FILTER
-    assert set(seen[0]) == {"startDate", "endDate", "filters"}
+    assert "authorization denials left out, per day (28 in 7 days): " in out
+    assert f"{seen[-1]['endDate'][:10]} 7. Each day is the 24 h ending at" in out
+    # Seven consecutive windows of 24 h, denials filtered out by their scope.
+    assert [call["startDate"] for call in seen[1:]] == [call["endDate"] for call in seen[:-1]]
+    for call in seen:
+        assert call["types"] == ["Activity"]
+        assert call["filters"]["filters"] == [
+            {"key": ["event_scope"], "values": ["unauthorized"], "operator": "not_eq"}
+        ]
 
-    refused = _FakeGraphQL({"HealthErrorRate": ({}, "Forbidden access")})
+    refused = _FakeGraphQL({"AuditsStatusDistribution": ({}, "Forbidden access")})
     assert await _call(monkeypatch, refused, "get_opencti_error_rate") == "Error rate: Forbidden access"
 
 

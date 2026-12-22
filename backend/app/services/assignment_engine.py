@@ -36,7 +36,7 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -1074,7 +1074,8 @@ def _sanitize_binding_label(value: str) -> str:
 
 def _format_missing_integration_notice(missing_bindings: list[dict[str, str]], output_format: str) -> str:
     """Build a user-visible warning for unresolved integration bindings, each
-    with the reason it was skipped when the run knows it."""
+    with the integration's name and the reason it was skipped when the run
+    knows them."""
     from app.services.integration_credentials import run_notice_reason
 
     if not missing_bindings:
@@ -1089,7 +1090,12 @@ def _format_missing_integration_notice(missing_bindings: list[dict[str, str]], o
         if key in seen:
             continue
         seen.add(key)
-        label = f"{provider} ({integration_id})" if integration_id else provider
+        name = _sanitize_binding_label((entry.get("integration_name") or "").strip())
+        if name and output_format == "markdown":
+            # A name is a person's free text: it is shown, never rendered.
+            name = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", name)
+        details = [part for part in ((provider if name else ""), integration_id) if part]
+        label = f"{name or provider} ({', '.join(details)})" if details else provider
         why = run_notice_reason(str(entry.get("reason") or ""))
         labels.append(f"{label}: {why}" if why else label)
 
@@ -1112,8 +1118,17 @@ def _format_missing_integration_notice(missing_bindings: list[dict[str, str]], o
 
 def _format_missing_integration_prompt_note(
     missing_bindings: list[dict[str, str]],
+    *,
+    available_providers: Collection[str] = (),
 ) -> str:
     """Build the system-prompt Tool Availability note for unresolved bindings.
+
+    Bindings are per integration, so each skipped one is named (its name when
+    known, its provider, its id) with its reason: another integration of the
+    same provider may be working, and *available_providers* (those that gave
+    the run tools) says so. A binding another note words is left to it: the
+    orphaned ones, and the unconnected and invalid ones of
+    ``format_invalid_integration_prompt_note``.
 
     Mirrors ``format_mcp_unavailable_prompt`` (loaders.py): injected ONLY on
     runs where bindings actually failed to resolve — net-zero prompt inflation
@@ -1123,27 +1138,40 @@ def _format_missing_integration_prompt_note(
     extra prompt lines).
     """
     from app.services.integration_credentials import (
+        INTEGRATION_INVALID_REASON,
+        INTEGRATION_NOT_CONNECTED_REASON,
         OWNER_LOST_ACCESS_REASON,
+        available_siblings_sentence,
         format_orphaned_binding_prompt_note,
+        run_notice_reason,
     )
 
-    providers = sorted(
-        {
-            _sanitize_binding_label((entry.get("provider") or "").strip()) or "unknown"
-            for entry in missing_bindings
-            if isinstance(entry, dict) and entry.get("reason") != OWNER_LOST_ACCESS_REASON
-        }
-    )
-    orphaned = format_orphaned_binding_prompt_note(missing_bindings)
-    if not providers:
+    worded_elsewhere = (OWNER_LOST_ACCESS_REASON, INTEGRATION_NOT_CONNECTED_REASON, INTEGRATION_INVALID_REASON)
+    skipped = [
+        entry for entry in missing_bindings if isinstance(entry, dict) and entry.get("reason") not in worded_elsewhere
+    ]
+    orphaned = format_orphaned_binding_prompt_note(missing_bindings, available_providers=available_providers)
+    if not skipped:
         return orphaned
-    names = ", ".join(json.dumps(p) for p in providers)
+    labels: dict[tuple[str, str], str] = {}
+    for entry in skipped:
+        provider = _sanitize_binding_label((entry.get("provider") or "").strip()) or "unknown"
+        integration_id = _sanitize_binding_label((entry.get("integration_id") or "").strip())
+        name = _sanitize_binding_label((entry.get("integration_name") or "").strip())
+        details = [f"provider {json.dumps(provider)}"] if name else []
+        if integration_id:
+            details.append(f"id {json.dumps(integration_id)}")
+        label = json.dumps(name or provider) + (f" ({', '.join(details)})" if details else "")
+        why = run_notice_reason(str(entry.get("reason") or "")) or "it could not be resolved"
+        labels.setdefault((provider, integration_id), f"{label}: {why}")
     return (
-        f"\n\n**Tool Availability Notice**: The following integration "
-        f"binding(s) could not be resolved and their tools are unavailable "
-        f"for this run: {names}. If the task requires those tools, "
-        f"acknowledge this limitation clearly in your response."
-    ) + orphaned
+        "\n\n**Tool Availability Notice**: The following integration "
+        "binding(s) were skipped and only their own tools are unavailable "
+        f"for this run: {'; '.join(labels.values())}. If the task requires those tools, "
+        "acknowledge this limitation clearly in your response."
+        + available_siblings_sentence(skipped, available_providers)
+        + orphaned
+    )
 
 
 def _report_skipped_integration_bindings(
@@ -1151,9 +1179,12 @@ def _report_skipped_integration_bindings(
     missing_bindings: list[dict[str, str]],
     output_format: str,
     system_message: str,
+    *,
+    available_providers: Collection[str] = (),
 ) -> tuple[str, str]:
     """Tell a run's tools, its model and its result which integration bindings
-    it skipped: ``(notice, system_message)``, the notice empty when none was."""
+    it skipped: ``(notice, system_message)``, the notice empty when none was.
+    *available_providers* are the providers that did give the run tools."""
     from app.services.integration_credentials import (
         format_invalid_integration_prompt_note,
         unavailable_integration_reasons,
@@ -1170,8 +1201,8 @@ def _report_skipped_integration_bindings(
     # integration results; only on degraded runs. An integration invalid for
     # its provider also says which key it lacks (#9898).
     for note in (
-        _format_missing_integration_prompt_note(missing_bindings),
-        format_invalid_integration_prompt_note(missing_bindings),
+        _format_missing_integration_prompt_note(missing_bindings, available_providers=available_providers),
+        format_invalid_integration_prompt_note(missing_bindings, available_providers=available_providers),
     ):
         if note:
             system_message = insert_before_safety_anchor(system_message, note)
@@ -6474,6 +6505,7 @@ async def execute_assignment_run(
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
+                    from app.services.integration_credentials import providers_with_tools
                     from app.services.integration_tools import (
                         ATTACK_SOURCES_CONTEXT_KEY,
                         PLATFORM_NAMES_CONTEXT_KEY,
@@ -6567,17 +6599,8 @@ async def execute_assignment_run(
                         ),
                         context=integration_context,
                     )
-                    missing_bindings = integration_context.get("missing_integration_bindings", [])
-                    if isinstance(missing_bindings, list) and missing_bindings:
-                        integration_notice, system_message = _report_skipped_integration_bindings(
-                            composite, missing_bindings, agent.output_format or "markdown", system_message
-                        )
-                        _reported_skipped = missing_bindings
-                        logger.error(
-                            "Assignment run %s has %d unresolved integration binding(s); skipped those tools",
-                            run_id,
-                            len(missing_bindings),
-                        )
+                    # The providers whose tools the run is given, allow lists applied.
+                    _available_providers: set[str] = set()
                     if integ_defs:
                         # Apply tool-level scoping: agent-level first, then assignment-level.
                         # Effective tools = intersection of both allow lists.
@@ -6589,10 +6612,26 @@ async def execute_assignment_run(
                             filtered_defs,
                             AuthGuardedExecutor(integ_exec, filtered_defs, auth_guard),
                         )
+                        _available_providers = providers_with_tools(filtered_defs)
                         logger.info(
                             "Loaded %d integration tool(s) for assignment (%d filtered by scoping)",
                             len(filtered_defs),
                             len(integ_defs) - len(filtered_defs),
+                        )
+                    missing_bindings = integration_context.get("missing_integration_bindings", [])
+                    if isinstance(missing_bindings, list) and missing_bindings:
+                        integration_notice, system_message = _report_skipped_integration_bindings(
+                            composite,
+                            missing_bindings,
+                            agent.output_format or "markdown",
+                            system_message,
+                            available_providers=_available_providers,
+                        )
+                        _reported_skipped = missing_bindings
+                        logger.error(
+                            "Assignment run %s has %d unresolved integration binding(s); skipped those tools",
+                            run_id,
+                            len(missing_bindings),
                         )
 
                     _refresh_bindings = dict(effective_bindings)

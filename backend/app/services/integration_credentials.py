@@ -48,7 +48,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from fastapi import HTTPException
@@ -670,7 +670,29 @@ def not_connected_binding(integration: Any, *, binding_key: str | None = None) -
     return entry
 
 
-def format_invalid_integration_prompt_note(missing_bindings: Iterable[Any] | None) -> str:
+def providers_with_tools(definitions: Iterable[Any] | None) -> set[str]:
+    """The integration providers that gave a run at least one of *definitions*
+    (``source`` ``integration:<provider>``): what the Tool Availability notes
+    take as *available_providers*."""
+    prefix = "integration:"
+    sources = (str(getattr(definition, "source", "") or "") for definition in definitions or [])
+    return {source.removeprefix(prefix) for source in sources if source.startswith(prefix)}
+
+
+def available_siblings_sentence(skipped: Iterable[dict[str, Any]], available_providers: Collection[str]) -> str:
+    """What a Tool Availability note adds when another integration of a skipped
+    one's provider did give the run its tools (bindings are per integration, so
+    a note about one never speaks for its provider); ``""`` when none did."""
+    providers = sorted({str(entry.get("provider")) for entry in skipped} & set(available_providers))
+    if not providers:
+        return ""
+    names = ", ".join(json.dumps(refused_binding_label({"provider": provider})) for provider in providers)
+    return f" Other {names} integration(s) are available and their tools can be called."
+
+
+def format_invalid_integration_prompt_note(
+    missing_bindings: Iterable[Any] | None, *, available_providers: Collection[str] = ()
+) -> str:
     """Tool Availability note for a turn that lost integrations to an invalid
     configuration (each integration by its label with the keys it lacks) or to
     a missing credential (each integration by its label, not connected).
@@ -682,14 +704,18 @@ def format_invalid_integration_prompt_note(missing_bindings: Iterable[Any] | Non
     lines: list[str] = []
     seen: set[str] = set()
     unconnected: list[str] = []
+    invalid_entries: list[dict[str, Any]] = []
+    unconnected_entries: list[dict[str, Any]] = []
     for entry in missing_bindings or []:
         if isinstance(entry, dict) and entry.get("reason") == INTEGRATION_NOT_CONNECTED_REASON:
+            unconnected_entries.append(entry)
             label = json.dumps(refused_binding_label(entry))
             if label not in unconnected:
                 unconnected.append(label)
             continue
         if not isinstance(entry, dict) or entry.get("reason") != INTEGRATION_INVALID_REASON:
             continue
+        invalid_entries.append(entry)
         label = refused_binding_label(entry)
         keys = [
             refused_binding_label({"provider": key})
@@ -710,7 +736,7 @@ def format_invalid_integration_prompt_note(missing_bindings: Iterable[Any] | Non
             "lacks a key their provider needs. If the request needs them, say so: the "
             "integration's owner sets the key on the integration's page (or with "
             "update_integration). Their owners have been notified."
-        )
+        ) + available_siblings_sentence(invalid_entries, available_providers)
     if unconnected:
         note += (
             "\n\n**Tool Availability Notice**: The integration(s) "
@@ -719,7 +745,7 @@ def format_invalid_integration_prompt_note(missing_bindings: Iterable[Any] | Non
             "credential (never signed in, or the sign-in expired or was revoked). "
             "If the request needs them, say so: the integration's owner connects it "
             "again from the integration's page."
-        )
+        ) + available_siblings_sentence(unconnected_entries, available_providers)
     return note
 
 
@@ -743,7 +769,9 @@ def refused_binding_label(entry: dict) -> str:
     return cleaned[:_LABEL_MAX_CHARS] or "unknown"
 
 
-def format_unshared_oauth_prompt_note(missing_bindings: Iterable[Any] | None) -> str:
+def format_unshared_oauth_prompt_note(
+    missing_bindings: Iterable[Any] | None, *, available_providers: Collection[str] = ()
+) -> str:
     """Tool Availability note for a chat turn that lost integrations to the rule.
 
     Empty unless a binding was withheld, so a healthy turn carries no text (the
@@ -754,17 +782,12 @@ def format_unshared_oauth_prompt_note(missing_bindings: Iterable[Any] | None) ->
     cannot add prompt lines.
     """
     entries = [entry for entry in missing_bindings or [] if isinstance(entry, dict)]
-    labels = sorted({refused_binding_label(entry) for entry in unshared_oauth_bindings(entries)})
-    hidden = sorted(
-        {
-            refused_binding_label({"provider": entry.get("provider")})
-            for entry in entries
-            if entry.get("reason") == INTEGRATION_NOT_VISIBLE_REASON
-        }
-    )
-    own = sorted(
-        {refused_binding_label(entry) for entry in entries if entry.get("reason") == OWN_ACCOUNT_NOT_CONNECTED_REASON}
-    )
+    unshared_entries = unshared_oauth_bindings(entries)
+    hidden_entries = [entry for entry in entries if entry.get("reason") == INTEGRATION_NOT_VISIBLE_REASON]
+    own_entries = [entry for entry in entries if entry.get("reason") == OWN_ACCOUNT_NOT_CONNECTED_REASON]
+    labels = sorted({refused_binding_label(entry) for entry in unshared_entries})
+    hidden = sorted({refused_binding_label({"provider": entry.get("provider")}) for entry in hidden_entries})
+    own = sorted({refused_binding_label(entry) for entry in own_entries})
     note = ""
     if labels:
         names = ", ".join(json.dumps(label) for label in labels)
@@ -774,15 +797,15 @@ def format_unshared_oauth_prompt_note(missing_bindings: Iterable[Any] | None) ->
             "credentials, which the owner has not shared. If the request needs "
             "them, say so: the integration's owner or an admin can share "
             f"them ('{WITHHOLD_CREDENTIALS_SWITCH}' off), or the user can connect their own."
-        )
+        ) + available_siblings_sentence(unshared_entries, available_providers)
     if hidden:
         providers = ", ".join(json.dumps(label) for label in hidden)
         note += (
-            f"\n\n**Tool Availability Notice**: The {providers} integration(s) of "
+            f"\n\n**Tool Availability Notice**: Some {providers} integration(s) of "
             "this conversation are not available on this turn: they are not "
             "shared with the user. If the request needs them, say so: the user "
             "can connect their own, or ask the integration's owner to share it."
-        )
+        ) + available_siblings_sentence(hidden_entries, available_providers)
     if own:
         names = ", ".join(json.dumps(label) for label in own)
         note += (
@@ -791,29 +814,30 @@ def format_unshared_oauth_prompt_note(missing_bindings: Iterable[Any] | None) ->
             "them, and the user has not connected theirs. If the request needs "
             "them, say so: the user can connect their account from the "
             "integration's page."
-        )
-    return note + format_orphaned_binding_prompt_note(entries)
+        ) + available_siblings_sentence(own_entries, available_providers)
+    return note + format_orphaned_binding_prompt_note(entries, available_providers=available_providers)
 
 
-def format_orphaned_binding_prompt_note(missing_bindings: Iterable[Any] | None) -> str:
+def format_orphaned_binding_prompt_note(
+    missing_bindings: Iterable[Any] | None, *, available_providers: Collection[str] = ()
+) -> str:
     """Tool Availability note for the bindings :func:`drop_orphaned_bindings`
     withheld: empty unless one was, providers ``json.dumps``-escaped."""
-    providers = sorted(
-        {
-            refused_binding_label({"provider": entry.get("provider")})
-            for entry in missing_bindings or []
-            if isinstance(entry, dict) and entry.get("reason") == OWNER_LOST_ACCESS_REASON
-        }
-    )
+    orphaned = [
+        entry
+        for entry in missing_bindings or []
+        if isinstance(entry, dict) and entry.get("reason") == OWNER_LOST_ACCESS_REASON
+    ]
+    providers = sorted({refused_binding_label({"provider": entry.get("provider")}) for entry in orphaned})
     if not providers:
         return ""
     names = ", ".join(json.dumps(p) for p in providers)
     return (
-        f"\n\n**Tool Availability Notice**: The {names} integration(s) bound to "
+        f"\n\n**Tool Availability Notice**: Some {names} integration(s) bound to "
         "this agent are not available: the agent's owner no longer has access "
         "to them. If the request needs them, say so: the integration's owner "
         "can share it with the agent's owner again, or the binding is removed."
-    )
+    ) + available_siblings_sentence(orphaned, available_providers)
 
 
 def invisible_binding(provider: Any, integration_id: Any, *, binding_key: str | None = None) -> dict[str, str]:
