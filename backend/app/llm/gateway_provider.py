@@ -70,7 +70,6 @@ from app.llm.music import (
     status_error,
 )
 from app.llm.openai_compat import (
-    BlocksReplay,
     Endpoint,
     OpenAICompatibleProvider,
     declared_model_types,
@@ -396,16 +395,19 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 params["tools"] = tool_references.defer_referenced_tools(wire_tools, params["messages"])
             mark_claude_cache_breakpoints(params, build_cache_control(kwargs.get("prompt_cache")))
 
-    async def _prepare_messages(
-        self, messages: list[ChatMessage], model: str, tools: list[ToolDefinition] | None, kwargs: dict[str, Any]
-    ) -> tuple[list[dict[str, Any]], BlocksReplay | None]:
-        oai_messages, replay = await super()._prepare_messages(messages, model, tools, kwargs)
+    async def _reference_tools(
+        self,
+        oai_messages: list[dict[str, Any]],
+        messages: list[ChatMessage],
+        model: str,
+        tools: list[ToolDefinition] | None,
+    ) -> list[dict[str, Any]]:
         references = tool_references.plan_references(messages, tools, "gateway", model)
         # The listing is read only for a request that has something to reference.
         if references and await self._carries_tool_references(model):
             ordered = tool_results_in_call_order(messages)
             oai_messages = tool_references.reference_openai_results(oai_messages, ordered, references)
-        return oai_messages, replay
+        return oai_messages
 
     async def _carries_tool_references(self, model: str) -> bool:
         """Whether the listing marks *model*. An older gateway marks none: it drops the

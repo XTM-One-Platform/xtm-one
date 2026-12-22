@@ -111,7 +111,7 @@ def digest(value: object) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
-class _MessagesDigest:
+class MessagesDigest:
     """Running SHA-256 over conversation entries, read up to an index on demand.
 
     Entries are read lazily, so one at or past the read position may still be
@@ -482,7 +482,7 @@ class ThinkingReplay:
         self._system_fp: str | None = None
         self._stripped: list[dict] | None = None
         self._sent: list[dict] | None = None
-        self._digest: _MessagesDigest | None = None
+        self._digest: MessagesDigest | None = None
         self._turns: list[tuple[ThinkingCapture, str | None]] = []
         # Request ``messages`` indices of the turns re-sent with their blocks.
         self._replayed_indices: set[int] = set()
@@ -548,7 +548,7 @@ class ThinkingReplay:
         # still reaches the verdict, so the report says why its captured
         # turns went out bare (``model_changed``) - a capture always names a
         # model that does think, so it never gets past that check.
-        running = _MessagesDigest(out) if self.enabled else None
+        running = MessagesDigest(out) if self.enabled else None
         for index, message, capture in candidates:
             if capture.stripped_reason in RETIRING_REASONS:
                 reason = capture.stripped_reason
@@ -580,7 +580,7 @@ class ThinkingReplay:
         capture: ThinkingCapture,
         tool_round: frozenset[int],
         out: list[dict],
-        running: _MessagesDigest | None,
+        running: MessagesDigest | None,
     ) -> str | None:
         if index not in tool_round:
             return REASON_NOT_TOOL_ROUND
@@ -664,7 +664,7 @@ class ThinkingReplay:
         if not self.enabled or self._sent is None or self._tools_fp is None or self._system_fp is None:
             return None
         if self._digest is None:
-            self._digest = _MessagesDigest(self._sent)
+            self._digest = MessagesDigest(self._sent)
         return PrefixFingerprint(self._tools_fp, self._system_fp, self._digest.full())
 
     def report(self) -> dict | None:

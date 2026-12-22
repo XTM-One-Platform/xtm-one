@@ -636,7 +636,7 @@ async def test_flag_off_never_hashes_anything(replay_off, monkeypatch):
         raise AssertionError("hashed with ANTHROPIC_THINKING_REPLAY_ENABLED off")
 
     monkeypatch.setattr(replay_mod, "digest", _no_hashing)
-    monkeypatch.setattr(replay_mod, "_MessagesDigest", _no_hashing)
+    monkeypatch.setattr(replay_mod, "MessagesDigest", _no_hashing)
     provider = _provider(_StreamRecorder(_TURN_1, _FINAL))
     transcript = _base_transcript()
 
@@ -659,7 +659,7 @@ async def test_flag_off_hashes_nothing_on_chat_and_chat_stream_either(replay_off
         raise AssertionError("hashed with ANTHROPIC_THINKING_REPLAY_ENABLED off")
 
     monkeypatch.setattr(replay_mod, "digest", _no_hashing)
-    monkeypatch.setattr(replay_mod, "_MessagesDigest", _no_hashing)
+    monkeypatch.setattr(replay_mod, "MessagesDigest", _no_hashing)
     recorder = _StreamRecorder(_TURN_1, _message(_text("Done.")))
     provider = _provider(recorder)
     transcript = _base_transcript()

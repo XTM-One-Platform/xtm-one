@@ -382,3 +382,28 @@ def test_an_unknown_group_in_history_restores_nothing() -> None:
     gate = _gate()
     gate.restore_reveals(messages)
     assert messages[-1].tool_reveal is None
+
+
+async def test_a_referenced_tool_keeps_the_gateway_thinking_blocks() -> None:
+    """A deferred tool is not part of the history a block is bound to (#6478)."""
+    block = {"type": "thinking", "thinking": "Load Notion.", "signature": "sig=="}
+    call = {"id": "c1", "type": "function", "function": {"name": LOAD_TOOLS_TOOL_NAME, "arguments": "{}"}}
+    message = {"role": "assistant", "content": None, "tool_calls": [call], "thinking_blocks": [block]}
+    answer = {
+        "id": "1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": MODEL,
+        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    sent: list[dict[str, Any]] = []
+    provider = _gateway(sent, httpx.Response(200, json=answer))
+    messages = _conversation()
+    response = await provider.chat(messages[:2], tools=CORE, model=MODEL)
+    messages[2].tool_calls = response.tool_calls
+    messages[2]._provider_extra = response._provider_extra
+
+    await provider.chat(messages, tools=[*CORE, *REVEALED], model=MODEL)
+
+    assert sent[-1]["messages"][2]["thinking_blocks"] == [block]
