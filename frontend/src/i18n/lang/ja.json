@@ -25135,8 +25135,6 @@
   "Other products on this device": "このデバイスの他の製品",
   "Other products": "他の製品",
   "Another product": "別の製品",
-  "Version seen: {version}": "検出バージョン：{version}",
-  "Fixed version: {version}": "修正バージョン：{version}",
   "{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}": "{count, plural, other {# 台のデバイスが {fix} 以降に到達}}",
   "{count, plural, one {# device reaches the fix} other {# devices reach the fix}}": "{count, plural, other {# 台のデバイスが修正版に到達}}",
   "{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}": "{count, plural, other {ソースが # 台のデバイスで報告を停止}}",
