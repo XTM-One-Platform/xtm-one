@@ -7748,7 +7748,7 @@ call.</p>
 <td><code>INTEGRATION_EVENT_QUEUE_ENABLED</code></td>
 <td>No</td>
 <td><code>false</code></td>
-<td>Pushed integration events - a Slack event, a Microsoft Graph or LinkedIn notification, a provider or agent webhook - that arrive while every slot of their assignment is taken. <code>false</code>: the overlap guard skips them, as it always did (a Slack message is still fetched by the poller). <code>true</code>: they are queued, past the queue cap with a warning if need be, and start as slots free. Polled events (email, Teams and Slack messages) are always queued, whatever this says - see below.</td>
+<td>Pushed integration events - a Slack event, a Microsoft Graph or LinkedIn notification, a provider or agent webhook - that arrive while every slot of their assignment is taken. <code>false</code>: the overlap guard skips them, as it always did (a Slack message is still fetched by the poller), except on the built-in assignments XTM One seeds, whose pushed events are always queued. <code>true</code>: they are queued, past the queue cap with a warning if need be, and start as slots free. Polled events (email, Teams and Slack messages) are always queued, whatever this says - see below.</td>
 </tr>
 <tr>
 <td><code>ASSIGNMENT_EVENT_DEDUP_WINDOW_SECONDS</code></td>
@@ -7881,6 +7881,7 @@ call.</p>
 <p><code>ASSIGNMENT_QUEUE_ENABLED</code>, <code>ASSIGNMENT_QUEUE_OVERFLOW_POLICY</code> and <code>ASSIGNMENT_QUEUE_RETRY_AFTER_SECONDS</code> govern the per-assignment webhook (<code>POST /api/hooks/assignments/{id}</code>) only; the concurrency, depth, hold, backlog and back-off settings apply to every queued delivery.</p>
 <p>A polled email, Teams or Slack message is always queued. Each poll reads its provider's events oldest first, up to 5 pages - 15 Microsoft emails, 10 Gmail messages, 20 Teams or Slack messages a page - and queues them, so a backlog drains as fast as the assignment's slots allow instead of one event per poll. When the queue is full, the rest is given back to the poller with its position and fetched again on a later tick; nothing is dropped. A backlog larger than one poll is logged once at <code>INFO</code> level. What a poll cannot fetch is logged as a warning: more than 250 new messages in one Teams channel or 1,000 in one Slack channel, more than 100 unread Gmail messages, more than a page of new Teams, Slack or Gmail events sharing one timestamp, or more than 1,000 Microsoft emails received within one second (a second holding more emails than a page is read whole before the poll moves past it). Events that arrived while the platform was down stay with their provider and are read the same way once it is back: the poll resumes from its saved position (kept 30 days) and skips events it already dispatched (kept 7 days).</p>
 <p>A pushed event - a Slack event, a Microsoft Graph or LinkedIn notification, a provider or agent webhook - starts in a free slot. With every slot taken, it is skipped unless <code>INTEGRATION_EVENT_QUEUE_ENABLED</code> is <code>true</code>, in which case it is queued past the cap with a warning in the log.</p>
+<p>A built-in integration-event assignment (the PIR desk's <code>PIR match created</code>, for example) runs one event at a time unless its definition or an administrator sets another limit, so its pushed events are queued whatever <code>INTEGRATION_EVENT_QUEUE_ENABLED</code> says. They wait without expiring, past <code>ASSIGNMENT_QUEUE_MAX_DEPTH</code> if need be, and each starts when the run before it ends. A later OpenCTI event about the same entity, or the same OpenAEV event about the same resource, does not add a run while one is still waiting: that run takes the latest payload.</p>
 <p>An assignment's trigger configuration can refine the queue:</p>
 <table>
 <thead>
@@ -7917,7 +7918,7 @@ call.</p>
 </tbody>
 </table>
 <p>A chat message is never dropped for a busy assignment, whatever <code>INTEGRATION_EVENT_QUEUE_ENABLED</code> says: a message arriving while a run of its conversation is in flight is queued and starts when that run ends, so it is answered once, after the first reply. Messages of the same sender sent within the window are merged into one turn: the run's payload carries <code>messages</code> (in order), <code>message_ids</code>, the joined <code>text</code>, <code>coalesced_count</code> and a <code>coalesced_note</code> asking the agent to answer once.</p>
-<p>A run that is not a delivery - a manual trigger, a follow-up, a scheduled or chained run - has its assignment to itself: deliveries wait until it ends, as they did before parallel runs. A delivery that cannot be queued (a pushed event with <code>INTEGRATION_EVENT_QUEUE_ENABLED=false</code>, the per-assignment webhook with <code>ASSIGNMENT_QUEUE_ENABLED=false</code>) never starts ahead of a queued run of its own <code>ordering_key</code>: it is skipped instead. One without a key may start in a free slot ahead of the queue.</p>
+<p>A run that is not a delivery - a manual trigger, a follow-up, a scheduled or chained run - has its assignment to itself: deliveries wait until it ends, as they did before parallel runs. A delivery that cannot be queued (a pushed event of an assignment you created with <code>INTEGRATION_EVENT_QUEUE_ENABLED=false</code>, the per-assignment webhook with <code>ASSIGNMENT_QUEUE_ENABLED=false</code>) never starts ahead of a queued run of its own <code>ordering_key</code>: it is skipped instead. One without a key may start in a free slot ahead of the queue.</p>
 <p>The worker logs one line per drain (<code>Assignment dispatch: promoted ...</code>) and <code>/metrics</code> serves, per assignment (labelled by <code>assignment_id</code>, never by its name), <code>xtmone_assignment_queue_depth</code>, <code>xtmone_assignment_queue_oldest_age_seconds</code>, <code>xtmone_assignment_runs_active</code>, <code>xtmone_assignment_concurrency_cap</code>, <code>xtmone_assignment_queue_held</code> and <code>xtmone_assignment_dispatch_lag_p95_seconds</code> (created-to-started p95 over the last 15 minutes), plus <code>xtmone_assignment_queue_oldest_age_max_seconds</code> across assignments. <code>k8s/prometheus-rules/assignment-dispatch-alerts.yaml</code> alerts when a delivery has waited more than 5 minutes.</p>
 <h3 id="response-statuses">Response statuses</h3>
 <table>
@@ -8886,7 +8887,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 15:01:35 UTC"><span class="timeago" datetime="2026-12-21T15:01:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 15:01:35 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 11:32:59 UTC"><span class="timeago" datetime="2026-12-22T11:32:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 11:32:59 UTC">2026-12-22</span>
   </span>
 
     
@@ -8914,14 +8915,14 @@ call.</p>
     
     <nav>
       
-        <a href="https://github.com/Kroustille" class="md-author" title="@Kroustille">
-          
-          <img src="https://avatars.githubusercontent.com/u/6004961?v=4&amp;size=72" alt="Kroustille">
-        </a>
-      
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
+        </a>
+      
+        <a href="https://github.com/Kroustille" class="md-author" title="@Kroustille">
+          
+          <img src="https://avatars.githubusercontent.com/u/6004961?v=4&amp;size=72" alt="Kroustille">
         </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
