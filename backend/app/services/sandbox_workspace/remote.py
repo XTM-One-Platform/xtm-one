@@ -245,18 +245,31 @@ def _memory_limit():
         return None
     return None
 
+# Three quarters of the container's memory in MiB, None without a usable limit.
+def _heap_mb(limit):
+    heap_mb = int((limit or 0) * 3 / 4) // (1024 * 1024)
+    return heap_mb if heap_mb >= 256 else None
+
 # V8 sizes its old space from the host, not from the container: a Node command
-# (eslint, tsc) then dies near 2 GB on a pod that has more. Give it three
+# (eslint, vite) then dies near 2 GB on a pod that has more. Give it three
 # quarters of the container's memory, unless the command's NODE_OPTIONS already
 # names a heap size (a check may set its own).
 def _node_heap_env(env, limit):
     current = env.get("NODE_OPTIONS", "")
-    if not limit or "max-old-space-size" in current or "max_old_space_size" in current:
-        return env
-    heap_mb = int(limit * 3 / 4) // (1024 * 1024)
-    if heap_mb < 256:
+    heap_mb = _heap_mb(limit)
+    if heap_mb is None or "max-old-space-size" in current or "max_old_space_size" in current:
         return env
     env["NODE_OPTIONS"] = (current + " --max-old-space-size=%d" % heap_mb).strip()
+    return env
+
+# A Go program (TypeScript 7's native tsc) ignores NODE_OPTIONS and collects
+# as if memory had no bound, up to the container's OOM kill. GOMEMLIMIT is the
+# Go runtime's soft limit: the same three quarters, unless the command's
+# environment already names one.
+def _go_memory_env(env, limit):
+    heap_mb = _heap_mb(limit)
+    if heap_mb is not None and not env.get("GOMEMLIMIT"):
+        env["GOMEMLIMIT"] = "%dMiB" % heap_mb
     return env
 
 # A check that runs `pip install X` where the image's site-packages is read-only
@@ -373,7 +386,8 @@ def _exec(run_dir, cwd, timeout):
         # The check's own env table (.xtm-one/checks.toml), over the container's variables.
         with open(declared, encoding="utf-8") as fh:
             env.update({str(k): str(v) for k, v in json.load(fh).items()})
-    env = _node_heap_env(_user_bin_env(env), _memory_limit())
+    limit = _memory_limit()
+    env = _go_memory_env(_node_heap_env(_user_bin_env(env), limit), limit)
     started = time.monotonic()
     result = {"exit_code": None, "timed_out": False, "stopped": False}
     stop_path = os.path.join(run_dir, "stop")

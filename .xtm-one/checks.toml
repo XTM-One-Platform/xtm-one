@@ -2077,9 +2077,11 @@ report = "lines"
 # frontend/tests_unit imports modules that live outside frontend/ (the lab's
 # chatbot host params, the Office add-in's lib): `needs` makes a checkout of
 # frontend/ alone take them too, so tsc and the tests resolve every import.
+# Two checkers for the pool's 2 CPUs: tsc's own default runs more, each with its
+# own type data, and peaked at 4 GB, the container's limit (#6445).
 [check.frontend-types]
 description = "tsc --noEmit over the frontend (after frontend-install)"
-argv = ["yarn", "typecheck"]
+argv = ["yarn", "typecheck", "--checkers", "2"]
 cwd = "frontend"
 timeout = 900
 image = "nodejs-dev"
