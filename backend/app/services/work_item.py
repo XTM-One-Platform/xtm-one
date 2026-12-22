@@ -53,7 +53,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, update
+from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -1062,19 +1062,17 @@ def _owner_agent_clause(actor: CompanyManagedWriter | None) -> Any:
     )
     assignee = or_(WorkItem.owner_agent_id == agent_id, WorkItem.claimed_by_agent_id == agent_id)
     # The workspace is the home-fleet workspace of the item's company-managed
-    # creator: where that creator filed the hand-off.
-    filed_by_its_creator = (
-        select(Fleet.id)
+    # creator: where that creator filed the hand-off. The pairs are read once
+    # per statement, never per item (#6487).
+    filed_by_its_creator = tuple_(WorkItem.workspace_id, WorkItem.created_by_agent_id).in_(
+        select(Fleet.workspace_id, FleetMember.agent_id)
         .join(FleetMember, FleetMember.fleet_id == Fleet.id)
         .join(Agent, Agent.id == FleetMember.agent_id)
         .where(
-            Fleet.workspace_id == WorkItem.workspace_id,
             Fleet.is_archived.is_(False),
-            FleetMember.agent_id == WorkItem.created_by_agent_id,
             FleetMember.role == FLEET_ROLE_MEMBER,
             Agent.is_company_managed.is_(True),
         )
-        .exists()
     )
     return and_(
         WorkItem.is_company_managed.is_(True),
@@ -1168,18 +1166,29 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     Nothing else widens: the same check refuses the hand-off at creation
     (:func:`_refuse_unreachable_owner`), so an item no tier gives its owner
     is never written.
+
+    The grants depend on the person and the agent behind an item, never on the
+    item: both sets are read once per statement (#6487). Correlated to the
+    item, they were priced for every row of the table, which put any listing
+    far above ``jit_above_cost``.
     """
     if actor is None or actor.agent_id is None:
         return false()
+    from sqlalchemy.orm import aliased
+
+    from app.models.agent import Agent
+    from app.models.user import User
+
     agent_id = actor.agent_id
+    person, creator = aliased(User), aliased(Agent)
+    granted_people = select(person.id).where(_creator_may_open_agent(person.id, agent_id))
+    handing_agents = select(creator.id).where(
+        or_(_fleets_connected(creator.id, agent_id), _creator_hands_over_to(creator.id, agent_id))
+    )
     return and_(
         WorkItem.owner_agent_id == agent_id,
         WorkItem.user_id.is_not(None),
-        or_(
-            _creator_may_open_agent(WorkItem.user_id, agent_id),
-            _fleets_connected(WorkItem.created_by_agent_id, agent_id),
-            _creator_hands_over_to(WorkItem.created_by_agent_id, agent_id),
-        ),
+        or_(WorkItem.user_id.in_(granted_people), WorkItem.created_by_agent_id.in_(handing_agents)),
     )
 
 

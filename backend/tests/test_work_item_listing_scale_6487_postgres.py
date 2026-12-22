@@ -213,7 +213,7 @@ def _recorded(world: World) -> Iterator[list[tuple[str, Any]]]:
     seen: list[tuple[str, Any]] = []
     engine = world.sessions.kw["bind"].sync_engine
 
-    def record(_conn, _cursor, statement, parameters, _context, _many) -> None:
+    def record(_conn: Any, _cursor: Any, statement: str, parameters: Any, _context: Any, _many: bool) -> None:
         seen.append((statement, parameters))
 
     event.listen(engine, "before_cursor_execute", record)
@@ -229,7 +229,7 @@ CALLERS = ("company", "company for a person", "personal")
 async def _list(world: World, caller: str = "company", **arguments: Any) -> str:
     managed = caller != "personal"
     tools = build_work_item_tools(
-        None,
+        AsyncSession(),
         "anonymous" if caller == "company" else str(world.person),
         str(world.reader if managed else world.personal),
         is_company_managed=managed,
