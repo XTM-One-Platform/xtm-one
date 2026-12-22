@@ -45,6 +45,11 @@ def reference_run() -> ColumnElement[bool]:
     )
 
 
+def outside_placebo_comparison() -> ColumnElement[bool]:
+    """Every run but a placebo comparison's: what an evaluation package carries (§11), variants and trials included."""
+    return EvaluationRun.placebo_comparison_id.is_(None)
+
+
 def configured_agent_run() -> ColumnElement[bool]:
     """The agent as configured, any trial, a stored placebo comparison's real arm included."""
     return and_(EvaluationRun.arm == "real", EvaluationRun.variant_id.is_(None))
