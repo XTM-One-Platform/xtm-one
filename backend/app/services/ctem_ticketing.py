@@ -1149,6 +1149,101 @@ async def _say_kept(
     await adapter.comment(key, "\n".join([text, "", *block]) if block else text)
 
 
+async def _render_group(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    sync: Any,
+    others: Sequence[CtemCase],
+    *,
+    base_url: str,
+    now: datetime,
+    plan: Sequence[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Write the rendering of a ticket the sync created for every case following it (#5937, #6448).
+
+    *plan* replaces the approved steps of *case*. Answers why the description was kept (``""`` when written,
+    every record then stamped together) and the steps of all the cases. Raises :class:`TicketingError`.
+    """
+    key = str(ticket.get("key") or "")
+    provider = getattr(adapter, "provider", "jira")
+    group = _followers(case, ticket, others)
+    record = group[0][1].get("sync") or {}
+    correlation = str(record.get("correlation") or correlation_of(case))
+    shared = len(group) > 1
+    plans: dict[Any, list[str]] = {}
+    for member, entry in group:
+        recorded = recorded_plan(entry)
+        plans[member.id] = recorded if recorded is not None else await approved_steps(db, member.id)
+    written = any((entry.get("sync") or {}).get("body_digest") for _member, entry in group)
+    replaced: list[str] = [step for steps in plans.values() for step in steps]
+    if shared and not written:
+        # The body one case had alone is the sync's own text: the shared one replaces it.
+        for member, _entry in group:
+            alone = await own_draft(
+                db, member, sync, base_url=base_url, provider=provider, now=now, steps=plans[member.id]
+            )
+            replaced += alone.description.split("\n")
+    if plan is not None:
+        plans[case.id] = list(plan)
+    if shared:
+        draft = shared_draft(
+            [member for member, _entry in group],
+            sync,
+            correlation=correlation,
+            base_url=base_url,
+            provider=provider,
+            now=now,
+            plans=plans,
+        )
+    else:
+        # The case's own body, built with the inputs of the regular rewrite and of ticket creation
+        # (preconditions, approved steps, affected assets): it is stamped, so it is never restored later.
+        draft = _on_correlation(
+            await own_draft(db, case, sync, base_url=base_url, provider=provider, now=now, steps=plans[case.id]),
+            correlation,
+        )
+    records = [entry.get("sync") or {} for _member, entry in group]
+    kept, digest = await _replace_body(adapter, key, draft, records, replaced=replaced, with_fields=True)
+    if shared:
+        await _label_shared(adapter, key, draft)
+    if not kept:
+        _stamp_group(
+            db,
+            group,
+            now,
+            {"body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""},
+            plans=plans,
+        )
+    return kept, list(dict.fromkeys(step for steps in plans.values() for step in steps))
+
+
+def _stamp_group(
+    db: AsyncSession,
+    group: Sequence[tuple[CtemCase, dict[str, Any]]],
+    now: datetime,
+    body: dict[str, Any],
+    *,
+    plans: Mapping[Any, Sequence[str]] | None = None,
+) -> None:
+    """Write *body* and the signature of the *group* on every record of a shared ticket together (#5937)."""
+    signature = shared_signature([member for member, _entry in group]) if len(group) > 1 else ""
+    for member, entry in group:
+        previous = entry.get("sync") or {}
+        steps = {"plan_steps": list((plans or {}).get(member.id) or ()) or previous.get("plan_steps")}
+        case_loop.record_ticket(
+            db,
+            member,
+            integration=str(entry.get("integration") or ""),
+            key=str(entry.get("key") or ""),
+            url=entry.get("url"),
+            status=str(entry.get("status") or "open"),
+            now=now,
+            sync={**previous, **body, **steps, "shared_signature": signature},
+        )
+
+
 async def render_shared(
     db: AsyncSession,
     case: CtemCase,
@@ -1176,11 +1271,8 @@ async def render_shared(
     now = now or datetime.now(UTC)
     others = list(others) if others is not None else await linked_cases(db, case, ticket)
     key = str(ticket.get("key") or "")
-    integration = str(ticket.get("integration") or "")
-    provider = getattr(adapter, "provider", "jira")
     group = _followers(case, ticket, others)
     record = group[0][1].get("sync") or {}
-    correlation = str(record.get("correlation") or correlation_of(case))
     shared = len(group) > 1
     signature = shared_signature([member for member, _entry in group]) if shared else ""
     if str(record.get("shared_signature") or "") == signature and (
@@ -1190,68 +1282,13 @@ async def render_shared(
     try:
         if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
             return False
-        group = _followers(case, ticket, others)
-        plans: dict[Any, list[str]] = {}
-        for member, entry in group:
-            recorded = recorded_plan(entry)
-            plans[member.id] = recorded if recorded is not None else await approved_steps(db, member.id)
-        replaced: list[str] = []
-        if shared:
-            draft = shared_draft(
-                [member for member, _entry in group],
-                sync,
-                correlation=correlation,
-                base_url=base_url,
-                provider=provider,
-                now=now,
-                plans=plans,
-            )
-            if not any((entry.get("sync") or {}).get("body_digest") for _member, entry in group):
-                # The body one case had alone is the sync's own text: the shared one replaces it.
-                for member, _entry in group:
-                    alone = await own_draft(
-                        db, member, sync, base_url=base_url, provider=provider, now=now, steps=plans[member.id]
-                    )
-                    replaced += alone.description.split("\n")
-        else:
-            # The case's own body, built with the inputs of the regular rewrite and of ticket creation
-            # (preconditions, approved steps, affected assets): it is stamped, so it is never restored later.
-            draft = _on_correlation(
-                await own_draft(db, case, sync, base_url=base_url, provider=provider, now=now, steps=plans[case.id]),
-                correlation,
-            )
-        records = [entry.get("sync") or {} for _member, entry in group]
-        kept, digest = await _replace_body(adapter, key, draft, records, replaced=replaced, with_fields=True)
+        kept, steps = await _render_group(db, case, ticket, adapter, sync, others, base_url=base_url, now=now)
         if kept:
-            steps = list(dict.fromkeys(step for plan in plans.values() for step in plan))
             await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
-        if shared:
-            await _label_shared(adapter, key, draft)
+            _stamp_group(db, _followers(case, ticket, others), now, {"body_kept": kept})
     except TicketingError as exc:
         logger.warning("CTEM shared ticket %s not rendered: %s", key, exc)
         return False
-    for member, entry in _followers(case, ticket, others):
-        previous = entry.get("sync") or {}
-        body: dict[str, Any] = (
-            {"body_kept": kept}
-            if kept
-            else {
-                "body_format": BODY_FORMAT,
-                "body_digest": digest,
-                "body_kept": "",
-                "plan_steps": plans[member.id] or previous.get("plan_steps"),
-            }
-        )
-        case_loop.record_ticket(
-            db,
-            member,
-            integration=integration,
-            key=key,
-            url=entry.get("url"),
-            status=str(entry.get("status") or "open"),
-            now=now,
-            sync={**previous, **body, "shared_signature": signature},
-        )
     return not kept
 
 
@@ -1702,7 +1739,19 @@ _ORIGIN_KEYS = (
     "comment_plan",
     "told",
 )
-_PIN_KEYS = ("pinned", "moved_from", "shared_signature", *_ORIGIN_KEYS)
+_PIN_KEYS = ("pinned", "moved_from", "shared_signature", "undelivered_steps", *_ORIGIN_KEYS)
+
+
+def _state_after_read(ticket: dict[str, Any], status: str) -> dict[str, Any]:
+    """The sync state a successful read gives *ticket*: ``in_sync``, unless approved steps are still owed (#6448).
+
+    A plan the ticketing system refused stays an ``error`` on an open ticket, with its reason, until it is
+    handed over (:func:`deliver_steps`): the case never reads fully in sync without it.
+    """
+    sync = ticket.get("sync") or {}
+    if sync.get("undelivered_steps") and status in ("open", "in_progress"):
+        return {"state": "error", **{k: sync[k] for k in ("error", "fix", "fix_code") if sync.get(k)}}
+    return {"state": "in_sync"}
 
 
 def _pin_extra(ticket: dict[str, Any]) -> dict[str, Any]:
@@ -2044,6 +2093,8 @@ class SyncOutcome:
     code: str = ""
     #: The description of the ticket this step created (#4835), so the caller reads it back; else empty.
     description: str = ""
+    #: What became of the approved steps handed to an existing ticket (#6448), ``None`` when none were.
+    steps: StepsDelivery | None = None
 
 
 async def ensure_ticket(
@@ -2559,9 +2610,66 @@ def recorded_plan(ticket: dict[str, Any] | None) -> list[str] | None:
 
 #: #6005: the note a sync with ``steps`` adds when the ticket's steps section was rewritten.
 STEPS_REWRITTEN = "steps: the ticket's steps section was rewritten"
+#: #6448: the note it adds when they went on the ticket as one comment, its description left as it is.
+STEPS_COMMENTED = "steps: the ticket's description is unchanged, one comment carries the steps: "
 
 
-async def rewrite_steps(
+@dataclass(frozen=True)
+class StepsDelivery:
+    """What became of the approved steps handed to an existing ticket (#6448)."""
+
+    note: str
+    #: The steps section of the description was rewritten.
+    rewritten: bool = False
+    #: One comment carries the steps, the description left as it is.
+    commented: bool = False
+    #: Why the ticketing system refused them, ``""`` otherwise.
+    error: str = ""
+
+
+#: The line :func:`ctem_ticketing_targets.assets_block` ends a long list with.
+_CSV_LINE = re.compile(r"^(\d+) more assets in the attached CSV \((\d+) in all\)\.$")
+
+
+async def _plan_comment(
+    db: AsyncSession,
+    case: CtemCase,
+    steps: Sequence[str],
+    *,
+    provider: str,
+    base_url: str = "",
+    asset_lines: Sequence[str] = (),
+) -> str:
+    """The comment that hands *case*'s plan to a ticket the sync did not create (#6448).
+
+    The case link, the approved steps and the affected assets (*asset_lines*, those routed to the ticket's
+    team), within the length the ticketing system takes: the assets keep at most half of it.
+    """
+    from app.services import ctem_case_versions
+
+    text = (
+        f"XTM One: {case_reference(case, base_url)} is worked on this ticket. "
+        "The ticket's own text, fields and status are left to its owner."
+    )
+    # The CSV of a long list is attached to a ticket the sync opens, never to this one: the rest is on the case.
+    assets = [_CSV_LINE.sub(r"\1 more assets, listed on the case (\2 in all).", line) for line in asset_lines]
+    if not assets:
+        scope = await ctem_case_versions.ticket_scope(db, case)
+        if scope and scope["names"]:
+            assets = [ASSETS_SECTION_HEADING, "", *(f"- {name}" for name in scope["names"])]
+            if scope["more"]:
+                assets.append(f"- and {int(scope['more'])} more (listed on the case)")
+    limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
+    if len("\n".join(assets)) > limit // 2:
+        while assets and len("\n".join(assets)) > limit // 2 - 60:
+            assets.pop()
+        assets.append("- the others are listed on the case")
+    tail = "\n".join(assets)
+    block = _steps_lines(steps, limit - len(text) - len(tail) - 6)
+    return "\n".join([text, "", *block, *(["", tail] if tail else [])])
+
+
+async def deliver_steps(
     db: AsyncSession,
     case: CtemCase,
     adapter: Any,
@@ -2570,72 +2678,178 @@ async def rewrite_steps(
     *,
     base_url: str = "",
     now: datetime | None = None,
-) -> tuple[bool, str]:
-    """Rewrite the steps section of the open managed ticket of *case* with *steps* (#6005). The caller commits.
+    target: str = "",
+    asset_lines: Sequence[str] = (),
+) -> StepsDelivery:
+    """Put *steps* on the open managed ticket of *case* (of *target*, #5153), once per plan. The caller commits.
 
-    Answers whether the body was written and the note that says so, or why it was left unchanged:
-    no open ticket, a ticket written outside the sync (:func:`ticket_origin`) or shared with other cases, a
-    provider that cannot rewrite a description, the same steps already, or a refused write. Only the
-    description changes; the sync record then carries the new ``plan_steps``. #6448: a description a person
-    edited is left as it is and the steps go in one comment, once per plan.
+    - A ticket the sync created: its steps section is rewritten (#6005), on a ticket several cases follow the
+      section of *case* alone.
+    - A ticket the sync did not create (:func:`ticket_origin`), or a description a person edited: one comment
+      carries them (#6448), the text left as it is. ``comment_plan`` keeps the plan last said, so the same plan
+      is never said twice.
+    - A refusal of the ticketing system: nothing is recorded as written, the sync record is an ``error`` and
+      keeps the plan (``undelivered_steps``), which the next pass hands over again.
+
+    The answer's note says what was written, or why nothing was.
     """
-    ticket = managed_ticket(case)
-    unchanged = "steps: body unchanged, "
+    ticket = managed_ticket(case, target)
+    unchanged = "steps: nothing written, "
     if ticket is None:
-        return False, unchanged + "the case has no ticket to rewrite"
+        return StepsDelivery(unchanged + "the case has no ticket")
     if str(ticket.get("status") or "open") not in ("open", "in_progress"):
-        return False, unchanged + "the ticket is no longer open"
-    if ownership.origin_of(ticket) == ownership.LINKED:
-        return False, unchanged + ownership.KEPT_LINKED
-    if getattr(adapter, "rewrite_body", None) is None:
-        return False, unchanged + "this ticketing system's description cannot be rewritten"
-    others = await linked_cases(db, case, ticket)
-    if (ticket.get("sync") or {}).get("shared_signature") or others:
-        return False, unchanged + "the ticket is shared with other cases"
+        return StepsDelivery(unchanged + "the ticket is no longer open")
     plan = clean_steps(list(steps))
-    before = recorded_plan(ticket)
-    if plan == before:
-        return False, unchanged + "it already lists these steps"
     now = now or datetime.now(UTC)
     key = str(ticket["key"])
-    told = ownership.body_digest("\n".join(plan))
+    said = ownership.body_digest("\n".join(plan))
+    provider = str(getattr(adapter, "provider", "jira"))
+    others = await linked_cases(db, case, ticket)
+    kept = ownership.KEPT_LINKED
+    written: dict[str, Any] = {}
     try:
-        if await ticket_origin(case, ticket, adapter) != ownership.CREATED:
-            return False, unchanged + ownership.KEPT_LINKED
-        ticket = managed_ticket(case) or ticket
+        created = await ticket_origin(case, ticket, adapter, others=others) == ownership.CREATED
+        ticket = managed_ticket(case, target) or ticket
         record = ticket.get("sync") or {}
-        draft = _on_correlation(
-            await own_draft(
-                db, case, sync, base_url=base_url, provider=getattr(adapter, "provider", "jira"), now=now, steps=plan
-            ),
-            str(record.get("correlation") or ""),
-        )
-        kept, digest = await _replace_body(adapter, key, draft, [record], replaced=before or ())
-        if kept and record.get("comment_plan") == told:
-            return False, unchanged + f"{kept}; a comment already carries these steps"
-        if kept:
+        before = recorded_plan(ticket)
+        if created and plan == before:
+            _delivered(db, case, ticket, now)
+            return StepsDelivery(unchanged + "the ticket already lists these steps")
+        if created and getattr(adapter, "rewrite_body", None) is None:
+            return StepsDelivery(unchanged + "this ticketing system's description cannot be rewritten")
+        if created and (others or record.get("shared_signature")):
+            kept, _steps = await _render_group(
+                db, case, ticket, adapter, sync, others, base_url=base_url, now=now, plan=plan
+            )
+            ticket = managed_ticket(case, target) or ticket
+        elif created:
+            draft = await own_draft(
+                db,
+                case,
+                sync,
+                base_url=base_url,
+                provider=provider,
+                now=now,
+                with_assets=not asset_lines,
+                steps=plan,
+            )
+            if target:
+                draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
+            draft = _on_correlation(draft, str(record.get("correlation") or ""))
+            old = before if before is not None else await approved_steps(db, case.id)
+            kept, digest = await _replace_body(adapter, key, draft, [record], replaced=old)
+            written = {"plan_steps": plan, "body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""}
+        if not kept:
+            _delivered(db, case, ticket, now, **written)
+            return StepsDelivery(STEPS_REWRITTEN, rewritten=True)
+        if record.get("comment_plan") == said:
+            _delivered(db, case, ticket, now)
+            return StepsDelivery(unchanged + f"{kept}, and a comment already carries these steps")
+        if created:
             await _say_kept(adapter, key, kept, [case], plan, base_url=base_url)
+            if others:
+                _stamp_group(db, _followers(case, ticket, others), now, {"body_kept": kept})
+                ticket = managed_ticket(case, target) or ticket
+        else:
+            await adapter.comment(
+                key,
+                await _plan_comment(db, case, plan, provider=provider, base_url=base_url, asset_lines=asset_lines),
+            )
     except TicketingError as exc:
-        logger.warning("CTEM ticket %s: steps not rewritten: %s", ticket.get("key"), exc)
-        return False, unchanged + f"the ticketing system refused the write: {exc}"
-    written: dict[str, Any] = (
-        {"body_kept": kept, "comment_plan": told}
-        if kept
-        else {"plan_steps": plan, "body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""}
-    )
+        logger.warning("CTEM ticket %s: the approved steps were not written: %s", key, exc)
+        error = f"the approved steps are not on the ticket {key}: {exc}"
+        _stamp_sync(case, managed_ticket(case, target) or ticket, undelivered_steps=plan)
+        _mark(
+            db,
+            case,
+            managed_ticket(case, target) or ticket,
+            adapter,
+            "error",
+            now,
+            error=error,
+            fix=exc.fix,
+            fix_code=exc.fix_code,
+        )
+        return StepsDelivery(f"steps: not written, the ticketing system refused them: {exc}", error=error)
+    _delivered(db, case, ticket, now, comment_plan=said, **({"body_kept": kept} if created else {}))
+    return StepsDelivery(STEPS_COMMENTED + kept, commented=True)
+
+
+def _delivered(db: AsyncSession, case: CtemCase, ticket: dict[str, Any], now: datetime, **written: Any) -> None:
+    """Record on *ticket* that its plan is delivered (#6448): *written*, and no refusal left of an earlier try."""
+    record = dict(ticket.get("sync") or {})
+    if record.pop("undelivered_steps", None):
+        record = {k: v for k, v in record.items() if k not in _FAILED_READ_KEYS}
+        record["state"] = "in_sync"
     case_loop.record_ticket(
         db,
         case,
         integration=str(ticket.get("integration")),
-        key=key,
+        key=str(ticket["key"]),
         url=ticket.get("url"),
         status=str(ticket.get("status") or "open"),
         now=now,
         sync={**record, **written},
     )
-    if kept:
-        return False, unchanged + f"{kept}; the steps were added in a comment"
-    return True, STEPS_REWRITTEN
+
+
+async def _hand_steps(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    sync: Any,
+    outcome: SyncOutcome,
+    steps: Sequence[str],
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+    target: str = "",
+    asset_lines: Sequence[str] = (),
+) -> None:
+    """After a sync step, hand *steps* to the ticket, else the plan a past refusal left there (#6448)."""
+    ticket = managed_ticket(case, target)
+    plan = clean_steps(list(steps)) or clean_steps(((ticket or {}).get("sync") or {}).get("undelivered_steps"))
+    if not plan:
+        return
+    if case.state not in OPEN_STATES and not outcome.error:
+        # A closed case asks for no work: a plan still owed is dropped with it.
+        if ticket is not None:
+            _delivered(db, case, ticket, now or datetime.now(UTC))
+        outcome.steps = StepsDelivery("steps: nothing written, the case is not open")
+    elif outcome.error:
+        # The ticket could not be reached: the plan waits on its record for the next pass.
+        if ticket is not None:
+            _stamp_sync(case, ticket, undelivered_steps=plan)
+        outcome.steps = StepsDelivery("steps: not written, the ticket could not be synced", error=outcome.error)
+    else:
+        outcome.steps = await deliver_steps(
+            db, case, adapter, sync, plan, base_url=base_url, now=now, target=target, asset_lines=asset_lines
+        )
+        outcome.error = outcome.steps.error
+    outcome.notes.append(outcome.steps.note)
+
+
+async def _refresh_body(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    sync: Any,
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+    target: str = "",
+    asset_lines: Sequence[str] = (),
+) -> list[str]:
+    """:func:`rewrite_body_once`, and the notes that say what it did to the ticket's description (#6448)."""
+    before = ((managed_ticket(case, target) or {}).get("sync") or {}).get("body_kept")
+    if await rewrite_body_once(
+        db, case, adapter, sync, base_url=base_url, now=now, target=target, asset_lines=asset_lines
+    ):
+        return ["the ticket's description was rewritten in the current format"]
+    kept = ((managed_ticket(case, target) or {}).get("sync") or {}).get("body_kept")
+    if kept and kept != before:
+        return [f"the ticket's description was left as it is: {kept}; a comment says so"]
+    return []
 
 
 async def rewrite_body_once(
@@ -2783,12 +2997,13 @@ async def pull_ticket_status(
         now=now,
         gated=gated,
         sync=_sync_record(
-            "in_sync",
+            _state_after_read(ticket, remote.status)["state"],
             now,
             adapter,
             correlation,
             external_status=remote.external_status,
             priority=remote.priority or str((ticket.get("sync") or {}).get("priority") or ""),
+            **{k: v for k, v in _state_after_read(ticket, remote.status).items() if k != "state"},
             closed_by_case=bool((ticket.get("sync") or {}).get("closed_by_case"))
             and remote.status in ("done", "cancelled"),
             # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
@@ -2890,7 +3105,7 @@ async def share_read(
         previous = own.get("sync") or {}
         record = {k: v for k, v in previous.items() if k not in _FAILED_READ_KEYS}
         record.update(
-            state="in_sync",
+            **_state_after_read(own, remote.status),
             since=now.isoformat(),
             provider=getattr(adapter, "provider", previous.get("provider", "")),
             correlation=previous.get("correlation") or correlation_of(member),
@@ -4091,6 +4306,7 @@ async def sync_case(
     steps: Sequence[str] = (),
     shown_priority: str = "",
     read_after: datetime | None = None,
+    hand_steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
@@ -4105,6 +4321,8 @@ async def sync_case(
     the re-test. A creation that failed after the decision (a pending entry,
     #2888) is retried by any call once its back-off ran out, until it succeeds
     or the case leaves the open states; ``find(correlation)`` keeps it to one ticket.
+    *hand_steps* (#6448) are approved steps for the ticket the case already has (:func:`deliver_steps`); a
+    plan refused earlier is handed over again without them.
     """
     now = now or datetime.now(UTC)
     # A ticket recorded by hand of the declared integration joins the sync at its first step (#3112).
@@ -4176,14 +4394,17 @@ async def sync_case(
     if push_due(case, ticket):
         outcome = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now)
         outcome.action = "pushed"
+        await _hand_steps(db, case, adapter, sync, outcome, hand_steps, base_url=base_url, now=now)
         # #6225: a followed ticket is read on every pass, a push of the managed one included.
         outcome.notes.extend(await pull_followed_tickets(db, case, adapter, sync, events=events, now=now))
         ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
-    await rewrite_body_once(db, case, adapter, sync, base_url=base_url, now=now)
+    said = await _refresh_body(db, case, adapter, sync, base_url=base_url, now=now)
     outcome = await pull_ticket_status(db, case, adapter, sync, now=now, read_after=read_after)
     outcome.action = "pulled"
+    outcome.notes[:0] = said
+    await _hand_steps(db, case, adapter, sync, outcome, hand_steps, base_url=base_url, now=now)
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
     # #6225: the tickets a relink kept beside the managed one are read status-only on the same pass.
@@ -4374,6 +4595,16 @@ def _frame_if_moved(
         events.frame(case, "ticket", now)
 
 
+def _steps_answer(outcome: SyncOutcome, asked: Sequence[str]) -> dict[str, bool]:
+    """What the answer says of the approved steps (#6448); a note is added when they reached no ticket at all."""
+    if outcome.steps is None:
+        if not asked or outcome.created:
+            return {}
+        outcome.notes.append("steps: nothing written, the sync reached no ticket of the case")
+        return {"steps_rewritten": False, "steps_commented": False}
+    return {"steps_rewritten": outcome.steps.rewritten, "steps_commented": outcome.steps.commented}
+
+
 async def sync_one(
     db: AsyncSession,
     case: CtemCase,
@@ -4408,8 +4639,9 @@ async def sync_one(
     brings a ticket written outside the sync onto the case (:func:`adopt_case_ticket`).
     #5645: *shown_priority* is the priority the case shows its reader (the rendered case's
     ``priority``); a ticket opened for a case with no loop severity takes its severity.
-    #6005: *rewrite_with* rewrites the steps section of the open ticket the sync found
-    (:func:`rewrite_steps`); the answer carries ``steps_rewritten`` and a note saying so, or why not.
+    #6005, #6448: *rewrite_with* are approved steps for the ticket the case already has, or that this call
+    links to it (:func:`deliver_steps`). The answer carries ``steps_rewritten`` (the ticket's steps section),
+    ``steps_commented`` (one comment carries them) and a note saying what was written, or why nothing was.
     """
     from app.services.organization import profile as oc
 
@@ -4426,7 +4658,9 @@ async def sync_one(
         if not behaviors.any_configured:
             return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
         if adopt_url.strip():
-            outcome = await adopt_case_ticket(db, case, behaviors, reference=adopt_url, base_url=base_url, now=now)
+            outcome = await adopt_case_ticket(
+                db, case, behaviors, reference=adopt_url, base_url=base_url, now=now, hand_steps=rewrite_with
+            )
         else:
             outcome = await move_case_ticket(
                 db,
@@ -4448,6 +4682,7 @@ async def sync_one(
             "error": outcome.error,
             "notes": outcome.notes,
             "tickets": managed_tickets(case),
+            **_steps_answer(outcome, rewrite_with),
         }
         if outcome.code:
             answer["code"] = outcome.code
@@ -4473,6 +4708,7 @@ async def sync_one(
             preconditions=preconditions,
             steps=steps if create else (),
             shown_priority=shown_priority,
+            hand_steps=rewrite_with,
         )
     elif isinstance(adapter, str):
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
@@ -4511,6 +4747,18 @@ async def sync_one(
             shown_priority=shown_priority,
             replace=replace,
         )
+        linked = str((managed_ticket(case) or {}).get("key") or "") == relink_key.strip()
+        if rewrite_with and relink_key.strip() and linked and not outcome.error:
+            await _hand_steps(
+                db,
+                case,
+                adapter,
+                default.sync if default is not None else None,
+                outcome,
+                rewrite_with,
+                base_url=base_url,
+                now=now,
+            )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
         outcome = await sync_case(
@@ -4527,24 +4775,9 @@ async def sync_one(
             preconditions=preconditions,
             steps=steps if create else (),
             shown_priority=shown_priority,
+            hand_steps=rewrite_with,
         )
-    rewritten: bool | None = None
-    if rewrite_with and not outcome.created:
-        if routed:
-            rewritten, note = False, "steps: body unchanged, the case's tickets are routed per target"
-        elif outcome.action not in ("pulled", "pushed") or outcome.error:
-            rewritten, note = False, "steps: body unchanged, the sync reached no open ticket"
-        else:
-            rewritten, note = await rewrite_steps(
-                db,
-                case,
-                adapter,
-                default.sync if default is not None else None,
-                rewrite_with,
-                base_url=base_url,
-                now=now,
-            )
-        outcome.notes.append(note)
+    delivered = _steps_answer(outcome, rewrite_with)
     answer: dict[str, Any] = {
         "connected": True,
         "action": outcome.action,
@@ -4561,8 +4794,7 @@ async def sync_one(
     if outcome.description:
         # #4835: the description the create wrote, its affected-assets line included, for the read-back.
         answer["description"] = outcome.description
-    if rewritten is not None:
-        answer["steps_rewritten"] = rewritten
+    answer.update(delivered)
     if outcome.refused:
         answer["refused"] = outcome.refused
     return answer
@@ -4585,6 +4817,14 @@ def _merge_outcome(into: SyncOutcome, step: SyncOutcome, target: str) -> None:
     into.code = into.code or step.code
     if step.description and not into.description:
         into.description = step.description
+    if step.steps is not None:
+        first = into.steps or StepsDelivery("")
+        into.steps = StepsDelivery(
+            step.steps.note,
+            rewritten=first.rewritten or step.steps.rewritten,
+            commented=first.commented or step.steps.commented,
+            error=first.error or step.steps.error,
+        )
 
 
 def move_due(ticket: dict[str, Any], now: datetime) -> bool:
@@ -4660,6 +4900,7 @@ async def sync_case_routed(
     adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
     shown_priority: str = "",
     read_after: datetime | None = None,
+    hand_steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """One sync step on *case* across its ticket behaviours (#5153, #5258). The caller commits.
 
@@ -4675,7 +4916,8 @@ async def sync_case_routed(
     asked once every ticket of the case is done. A ticket whose target no longer takes
     any asset of the case (an owner changed) is closed as moved with a link to the new
     ticket, at most once per :data:`MOVE_DAMPING`, and only once every target now taking
-    the case holds its own ticket (the scheduled pass never creates one).
+    the case holds its own ticket (the scheduled pass never creates one). *hand_steps* (#6448) go on each
+    ticket the case already has, with the assets routed to it.
     """
     from app.services import ctem_ticketing_targets as tt
 
@@ -4789,24 +5031,31 @@ async def sync_case_routed(
             if refreshed is not None:
                 new_links.append(str(refreshed.get("url") or refreshed.get("key") or ""))
         else:
+            lines = tt.assets_block(part.assets, base_url=base_url)[0]
             if push_due(case, ticket):
                 step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
                 step.action = "pushed"
             else:
-                await rewrite_body_once(
-                    db,
-                    case,
-                    adapter,
-                    sync,
-                    base_url=base_url,
-                    now=now,
-                    target=target.id,
-                    asset_lines=tt.assets_block(part.assets, base_url=base_url)[0],
+                said = await _refresh_body(
+                    db, case, adapter, sync, base_url=base_url, now=now, target=target.id, asset_lines=lines
                 )
                 step = await pull_ticket_status(
                     db, case, adapter, sync, now=now, target=target.id, read_after=read_after
                 )
                 step.action = "pulled"
+                step.notes[:0] = said
+            await _hand_steps(
+                db,
+                case,
+                adapter,
+                sync,
+                step,
+                hand_steps,
+                base_url=base_url,
+                now=now,
+                target=target.id,
+                asset_lines=lines,
+            )
             new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
         if outcome.action == "none" or step.action == "created":
             outcome.action = step.action
@@ -5043,6 +5292,7 @@ async def adopt_case_ticket(
     reference: str,
     base_url: str = "",
     now: datetime | None = None,
+    hand_steps: Sequence[str] = (),
 ) -> SyncOutcome:
     """Bring a ticket written outside the sync onto *case* (#5541). The caller commits.
 
@@ -5051,7 +5301,7 @@ async def adopt_case_ticket(
     tracker takes labels) and a comment with the correlation and the case link, then becomes the
     case's managed ticket for that behaviour, pinned. A managed ticket of the same behaviour is
     retired from the sync (left as it is on its tracker). Idempotent: a ticket already managed
-    changes nothing.
+    changes nothing. *hand_steps* (#6448), the approved steps, are one more comment, once per plan.
     """
     from app.services.ctem_ticketing_targets import correlation_for
 
@@ -5062,7 +5312,21 @@ async def adopt_case_ticket(
     for ticket in managed_tickets(case):
         if str(ticket.get("key") or "") == key:
             _pin(case, ticket_target(ticket))
-            return SyncOutcome(notes=[f"the case already follows {key}"], code="already_linked")
+            outcome = SyncOutcome(notes=[f"the case already follows {key}"], code="already_linked")
+            held, reached = await _adopting_behavior(db, behaviors, key) if hand_steps else (None, None)
+            if held is not None:
+                await _hand_steps(
+                    db,
+                    case,
+                    reached,
+                    held.sync,
+                    outcome,
+                    hand_steps,
+                    base_url=base_url,
+                    now=now,
+                    target=ticket_target(ticket),
+                )
+            return outcome
     target, adapter = await _adopting_behavior(db, behaviors, key)
     if target is None:
         return SyncOutcome(
@@ -5114,7 +5378,9 @@ async def adopt_case_ticket(
         ),
     )
     notes.append(f"the case follows {remote.key} with {target.name}")
-    return SyncOutcome(updated=True, action="adopted", notes=notes)
+    outcome = SyncOutcome(updated=True, action="adopted", notes=notes)
+    await _hand_steps(db, case, adapter, target.sync, outcome, hand_steps, base_url=base_url, now=now, target=target.id)
+    return outcome
 
 
 #: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
