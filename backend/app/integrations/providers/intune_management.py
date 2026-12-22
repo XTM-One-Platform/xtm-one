@@ -96,6 +96,13 @@ _ADMIN_TEMPLATES = f"{_BETA}/deviceManagement/groupPolicyConfigurations"
 _INTENTS = f"{_BETA}/deviceManagement/intents"
 #: Kinds whose per-device status ``intune_get_policy_device_status`` reads.
 _STATUS_KINDS = ("settings_catalog", "admin_template", "config_profile", "intent")
+#: Kinds read from ``_POLICY_DEVICES_REPORT``, and the ``PolicyBaseTypeName`` its filter names for each.
+_REPORT_BASE_TYPES = {
+    "settings_catalog": "DeviceManagementConfigurationPolicy",
+    "admin_template": "DeviceConfigurationAdmxPolicy",
+}
+#: Columns ``_fmt_policy_device_row`` reads. Intune adds ``ReportStatus_loc`` itself and refuses it in ``select``.
+_POLICY_DEVICE_COLUMNS = ("DeviceName", "IntuneDeviceId", "UPN", "ReportStatus", "PspdpuLastModifiedTimeUtc")
 #: Rows of a device status answer per page.
 _STATUS_PAGE = 100
 _STATUS_PAGE_MAX = 500
@@ -1398,7 +1405,7 @@ def management_tools(
         skip = max(0, int(skip))
         action = "read the policy device status"
         async with client_factory() as client:
-            if kind in ("settings_catalog", "admin_template"):
+            if base_type := _REPORT_BASE_TYPES.get(kind):
                 report = await _graph(
                     client,
                     "post",
@@ -1406,8 +1413,10 @@ def management_tools(
                     action,
                     SCOPE_CONFIGURATION_READ,
                     json={
-                        "filter": f"(PolicyId eq '{_odata_quote(pid)}')",
-                        "orderBy": ["DeviceName"],
+                        "select": list(_POLICY_DEVICE_COLUMNS),
+                        "filter": f"(PolicyBaseTypeName eq '{base_type}') and (PolicyId eq '{_odata_quote(pid)}')",
+                        # No sort column is known to be accepted: pages follow the report's own order.
+                        "orderBy": [],
                         "top": top,
                         "skip": skip,
                     },
@@ -1863,7 +1872,11 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_get_security_intent",
-            description="Get an endpoint security policy or baseline (intent): template, assignments, then its settings with values, paged.",
+            description=(
+                "Get an endpoint security policy or baseline (intent): template, assignments, then its settings "
+                "with values, paged. A baseline stored as a settings catalog policy is read with "
+                "intune_get_settings_catalog_policy."
+            ),
             input_schema=_obj(
                 {
                     "intent_id": s,

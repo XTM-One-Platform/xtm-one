@@ -8,7 +8,6 @@ the shape Graph answers (recorded shape, data invented).
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 import httpx
@@ -127,8 +126,8 @@ POLICY_REPORT_ANSWER: dict[str, Any] = {
     "Schema": [
         {"Column": "DeviceName", "PropertyType": "String"},
         {"Column": "UPN", "PropertyType": "String"},
-        {"Column": "PolicyStatus", "PropertyType": "Int32"},
-        {"Column": "PolicyStatus_loc", "PropertyType": "String"},
+        {"Column": "ReportStatus", "PropertyType": "Int32"},
+        {"Column": "ReportStatus_loc", "PropertyType": "String"},
         {"Column": "PspdpuLastModifiedTimeUtc", "PropertyType": "DateTime"},
         {"Column": "IntuneDeviceId", "PropertyType": "String"},
     ],
@@ -189,7 +188,6 @@ class FakeGraph:
         if path == POLICY_REPORT and request.method == "POST":
             body = json.loads(request.content)
             self.reports.append(body)
-            assert re.fullmatch(r"\(PolicyId eq '[^']+'\)", body["filter"]), body
             return httpx.Response(200, json=POLICY_REPORT_ANSWER)
         return httpx.Response(404, json={"error": {"message": f"no route {request.method} {path}"}})
 
@@ -265,14 +263,30 @@ async def test_security_intents_are_listed_and_read(graph: FakeGraph) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["settings_catalog", "admin_template"])
-async def test_policy_device_status_reads_the_reports_api(graph: FakeGraph, kind: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "base_type"),
+    [
+        ("settings_catalog", "DeviceManagementConfigurationPolicy"),
+        ("admin_template", "DeviceConfigurationAdmxPolicy"),
+    ],
+)
+async def test_policy_device_status_reads_the_reports_api(graph: FakeGraph, kind: str, base_type: str) -> None:
     out = await _call("intune_get_policy_device_status", kind=kind, policy_id="p-1", top=2)
-    assert graph.reports == [{"filter": "(PolicyId eq 'p-1')", "orderBy": ["DeviceName"], "top": 2, "skip": 0}]
+    body = {
+        "select": ["DeviceName", "IntuneDeviceId", "UPN", "ReportStatus", "PspdpuLastModifiedTimeUtc"],
+        "filter": f"(PolicyBaseTypeName eq '{base_type}') and (PolicyId eq 'p-1')",
+        "orderBy": [],
+        "top": 2,
+        "skip": 0,
+    }
+    assert graph.reports == [body]
     assert "Statuses on this page: Succeeded 1, Error 1" in out, out
     assert "Device status (devices 1-2 of 3):" in out
     assert "• LAPT-0002 (ID: d-2) — Error, user b@example.com, last report 2026-12-03T09:30:00Z" in out
     assert "More results: call again with skip=2" in out
+
+    await _call("intune_get_policy_device_status", kind=kind, policy_id="p-1", top=2, skip=2)
+    assert graph.reports[1] == {**body, "skip": 2}
 
 
 @pytest.mark.asyncio
