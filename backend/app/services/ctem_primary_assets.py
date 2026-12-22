@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
+import weakref
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
@@ -1280,10 +1281,45 @@ class Reacher:
     #: (link, through kind ``asset`` or ``asset_group``, through name)
     links: list[tuple[Link, str, str]] = field(default_factory=list)
 
+    def digest(self) -> bytes:
+        """#4152, #6299: a digest of what the asset holds, in no read order."""
+        row = (
+            self.name,
+            sorted(self.keys),
+            sorted(self.products.items()),
+            self.os_family,
+            sorted(self.versioned),
+            sorted((label, sorted(found)) for label, found in self.versions.items()),
+            sorted(self.os_builds),
+            sorted((cve, sorted(found)) for cve, found in self.cve_versions.items()),
+            self.repository,
+            sorted(
+                (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
+                for link, kind, through in self.links
+            ),
+        )
+        return hashlib.blake2b(repr(row).encode(), digest_size=16).digest()
+
+
+#: #6299: the references (or case members) one index keeps the matching of, per cache: an unchanged index is shared
+#: for as long as a reader holds it, so its caches start again past this instead of growing with every CVE read.
+INDEX_CACHE_MAX = 20_000
+
+
+def keep_in_index_cache[K, V](cache: dict[K, V], key: K, value: V) -> None:
+    """#6299: *value* kept under *key*, *cache* emptied first when it holds :data:`INDEX_CACHE_MAX` entries."""
+    if len(cache) >= INDEX_CACHE_MAX:
+        cache.clear()
+    cache[key] = value
+
 
 @dataclass
 class PrimaryAssetIndex:
-    """The assets that reach a primary asset, read once per organization."""
+    """The assets that reach a primary asset, read once per organization.
+
+    Read-only once :func:`load_index` answered it (#6299): an unchanged index, and each unchanged
+    :class:`Reacher`, is the same object for every reader of the process.
+    """
 
     loaded: bool = False
     reachers: list[Reacher] = field(default_factory=list)
@@ -1300,36 +1336,30 @@ class PrimaryAssetIndex:
     #: #4152: (profile names, software, asset keys) -> what a case member reaches, kept with the index so a
     #: view build that reads an unchanged index answers its members from the last build's matching.
     member_reach: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = field(default_factory=dict, repr=False)
+    #: #6299: :meth:`fingerprint`, computed once.
+    _fingerprint: str | None = field(default=None, repr=False, compare=False)
 
     def fingerprint(self) -> str:
         """#4152: a digest of what the index holds, in no read order, so two reads of unchanged links,
         records and installed software answer the same one (the matching caches stay valid across them)."""
-        rows = sorted(
-            repr(
-                (
-                    r.name,
-                    sorted(r.keys),
-                    sorted(r.products.items()),
-                    r.os_family,
-                    sorted(r.versioned),
-                    sorted((label, sorted(found)) for label, found in r.versions.items()),
-                    sorted(r.os_builds),
-                    sorted((cve, sorted(found)) for cve, found in r.cve_versions.items()),
-                    r.repository,
-                    sorted(
-                        (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
-                        for link, kind, through in r.links
-                    ),
-                )
-            )
-            for r in self.reachers
-        )
-        digest = hashlib.blake2b(digest_size=16)
-        digest.update(repr((self.loaded, self.truncated)).encode())
-        for row in rows:
-            digest.update(row.encode())
-            digest.update(b"\x00")
+        if self._fingerprint is None:
+            self._fingerprint = self._digest_of(r.digest() for r in self.reachers)
+        return self._fingerprint
+
+    def _digest_of(self, rows: Iterable[bytes]) -> str:
+        """:meth:`fingerprint` of the reachers whose :meth:`Reacher.digest` are *rows*."""
+        digest = hashlib.blake2b(repr((self.loaded, self.truncated)).encode(), digest_size=16)
+        for row in sorted(rows):
+            digest.update(row)
         return digest.hexdigest()
+
+    def share_reachers(self, organization_id: uuid.UUID) -> None:
+        """#6299: each reacher replaced by the equal one another index of *organization_id* holds, when there is one."""
+        rows = [r.digest() for r in self.reachers]
+        self.reachers = [
+            _SHARED_REACHERS.setdefault((organization_id, row), r) for row, r in zip(rows, self.reachers, strict=True)
+        ]
+        self._fingerprint = self._digest_of(rows)
 
     def all_keys(self) -> frozenset[str]:
         """#4409 fifth reopen: every key of every reacher, built once: the resolve read the union per signal."""
@@ -1362,7 +1392,7 @@ class PrimaryAssetIndex:
             labels = self._labels_of(ref, titles_by_word=titles_by_word)
             holders = self._labels[1] if self._labels else {}
             hit = frozenset(i for label in labels for i in holders[label])
-            self._cache[cache_key] = hit
+            keep_in_index_cache(self._cache, cache_key, hit)
         return hit
 
     def _labels_of(self, ref: str, *, titles_by_word: bool = True) -> frozenset[str]:
@@ -1379,7 +1409,7 @@ class PrimaryAssetIndex:
                         holders.setdefault(str(label), set()).add(i)
                 self._labels = (ProductIndex(holders), holders)
             hit = frozenset(self._labels[0].matching(ref))
-            self._label_cache[ref] = hit
+            keep_in_index_cache(self._label_cache, ref, hit)
         if titles_by_word:
             return hit
         return frozenset(label for label in hit if not one_word_in_title(label, ref))
@@ -2163,6 +2193,22 @@ def _record_products(fields: dict[str, Any], *, category: Any = "") -> dict[str,
     return out
 
 
+#: #6299: the reachers and whole indexes in use, by organization and content. Every reader (the gate's shared reads,
+#: their resolves, each session, the case views) built its own from the same rows: ctem.one's worker processes
+#: held five to ten copies each of an unchanged fleet. Weak: what no reader holds any more goes with the last one.
+_SHARED_REACHERS: weakref.WeakValueDictionary[tuple[uuid.UUID, bytes], Reacher] = weakref.WeakValueDictionary()
+_SHARED_INDEXES: weakref.WeakValueDictionary[tuple[uuid.UUID, str], PrimaryAssetIndex] = weakref.WeakValueDictionary()
+
+
+def _shared_index(organization_id: uuid.UUID, index: PrimaryAssetIndex) -> PrimaryAssetIndex:
+    """#6299: the index a reader already holds with the content of *index*, else *index* over the shared reachers.
+
+    An unchanged fleet is one index, its matching caches included; a changed one costs the changed assets alone.
+    """
+    index.share_reachers(organization_id)
+    return _SHARED_INDEXES.setdefault((organization_id, index.fingerprint()), index)
+
+
 async def load_index(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -2263,7 +2309,8 @@ async def load_index(
         await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
         _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
-    return index
+    # #6299: in the bulk lane, as the build: the digest reads every installed row again.
+    return await run_in_cpu_lane(partial(_shared_index, organization_id, index), lane="bulk")
 
 
 #: #6303: the assets one installed software statement reads at most. On ctem.one one statement over

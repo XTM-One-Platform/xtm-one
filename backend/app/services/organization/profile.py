@@ -25,6 +25,7 @@ import asyncio
 import json
 import re
 import uuid
+import weakref
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -1943,18 +1944,28 @@ async def context_missing_fields(
     return row, missing
 
 
+#: #6299: the store's software entries in use, by (product, vendor, cpe, version), shared by every profile that
+#: holds them. Each read validated its own copy of the whole store (10,684 entries on ctem.one, eight or nine
+#: copies alive per worker process). Weak: an entry no profile holds any more goes with the last one.
+_SHARED_SOFTWARE: weakref.WeakValueDictionary[tuple[str, str, str, str], SoftwareEntry] = weakref.WeakValueDictionary()
+
+
+def _software_entry(product: str, vendor: str, cpe: str, version: str) -> SoftwareEntry:
+    """#6299: the shared software entry of these values. Read-only: other profiles hold the same object."""
+    key = (product, vendor, cpe, version)
+    held = _SHARED_SOFTWARE.get(key)
+    if held is None:
+        held = SoftwareEntry(product=product, vendor=vendor, cpe=cpe, version=version, source="software")
+        _SHARED_SOFTWARE[key] = held
+    return held
+
+
 def _software_entries(software: list[dict[str, Any]]) -> list[SoftwareEntry]:
-    """The profile's software rows for the store's *software* (pure)."""
+    """The profile's software rows for the store's *software*, each one shared (:func:`_software_entry`)."""
     from app.services.inventory import software_store
 
     return [
-        SoftwareEntry(
-            product=entry["product"][:200],
-            vendor=entry["vendor"][:200],
-            cpe=entry["cpe"][:300],
-            version=entry["version"][:100],
-            source="software",
-        )
+        _software_entry(entry["product"][:200], entry["vendor"][:200], entry["cpe"][:300], entry["version"][:100])
         for entry in software_store.matcher_entries(software)
     ]
 
