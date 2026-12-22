@@ -29,7 +29,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -71,6 +71,8 @@ STRONG_KEYS: tuple[str, ...] = ("hostname", "fqdn", "cloud_resource_id", "device
 EXPOSURE: dict[str, str] = {"yes": "internet_facing", "no": "internal"}
 #: XTM One criticality values OpenCRQ takes as a statement (``unknown`` is never one).
 CRITICALITIES: frozenset[str] = frozenset({"low", "medium", "high", "very_high"})
+#: The OS inputs of :data:`PUSH_PROCEDURE` (OpenCRQ-Platform/opencrq#1044) -> the inventory field each carries (#6497).
+OS_INPUTS: dict[str, str] = {"operatingSystem": "os_family", "osVersion": "os_version"}
 #: OpenCRQ detail property -> the XTM One identity key it carries.
 _OPENCRQ_PROPERTIES: dict[str, str] = {
     "hostname": "hostname",
@@ -133,11 +135,61 @@ def _first(rows: Sequence[Mapping[str, Any]], key: str, *, skip: Iterable[str] =
     return ""
 
 
-def push_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+class MergedAssets(dict[str, list[dict[str, Any]]]):
+    """``{XTM One asset id: its records' rows}`` with the per-field source precedence the organization set."""
+
+    def __init__(
+        self,
+        rows: Mapping[str, list[dict[str, Any]]] | None = None,
+        precedence: Mapping[str, Sequence[str]] | None = None,
+    ) -> None:
+        super().__init__(rows or {})
+        self.precedence: dict[str, Sequence[str]] = dict(precedence or {})
+
+
+def precedence_of(assets: Mapping[str, Any]) -> Mapping[str, Sequence[str]]:
+    """The source precedence *assets* were read with; empty (the inventory's defaults) for a plain mapping."""
+    return assets.precedence if isinstance(assets, MergedAssets) else {}
+
+
+def _merged_os(
+    rows: Sequence[Mapping[str, Any]], inputs: Collection[str], precedence: Mapping[str, Sequence[str]] | None
+) -> dict[str, str]:
+    """The :data:`OS_INPUTS` among *inputs*, each the value the inventory's own precedence picks (#6497)."""
+    wanted = {target: name for target, name in OS_INPUTS.items() if target in inputs}
+    if not wanted:
+        return {}
+    from app.services.inventory import asset_identity as identity
+
+    resolved = identity.resolve_fields(
+        [
+            identity.SourceRecord(
+                source=_text(row.get("source")),
+                external_id=_text(row.get("external_id")) or f"row-{index}",
+                fields={name: row[name] for name in wanted.values() if name in row},
+                last_seen=identity._row_last_seen(row.get("last_seen")),
+            )
+            for index, row in enumerate(rows)
+        ],
+        precedence=precedence,
+    )
+    out = {target: _text(resolved[name].value, 200) for target, name in wanted.items() if name in resolved}
+    return {target: value for target, value in out.items() if value and value != "unknown"}
+
+
+def push_body(
+    asset_id: str,
+    rows: Sequence[Mapping[str, Any]],
+    inputs: Collection[str] = (),
+    precedence: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, Any] | None:
     """One merged XTM One asset as a :data:`PUSH_PROCEDURE` entry; ``None`` when OpenCRQ is its only source.
 
     The rows of the asset's other sources come first, so a value OpenCRQ itself reported never
     outranks what XTM One holds from elsewhere. ``unknown`` is never sent as a statement.
+
+    *inputs*: the :data:`OS_INPUTS` the connected OpenCRQ declares (:func:`served_features`); the OS name and
+    version go only then, picked with the inventory's source precedence (*precedence* over its defaults, #6497).
     """
     own = [r for r in rows if _text(r.get("source")).casefold() != OPENCRQ_SOURCE]
     if not own:
@@ -184,6 +236,7 @@ def push_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
         properties["macAddresses"] = mac
     if ip := _texts(i for r in own for i in (r.get("ip") or [])):
         properties["ipAddresses"] = ip
+    properties.update(_merged_os(own, inputs, precedence))
     if properties:
         body["properties"] = properties
     if same_as := same_as_records(own):
@@ -245,6 +298,7 @@ def plan_opencrq_assets_outbound(
     index: Mapping[tuple[str, str], str],
     filters: Mapping[str, Any] | None = None,
     names: Mapping[str, str] | None = None,
+    inputs: Collection[str] = (),
 ) -> OutboundPlan:
     """What a run writes (pure): ``bodies`` keyed on the XTM One asset id, each to create, update or link.
 
@@ -256,11 +310,13 @@ def plan_opencrq_assets_outbound(
 
     A ``delete`` entry is keyed on the XTM One asset id; its preview name is the XTM One name when the
     asset only left the filter, else the OpenCRQ name of the supporting asset (*names*), else the id.
+    *inputs* are the optional OS inputs OpenCRQ declares (:func:`push_body`).
     """
+    precedence = precedence_of(assets)
     plan = OutboundPlan(platform="opencrq")
     wanted: set[str] = set()
     for asset_id, rows in assets.items():
-        body = push_body(asset_id, rows)
+        body = push_body(asset_id, rows, inputs, precedence)
         if body is None:
             plan.skipped.append(_first(rows, "name") or asset_id)
             continue
@@ -391,18 +447,21 @@ async def _serves(base_url: str, headers: Any, procedure: str) -> bool:
     return manifest is not None and manifest.serves(procedure)
 
 
-async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
-    """``(asset push served, evidence push served)`` of the connected OpenCRQ, one manifest read (fail closed)."""
-    assets, evidence, _inputs = await served_features(base_url, headers)
-    return assets, evidence
+def os_inputs(manifest: Any) -> frozenset[str]:
+    """The :data:`OS_INPUTS` the *manifest*'s :data:`PUSH_PROCEDURE` input declares (OpenCRQ-Platform/opencrq#1044)."""
+    procedures = getattr(manifest, "procedures", None) or {}
+    entry = procedures.get(PUSH_PROCEDURE) if isinstance(procedures, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return frozenset()
+    return frozenset(name for name in OS_INPUTS if _schema_names(entry.get("input"), name, 0))
 
 
-async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, frozenset[str]]:
-    """``(asset push, evidence push, optional evidence inputs)`` the connected OpenCRQ serves, one manifest read.
+async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, frozenset[str], frozenset[str]]:
+    """``(asset push, evidence push, optional evidence inputs, OS inputs)`` OpenCRQ serves, one manifest read.
 
     Fail closed. The third is the optional inputs its evidence push names (``weakness``, opencrq#762; ``cwes`` and
     the versions, opencrq#788): an older OpenCRQ refuses an input it does not know, and one refused item fails the
-    whole batch, so only those are sent.
+    whole batch, so only those are sent. The fourth is the OS inputs its asset push names (:func:`os_inputs`).
     """
     from app.integrations.providers.opencrq.procedure_manifest import read_manifest
     from app.services.exposure_distribution_opencrq import (
@@ -413,10 +472,15 @@ async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, froz
 
     manifest = await read_manifest(base_url, headers)
     if manifest is None:
-        return False, False, frozenset()
+        return False, False, frozenset(), frozenset()
     assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE) and accepts_same_as(manifest)
     evidence = assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
-    return assets, evidence, evidence_inputs(manifest) if evidence else frozenset()
+    return (
+        assets,
+        evidence,
+        evidence_inputs(manifest) if evidence else frozenset(),
+        os_inputs(manifest) if assets else frozenset(),
+    )
 
 
 async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:
@@ -538,8 +602,9 @@ async def _withdraw_assets(
     return ""
 
 
-async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
-    """Every record of the organization grouped by its merged asset (a record not yet merged is its own asset)."""
+async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> MergedAssets:
+    """Every record of the organization grouped by its merged asset (a record not yet merged is its own asset),
+    with the organization's source precedence."""
     from app.services.inventory import asset_records as records
 
     pairs: list[tuple[str, dict[str, Any]]] = []
@@ -550,7 +615,8 @@ async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[
         if len(batch) < records.MAX_BATCH:
             break
         after = (batch[-1].name_key, batch[-1].id)
-    return asset_rows_by_asset(pairs)
+    _key_order, precedence = await records._settings(db, organization_id)
+    return MergedAssets(asset_rows_by_asset(pairs), precedence)
 
 
 async def run_opencrq_assets_outbound(
@@ -570,7 +636,7 @@ async def run_opencrq_assets_outbound(
     if isinstance(connection, str):
         return OutboundPlan(error=f"OpenCRQ: {connection}"), ids
     base_url, headers = connection
-    serves_assets, serves_evidence = await _served(base_url, headers)
+    serves_assets, serves_evidence, _evidence_inputs, inputs = await served_features(base_url, headers)
     if not serves_assets:
         return OutboundPlan(error=NEEDS_OPENCRQ), ids
     all_ids = ids
@@ -591,9 +657,9 @@ async def run_opencrq_assets_outbound(
     ids, repointed, missing = repoint_stored_ids(stored, (_text(a.get("id")) for a in existing), resolved)
     row = await org_context.current_version(db)
     organization_id = getattr(row, "organization_id", None) if row is not None else None
-    assets = await _xtm_one_assets(db, organization_id) if organization_id else {}
+    assets = await _xtm_one_assets(db, organization_id) if organization_id else MergedAssets()
     plan = plan_opencrq_assets_outbound(
-        assets, ids, opencrq_identity_index(existing), filters, opencrq_asset_names(existing)
+        assets, ids, opencrq_identity_index(existing), filters, opencrq_asset_names(existing), inputs
     )
     plan.repointed, plan.missing = repointed, missing
 

@@ -207,6 +207,7 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     monkeypatch.setattr(ctem_signals, "record_signal", _record)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
+    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _close_first_measured)
     return recorded
 
 
