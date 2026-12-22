@@ -2632,7 +2632,7 @@ def with_primary_assets(
         hit = reached.get((named, software, keys))
         if hit is None:
             hit = pa.member_primary_assets(index, dict(names), software=list(software), keys=list(keys))
-            reached[(named, software, keys)] = hit
+            pa.keep_in_index_cache(reached, (named, software, keys), hit)
         found, inferred = hit
         out.append(replace(issue, primary_assets=found, inferred_primary_assets=inferred) if found else issue)
     return out

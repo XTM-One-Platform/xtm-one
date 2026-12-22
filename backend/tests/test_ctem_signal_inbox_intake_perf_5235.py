@@ -277,7 +277,8 @@ def test_the_primary_asset_index_build_is_pure_and_runs_in_the_cpu_lane() -> Non
     compact = "".join(source.split())
     assert "run_in_cpu_lane(partial(_reachers_of_records" in compact
     assert "run_in_cpu_lane(partial(_add_installed" in compact
-    assert source.count('lane="bulk"') == 2
+    assert "run_in_cpu_lane(partial(_shared_index" in compact  # #6299: the digest of the whole index
+    assert source.count('lane="bulk"') == 3
     record_id, asset_id = uuid.uuid4(), uuid.uuid4()
     link = primary_assets.Link("billing", "manual", (), "")
     by_asset, asset_ids = primary_assets._reachers_of_records(

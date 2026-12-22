@@ -1444,29 +1444,31 @@ def _build_profile_keys(assets: list[AssetEntry]) -> ProfileKeys:
     )
 
 
-#: #4671: how many profiles :func:`profile_keys` keeps an index for (the oldest dropped first).
+#: #4671: how many asset lists :func:`profile_keys` keeps an index for (the oldest dropped first).
 PROFILE_KEYS_KEPT = 8
 _PROFILE_KEYS: OrderedDict[int, tuple[Any, int, ProfileKeys]] = OrderedDict()
 _PROFILE_KEYS_LOCK = threading.Lock()
 
 
 def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
-    """#4671: the :class:`ProfileKeys` of *profile*, built once and kept while the profile lives.
+    """#4671: the :class:`ProfileKeys` of *profile*, built once per asset list.
 
-    Keyed by the profile's identity (held, so an id is never reused under the entry) and its asset
-    count: a profile the drain keeps is read by every decision of its passes, from the CPU lane's
-    threads (hence the lock); a list grown in place is indexed again.
+    Keyed by the identity of the asset list (held, so an id is never reused under the entry) and its
+    length: a profile the drain keeps is read by every decision of its passes, from the CPU lane's
+    threads (hence the lock); a list grown in place is indexed again. #6299: the list, never the
+    profile: each read copies the hydrated profile over the same list, so the last eight copies stayed
+    alive here, each with its own index and its own software entries (85,472 on ctem.one).
     """
     assets = profile.assets_exposure
-    key = id(profile)
+    key = id(assets)
     with _PROFILE_KEYS_LOCK:
         held = _PROFILE_KEYS.get(key)
-        if held is not None and held[0] is profile and held[1] == len(assets):
+        if held is not None and held[0] is assets and held[1] == len(assets):
             _PROFILE_KEYS.move_to_end(key)
             return held[2]
     built = _build_profile_keys(assets)
     with _PROFILE_KEYS_LOCK:
-        _PROFILE_KEYS[key] = (profile, len(assets), built)
+        _PROFILE_KEYS[key] = (assets, len(assets), built)
         _PROFILE_KEYS.move_to_end(key)
         while len(_PROFILE_KEYS) > PROFILE_KEYS_KEPT:
             _PROFILE_KEYS.popitem(last=False)
