@@ -108,6 +108,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from app.core.process_memory import release_freed_memory
 from app.core.utils import format_exception_message
 from app.services.video_studio import (
     encoder,
@@ -117,7 +118,6 @@ from app.services.video_studio import (
     page_schedule,
     render_pace,
     render_preflight,
-    resources,
     screen_insert,
     timeline,
 )
@@ -927,7 +927,7 @@ class FrameServer:
                 if decoder is not None:
                     await decoder.close()
         # What the scene's inserts were composed in goes back to the system, never kept for the next scene.
-        await asyncio.to_thread(resources.release_freed_memory)
+        await asyncio.to_thread(release_freed_memory)
 
     async def close(self) -> None:
         async with self._lock:

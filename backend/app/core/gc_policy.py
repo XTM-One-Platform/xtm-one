@@ -63,6 +63,13 @@ it.
    A short-lived pod still gives a trend: blocks that grow with the resident set
    are live objects (a retainer); a resident set that grows over flat blocks is
    the allocator.
+7. **Freed memory goes back to the system** (#6299). What a burst freed stays in
+   the C library's heaps, resident, until ``malloc_trim``: on the worker the
+   resident set climbed to the container's limit over a live heap that did not
+   grow. It is given back after every memory thaw, and every
+   :data:`MEMORY_RELEASE_INTERVAL_SECONDS` in a process with no interval thaw
+   (the worker), off the event loop, and logged with the resident set before and
+   after.
 
 A process whose collections are fast is left alone but for its startup heap: it
 never freezes again and never thaws. The policy is process wide (the collector
@@ -81,6 +88,8 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+
+from app.core.process_memory import release_freed_memory
 
 logger = logging.getLogger("app.gc_policy")
 
@@ -113,6 +122,8 @@ FULL_GENERATION = 2
 HEAP_CENSUS_SPACING_SECONDS = 900.0
 #: #6299: every this often from install, whatever the pressure, a memory sample line (resident, blocks, frozen).
 MEMORY_SAMPLE_INTERVAL_SECONDS = 600.0
+#: #6299: a process with no interval thaw gives the memory it freed back to the system this often.
+MEMORY_RELEASE_INTERVAL_SECONDS = 600.0
 #: #6299: the types the census names, largest first.
 HEAP_CENSUS_TOP = 12
 _PROC_STATM = "/proc/self/statm"
@@ -180,6 +191,7 @@ class GcPolicy:
         clock: Callable[[], float] = time.monotonic,
         cpu_clock: Callable[[], float] | None = None,
         memory: Callable[[], tuple[int, int] | None] = container_memory,
+        release: Callable[[], bool] = release_freed_memory,
     ) -> None:
         self.name = name
         self.young_threshold = max(0, int(young_threshold))
@@ -227,6 +239,10 @@ class GcPolicy:
         self._installed_at: float | None = None
         self._sampled_at: float | None = None
         self.last_sample: dict[str, Any] | None = None
+        #: #6299: gives freed memory back to the system; when it last ran, and whether it is running now.
+        self._release = release
+        self._released_at: float = clock()
+        self._releasing = False
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -252,6 +268,7 @@ class GcPolicy:
         self._last_report_at = now
         self._installed_at = now
         self._sampled_at = now
+        self._released_at = now
         self._loop = loop
         if loop is not None:
             self._timer = loop.call_later(TICK_SECONDS, self._tick)
@@ -378,6 +395,44 @@ class GcPolicy:
         reason = self.thaw_reason(now)
         if reason:
             self.thaw(reason)
+        if reason == "memory":
+            self._give_back(now, "after a memory collection")
+        elif not self.thaw_interval and now - self._released_at >= MEMORY_RELEASE_INTERVAL_SECONDS:
+            self._give_back(now, "periodic")
+
+    def _give_back(self, now: float, reason: str) -> None:
+        """#6299: give the memory this process freed back to the system, one call at a time, off the event loop."""
+        if self._releasing:
+            return
+        self._releasing = True
+        self._released_at = now
+        if self._loop is not None:
+            self._loop.run_in_executor(None, self._release_now, reason)
+        else:
+            self._release_now(reason)
+
+    def _release_now(self, reason: str) -> None:
+        try:
+            before = self._resident()
+            started = time.perf_counter()
+            released = self._release()
+            seconds = time.perf_counter() - started
+            after = self._resident()
+        except Exception:
+            logger.debug("Garbage collection policy memory release failed", exc_info=True)
+            return
+        finally:
+            self._releasing = False
+        if released and before is not None and after is not None:
+            logger.info(
+                "Garbage collection policy '%s': freed memory given back to the system in %.2fs (%s): "
+                "process resident %.0f MiB before, %.0f MiB after",
+                self.name,
+                seconds,
+                reason,
+                before / 1048576,
+                after / 1048576,
+            )
 
     def _sample(self, now: float) -> None:
         """#6299: log the process's memory every :data:`MEMORY_SAMPLE_INTERVAL_SECONDS`, under pressure or not.
