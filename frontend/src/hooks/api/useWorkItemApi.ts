@@ -235,10 +235,11 @@ export function useCompleteWorkItem() {
 
 /**
  * The answered item; `answer_warning` names why the answer is not applied yet (#3127, #5996): the owner
- * agent is disabled or its account deactivated, `answer_warning_agent` naming it. Absent: applied.
+ * agent is disabled, its account deactivated, or it may not use the item's tools (#6475),
+ * `answer_warning_agent` naming it. Absent: the platform applies it.
  */
 export type AnsweredWorkItem = WorkItem & {
-  answer_warning?: "owner_disabled" | "owner_deactivated";
+  answer_warning?: "owner_disabled" | "owner_deactivated" | "owner_tools_denied" | "owner_read_only";
   answer_warning_agent?: string;
 };
 

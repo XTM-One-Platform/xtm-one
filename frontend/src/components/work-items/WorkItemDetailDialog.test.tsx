@@ -773,6 +773,30 @@ describe("the work item detail", () => {
       expect(sessionStorage.getItem("copilot:chat-input-draft:new")).toBeNull();
     });
 
+    // #6475: a hand-over to another personal agent would be refused again, so the two remedies are never the same.
+    it.each([
+      [
+        "a denied tool",
+        "409 Conflict: Notion Agent is denied the tools that claim, read and complete a work item: nothing was sent",
+        "Its agent is not allowed to change this work item. Allow the work item tools for it, or hand the item to another agent.",
+      ],
+      [
+        "a personal agent on a company-managed item",
+        "409 Conflict: Notion Agent is a personal agent, which may only read this company-managed item: nothing was sent",
+        "Its agent may only read this work item. Hand the item to a company-managed agent.",
+      ],
+    ])("Re-check refused for %s names its own remedy (#6475)", async (_case, detail, remedy) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      askMutation.mutateAsync.mockRejectedValueOnce(new Error(detail));
+      const onClose = vi.fn();
+      openDialog(waiting({ ask }), { answer: true }, onClose);
+      fireEvent.click(screen.getByTestId("work-item-ask-agent-recheck"));
+      expect(await screen.findByText(remedy)).toBeTruthy();
+      expect(screen.getByText("Not sent")).toBeTruthy();
+      expect(onClose).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
     it("It's solved is disabled on a decision with options: the person picks on the card (#4111)", () => {
       openDialog(waiting({ ask }), { answer: true });
       expect((screen.getByTestId("work-item-ask-agent-solved") as HTMLButtonElement).disabled).toBe(true);

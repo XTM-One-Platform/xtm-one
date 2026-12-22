@@ -4174,6 +4174,12 @@ def record_applied_change(
     replaces = [str(i).strip()[:200] for i in raw_replaces if str(i).strip() and str(i).strip() not in ids][:200]
     if replaces:
         detail["replaces"] = replaces
+    # #6475: the answered decision whose run applied it, so no second run applies that answer.
+    from app.services.work_item_run import current_run_item
+
+    decision = current_run_item()
+    if decision:
+        detail["decision_item_id"] = decision
     db.add(
         _event(
             case.id,

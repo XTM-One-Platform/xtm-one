@@ -2036,6 +2036,9 @@ async def run_agent_chat(
     # and separate from the conversation's workspace because a flow run has no
     # conversation to inherit from. Set explicitly or not at all.
     session_work_item_workspace_id: uuid.UUID | None = None,
+    # The one work item the platform started this run for (#6475): the turn may
+    # claim, read, note and complete it whatever built-in groups the agent has.
+    session_run_item_id: str | None = None,
     # The workspace whose knowledge this turn receives when it has no
     # conversation of its own to read it from: a consulted agent, a
     # delegated task, a flow's workspace node. ``None``: the conversation's.
@@ -5320,8 +5323,16 @@ async def run_agent_chat(
                 ),
                 # An administrator's turn reads past every creator narrowing (#2161).
                 acting_admin=bool(getattr(user_record, "is_admin", False)),
+                run_item_id=session_run_item_id,
             )
             composite.add_tools(wi_defs, wi_exec)
+            if session_run_item_id:
+                from app.services.builtin_tools import filter_builtin_tools
+                from app.services.work_item_run import item_scoped_tools
+
+                # What the agent's own allow list leaves out is given for the run's item only (#6475).
+                _wi_held = {d.name for d in filter_builtin_tools(wi_defs, agent.builtin_allowed_tools)}
+                composite.add_tools(*item_scoped_tools(wi_defs, wi_exec, session_run_item_id, held=_wi_held))
             # An administrator's decision delegation offers its answer tool (#2878).
             from app.services.builtin_tools.decision_delegate import (
                 build_decision_delegate_tools,
@@ -5350,6 +5361,28 @@ async def run_agent_chat(
                             agent_id=str(agent.id), user_id=user_id, conversation_id=str(conversation_id)
                         )
                     )
+
+        elif session_run_item_id:
+            # The run was started for one work item and the agent holds no work-item tool (#6475).
+            from app.services.builtin_tools import build_work_item_tools
+            from app.services.work_item import WorkItemOrigin
+            from app.services.work_item_run import item_scoped_tools
+
+            composite.add_tools(
+                *item_scoped_tools(
+                    *build_work_item_tools(
+                        db,
+                        user_id,
+                        str(agent.id),
+                        is_company_managed=agent.is_company_managed,
+                        company_managed_agent=agent.is_company_managed,
+                        origin=WorkItemOrigin(run_id=parent_run_id),
+                        acting_admin=bool(getattr(user_record, "is_admin", False)),
+                        run_item_id=session_run_item_id,
+                    ),
+                    session_run_item_id,
+                )
+            )
 
         # --- Cross-run shared-state tools (built-in, opt-in) ---
         if "shared_state" in agent_builtin_tool_ids:

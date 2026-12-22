@@ -899,6 +899,7 @@ def _visible_clause(
         # An item filed in any live workspace, for a run acting for an
         # administrator: reads only (#4947).
         tiers.append(_acting_admin_read_clause(actor))
+        tiers.extend(_run_item_tiers(actor))
     return or_(*tiers)
 
 
@@ -1013,7 +1014,21 @@ def _writable_clause(
         tiers.append(_owner_agent_clause(actor))
         # An item another person handed to this agent (#858).
         tiers.append(_handed_to_clause(actor))
+        tiers.extend(_run_item_tiers(actor))
     return or_(*tiers)
+
+
+def _run_item_tiers(actor: CompanyManagedWriter) -> list[Any]:
+    """The one item the platform started *actor*'s run for (#6475), ``[]`` for any other run.
+
+    A run started for a person's answer or ask acts as that person, who may
+    have answered through the recipient tier and hold no write on the item's
+    workspace. The item is still the agent's: it owns, created or claimed it.
+    """
+    if actor.run_item_id is None or actor.agent_id is None:
+        return []
+    mine = (WorkItem.owner_agent_id, WorkItem.created_by_agent_id, WorkItem.claimed_by_agent_id)
+    return [and_(WorkItem.id == actor.run_item_id, or_(*(column == actor.agent_id for column in mine)))]
 
 
 def _owner_agent_clause(actor: CompanyManagedWriter | None) -> Any:
@@ -6911,6 +6926,14 @@ async def ask_work_item(
             # owner's inbox that filters it out would leave it open in no queue.
             if await inbox_takes_item(db, item):
                 via = "inbox"
+        if answer_option is None and via == "run":
+            from app.services.work_item_answer_consumers import ask_refusal_text
+            from app.services.work_item_run import run_tools_refusal
+
+            # The run could neither read nor complete the item (#6475): said now, no run starts.
+            refused = run_tools_refusal(agent, item)
+            if refused is not None:
+                raise WorkItemAskRefusedError(ask_refusal_text(refused, agent.name))
         if answer_option is None:
             previous_status, note, item_title = await _record_ask(
                 db, item, action=action, via=via, words=words, asked_by=asked_by, agent=agent, now=now
@@ -6931,6 +6954,7 @@ async def ask_work_item(
         await work_item_note_steering.offer(str(wid), holder_run_id, note, title=item_title)
     if via == "run" and uid is not None:
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
+        from app.services.work_item_run import ASK_ORIGIN
 
         task = await create_sub_agent_task(
             None,
@@ -6939,7 +6963,7 @@ async def ask_work_item(
             target_agent_id=agent_ref["id"],
             task_description=ask_run_prompt(action, str(wid), asked_by, words),
             allow_self=True,
-            extra_metadata={"origin": "work_item_ask", "work_item_id": str(wid), "action": action},
+            extra_metadata={"origin": ASK_ORIGIN, "work_item_id": str(wid), "action": action},
             own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
         )
         # The run is tied to the item, so an answer that lands after it read it reaches it (#4626).
