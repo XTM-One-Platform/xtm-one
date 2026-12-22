@@ -315,16 +315,21 @@ def callable_builtin_tool_ids(
     *,
     deny_list: Iterable[str] | None = None,
     allowed_map: dict[str, list[str] | None] | None = None,
+    withheld: Iterable[str] = (),
 ) -> list[str]:
     """*builtin_tool_ids* less the groups the run cannot call: what a capabilities line may name (#2677).
 
     A group scoped to no function (``builtin_allowed_tools`` maps it to ``[]``)
     and the code interpreter when :func:`code_interpreter_callable` is false
-    are dropped; order is kept.
+    are dropped, as are the groups the turn withholds whole (*withheld*,
+    #6513); order is kept.
     """
     ids = [str(tool_id) for tool_id in builtin_tool_ids or ()]
+    left_out = set(withheld)
     out: list[str] = []
     for tool_id in ids:
+        if tool_id in left_out:
+            continue
         if allowed_map and allowed_map.get(tool_id) == []:
             continue
         if tool_id == "code_interpreter" and not code_interpreter_callable(ids, deny_list):

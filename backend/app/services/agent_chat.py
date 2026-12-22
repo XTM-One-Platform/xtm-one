@@ -1463,6 +1463,12 @@ async def _turn_trace_tool_ids(
     return set()
 
 
+#: Why a turn that acts for no account lacks a platform tool, as the model is told (#6513).
+_NO_ACCOUNT_WITHHELD_REASON = (
+    "this turn acts for no account on this platform, so it gets only a read-only part of the platform tools"
+)
+
+
 def _platform_builder_actor(user_id: str) -> tuple[str, bool]:
     """Whom the platform builder acts as this turn, and whether only its read half is wired.
 
@@ -1478,6 +1484,66 @@ def _platform_builder_actor(user_id: str) -> tuple[str, bool]:
     if in_partner_task() or not is_valid_uuid(user_id):
         return "anonymous", True
     return user_id, False
+
+
+def _health_turn_alone(user_id: str) -> bool:
+    """Whether the turn is Platform Health's own, acting with no user (a task a fleet run delegated)."""
+    from app.services.health.identity import health_acts_alone
+
+    return not user_id and health_acts_alone()
+
+
+def _builtin_groups_withheld(user_id: str) -> frozenset[str]:
+    """The built-in groups this turn wires no function of, whoever carries them (#6513).
+
+    What the capabilities line leaves out. The ``platform`` group is not one:
+    its read half stays wired (``_platform_builder_actor``).
+    """
+    from app.a2a.partner_scope import in_partner_task
+
+    if not _platform_builder_actor(user_id)[1]:
+        return frozenset()
+    groups = {"platform_insights"}
+    if not _health_turn_alone(user_id):
+        groups |= {"health_orchestrator", "health_specialists"}
+    if in_partner_task():
+        groups |= {"observability", "computer_use"}
+    return frozenset(groups)
+
+
+def _withhold_account_tools(
+    composite: CompositeToolExecutor, user_id: str, agent_builtin_tool_ids: list[str], builder_names: list[str]
+) -> None:
+    """Withhold by name the platform tools a turn with only the builder's read half leaves out (#6513).
+
+    ``load_tools`` and a call then say why, instead of "not enabled for this
+    agent" about a group the agent carries. *builder_names* are the agent
+    builder's functions left out. Called once the turn's platform tools are
+    wired: a function wired after all (the partner fleet reads) is not withheld.
+    ``health_specialists`` is left out: the Platform Health fleet's agents alone carry it.
+    """
+    from app.a2a.partner_scope import PLATFORM_TOOLS_WITHHELD_REASON, in_partner_task
+    from app.services.builtin_tool_wiring import sub_suite_functions
+    from app.services.builtin_tools.traces import TRACE_SUITE_IDS
+    from app.services.health.availability import health_enabled
+
+    names = list(builder_names)
+    carried = set(agent_builtin_tool_ids)
+    if "agent_builder" in carried:
+        # The builder grants the trace tools too (``_turn_trace_tool_ids``).
+        carried |= TRACE_SUITE_IDS
+    for key in ("fleets", "flow_builder", "roi", *sorted(TRACE_SUITE_IDS)):
+        if key in carried:
+            names.extend(sub_suite_functions(key))
+    if "platform_insights" in carried:
+        from app.services.builtin_tools import build_platform_insights_tools
+
+        names.extend(d.name for d in build_platform_insights_tools("")[0])
+    if "health_orchestrator" in carried and health_enabled() and not _health_turn_alone(user_id):
+        from app.services.builtin_tools.health_orchestrator import build_health_orchestrator_tools
+
+        names.extend(d.name for d in build_health_orchestrator_tools(None, allow_requests=True)[0])
+    composite.withhold(names, PLATFORM_TOOLS_WITHHELD_REASON if in_partner_task() else _NO_ACCOUNT_WITHHELD_REASON)
 
 
 def _add_partner_fleet_tools(composite: CompositeToolExecutor, user_id: str, *, agent_id: str | None) -> None:
@@ -1562,16 +1628,18 @@ def _add_platform_builder_tools(
     *agent_id*: the agent the turn runs, which the improvement tools compare
     with the Platform Health principal's own. *run_id*: the delegated run the turn
     works in, whose Platform Health cycle books what the Platform Health tools spend.
+    A turn that gets only the builder's read half is told what it lacks and why
+    (``_withhold_account_tools``).
     """
     from app.services.builtin_tool_wiring import caller_may_run
-    from app.services.health.identity import health_acts_alone
 
     actor_id, read_only = _platform_builder_actor(user_id)
     # A turn of Platform Health acting alone (a task a fleet run delegated) has
     # no user: its own groups, which act as its principal, are wired as the
     # assignment engine wires them for a run with no user; nothing else.
-    health_alone = read_only and not user_id and health_acts_alone()
+    health_alone = read_only and _health_turn_alone(user_id)
     health_actor: str | None = "" if health_alone else (None if read_only else actor_id)
+    withheld_builder_names: list[str] = []
     if "platform_insights" in agent_builtin_tool_ids and not read_only:
         from app.services.builtin_tools import build_platform_insights_tools
 
@@ -1644,6 +1712,9 @@ def _add_platform_builder_tools(
         if read_only:
             from app.api.v1.mcp_xtm import XTM_MCP_READ_TOOLS
 
+            withheld_builder_names = [
+                d.name for d in (*ab_defs, *build_evaluation_tools(db, actor_id)[0]) if d.name not in XTM_MCP_READ_TOOLS
+            ]
             ab_defs = [d for d in ab_defs if d.name in XTM_MCP_READ_TOOLS]
         if account_turn:
             from app.services.builtin_tools.agent_accounts import AGENT_ACCOUNT_TOOL_NAMES
@@ -1663,6 +1734,8 @@ def _add_platform_builder_tools(
             ev_defs, ev_exec = build_evaluation_tools(db, actor_id)
             ev_defs = [d for d in ev_defs if caller_may_run(d.name, is_admin=caller_is_admin)]
             composite.add_tools(ev_defs, ev_exec)
+    if read_only:
+        _withhold_account_tools(composite, user_id, agent_builtin_tool_ids, withheld_builder_names)
 
 
 async def _add_own_account_tools(
@@ -3689,6 +3762,7 @@ async def run_agent_chat(
                 agent.builtin_tool_ids,
                 deny_list=getattr(agent, "tool_deny_list", None),
                 allowed_map=getattr(agent, "builtin_allowed_tools", None),
+                withheld=_builtin_groups_withheld(user_id),
             )
             if _callable_builtins:
                 _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")

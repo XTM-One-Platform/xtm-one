@@ -241,3 +241,18 @@ async def test_get_skill_outline_and_section(monkeypatch):
     assert "## 2. Merge rule\n\nSquash at green.\n\n### Holds\n\nOnly Sam's words.\n\n" in result.content
     assert "Filler line" not in result.content
     assert "Content (full):" not in result.content
+    assert "change it alone with update_skill mode 'replace_section'" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_skill_sends_a_caller_with_no_account_to_no_update_skill(monkeypatch):
+    """A partner's task reads as "anonymous" and has no ``update_skill`` (#6513)."""
+    skill = _skill(LONG)
+    monkeypatch.setattr(database, "async_session", _session_factory([], execute_results=[skill]))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), "anonymous")
+
+    result = await _call(executor, "get_skill", skill_id=str(skill.id), section="#3")
+
+    assert not result.is_error, result.content
+    assert "verbatim):\n## 2. Merge rule" in result.content
+    assert "update_skill" not in result.content
