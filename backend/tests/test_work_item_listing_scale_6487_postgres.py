@@ -33,7 +33,7 @@ from app.models.workspace import Workspace
 from app.services import work_item
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools.work_items import LISTING_TIMED_OUT
-from app.services.company_managed_writes import CompanyManagedWriter
+from app.services.company_managed_writes import CompanyManagedWriter, agent_writer
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -313,6 +313,59 @@ async def test_the_handed_off_items_are_those_each_grant_admits(small: World) ->
         assert expected, agent_id
         if agent_id == small.personal:
             assert owned is not None and len(expected) < owned
+
+
+@pytest.mark.asyncio
+async def test_the_items_a_creator_filed_in_its_home_fleet_reach_their_owner(small: World) -> None:
+    """The (workspace, creator) pairs read once per statement admit what the per-item check admits (#12120)."""
+    filed_by_its_creator = (
+        select(Fleet.id)
+        .join(FleetMember, FleetMember.fleet_id == Fleet.id)
+        .join(Agent, Agent.id == FleetMember.agent_id)
+        .where(
+            Fleet.workspace_id == WorkItem.workspace_id,
+            Fleet.is_archived.is_(False),
+            FleetMember.agent_id == WorkItem.created_by_agent_id,
+            FleetMember.role == FLEET_ROLE_MEMBER,
+            Agent.is_company_managed.is_(True),
+        )
+        .exists()
+    )
+    through_the_creator = 0
+    async with small.sessions() as db:
+
+        async def ids(clause: Any) -> set[uuid.UUID]:
+            return set((await db.execute(select(WorkItem.id).where(clause))).scalars())
+
+        # An archived fleet grants nothing.
+        archived = await db.scalar(select(Fleet).where(Fleet.slug == "f5"))
+        assert archived is not None
+        archived.is_archived = True
+        await db.flush()
+        for agent_id in (await db.execute(select(Agent.id))).scalars().all():
+            writer = agent_writer(is_company_managed=True, agent_id=agent_id)
+            home = (
+                select(Fleet.workspace_id)
+                .join(FleetMember, FleetMember.fleet_id == Fleet.id)
+                .where(
+                    FleetMember.agent_id == agent_id,
+                    FleetMember.role == FLEET_ROLE_MEMBER,
+                    Fleet.is_archived.is_(False),
+                )
+            )
+            assignee = or_(WorkItem.owner_agent_id == agent_id, WorkItem.claimed_by_agent_id == agent_id)
+            filed = and_(WorkItem.is_company_managed.is_(True), WorkItem.workspace_id.is_not(None))
+            in_its_home = and_(
+                filed, WorkItem.workspace_id.in_(home), or_(assignee, WorkItem.created_by_agent_id == agent_id)
+            )
+            handed = and_(filed, assignee, filed_by_its_creator)
+
+            by_home, by_creator = await ids(in_its_home), await ids(handed)
+            assert await ids(work_item._owner_agent_clause(writer)) == by_home | by_creator
+            for path in (work_item._visible_clause, work_item._writable_clause):
+                assert by_creator <= await ids(path(None, [], writer))
+            through_the_creator += len(by_creator - by_home)
+    assert through_the_creator
 
 
 @pytest.mark.asyncio
