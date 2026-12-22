@@ -4,7 +4,8 @@
 Pinned without a database and without OpenAEV:
 - the "at risk" list names only the uncovered expectations of the injects the running options play; the
   uncovered injects outside the launch are counted in one clause, never listed;
-- a running option that names no injects keeps the whole scenario;
+- a running option that names no injects plays the set the gate's payload approved, and the whole scenario only
+  when the payload approved none; the line, the option effect and the recommendation move read that same scope;
 - next to a security system collector ERROR, a collector that ran recently is said to run, never "not in error";
 - the repair judgement reads the same scope.
 """
@@ -118,3 +119,69 @@ def test_the_repair_judgement_reads_the_launch_scope() -> None:
     assert not healthcheck.repair_cannot_clear(_COLLECTOR, coverage)
     # B alone is answered: nothing uncovered in scope, so nothing to judge.
     assert not healthcheck.repair_cannot_clear(_COLLECTOR, coverage, ["b"])
+
+
+def _effect(ask: dict[str, Any], key: str) -> str:
+    return next(str(o.get("effect")) for o in ask["options"] if o.get("key") == key)
+
+
+def test_the_payload_scope_applies_to_an_option_that_names_no_injects() -> None:
+    options = _ask(None, ["b"])["options"]
+    assert healthcheck.card_scope(options, {"approved_inject_ids": ["a"]}) == ["a", "b"]
+    # The ids an option names win over the payload.
+    named = _ask(["b"])["options"]
+    assert healthcheck.card_scope(named, {"approved_inject_ids": ["a", "c"]}) == ["b"]
+    # An empty or absent approved set is no scope: the whole scenario.
+    empties: list[Any] = [None, {}, {"approved_inject_ids": []}]
+    for payload in empties:
+        assert healthcheck.card_scope(options, payload) is None
+
+
+def test_a_payload_approving_covered_injects_has_no_at_risk_line() -> None:
+    # The re-test gate of the reopening: the approved step is on the payload, the options name none.
+    payload = {"approved_inject_ids": ["b"]}
+    out = healthcheck.apply_errors(_ask(None), _COLLECTOR, payload=payload, coverage=_coverage())
+    assert healthcheck.HEALTHCHECK_LEAD not in _context(out)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
+
+
+def test_a_payload_approving_an_uncovered_inject_names_that_one_only() -> None:
+    payload = {"approved_inject_ids": ["a", "b"]}
+    out = healthcheck.apply_errors(_ask(None), _COLLECTOR, payload=payload, coverage=_coverage())
+    line = _context(out)
+    assert "Detection on 1 inject (Inject A)" in line
+    assert "Inject C" not in line and "Logging" not in line
+    assert "3 other injects outside this launch also lack a collector." in line
+    assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
+    assert healthcheck.apply_errors(out, _COLLECTOR, payload=payload, coverage=_coverage()) == out
+
+
+def test_the_ids_of_an_option_win_over_the_payload() -> None:
+    covered = healthcheck.apply_errors(
+        _ask(["b"]), _COLLECTOR, payload={"approved_inject_ids": ["a"]}, coverage=_coverage()
+    )
+    assert healthcheck.HEALTHCHECK_LEAD not in _context(covered)
+    uncovered = healthcheck.apply_errors(
+        _ask(["a"]), _COLLECTOR, payload={"approved_inject_ids": ["b"]}, coverage=_coverage()
+    )
+    assert "(Inject A)" in _context(uncovered)
+    assert healthcheck.UNSCORED_LEAD in _effect(uncovered, "A")
+
+
+def test_the_recommendation_moves_to_the_run_the_payload_bounds() -> None:
+    # The repair cannot clear A's Detection; the plain run plays the approved, answered inject B.
+    ask = _ask(None)
+    ask["options"].insert(
+        0,
+        {
+            "key": "R",
+            "label": "Repair the collector, then run once",
+            "effect": "Nothing runs now.",
+            "approved_inject_ids": ["a"],
+        },
+    )
+    ask["recommendation"] = "R"
+    out = healthcheck.apply_errors(ask, _COLLECTOR, payload={"approved_inject_ids": ["b"]}, coverage=_coverage())
+    assert out["recommendation"] == "A"
+    assert healthcheck.UNREPAIRABLE_LEAD in _context(out)
+    assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
