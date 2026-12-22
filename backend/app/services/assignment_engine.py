@@ -36,7 +36,7 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -73,9 +73,11 @@ from app.core.utils import format_exception_message, parse_delay
 from app.core.worker_shutdown import TurnWoundDown
 from app.integrations.stale_references import (
     StaleIntegrationReferenceError,
+    StaleReference,
     StaleReferenceCollector,
     collect_stale_references,
     describe_reference,
+    references_named_in,
 )
 from app.llm.attribution import provider_config_metadata
 from app.llm.base import ContextOverflowError, overflow_error_type
@@ -174,6 +176,7 @@ from app.tools.wait_policy import WaitPolicy
 if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
     from app.services.assignment_activation_check import ActivationCheckOutcome
+    from app.services.builtin_tools import ResolvedSkill
 
 logger = logging.getLogger(__name__)
 
@@ -2287,8 +2290,11 @@ async def _track_assignment_auth_failures(
 # database deleted or no longer shared - through
 # ``app.integrations.stale_references``; a first-time miss (possibly the
 # agent's own typo) is never reported. The engine collects them around the
-# agent loop, and a run that finished with one is recorded as FAILED
-# (``stale_integration_reference``), its summary kept.
+# agent loop and keeps those whose id the run's configuration names
+# (``_configured_stale_references``): an id the agent met in its trigger
+# payload, a tool result or memory is data, and following it is normal work.
+# A run that finished with a configured one is recorded as FAILED
+# (``stale_integration_reference``), its summary kept; with none, it completes.
 #
 # After that run is committed, ``_track_stale_reference_failure`` reads the
 # assignment's recent runs under a row lock on the assignment - runs of one
@@ -2439,15 +2445,86 @@ async def _load_streak_runs(
     ]
 
 
+async def _configured_stale_references(
+    db: AsyncSession,
+    references: Sequence[StaleReference],
+    *,
+    assignment: Assignment,
+    agent: Agent,
+    skills: Sequence[ResolvedSkill],
+    element_bindings: dict[str, Any] | None,
+    variables: dict[str, str],
+) -> tuple[StaleReference, ...]:
+    """The *references* whose id the run's configuration names.
+
+    The configuration is what a person wrote for the assignment and its agent,
+    platform variables resolved, never a rendered prompt: the trigger payload,
+    tool results and memory are data, and an id the agent followed from there
+    leaves its owner nothing to fix.
+
+    Attached prompts and the files of a skill package are read from the
+    database only for an id not found before, in a SAVEPOINT. When that read
+    fails the id cannot be ruled out, so every reference is kept.
+    """
+    from app.services.builtin_customer_layer import persona_with_customer_notes
+    from app.services.variable_resolver import substitute_variables
+
+    written = [
+        assignment.prompt,
+        assignment.activation_prompt,
+        assignment.ai_label_prompt,
+        assignment.human_in_the_loop_prompt,
+        persona_with_customer_notes(agent, agent.persona),
+        agent.guardrails,
+        *(text for skill in skills for text in (skill.description, skill.compatibility, skill.content)),
+        *(
+            json.dumps(value, default=str)
+            for value in (assignment.activation_check, assignment.trigger_config, element_bindings)
+            if value
+        ),
+    ]
+    named = set(references_named_in(references, (substitute_variables(text, variables) for text in written)))
+    try:
+        if len(named) < len(references) and agent.prompt_ids:
+            from app.services.builtin_tools import load_agent_prompts
+
+            async with db.begin_nested():
+                attached = await load_agent_prompts(db, agent.prompt_ids, variables=variables)
+            named.update(references_named_in(references, [attached]))
+        packaged = [skill.id for skill in skills if skill.resource_paths]
+        if len(named) < len(references) and packaged:
+            from app.models.agent_skill_resource import AgentSkillResource
+
+            async with db.begin_nested():
+                files = (
+                    (
+                        await db.execute(
+                            select(AgentSkillResource.content).where(AgentSkillResource.skill_id.in_(packaged))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            named.update(references_named_in(references, (file.decode("utf-8", errors="ignore") for file in files)))
+    except Exception:
+        logger.warning(
+            "Could not read the configuration of assignment %s: its %d stale reference(s) are all kept",
+            assignment.id,
+            len(references),
+            exc_info=True,
+        )
+        return tuple(references)
+    return tuple(ref for ref in references if ref in named)
+
+
 async def _stale_reference_error(
-    db: AsyncSession, collector: StaleReferenceCollector
+    db: AsyncSession, references: Sequence[StaleReference]
 ) -> StaleIntegrationReferenceError:
     """The error a run records for the stale references it hit, integrations named.
 
     The name lookup is best-effort and runs in a SAVEPOINT: a failed read
     aborts the PostgreSQL transaction the run's failure is written in next.
     """
-    references = collector.references
     names: dict[str, str] = {}
     try:
         by_id: dict[_uuid.UUID, str] = {}
@@ -9360,14 +9437,26 @@ async def execute_assignment_run(
                 )
 
             # The agent finished, but an integration reported a resource this
-            # run uses as missing in separate runs: the configuration is
-            # broken, so the run fails - keeping what the agent produced.
+            # run's configuration names as missing in separate runs: the
+            # configuration is broken, so the run fails - keeping what the
+            # agent produced. An id met in data only leaves the run as it is.
+            _configured_stale: tuple[StaleReference, ...] = ()
             if _stale_refs is not None and _stale_refs.references:
+                _configured_stale = await _configured_stale_references(
+                    db,
+                    _stale_refs.references,
+                    assignment=assignment,
+                    agent=agent,
+                    skills=_resolved_skills,
+                    element_bindings=element_bindings,
+                    variables=_variables,
+                )
+            if _configured_stale:
                 run.result_summary = select_best_result_summary(loop_result.content, messages)
                 run.result_summary = await _shown_result_summary(db, run, effective_bindings, guard=False)
                 await _link_run_output_files(db, run, file_context, trigger_file_ids)
                 _finished_loop = loop_result
-                raise await _stale_reference_error(db, _stale_refs)
+                raise await _stale_reference_error(db, _configured_stale)
 
             # Record result
             end_trace(

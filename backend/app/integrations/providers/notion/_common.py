@@ -1423,7 +1423,8 @@ class NotionContext:
         "N failing runs within the window", not strictly consecutive runs.
         From the same threshold the reference is also reported to the run
         (``report_stale_reference``): a first miss may be the agent's
-        own typo, a sustained one is the run's configuration. *report* is
+        own typo, a sustained one is a resource that is gone; the run's
+        engine decides whether its configuration names it. *report* is
         False for an id the run only READ off another resource (a relation
         target, a child block): it is counted, never held against the run.
 

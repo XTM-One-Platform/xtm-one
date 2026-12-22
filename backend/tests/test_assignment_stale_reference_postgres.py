@@ -147,7 +147,7 @@ async def test_a_failed_integration_name_lookup_does_not_abort_the_runs_failure(
             # The integrations table is gone: the read fails in the database.
             async with db.begin_nested():
                 await db.execute(text("ALTER TABLE integrations RENAME TO integrations_away"))
-            error = await assignment_engine._stale_reference_error(db, collector)
+            error = await assignment_engine._stale_reference_error(db, collector.references)
             row.status = "failed"
             row.error = str(error)
             await db.commit()
