@@ -630,11 +630,11 @@ async def test_a_gated_run_moves_to_a_tighter_provider_by_re_capping_the_gate(
         m.role == "system" and "least recently used tool group(s) were unloaded: integration:b" in (m.content or "")
         for m in messages
     )
-    # The catalogue the model reads was rewritten IN PLACE for the new cap:
-    # exactly one catalogue message, carrying the fallback's budget paragraph.
+    # The catalogue for the new cap is appended: the latest one carries the
+    # fallback's budget paragraph.
     catalogues = [m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")]
-    assert len(catalogues) == 1
-    assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[0].content
+    assert len(catalogues) == 2
+    assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[-1].content
 
 
 @pytest.mark.asyncio
@@ -787,8 +787,8 @@ async def test_re_capping_the_gate_rewrites_the_catalogue_even_when_nothing_is_e
     with has no budget paragraph.  The run moves to a 24-tool fallback before
     any group is loaded: nothing is evicted, so no eviction notice is due —
     but the cap now binds, and a model left with the original catalogue would
-    learn it only from a surprising partial reveal.  The catalogue message is
-    rewritten in place, not left stale next to an appended note."""
+    learn it only from a surprising partial reveal.  The new catalogue is
+    appended: rewriting the sent one would break the history (#6521)."""
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
     definitions = [
@@ -843,8 +843,10 @@ async def test_re_capping_the_gate_rewrites_the_catalogue_even_when_nothing_is_e
     assert executed == ["lookup"]
     assert len(tight.calls) == 1
     catalogues = [m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")]
-    assert len(catalogues) == 1, "rewritten in place, never duplicated"
-    assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[0].content
+    assert len(catalogues) == 2, "the sent one, then its replacement"
+    assert "Tool budget" not in catalogues[0].content, "what was sent is never rewritten"
+    assert "replaces every earlier catalogue" in catalogues[1].content
+    assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[1].content
     assert not any("tool group(s) were unloaded" in (m.content or "") for m in messages), (
         "nothing was loaded, so nothing was evicted and no eviction notice is due"
     )

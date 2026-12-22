@@ -332,6 +332,13 @@ _TOOL_RESULT_LIVE_MAX_CHARS = 160_000
 # Minimum tool-result body size before it is worth stubbing / fingerprinting —
 # small results are cheap and not worth curating.
 _STALE_TOOL_RESULT_MIN_CHARS = 600
+#: Curation that would free less than this share of its budgets is not applied:
+#: each rewrite of a sent message loses the prompt cache and the thinking blocks
+#: bound to it, so stubs are made in batches (#6521).
+_CURATION_BATCH_FRACTION = 0.25
+#: ... or unless it strips this many results of their files, which bounds how many
+#: images outlive the retention window: providers cap the images of a request.
+_CURATION_BATCH_FILE_RESULTS = 4
 
 # Emergency pruning constants — used by _emergency_prune_session_context when
 # the regular tool-result compaction fails to bring the context under budget.
@@ -8402,7 +8409,7 @@ def _collapse_redundant_tool_results(messages: list[ChatMessage], *, is_unseen: 
             _drop_tool_result_files(msg, replace_content=stub)
             freed += original_len - len(msg.content or "")
     if freed > 0:
-        logger.info("Collapsed redundant tool results: freed %s chars", f"{freed:,}")
+        logger.debug("Collapsed redundant tool results: freed %s chars", f"{freed:,}")
     return freed
 
 
@@ -8520,7 +8527,7 @@ def _clear_stale_tool_results(
         cleared += 1
 
     if cleared:
-        logger.info(
+        logger.debug(
             "Stale tool-result clearing: freed %s chars (%d result(s) cleared, live budget %s chars)",
             f"{freed:,}",
             cleared,
@@ -8678,7 +8685,7 @@ def _clear_stale_tool_result_files(
 
     dropped = dropped_by_window + dropped_by_budget
     if dropped:
-        logger.info(
+        logger.debug(
             "Dropped files from %d tool result(s) (%d outside the last %d "
             "file-bearing tool-call group(s), %d over the %s-byte vision budget; "
             "%s); each stub names its file ids and read_file_content",
@@ -8694,6 +8701,43 @@ def _clear_stale_tool_result_files(
             ),
         )
     return dropped
+
+
+def _curate_tool_results(
+    messages: list[ChatMessage],
+    *,
+    live_budget_chars: int,
+    files_budget_bytes: int,
+    is_unseen: UnseenPredicate,
+    is_protected: UnseenPredicate,
+    is_cached_call: Callable[[str, object], bool] | None = None,
+    flush: bool = False,
+) -> None:
+    """Run the three curation passes, keeping their rewrites only as a batch.
+
+    The rewrites are undone unless they free :data:`_CURATION_BATCH_FRACTION`
+    of the text or the vision budget, or strip
+    :data:`_CURATION_BATCH_FILE_RESULTS` results of their files, so the
+    transcript stays append-only between batches and exceeds a budget by less
+    than a batch. *flush* keeps them whatever they free: the transcript is up
+    for compaction.
+    """
+    before = [(m, m.content, m.files) for m in messages if m.role == "tool"]
+    _collapse_redundant_tool_results(messages, is_unseen=is_unseen)
+    _clear_stale_tool_results(messages, live_budget_chars, is_unseen=is_protected, is_cached_call=is_cached_call)
+    _clear_stale_tool_result_files(messages, files_budget_bytes=files_budget_bytes, is_unseen=is_unseen)
+    chars = sum(len(content or "") - len(m.content or "") for m, content, _ in before)
+    image_bytes = sum(_tool_result_vision_bytes(files) - _tool_result_vision_bytes(m.files) for m, _, files in before)
+    stripped = sum(1 for m, _, files in before if files and not m.files)
+    if not flush and (
+        chars < live_budget_chars * _CURATION_BATCH_FRACTION
+        and image_bytes < files_budget_bytes * _CURATION_BATCH_FRACTION
+        and stripped < _CURATION_BATCH_FILE_RESULTS
+    ):
+        for msg, content, files in before:
+            msg.content, msg.files = content, files
+    elif chars > 0 or image_bytes > 0:
+        logger.info("Tool-result curation: freed %s chars and %s image bytes", f"{chars:,}", f"{image_bytes:,}")
 
 
 def _prune_session_context(
@@ -11590,11 +11634,10 @@ async def run_agent_loop(
         # run, exactly like the progressive-disclosure catalogue below.
         messages.append(LLMMessage(role="system", content=build_wait_system_prompt(_wait_policy)))
 
-    # The catalogue system message, kept by identity so a mid-run re-cap of the
-    # gate (budget-driven model downgrade) can rewrite it in place — the cap
-    # is part of the catalogue text, and an appended notice would leave the
-    # stale one in front of the model.
-    _catalog_message: LLMMessage | None = None
+    # The catalogue text last sent. A change (re-cap, tool refresh) is appended
+    # as a whole new catalogue: rewriting the first one would lose the prompt
+    # cache and the thinking blocks of every turn after it (#6521).
+    _catalog_sent = ""
     # Whether a ``load_tools`` cut down by the tool budget was already logged as a warning.
     _tool_budget_warned = False
     if tool_gate is not None:
@@ -11602,8 +11645,8 @@ async def run_agent_loop(
         # Langfuse tool listing and the wind-down/strip truthiness checks.
         # The actual per-iteration tool list comes from ``visible_tools()``.
         effective_tools = [*effective_tools, tool_gate.load_tools_definition]
-        _catalog_message = LLMMessage(role="system", content=tool_gate.catalog_prompt)
-        messages.append(_catalog_message)
+        _catalog_sent = tool_gate.catalog_prompt
+        messages.append(LLMMessage(role="system", content=_catalog_sent))
         logger.info(
             "Progressive tool disclosure active: %d tool(s) across %d group(s) gated behind '%s'",
             tool_gate.gated_tool_count,
@@ -11654,19 +11697,24 @@ async def run_agent_loop(
     else:
         _root_trace_ctx = None
 
-    def _recap_gate(cap: int, why: str) -> LLMMessage | None:
-        """Re-cap the gate to *cap*; returns the note naming what had to go, if anything did.
+    def _catalog_update() -> list[str]:
+        """The gate's catalogue, to append if it changed since it was last sent."""
+        nonlocal _catalog_sent
+        if tool_gate is None or tool_gate.catalog_prompt == _catalog_sent:
+            return []
+        _catalog_sent = tool_gate.catalog_prompt
+        return [f"The tool catalogue changed. This one replaces every earlier catalogue.\n\n{_catalog_sent}"]
 
-        The catalogue carries the budget paragraph, so it is rewritten in place
-        (compaction keeps ``system`` messages by identity), else appended.
+    def _recap_gate(cap: int, why: str) -> LLMMessage | None:
+        """Re-cap the gate to *cap*; returns what to tell the model, if anything changed.
+
+        That is the new catalogue (it carries the budget paragraph) and the
+        note naming what had to go.
         """
         evicted, demoted = tool_gate.set_max_visible(cap)
-        if _catalog_message is not None and any(m is _catalog_message for m in messages):
-            _catalog_message.content = tool_gate.catalog_prompt
-        else:
-            messages.append(LLMMessage(role="system", content=tool_gate.catalog_prompt))
+        update = _catalog_update()
         if not evicted and not demoted:
-            return None
+            return LLMMessage(role="system", content=update[0]) if update else None
         logger.warning(
             "%s re-capped the visible tool list at %d: unloaded group(s) %s%s",
             why,
@@ -11683,14 +11731,12 @@ async def run_agent_loop(
             changes.append(
                 f"the always-on tool(s) {', '.join(demoted)} moved to the loadable group `{CORE_OVERFLOW_GROUP_ID}`"
             )
-        return LLMMessage(
-            role="system",
-            content=(
-                f"Note: the new model accepts at most {cap} tool schemas per request, so "
-                f"{'; '.join(changes)}. They are still available — call `{LOAD_TOOLS_TOOL_NAME}` "
-                "again to reload one when you need it."
-            ),
+        note = (
+            f"Note: the new model accepts at most {cap} tool schemas per request, so "
+            f"{'; '.join(changes)}. They are still available — call `{LOAD_TOOLS_TOOL_NAME}` "
+            "again to reload one when you need it."
         )
+        return LLMMessage(role="system", content="\n\n".join([*update, note]))
 
     async def _follow_model_cap(cap: int) -> int:
         """Fit the offered tools to a new per-request cap; returns the cap now in force."""
@@ -11749,6 +11795,7 @@ async def run_agent_loop(
         _tool_read_back_map = _surface.read_back_map
         _surface_changing_tools = _surface.surface_changing
         _gated = False
+        _catalog_notes: list[str] = []
         if tool_gate is not None:
             _revealed = sorted(tool_gate.revealed_group_ids)
             _new_gate = (
@@ -11773,15 +11820,13 @@ async def run_agent_loop(
                 tool_gate = _new_gate
                 _gated = True
                 effective_tools = [*(effective_tools or []), tool_gate.load_tools_definition]
-                if _catalog_message is not None:
-                    _catalog_message.content = tool_gate.catalog_prompt
+                _catalog_notes = _catalog_update()
                 _lf_update_trace_tools(_root_trace_ctx, tool_gate.visible_tools())
             else:
                 tool_gate = None
-                if _catalog_message is not None:
-                    _catalog_message.content = (
-                        f"Note: every tool of this run is now offered directly; `{LOAD_TOOLS_TOOL_NAME}` is gone."
-                    )
+                _catalog_notes = [
+                    f"Note: every tool of this run is now offered directly; `{LOAD_TOOLS_TOOL_NAME}` is gone."
+                ]
         if tool_gate is None:
             _ungated_pool = list(effective_tools or [])
             if effective_tools and len(effective_tools) > provider_max_tools:
@@ -11789,7 +11834,9 @@ async def run_agent_loop(
         _run_pauses = _run_pause_names(effective_tools, _tool_name_map, wait_offered=_wait_definition is not None)
         return LLMMessage(
             role="system",
-            content=_surface_refresh_note(refreshed.added, refreshed.removed, gated=_gated),
+            content="\n\n".join(
+                [*_catalog_notes, _surface_refresh_note(refreshed.added, refreshed.removed, gated=_gated)]
+            ),
         )
 
     def _changes_own_agent_tools(result: Any) -> bool:
@@ -13625,7 +13672,9 @@ async def run_agent_loop(
             # every iteration, independent of the whole-session compaction gate
             # below. First collapse exact duplicates, then keep only the most-
             # recent tool-result bytes up to the live budget (Anthropic
-            # "tool-result clearing").  Every pass skips the results the
+            # "tool-result clearing"), in batches so the history stays
+            # append-only in between (``_curate_tool_results``).
+            # Every pass skips the results the
             # previous iteration appended (``_is_unseen_tool_result``): they
             # are what THIS request exists to show the model, and are sent
             # whole, once, whatever the budgets say.  The body-clearing pass
@@ -13634,18 +13683,19 @@ async def run_agent_loop(
             # seen is not used, and a result cleared between two
             # gathering batches is a result the model is then told to fetch
             # again. What bounds such a turn is the window gate below.
+            _compaction_trigger_chars = min(
+                max_session_chars,
+                int(_work_window * _COMPACTION_TRIGGER_UTILIZATION * _CHARS_PER_TOKEN),
+            )
             _refresh_turn_protection()
-            _collapse_redundant_tool_results(messages, is_unseen=_is_unseen_tool_result)
-            _clear_stale_tool_results(
+            _curate_tool_results(
                 messages,
                 live_budget_chars=_compute_live_tool_result_budget(_work_window),
-                is_unseen=_is_protected_tool_body,
-                is_cached_call=_stub_call_is_cached,
-            )
-            _clear_stale_tool_result_files(
-                messages,
                 files_budget_bytes=_compute_tool_result_files_budget(_work_window),
                 is_unseen=_is_unseen_tool_result,
+                is_protected=_is_protected_tool_body,
+                is_cached_call=_stub_call_is_cached,
+                flush=_transcript_chars(messages) > _compaction_trigger_chars,
             )
 
             # ── Session context pruning / compaction (gated) ─────────────
@@ -13654,10 +13704,6 @@ async def run_agent_loop(
             _estimated_session_chars = _transcript_chars(messages)
             _estimated_tokens = _estimated_session_chars // _CHARS_PER_TOKEN
             _context_utilization = _estimated_tokens / _work_window if _work_window > 0 else 0.0
-            _compaction_trigger_chars = min(
-                max_session_chars,
-                int(_work_window * _COMPACTION_TRIGGER_UTILIZATION * _CHARS_PER_TOKEN),
-            )
             _compaction_target_chars = min(
                 max_session_chars,
                 int(_work_window * _COMPACTION_TARGET_UTILIZATION * _CHARS_PER_TOKEN),
