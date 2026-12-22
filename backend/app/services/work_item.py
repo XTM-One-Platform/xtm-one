@@ -9060,9 +9060,6 @@ async def _complete_case_ask(
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
-    # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
-    # #6101: a scoped gate (step re-test, build only) decides on named steps and gets no case-wide lead.
-    ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask, payload=payload)
     from app.services import ctem_validation_scope_card
 
     # #6272: a bounded case offers its validation sample and a re-scope, and names what it leaves out.

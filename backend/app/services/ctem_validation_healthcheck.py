@@ -727,7 +727,7 @@ def _platform_leads() -> tuple[str, ...]:
         ctem_validation_scenario.NOT_PLAYABLE_LEAD,
         ctem_validation_scenario.PARTIAL_LEAD,
         ctem_validation_scenario.OTHER_SCENARIO_LEAD,
-        ctem_validation_scenario.OVERLAP_LEAD,
+        "Overlap:",  # A line the platform wrote on cards filed before #6381, never the agent's subject.
     )
 
 
