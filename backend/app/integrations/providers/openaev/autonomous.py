@@ -43,6 +43,7 @@ from app.integrations.http import is_not_found_error
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _api, mirror_content_targets
+from .payload_revocation import revoked_action_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -944,6 +945,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         if trigger_clean:
             body["trigger"] = trigger_clean
 
+        refusal = await revoked_action_refusal(_api, base_url, headers, injector_contract_id)
+        if refusal:
+            return refusal
         resp, err = await _run_api(
             base_url,
             headers,

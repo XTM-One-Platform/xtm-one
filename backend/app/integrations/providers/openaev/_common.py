@@ -594,8 +594,8 @@ def _merge_filter_clause(filter_group: dict | None, clause: dict) -> tuple[dict,
             "composes with a filter_group whose mode is 'and'. OpenAEV filter "
             "groups cannot be nested, so appending it to your 'or' group would "
             "OR it in and broaden the results instead of narrowing them. "
-            "Either drop output_types or restate the filter_group as an 'and' "
-            "group."
+            "Either drop the argument that adds it (output_types, status) or "
+            "restate the filter_group as an 'and' group."
         )
     merged = dict(filter_group)
     merged["filters"] = [*(filter_group.get("filters") or []), clause]
@@ -4300,6 +4300,32 @@ def _fmt_expectation_row(e: dict) -> str:
     return "\n".join(lines)
 
 
+def _fmt_arsenal_state(a: dict) -> list[str]:
+    """The status and revocation lines of an arsenal action (xtm-one #6468).
+
+    The status is ``action_status`` on the full output and ``payload_status`` on
+    a search row. ``action_payload_revoked`` comes with a search row and is added
+    to a ``get`` by ``payload_revocation.with_revocation``, ``None`` when unread.
+    """
+    payload = a.get("action_payload")
+    status = a.get("action_status") or (payload.get("payload_status") if isinstance(payload, dict) else None)
+    lines = [f"  Status: {status}"] if status else []
+    if a.get("action_payload_revoked"):
+        by = " by the Filigran catalogue" if a.get("action_payload_revoked_by_catalogue") else ""
+        reason = a.get("action_payload_revocation_reason")
+        lines.append(
+            f"  REVOKED: do not use. OpenAEV refuses to run it; revoked{by}"
+            + (f", reason: {reason}" if reason else ".")
+        )
+    elif "action_payload_revoked" in a and _is_payload_based_contract(a):
+        lines.append(
+            "  Revoked: unknown - OpenAEV did not return it."
+            if a["action_payload_revoked"] is None
+            else "  Revoked: no"
+        )
+    return lines
+
+
 def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) -> str:
     """Format a Threat Arsenal action (``ThreatArsenalAction*`` outputs)."""
     labels = a.get("action_labels")
@@ -4320,6 +4346,7 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
             lines.append(link)
     payload_based = _is_payload_based_contract(a)
     lines.append(_KIND_PAYLOAD if payload_based else _KIND_NATIVE)
+    lines.extend(_fmt_arsenal_state(a))
     if detailed:
         runs_a_command = "command_content" in a or (
             isinstance(payload, dict) and payload.get("payload_type") == "Command"

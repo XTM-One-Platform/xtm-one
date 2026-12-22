@@ -497,14 +497,17 @@ _OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS = frozenset({"manage_openaev_threat_arsena
 # "dumb PC double-dup" this removes. create / update (of an original) stay
 # allowed. The allowlisted tool still supports every action for the orchestrator
 # and for chat - this set only narrows the advisory surface.
-_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS = frozenset({"delete", "bulk_delete", "fork", "duplicate"})
+# revoke / lift_revocation change what runs in the whole tenant.
+_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS = frozenset(
+    {"delete", "bulk_delete", "fork", "duplicate", "revoke", "lift_revocation"}
+)
 
 # EVERY arsenal mutation. A CONSULT (advise-only, WS10 / D3) refuses all of
 # these: "consult is consult, not creation". The DELEGATE path (identity-forced
 # restrict) keeps create / update - it is exactly where the Payload Creator
 # authors ORIGINALS out-of-band - so this wider set is gated on the read-only
 # flag below, not on the plain advisory flag.
-_OPENAEV_ARSENAL_WRITE_ACTIONS = frozenset({"create", "update", "delete", "bulk_delete", "fork", "duplicate"})
+_OPENAEV_ARSENAL_WRITE_ACTIONS = _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS | {"create", "update"}
 
 # Set for the duration of a restrict_openaev_writes consult so the arsenal
 # handler can reject forbidden sub-actions even if the LLM hallucinates them
