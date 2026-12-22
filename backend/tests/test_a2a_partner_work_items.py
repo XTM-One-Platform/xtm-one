@@ -16,12 +16,12 @@
 from __future__ import annotations
 
 import uuid
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import ColumnElement
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.work_item as wi_service
 from app.a2a import partner_fleet
@@ -141,7 +141,7 @@ class TestTheAnswerStatesThePartnerLimit:
         return {"group_by": "status"} if shape == "grouped" else {}
 
     async def _first_line(self, **arguments: Any) -> str:
-        _, executor = build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(ME))
+        _, executor = build_work_item_tools(AsyncSession(), str(uuid.uuid4()), str(ME))
         call = ToolCall(id="1", name="list_work_items", arguments=arguments)
         return str((await executor.execute_tool(call)).content).splitlines()[0]
 
