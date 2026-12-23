@@ -285,10 +285,7 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
     if status == 429:
         return f"Error: {provider} rate limit exceeded while trying to {action}. Wait a moment and try again."
     if status >= 500:
-        return (
-            f"Error: {provider} server error ({status}) while trying to "
-            f"{action}.{SERVER_OUTAGE_HINT}"
-        )
+        return f"Error: {provider} server error ({status}) while trying to {action}.{SERVER_OUTAGE_HINT}"
 
     detail = _extract_error_detail(resp)
     if status in (301, 302, 307, 308):
