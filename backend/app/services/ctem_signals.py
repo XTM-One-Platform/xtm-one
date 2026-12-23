@@ -553,6 +553,9 @@ FINDING_TITLE_KEYS: tuple[str, ...] = ("title", "what", "finding")
 SUMMARY_EVIDENCE = "summary"
 
 
+#: #6543: the evidence key that marks a member signal recorded from a control reading (one device, one control).
+CONTROL_MEMBER_EVIDENCE = "member_of_control_reading"
+
 #: #6416: the subject kinds and trigger paths that already say what was found (a CVE, a threat, a stale asset):
 #: a label there names or describes the subject, never a second finding on it.
 SELF_NAMED_SUBJECT_KINDS: frozenset[str] = frozenset({"vulnerability", "threat"})
@@ -600,6 +603,35 @@ def finding_discriminator(evidence: Any, label: str = "") -> str:
         return "+".join(ids).lower()
     title = _same_text(_finding_title(evidence) or label)
     return "f" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:12] if title else ""
+
+
+def control_finding(trigger_path: str, evidence: Any) -> str:
+    """#6543: the control a ``control_decay`` evidence names, as its case key without the kind; ``""`` for none. Pure.
+
+    Read as the case loop keys the control's case (``ctem_case_loop.control_fix_of``), so a signal and its
+    case always name the same control: ``control/scid-5091``, ``control/sensor-health-inactive``, ``fix/...``.
+    """
+    from types import SimpleNamespace
+
+    from app.services.ctem_case_loop import control_fix_of
+
+    fix = control_fix_of(SimpleNamespace(trigger_path=trigger_path, evidence=evidence))
+    return fix.key.partition(":")[2] if fix is not None else ""
+
+
+def control_member_finding(trigger_path: str, evidence: Any) -> str:
+    """#6543: :func:`control_finding` for a member signal of a control reading, ``""`` for any other signal. Pure."""
+    if not isinstance(evidence, dict) or evidence.get(CONTROL_MEMBER_EVIDENCE) is not True:
+        return ""
+    return control_finding(trigger_path, evidence)
+
+
+def control_member_key(subject: str, control: str) -> str:
+    """#6543: the dedupe key of the member signal of *subject* (a device) for *control* (:func:`control_finding`). Pure.
+
+    The control is always part of it, so a device failing two controls is two signals, one per case.
+    """
+    return default_dedupe_key("control_decay", "", None, "asset", " ".join(subject.split())[:300], (), control)
 
 
 def _finding_title(evidence: dict[str, Any]) -> str:
@@ -1266,11 +1298,37 @@ async def _same_finding_key(
     if clean.dedupe_key in stored or legacy not in stored:
         return clean
     evidence, label = stored[legacy]
+    if await _legacy_of_another_control(db, organization_id, recorder, clean, evidence):
+        return clean
     was = label_finding(replace(clean, evidence=evidence), label) if claimed else ""
     said = label_finding(clean, clean.subject_label) if claimed else ""
     if finding_discriminator(evidence, was) != finding_discriminator(clean.evidence, said):
         return clean
     return replace(clean, dedupe_key=legacy)
+
+
+async def _legacy_of_another_control(
+    db: AsyncSession, organization_id: uuid.UUID, recorder: str, clean: SignalInput, evidence: Any
+) -> bool:
+    """#6543: whether the signal under the legacy key of a control member belongs to another control's case.
+
+    True when its evidence names another control, or when it is attached to another case than the one this
+    sighting was found on: before #6543 a second control's sighting overwrote the evidence of the first
+    case's signal, so the evidence alone may name the new control. Always ``False`` for any other signal.
+    """
+    control = control_member_finding(clean.trigger_path, clean.evidence)
+    if not control:
+        return False
+    if control_finding(clean.trigger_path, evidence) != control:
+        return True
+    case_id = await db.scalar(
+        select(CtemSignal.case_id).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.recorded_by == recorder,
+            CtemSignal.dedupe_key == clean.legacy_dedupe_key,
+        )
+    )
+    return case_id is not None and str(case_id) != str(clean.evidence.get("found_on_case") or "")
 
 
 #: #6416: the reasons of the ``signal`` case event a claimed finding re-seen with another summary writes.

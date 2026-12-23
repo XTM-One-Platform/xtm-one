@@ -276,6 +276,11 @@ def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
         # subject are two signals; the key without it is kept as the legacy one, met for the same finding.
         key = signals.default_dedupe_key(*parts, cves, signals.finding_discriminator(evidence))
         legacy = signals.default_dedupe_key(*parts, cves)
+        control = signals.control_member_finding(finding.trigger_path, evidence)
+        if control and finding.subject_kind == "asset":
+            # #6543: a member of a control reading is one signal per device and control; the key it had before
+            # is the legacy one, met only for the same control on the same case.
+            key, legacy = signals.control_member_key(subject, control), key
     return signals.SignalInput(
         trigger_path=finding.trigger_path,
         source_provider=source,
