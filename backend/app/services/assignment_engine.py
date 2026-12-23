@@ -4502,7 +4502,7 @@ async def _reprompt_run_for_schema(
     #2765). The call's usage goes in *usage_out* for the run to count.
     """
     from app.llm.base import ChatMessage
-    from app.tools.agent_loop import _resolve_effective_max_tokens
+    from app.tools.agent_loop import _resolve_effective_max_tokens, close_open_tool_calls
 
     llm = loop_kwargs["llm"]
     model = loop_kwargs.get("model")
@@ -4511,7 +4511,7 @@ async def _reprompt_run_for_schema(
         extra["structured_output"] = loop_kwargs["structured_output"]
     retry = await llm.chat(
         messages=[
-            *loop_kwargs["messages"],
+            *close_open_tool_calls(loop_kwargs["messages"]),
             ChatMessage(role="assistant", content=answer),
             ChatMessage(role="user", content=corrective),
         ],

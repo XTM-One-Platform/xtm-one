@@ -1791,7 +1791,7 @@ async def _reprompt_for_schema(
     and the error list, and answers again; the call is counted in the turn's
     trace like the mandatory-transfer routing call.
     """
-    from app.tools.agent_loop import _resolve_effective_max_tokens
+    from app.tools.agent_loop import _resolve_effective_max_tokens, close_open_tool_calls
 
     llm = loop_kwargs["llm"]
     model = loop_kwargs.get("model")
@@ -1803,7 +1803,7 @@ async def _reprompt_for_schema(
         extra["reasoning_effort"] = loop_kwargs["reasoning_effort"]
     retry = await llm.chat(
         messages=[
-            *loop_kwargs["messages"],
+            *close_open_tool_calls(loop_kwargs["messages"]),
             ChatMessage(role="assistant", content=answer),
             ChatMessage(role="user", content=corrective),
         ],
