@@ -106,7 +106,8 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: 5238: a reach whose every asset runs the named product at a version proven outside the CVE is
 #: discarded ``version_not_affected``, never held as unverified.
 #: 5700: an endpoint source's finding on the same CVE and asset recording a version below the fix verifies a hop.
-VERSION_RULE = 5700
+#: 6558: an installed row that does not carry the product no longer stops the version check of another row.
+VERSION_RULE = 6558
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
@@ -987,6 +988,21 @@ def has_version_fact(evidence: Any) -> bool:
     return bool(basis) and basis not in INFERRED_VERSION_BASES
 
 
+def evidence_running_versions(evidence: Any) -> list[str]:
+    """The versions *evidence* says run on the reached assets (pure, #6558), each once, as written.
+
+    ``running_version`` and ``installed_version`` (a value or a list each) and the ``running_versions`` of each
+    ``fixes`` entry. They choose the installed row a hop cites, never prove its version.
+    """
+    if not isinstance(evidence, dict):
+        return []
+    fixes = evidence.get("fixes")
+    values = [evidence.get("running_version"), evidence.get("installed_version")]
+    values += [f.get("running_versions") for f in (fixes if isinstance(fixes, list) else []) if isinstance(f, dict)]
+    flat = [v for value in values for v in (value if isinstance(value, list) else [value])]
+    return list(dict.fromkeys(str(v).strip() for v in flat if isinstance(v, (str, int, float)) and str(v).strip()))
+
+
 def unversioned_tool_reach(facts: SignalFacts, resolution: Resolution) -> bool:
     """Whether an agent's ``new_vulnerability`` row reached assets with no version fact at all (#5986).
 
@@ -1360,7 +1376,13 @@ def resolve(
         fixes = signal_fixes(facts)[0] or None
         # #5700: the signal's CVEs, so an endpoint finding's running version on the same CVE verifies a hop.
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=fixes, titles_by_word=by_word, cves=matched_cve_ids(facts)
+            refs,
+            keys,
+            keys_only=narrow,
+            fixed_version=fixes,
+            titles_by_word=by_word,
+            cves=matched_cve_ids(facts),
+            running_versions=evidence_running_versions(facts.evidence),
         )
         out.primary_asset_totals = primary_assets.totals(
             refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
