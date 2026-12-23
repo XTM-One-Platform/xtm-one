@@ -13,8 +13,9 @@
 
 """An evaluation package's variants (dev-docs/evaluation-variants.md, section 5; dev-docs/reference/evaluations.md §11).
 
-A change naming something of the exporting instance (a Prompt, a skill, a persona version) cannot mean the
-same here: the import drops it and says so, and a variant left with no change is not created.
+A change naming a row of the exporting instance (a Prompt, a skill, a tool, a knowledge base, a persona
+version...) cannot mean the same here: the import drops it and says so, and a variant left with no change is
+not created. A built-in tool group or an integration provider is named the same on every instance: it travels.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.evaluation import EvaluationRun, EvaluationVariant
-from app.services.evaluation.variants.ops import Change, ChangeRefusedError, check_changes
+from app.services.evaluation.variants.ops import KIND_LABELS, Change, ChangeRefusedError, check_changes
 from app.services.evaluation.variants.resolve import check_against_agent
 from app.services.evaluation.variants.store import list_variants
 
@@ -102,10 +103,8 @@ async def exported_variants(
 
 def _instance_bound(change: Change) -> str | None:
     """Why *change* cannot travel to another instance, or ``None`` when it means the same there."""
-    if change.target.element_id is not None:
-        return (
-            f"it names a {'Prompt' if change.target.kind == 'prompt' else change.target.kind} of the exporting instance"
-        )
+    if change.target.instance_bound:
+        return f"it names a {KIND_LABELS[change.target.kind]} of the exporting instance"
     if change.target.kind == "persona" and change.op == "pin":
         return "it pins a persona version of the exporting instance"
     return None
