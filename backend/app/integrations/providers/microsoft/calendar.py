@@ -19,6 +19,7 @@ from app.tools.base import (
     WriteReadBack,
 )
 
+from ._body_links import format_body_links
 from ._common import (
     _BASE_URL,
     _PROVIDER,
@@ -36,8 +37,8 @@ from ._meetings import (
 )
 from ._outlook import (
     _ATTACHMENT_FILE_IDS_PROPERTY,
+    _FULL_LISTS_PROPERTY,
     _attach_files,
-    _body_links,
     _calendar_url,
     _format_outlook_attachments,
     _list_outlook_attachments,
@@ -686,13 +687,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
     # ── Calendar Management Tools ──────────────────────────────────────
 
-    async def get_microsoft_calendar_event(event_id: str, calendar_id: str = "") -> str:
+    async def get_microsoft_calendar_event(event_id: str, calendar_id: str = "", full_lists: bool = False) -> str:
         """Get details of a specific calendar event by ID.
 
         Pass ``calendar_id`` to read an event from a specific calendar
         (including one shared with you); omit it to use your default calendar.
         A Teams meeting's options (recording, transcription, lobby, presenters)
-        are read from its onlineMeeting.
+        are read from its onlineMeeting. ``full_lists`` lists every link and
+        every inline image, as ``get_microsoft_email`` does.
         """
         async with _client() as client:
             resp, err = await _throttled_request(
@@ -725,6 +727,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                             "Read one inline and save it as a file with "
                             "get_microsoft_attachment, passing this event's ID as "
                             f"event_id{calendar_hint} and the attachment_id.",
+                            full=full_lists,
                         )
                         + "\n"
                     )
@@ -780,10 +783,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 result += f"Link: {web_link}\n"
             # The description is shown as plain text: keep its link targets,
             # which carry a cloud-file (reference) attachment's URL.
-            links = _body_links(e.get("body", {}).get("content", ""))
-            if links:
-                attachments_block += "Links in the description:\n" + "\n".join(f"- {url}" for url in links) + "\n"
-            return result + attachments_block
+            links_block = format_body_links(
+                e.get("body", {}).get("content", ""), "Links in the description", full=full_lists
+            )
+            return result + attachments_block + links_block
 
     async def update_microsoft_calendar_event(
         event_id: str,
@@ -1679,6 +1682,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "Optional calendar id (from list_microsoft_calendars) when the event lives on a specific (including shared) calendar. Omit to use your default calendar.",
                         "default": "",
                     },
+                    "full_lists": _FULL_LISTS_PROPERTY,
                 },
                 "required": ["event_id"],
             },

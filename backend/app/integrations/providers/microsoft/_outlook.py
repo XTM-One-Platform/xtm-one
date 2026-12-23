@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import mimetypes
 import re
-from html import unescape as _html_unescape
 from typing import Any
 from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
@@ -32,27 +32,6 @@ from ._common import (
 _OUTLOOK_SMALL_ATTACHMENT_BYTES = 3 * 1024 * 1024
 _OUTLOOK_UPLOAD_CHUNK_BYTES = 12 * 320 * 1024
 
-# Links kept from an email body the answer otherwise shows as plain text.
-_MAX_BODY_LINKS = 20
-_HREF_RE = re.compile(r"""href\s*=\s*["'](https?://[^"'\s>]+)["']""", re.IGNORECASE)
-
-
-def _body_links(html: str | None) -> list[str]:
-    """The http(s) link targets of an email body, in order, without duplicates.
-
-    The body is shown with its tags stripped, which drops every anchor's
-    target - among them the link of a cloud-file (reference) attachment.
-    """
-    links: list[str] = []
-    for match in _HREF_RE.finditer(html or ""):
-        url = _html_unescape(match.group(1))
-        if url not in links:
-            links.append(url)
-        if len(links) >= _MAX_BODY_LINKS:
-            break
-    return links
-
-
 _OUTLOOK_ATTACHMENT_KINDS = {
     "#microsoft.graph.itemAttachment": "attached Outlook item",
     "#microsoft.graph.referenceAttachment": "link to a cloud file",
@@ -65,6 +44,16 @@ _ATTACHMENT_FILE_IDS_PROPERTY = {
         "generated, or saved by a tool such as download_microsoft_file or "
         "get_microsoft_attachment). Each file is attached byte-for-byte."
     ),
+}
+
+#: The parameter that lifts the summary of the two lists a mail or event read carries.
+_FULL_LISTS_PROPERTY = {
+    "type": "boolean",
+    "description": (
+        "List every link of the body and every inline image with its attachment_id, "
+        "instead of the first links and one entry per repeated image; off by default."
+    ),
+    "default": False,
 }
 
 # ---------------------------------------------------------------------------
@@ -374,9 +363,39 @@ async def _list_outlook_attachments(
     return resp.json().get("value", []), None
 
 
-def _format_outlook_attachments(attachments: list[dict], how_to_read: str) -> str:
+def _inline_image_key(att: dict[str, Any]) -> tuple[str, str, int] | None:
+    """What two copies of one inline image share, or ``None`` for anything else.
+
+    Outlook reuses names such as ``image001.png`` for different pictures, so
+    the name counts only with the type and the exact size; an image whose name
+    or size Graph does not give is never taken for a copy.
+    """
+    name, size = att.get("name"), att.get("size")
+    if not att.get("isInline") or not name or not isinstance(size, int) or size <= 0:
+        return None
+    content_type = (att.get("contentType") or "").lower()
+    if not content_type.startswith("image/") and not (mimetypes.guess_type(name)[0] or "").startswith("image/"):
+        return None
+    return name, content_type, size
+
+
+def _format_outlook_attachments(attachments: list[dict[str, Any]], how_to_read: str, *, full: bool = False) -> str:
+    """The ``Attachments`` block: a line each, the repeated inline images in one line unless *full*.
+
+    A thread carries its signature icons again with every quoted message. Each
+    repeated image keeps the attachment_id of its first copy, so it stays
+    readable; an image listed once (a pasted screenshot) keeps its own line.
+    """
+    copies: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
+    if not full:
+        for att in attachments:
+            if key := _inline_image_key(att):
+                copies.setdefault(key, []).append(att)
+    repeated = {key: group for key, group in copies.items() if len(group) > 1}
     lines = [f"Attachments ({len(attachments)}):"]
     for att in attachments:
+        if repeated and _inline_image_key(att) in repeated:
+            continue
         details = [att.get("contentType") or "unknown type", kilobytes(att.get("size"))]
         kind = _OUTLOOK_ATTACHMENT_KINDS.get(att.get("@odata.type") or "")
         if kind:
@@ -384,6 +403,17 @@ def _format_outlook_attachments(attachments: list[dict], how_to_read: str) -> st
         if att.get("isInline"):
             details.append("inline")
         lines.append(f"- {att.get('name') or 'attachment'} ({', '.join(details)}) - attachment_id: {att.get('id', '')}")
+    if repeated:
+        total = sum(len(group) for group in repeated.values())
+        images = "; ".join(
+            f"{name} ({content_type or 'unknown type'}, {kilobytes(size)}) x{len(group)}"
+            f" - attachment_id: {group[0].get('id', '')}"
+            for (name, content_type, size), group in repeated.items()
+        )
+        lines.append(
+            f"- {total} repeated inline images, {len(repeated)} distinct"
+            f" (full_lists=true lists every attachment_id): {images}"
+        )
     lines.append(how_to_read)
     return "\n".join(lines)
 
