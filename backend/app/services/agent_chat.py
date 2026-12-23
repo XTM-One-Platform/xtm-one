@@ -3148,7 +3148,20 @@ async def run_agent_chat(
             return
         await refund_agentic_usage_for_failure(safe_uuid(_quota_user_id), agent.id, db=db, reason=reason)
 
-    all_kb_ids = list(dict.fromkeys((agent.knowledge_base_ids or []) + user_kb_ids))
+    # What the run changes in the agent, read only in evaluation mode. A
+    # variant's removed elements leave the lists below before any tool or
+    # prompt line is built from them (dev-docs/evaluation-variants.md, 6.3).
+    from app.services.evaluation.overrides import EvaluationOverrides, removed_ids, without
+
+    _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
+    _agent_kb_ids = without(agent.knowledge_base_ids, _overrides.get("removed_knowledge_base_ids"))
+    _agent_mcp_ids = without(agent.mcp_server_ids, _overrides.get("removed_mcp_server_ids"))
+    _agent_custom_tool_ids = without(agent.custom_tool_ids, _overrides.get("removed_custom_tool_ids"))
+    _agent_builtin_tool_ids = without(agent.builtin_tool_ids, _overrides.get("removed_builtin_tool_ids"))
+    _agent_handover_ids = without(agent.handover_agent_ids, _overrides.get("removed_handover_agent_ids"))
+    _removed_providers = removed_ids(_overrides.get("removed_integration_providers"))
+
+    all_kb_ids = list(dict.fromkeys(_agent_kb_ids + user_kb_ids))
     if session_knowledge_base_ids is not None:
         all_kb_ids = list(session_knowledge_base_ids)
     # The workspace's knowledge bases join AFTER any session replacement: a
@@ -3160,7 +3173,7 @@ async def run_agent_chat(
 
         _ws_sources = await turn_sources(db, _ws_knowledge, llm=llm, model=resolved_model)
         all_kb_ids = list(dict.fromkeys(all_kb_ids + turn_read_kb_ids(_ws_knowledge, _ws_sources)))
-    all_mcp_ids = list(dict.fromkeys((agent.mcp_server_ids or []) + user_mcp_ids))
+    all_mcp_ids = list(dict.fromkeys(_agent_mcp_ids + user_mcp_ids))
     if session_mcp_server_ids is not None:
         all_mcp_ids = list(session_mcp_server_ids)
 
@@ -3567,11 +3580,6 @@ async def run_agent_chat(
         )
         resume_proposals = restore_known_secrets(resume_proposals)
 
-        # What the run changes in the agent, read only in evaluation mode.
-        from app.services.evaluation.overrides import EvaluationOverrides
-
-        _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
-
         # Two override paths: evaluations replace the persona wholesale via
         # `evaluation_overrides`; a flow's agent node passes `persona_override`
         # directly (per-node, no evaluation semantics attached).
@@ -3749,25 +3757,28 @@ async def run_agent_chat(
 
         if _effective_skill_ids or _ws_skill_ids:
             _cap_parts: list[str] = []
-            if agent.integration_bindings:
-                _cap_parts.append(f"integrations: {', '.join(agent.integration_bindings.keys())}")
-            if agent.mcp_server_ids:
-                _cap_parts.append(f"{len(agent.mcp_server_ids)} MCP server(s)")
-            if agent.custom_tool_ids:
-                _cap_parts.append(f"{len(agent.custom_tool_ids)} custom tool(s)")
+            _cap_integrations = [
+                slot for slot in agent.integration_bindings or {} if slot.split("#", 1)[0] not in _removed_providers
+            ]
+            if _cap_integrations:
+                _cap_parts.append(f"integrations: {', '.join(_cap_integrations)}")
+            if _agent_mcp_ids:
+                _cap_parts.append(f"{len(_agent_mcp_ids)} MCP server(s)")
+            if _agent_custom_tool_ids:
+                _cap_parts.append(f"{len(_agent_custom_tool_ids)} custom tool(s)")
             # Only the groups this turn can call (#2677).
             from app.services.code_interpreter import callable_builtin_tool_ids
 
             _callable_builtins = callable_builtin_tool_ids(
-                agent.builtin_tool_ids,
+                _agent_builtin_tool_ids,
                 deny_list=getattr(agent, "tool_deny_list", None),
                 allowed_map=getattr(agent, "builtin_allowed_tools", None),
                 withheld=_builtin_groups_withheld(user_id),
             )
             if _callable_builtins:
                 _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")
-            if agent.knowledge_base_ids:
-                _cap_parts.append(f"{len(agent.knowledge_base_ids)} knowledge base(s)")
+            if _agent_kb_ids:
+                _cap_parts.append(f"{len(_agent_kb_ids)} knowledge base(s)")
             _capabilities = "; ".join(_cap_parts) if _cap_parts else "general chat capabilities"
 
             # Catalog in the prompt, bodies through ``load_skill``. Only skills
@@ -4203,13 +4214,15 @@ async def run_agent_chat(
             inherited_template_picks=inherited_template_picks,
             for_no_one=_for_no_one,
         )
+        _resolved_bindings = _resolved_bindings.without_providers(_removed_providers)
         # The account each provider the turn pins (an agent account's,
         # ``pin_bindings``) is bound to, within the providers it may use.
         _turn_pins: dict[str, str] = (
             {
                 _provider: _integration
                 for _provider, _integration in pinned_integrations.items()
-                if allowed_integration_providers is None or _provider in allowed_integration_providers
+                if (allowed_integration_providers is None or _provider in allowed_integration_providers)
+                and _provider not in _removed_providers
             }
             if pinned_integrations and not is_anonymous_user
             else {}
@@ -4270,8 +4283,8 @@ async def run_agent_chat(
         kb_ids = all_kb_ids
         kb_uuids = [uuid.UUID(k) for k in kb_ids] if kb_ids else []
         h_ids: list[uuid.UUID] = []
-        if allow_handover and agent.handover_agent_ids:
-            for _raw_h in agent.handover_agent_ids:
+        if allow_handover and _agent_handover_ids:
+            for _raw_h in _agent_handover_ids:
                 if not _raw_h:
                     continue
                 try:
@@ -4283,7 +4296,7 @@ async def run_agent_chat(
                         agent.slug,
                         _raw_h,
                     )
-            if agent.handover_agent_ids and not h_ids:
+            if not h_ids:
                 logger.warning(
                     "All handover agent ids were invalid and will be skipped (agent=%s slug=%s)",
                     agent.id,
@@ -4676,7 +4689,7 @@ async def run_agent_chat(
         # Resolved here (before the safety anchor) because the quarantine
         # policy below is only needed when a quarantine producer (web_fetch)
         # is actually available this turn.
-        agent_builtin_tool_ids: list[str] = list(agent.builtin_tool_ids or [])
+        agent_builtin_tool_ids: list[str] = list(_agent_builtin_tool_ids)
         if session_builtin_tool_ids is not None:
             agent_builtin_tool_ids = list(session_builtin_tool_ids)
             if not session_tools_from_flow:
@@ -5993,7 +6006,7 @@ async def run_agent_chat(
         # composite in the legacy order (custom first, then MCP).
         from app.services.builtin_tools import load_custom_and_mcp_tools
 
-        all_custom_tool_ids = list(agent.custom_tool_ids or [])
+        all_custom_tool_ids = list(_agent_custom_tool_ids)
         if session_custom_tool_ids is not None:
             all_custom_tool_ids = list(session_custom_tool_ids)
 

@@ -30,11 +30,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
-from app.models.agent_skill import AgentSkill
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationVariant
-from app.models.prompt import Prompt
 from app.services.evaluation.variants.ops import Change, ChangeRefusedError, check_changes, check_name, parse_target
-from app.services.evaluation.variants.resolve import check_against_agent
+from app.services.evaluation.variants.resolve import check_against_agent, element_names
 
 # Enough for any sensitivity sweep a launch's execution cap lets run.
 MAX_VARIANTS_PER_AGENT = 20
@@ -184,19 +182,12 @@ async def copy_variants(db: AsyncSession, source_id: uuid.UUID, target_id: uuid.
 
 
 async def target_names(db: AsyncSession, variants: list[EvaluationVariant]) -> dict[str, str]:
-    """The current name of every Prompt and skill the *variants* target, by target key."""
-    ids: dict[str, set[uuid.UUID]] = {"prompt": set(), "skill": set()}
+    """The current name of every row of this instance the *variants* target, by target key."""
+    targets = []
     for variant in variants:
         for change in variant.changes or []:
             try:
-                target = parse_target(str(change.get("target")))
+                targets.append(parse_target(str(change.get("target"))))
             except ChangeRefusedError:
                 continue
-            if target.element_id is not None and target.kind in ids:
-                ids[target.kind].add(target.element_id)
-    names: dict[str, str] = {}
-    for kind, model in (("prompt", Prompt), ("skill", AgentSkill)):
-        if ids[kind]:
-            for row in await db.execute(select(model.id, model.name).where(model.id.in_(ids[kind]))):
-                names[f"{kind}:{row.id}"] = row.name
-    return names
+    return await element_names(db, targets)

@@ -2900,6 +2900,60 @@ async def _evaluated_turn(
     return offered, answers
 
 
+async def _offered_tools(builtin_tool_ids: list[str], *, evaluation_mode: bool, overrides: dict) -> set[str]:
+    """The tools one turn of an agent binding *builtin_tool_ids* offers the model, with *overrides* passed."""
+    from app.llm.base import ChatResponse
+
+    offered: set[str] = set()
+
+    async def _loop(**kwargs):
+        offered.update(tool.name for tool in kwargs["tools"] or [])
+        return ChatResponse(content="the answer", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent(builtin_tool_ids=builtin_tool_ids)
+    with (
+        patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
+        patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call",
+            new=AsyncMock(return_value={"trace": None, "local_spans": []}),
+        ),
+        patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
+        patch.object(agent_chat_mod, "run_agent_loop", new=_loop),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=_EmptyDB(),  # type: ignore[arg-type]
+            user_id="anonymous",
+            agent=agent,  # type: ignore[arg-type]
+            history=[],
+            user_message="hello",
+            prebuilt_llm=(SimpleNamespace(provider_name="fake"), "fake-model"),
+            evaluation_mode=evaluation_mode,
+            evaluation_overrides=overrides,
+            eval_result_out={} if evaluation_mode else None,
+        )
+    return offered
+
+
+@pytest.mark.asyncio
+async def test_a_variant_s_removed_group_is_absent_from_the_evaluated_turn_and_chat_keeps_it():
+    """``removed_builtin_tool_ids`` leaves the group out of what the model is offered, in an
+    evaluation only: a chat turn handed the same mapping offers the agent as configured."""
+    removed = {"removed_builtin_tool_ids": ["stix_extractor"]}
+    bound = ["stix_extractor", "web"]
+
+    configured = await _offered_tools(bound, evaluation_mode=True, overrides={})
+    evaluated = await _offered_tools(bound, evaluation_mode=True, overrides=removed)
+    chat = await _offered_tools(bound, evaluation_mode=False, overrides=removed)
+    group_only = configured - await _offered_tools(["web"], evaluation_mode=True, overrides={})
+
+    assert group_only, "the group offers tools of its own"
+    assert evaluated == configured - group_only
+    assert chat == await _offered_tools(bound, evaluation_mode=False, overrides={})
+    assert group_only <= chat
+
+
 def _sandbox_case(recorded: list[tuple[str, dict, str]]):
     """A sandbox case replaying *recorded* ``(tool, arguments, output)`` calls
     and simulating any write it does not replay."""
