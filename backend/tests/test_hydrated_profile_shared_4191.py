@@ -98,6 +98,17 @@ async def test_the_cache_stays_bounded(store: dict[str, Any]) -> None:
     assert len(oc._HYDRATED) <= oc._HYDRATED_MAX
 
 
+async def test_a_newer_state_of_the_records_replaces_the_held_one(store: dict[str, Any]) -> None:
+    """#6299: an earlier state answers no read any more; the capped and the whole list are held apart."""
+    row = _row()
+    await oc.hydrated_profile(None, row, whole=True)  # type: ignore[arg-type]
+    for write in range(4):
+        store["fingerprint"] = ("1", str(write), f"t{write}", "0", None, None)
+        await oc.hydrated_profile(None, row)  # type: ignore[arg-type]
+    assert [key[2] for key in oc._HYDRATED] == [True, False]
+    assert [a.name for a in list(oc._HYDRATED.values())[-1].assets_exposure] == ["host-5"]
+
+
 async def test_the_fingerprint_of_an_unreadable_session_is_none() -> None:
     class _Broken:
         async def execute(self, *_a: Any, **_k: Any) -> Any:

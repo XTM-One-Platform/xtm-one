@@ -30,8 +30,11 @@ severity formula and the decision record are ``dev-docs/ctem-scope-gate.md``.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
+import time
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -1446,8 +1449,33 @@ def _build_profile_keys(assets: list[AssetEntry]) -> ProfileKeys:
 
 #: #4671: how many asset lists :func:`profile_keys` keeps an index for (the oldest dropped first).
 PROFILE_KEYS_KEPT = 8
-_PROFILE_KEYS: OrderedDict[int, tuple[Any, int, ProfileKeys]] = OrderedDict()
+#: #6299: seconds an asset list keeps its index after its last use. A list a newer one replaced is never read again,
+#: so with the count alone the last eight lists of 5,000 assets stayed alive in every worker process.
+PROFILE_KEYS_SECONDS = 600.0
+#: ``id(asset list)`` to ``(the list, its length, its index, when it was last used)``, least recently used first.
+_PROFILE_KEYS: OrderedDict[int, tuple[Any, int, ProfileKeys, float]] = OrderedDict()
 _PROFILE_KEYS_LOCK = threading.Lock()
+#: #6299: the :class:`AssetEntry` fields :func:`_build_profile_keys` reads: what an index depends on.
+PROFILE_KEY_FIELDS: tuple[str, ...] = (
+    "name",
+    "external_id",
+    "hostname",
+    "mac",
+    "ip",
+    "products",
+    "device_id",
+    "serial",
+)
+#: #6299: the indexes in use, by the digest of those fields: a sync that only moves ``last_seen`` keeps one index.
+_SHARED_PROFILE_KEYS: weakref.WeakValueDictionary[bytes, ProfileKeys] = weakref.WeakValueDictionary()
+
+
+def _profile_keys_digest(assets: list[AssetEntry]) -> bytes:
+    """#6299: the digest of what the index of *assets* is built from, in the list's order (pure)."""
+    digest = hashlib.blake2b(digest_size=16)
+    for asset in assets:
+        digest.update(repr([getattr(asset, name) for name in PROFILE_KEY_FIELDS]).encode())
+    return digest.digest()
 
 
 def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
@@ -1457,22 +1485,38 @@ def profile_keys(profile: OrganizationProfile) -> ProfileKeys:
     length: a profile the drain keeps is read by every decision of its passes, from the CPU lane's
     threads (hence the lock); a list grown in place is indexed again. #6299: the list, never the
     profile: each read copies the hydrated profile over the same list, so the last eight copies stayed
-    alive here, each with its own index and its own software entries (85,472 on ctem.one).
+    alive here, each with its own index and its own software entries (85,472 on ctem.one). Lists whose assets
+    carry the same keys share one index, and a list unused for :data:`PROFILE_KEYS_SECONDS` is dropped.
     """
     assets = profile.assets_exposure
     key = id(assets)
+    now = time.monotonic()
     with _PROFILE_KEYS_LOCK:
         held = _PROFILE_KEYS.get(key)
         if held is not None and held[0] is assets and held[1] == len(assets):
+            _PROFILE_KEYS[key] = (assets, held[1], held[2], now)
             _PROFILE_KEYS.move_to_end(key)
+            _drop_unused_profile_keys(now)
             return held[2]
-    built = _build_profile_keys(assets)
+    digest = _profile_keys_digest(assets)
     with _PROFILE_KEYS_LOCK:
-        _PROFILE_KEYS[key] = (assets, len(assets), built)
+        shared = _SHARED_PROFILE_KEYS.get(digest)
+    built = shared if shared is not None else _build_profile_keys(assets)
+    with _PROFILE_KEYS_LOCK:
+        built = _SHARED_PROFILE_KEYS.setdefault(digest, built)
+        _PROFILE_KEYS[key] = (assets, len(assets), built, now)
         _PROFILE_KEYS.move_to_end(key)
-        while len(_PROFILE_KEYS) > PROFILE_KEYS_KEPT:
-            _PROFILE_KEYS.popitem(last=False)
+        _drop_unused_profile_keys(now)
     return built
+
+
+def _drop_unused_profile_keys(now: float) -> None:
+    """#6299: drop the lists past the count or unused for too long, oldest use first (under the lock)."""
+    while _PROFILE_KEYS:
+        oldest = next(iter(_PROFILE_KEYS.values()))
+        if len(_PROFILE_KEYS) <= PROFILE_KEYS_KEPT and now - oldest[3] < PROFILE_KEYS_SECONDS:
+            return
+        _PROFILE_KEYS.popitem(last=False)
 
 
 def unmatched_assets_skipped(profile: OrganizationProfile, facts: SignalFacts | None = None) -> bool:

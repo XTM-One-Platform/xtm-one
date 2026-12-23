@@ -121,10 +121,41 @@ async def test_the_decoded_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(source, "_DECODED", {})
     redis = _CountingRedis()
     for n in range(source._DECODED_MAX + 5):
-        await source._store_stack(redis, f"ctem:cases:matcher-stack:v2:test-bound:{n}", [{"n": n}])
-        await source._cached_stack(redis, f"ctem:cases:matcher-stack:v2:test-bound:{n}")
+        await source._store_stack(redis, f"ctem:cases:matcher-stack:v3:test-bound-{n}:0", [{"n": n}])
+        await source._cached_stack(redis, f"ctem:cases:matcher-stack:v3:test-bound-{n}:0")
     assert len(source._DECODED) == source._DECODED_MAX
-    assert "ctem:cases:matcher-stack:v2:test-bound:0" not in source._DECODED
+    assert "ctem:cases:matcher-stack:v3:test-bound-0:0" not in source._DECODED
+
+
+@pytest.mark.asyncio
+async def test_a_new_state_replaces_the_older_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #6299: the matcher stack's key moves with every write of the software store: each state stayed decoded.
+    monkeypatch.setattr(source, "_DECODED", {})
+    redis = _CountingRedis()
+    other = "ctem:cases:matcher-stack:v3:other-organization:1"
+    await source._store_stack(redis, other, [{"n": 0}])
+    await source._cached_stack(redis, other)
+    for n in range(10):
+        key = f"ctem:cases:matcher-stack:v3:organization:{n}"
+        await source._store_stack(redis, key, [{"n": n}])
+        assert await source._cached_stack(redis, key) == [{"n": n}]
+    assert list(source._DECODED) == [
+        other,
+        "ctem:cases:matcher-stack:v3:organization:8",
+        "ctem:cases:matcher-stack:v3:organization:9",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_two_sets_of_ids_are_two_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The last part of a by-id read names other members, never a newer state: none replaces another.
+    monkeypatch.setattr(source, "_DECODED", {})
+    redis = _CountingRedis()
+    keys = [f"ctem:cases:opencti-by-id:v1:user:url:{n}" for n in range(5)]
+    for key in keys:
+        await source._store_opencti_read(redis, key, source.OpenCtiRead([], True))
+        await source._cached_opencti_read(redis, key)
+    assert list(source._DECODED) == keys
 
 
 @pytest.mark.asyncio

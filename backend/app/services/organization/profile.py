@@ -22,6 +22,7 @@ and the fleet runs alike.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import uuid
@@ -1800,7 +1801,7 @@ async def hydrated_profile(
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:
-            assets.append(AssetEntry.model_validate({k: v for k, v in value.items() if k != "software"}))
+            assets.append(_asset_entry({k: v for k, v in value.items() if k != "software"}))
         except ValueError:
             continue  # a record a newer release wrote with a field this one does not know
     groups: list[AssetGroupEntry] = []
@@ -1811,6 +1812,9 @@ async def hydrated_profile(
             continue
     built = profile.model_copy(update={"assets_exposure": assets, "asset_groups": groups})
     if key is not None:
+        # #6299: the earlier states of the same profile and cap answer no read any more: dropped at once.
+        for old in [k for k in _HYDRATED if (k[0], k[2]) == (key[0], key[2])]:
+            del _HYDRATED[old]
         _HYDRATED[key] = built
         while len(_HYDRATED) > _HYDRATED_MAX:
             _HYDRATED.pop(next(iter(_HYDRATED)))
@@ -1821,6 +1825,27 @@ async def hydrated_profile(
 #: Hydrated profiles before the PIR overlay, by (version id, version, whole, records fingerprint), newest last (#4191 S3).
 _HYDRATED: dict[tuple[Any, ...], OrganizationProfile] = {}
 _HYDRATED_MAX = 4
+
+#: #6299: the asset entries in use, by the digest of their record's row, shared by every profile that holds them.
+#: Any record write makes the next read build the whole list again: during an inventory sync ctem.one's worker held
+#: up to 36 lists of 5,000 entries, one record or a few apart. Weak: an entry no profile holds goes with the last one.
+_SHARED_ASSETS: weakref.WeakValueDictionary[bytes, AssetEntry] = weakref.WeakValueDictionary()
+
+
+def _asset_entry(row: dict[str, Any]) -> AssetEntry:
+    """#6299: the shared asset entry of a record's *row*. Read-only: other profiles hold the same object.
+
+    A row without an external id gets an entry of its own: a save writes the id it gives the row back on the
+    entry (``asset_records.apply_profile_lists``).
+    """
+    if not row.get("external_id"):
+        return AssetEntry.model_validate(row)
+    key = hashlib.blake2b(json.dumps(row, sort_keys=True, default=str).encode(), digest_size=16).digest()
+    held = _SHARED_ASSETS.get(key)
+    if held is None:
+        held = AssetEntry.model_validate(row)
+        _SHARED_ASSETS[key] = held
+    return held
 
 
 async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> tuple[Any, ...] | None:
