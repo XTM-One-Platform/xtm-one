@@ -16,8 +16,8 @@
 An A2A task runs as its exposure's run-as identity (``exposure.resolve_run_as``):
 for a built-in agent, the account it was seeded with, usually an administrator.
 The caller is still an external partner, like a channel sender with no
-account, so the platform-builder surface must not act with that identity's
-reach for it: no trace inspection (an agent's traces hold its users'
+account, so the platform-builder surface of its turn must not act with that
+identity's reach for it: no trace inspection (an agent's traces hold its users'
 conversations), and only the read half of the agent builder, acting as an
 anonymous caller. ``agent_chat._turn_trace_tool_ids`` and
 ``agent_chat._platform_builder_actor`` read this scope.
@@ -28,6 +28,12 @@ background delegation crosses to the worker, so its execution payload carries
 ``PARTNER_TASK_PAYLOAD_KEY`` and the sub-agent adapter reopens the scope. An
 assignment run the task starts records the same keys on its ``trigger_payload``
 (``partner_scoped_payload``) and the assignment adapter reopens the scope.
+
+An assignment run is built by ``assignment_engine`` with its own agent's
+configured tools, as the run's acting user: the builder, flow, insights, fleet
+and ROI tools that agent carries are wired as in any other run. The scope still
+withholds the trace tools and ``computer_use`` there, and still limits
+``list_runs``, ``get_run`` and ``list_work_items`` to the partner.
 
 The scope also carries the partner principal that sent the task (its exposure
 and OAuth client), so the one read the anonymous builder lends a partner task,

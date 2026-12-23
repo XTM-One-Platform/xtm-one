@@ -157,12 +157,14 @@ closed rather than inventing an identity.
 ### What a partner's task can reach
 
 **Everything the agent can, as the run-as user, except the platform-builder
-surface.** An exposed agent answers a partner with its own full configuration —
-every built-in and custom tool, every MCP server, every knowledge base, both
+surface of its own turn.** An exposed agent answers a partner with its own full
+configuration — every built-in and custom tool, every MCP server, every knowledge base, both
 halves of its integration bindings, and every peer it may hand over to
 (consult, transfer or background delegation alike). The boundary is the
 identity above, not a tool list, so **the check to make before binding is what
-that user can reach**. There is no per-exposure tool allow-list.
+that user can reach**. There is no per-exposure tool allow-list. An agent that
+can start assignments (`delegate_to_assignment`) also reaches what those
+assignments' agents carry, as described below.
 
 The one narrowing: a partner is an external caller, like a channel
 sender with no account, however privileged the run-as identity is. The A2A
@@ -171,22 +173,38 @@ every in-process hop inherits with the asyncio context, a background
 delegation carries in its execution payload (`a2a_partner_task`), and an
 assignment run the task starts (`delegate_to_assignment`, then whatever that run
 chains) records on its `trigger_payload` (`assignment_engine.trigger_assignment`,
-`trigger_or_queue_assignment`; `partner_scope.partner_scoped_payload`, which drops the scope keys a caller's payload names, so a delivery folded into a waiting run brings none), reopened by the assignment worker. In it:
+`trigger_or_queue_assignment`; `partner_scope.partner_scoped_payload`, which drops the scope keys a caller's payload names, so a delivery folded into a waiting run brings none), reopened by the assignment worker.
 
-| Surface | What the task gets |
-| --- | --- |
-| Trace inspection (`inspect_my_traces`, `inspect_agent_traces`, `get_trace_payload`) | Nothing, explicit or implied by `agent_builder` (`agent_chat._turn_trace_tool_ids`, `traces.may_read_agent_traces`): an agent's traces hold its users' conversations |
-| `agent_builder` | Its reviewed read half only (`mcp_xtm.XTM_MCP_READ_TOOLS`), acting as an anonymous caller: company-managed entities, no write tool wired (`agent_chat._platform_builder_actor`) |
-| `list_runs`, `get_run` | The run history of the same partner's own tasks only (`a2a/partner_runs.py`): the runs its A2A tasks started and the runs those spawned through `parent_run_id`, each naming its partner task; the delivered result only for the run a task maps to, never a prompt, tool call or trace. Scoped by the partner principal (exposure and OAuth client, carried by the scope and by a delegation's `a2a_partner_principal` payload key), never by the run-as identity; any other run answers like an unknown id |
-| `list_work_items` | The tickets the same partner's own tasks filed only (`a2a/partner_runs.partner_work_items_clause`): the items whose `origin_run_id` is a run of that partner's run tree, on top of the desk's scope, so one call reads the status of every ticket the partner filed. Another partner's tickets and the run-as identity's other items are never listed. The scope line of the answer (list, empty answer, grouped count) states this limit, and names the home fleet when the row below applies (`partner_work_items_limit`, #6486). The run tree is read once per call, before the listing (`partner_filing_run_ids`, #6487) |
-| `list_work_items`, exposure opted in | Also the work items of the exposed agent's home fleet (`a2a/partner_runs.partner_fleet_work_items_clause`, #2202) when the live exposure carries `partner_fleet_reads` (off by default) |
-| `list_fleets`, `get_fleet`, `get_fleet_health` | Wired in every partner task that names its partner (`agent_chat._add_partner_fleet_tools`), scoped by `a2a/partner_fleet.py` (#2202): with `partner_fleet_reads` off (the default) or the exposure revoked every call refuses; on, the three answer the exposed agent's HOME fleet alone, `list_fleets` adds the running build, any other fleet answers like an unknown id and `get_fleet_health` never applies a fix. Read at each call, never cached on the task. No fleet write is registered |
-| Owner reads, exposure opted in (#2638) | With `partner_owner_reads` on (off by default, `PUT .../a2a/partner-owner-reads`, audited) the three fleet reads answer every fleet the run-as identity (the owner) reads, and `list_runs` / `get_run` answer the runs it sees (`run_visible_filter`: own and company-managed, never `scope=all` nor the admin bypass), both with the running build. It wins over the #2202 home-fleet scope and the partner's own-runs scope. `a2a/partner_owner_reads.py`: read at each call; every lent read writes one system audit row (actor `a2a-partner-owner-reads`, anchored on the owner, entity `a2a_task`) naming the partner task (`PartnerPrincipal.task_id`). Writes stay unregistered and the builder stays anonymous |
-| `flow_builder`, the evaluation tools | Not wired |
-| `computer_use` (runners) | Not wired, withheld with its reason so the model is told why (`partner_scope.withhold_runner_tools`, called by the agent chat and the assignment builders, so an assignment run the task started gets none either): the suite would drive the run-as identity's enrolled machines. No exposure opts in |
-| Everything else | Unchanged, as the run-as user |
+The scope does not give a turn and an assignment run the same tools. The
+partner's own turn, and any consult, transfer or background delegation, is built
+by the agent chat, which leaves out most of the platform-builder surface. An
+assignment run is built by the assignment engine with the tools its own agent is
+configured with, as the run's acting user: whoever started it, so the task's
+run-as user for a run `delegate_to_assignment` starts, else the assignment's
+run-as user or owner (`assignment_engine._execution_identity`). There the scope
+withholds the runners and the trace tools, and limits `list_runs`, `get_run` and
+`list_work_items` to the partner. A consult, transfer or background delegation
+made from such a run is a turn again, and gets the turn's column.
 
-A channel sender with no account gets the same builder surface.
+**Before exposing an agent that can start assignments, check the assignments it
+can start, the tools of their agents and what the acting user may do with them.**
+
+| Surface | In the partner's own turn | In an assignment run the turn starts |
+| --- | --- | --- |
+| Trace inspection (`inspect_my_traces`, `inspect_agent_traces`, `get_trace_payload`) | Nothing, explicit or implied by `agent_builder` (`agent_chat._turn_trace_tool_ids`, `traces.may_read_agent_traces`): an agent's traces hold its users' conversations | Nothing either: the same rule reads the scope (`assignment_engine._add_run_trace_tools`) |
+| `agent_builder` | Its reviewed read half only (`mcp_xtm.XTM_MCP_READ_TOOLS`), acting as an anonymous caller: company-managed entities, no write tool wired (`agent_chat._platform_builder_actor`) | The whole group when the run's agent carries it, write tools included, as the acting user; an administrator-only function is wired for an administrator alone (`builtin_tool_wiring.caller_may_run`) |
+| `list_runs`, `get_run` | The run history of the same partner's own tasks only (`a2a/partner_runs.py`): the runs its A2A tasks started and the runs those spawned through `parent_run_id`, each naming its partner task; the delivered result only for the run a task maps to, never a prompt, tool call or trace. Scoped by the partner principal (exposure and OAuth client, carried by the scope and by a delegation's `a2a_partner_principal` payload key), never by the run-as identity; any other run answers like an unknown id | The same answers, when the run's agent carries `agent_builder` |
+| `list_work_items` | The tickets the same partner's own tasks filed only (`a2a/partner_runs.partner_work_items_clause`): the items whose `origin_run_id` is a run of that partner's run tree, on top of the desk's scope, so one call reads the status of every ticket the partner filed. Another partner's tickets and the run-as identity's other items are never listed. The scope line of the answer (list, empty answer, grouped count) states this limit, and names the home fleet when the row below applies (`partner_work_items_limit`, #6486). The run tree is read once per call, before the listing (`partner_filing_run_ids`, #6487) | The same limit, on top of the scope of the run's agent |
+| `list_work_items`, exposure opted in | Also the work items of the exposed agent's home fleet (`a2a/partner_runs.partner_fleet_work_items_clause`, #2202) when the live exposure carries `partner_fleet_reads` (off by default) | The same |
+| `list_fleets`, `get_fleet`, `get_fleet_health` | Wired in every partner task that names its partner (`agent_chat._add_partner_fleet_tools`), scoped by `a2a/partner_fleet.py` (#2202): with `partner_fleet_reads` off (the default) or the exposure revoked every call refuses; on, the three answer the exposed agent's HOME fleet alone, `list_fleets` adds the running build, any other fleet answers like an unknown id and `get_fleet_health` never applies a fix. Read at each call, never cached on the task. No fleet write is registered | The partner reads are not wired and neither opt-in applies. An agent that carries `fleets` gets the whole suite, writes included, as the acting user; any other gets no fleet tool |
+| Owner reads, exposure opted in (#2638) | With `partner_owner_reads` on (off by default, `PUT .../a2a/partner-owner-reads`, audited) the three fleet reads answer every fleet the run-as identity (the owner) reads, and `list_runs` / `get_run` answer the runs it sees (`run_visible_filter`: own and company-managed, never `scope=all` nor the admin bypass), both with the running build. It wins over the #2202 home-fleet scope and the partner's own-runs scope. `a2a/partner_owner_reads.py`: read at each call; every lent read writes one system audit row (actor `a2a-partner-owner-reads`, anchored on the owner, entity `a2a_task`) naming the partner task (`PartnerPrincipal.task_id`). Writes stay unregistered and the builder stays anonymous | `list_runs` and `get_run` as in the turn, when the run's agent carries `agent_builder`; the fleet reads follow the row above |
+| `flow_builder`, the evaluation tools | Not wired | Wired when the run's agent carries them (the evaluation tools come with `agent_builder`), as the acting user |
+| `computer_use` (runners) | Not wired, withheld with its reason so the model is told why (`partner_scope.withhold_runner_tools`, called by the agent chat and the assignment engine): the suite would drive the run-as identity's enrolled machines. No exposure opts in | Not wired either, withheld with the same reason |
+| `platform_insights`, `roi` | Not wired | Wired when the run's agent carries them, as the acting user; `platform_insights` includes its trace and session listings |
+| Everything else | Unchanged, as the run-as user | What the run's agent is configured with, as the acting user |
+
+A channel sender with no account gets the same builder surface as the partner's
+own turn.
 
 A platform tool the agent carries and such a turn leaves out is withheld by name
 with its reason (`agent_chat._withhold_account_tools`: one reason for a partner's

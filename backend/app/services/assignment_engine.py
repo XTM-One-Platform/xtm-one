@@ -10877,8 +10877,9 @@ def _acting_identity(user_id: _uuid.UUID | None, agent: Agent | None) -> _uuid.U
 def _with_partner_scope(payload: dict | None) -> dict | None:
     """*payload* recording the partner-task scope a partner's task starts the run in, and no other.
 
-    The assignment worker reopens it (``orchestration_adapters.assignment``), so
-    the run gets what the task's own turn gets (``a2a.partner_scope``)."""
+    The assignment worker reopens it (``orchestration_adapters.assignment``). The
+    run keeps its own agent's configured tools, as its acting user; what the scope
+    changes there is listed in ``a2a.partner_scope``."""
     from app.a2a.partner_scope import partner_scoped_payload
 
     return partner_scoped_payload(payload)
