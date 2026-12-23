@@ -279,7 +279,7 @@ CASELESS_DEPLOY_RULE = (
     "follows the fleet's autonomy level and pins. When it waits, the gap item is that decision: needs_human "
     f"with an ask card whose options are {GAP_DEPLOY} (the rule is deployed alert-only, then re-tested), "
     f"accept_unmet and declined, recommending {GAP_DEPLOY}. When it does not wait, deploy now. The gap "
-    "item carries the drafted rule's exact text in its payload as approved_artefact, and the deploy brief "
+    "item carries the drafted rule's exact text in its payload as rule_draft, and the deploy brief "
     "carries that text verbatim, never a pointer to the task or run that drafted it (#5453). Once "
     "deployed, note the rule ids and the rollback on the gap item and create its re-test item keyed "
     f"{RETEST_PREFIX} followed by the same ids, owned by you, with rule_ids and rollback in its payload. A "

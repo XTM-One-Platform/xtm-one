@@ -316,6 +316,46 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
     return fit(effect, MAX_EFFECT_CHARS)
 
 
+def _rule_slot(entry: dict[str, Any]) -> str:
+    """Which gap of a card a drafted rule belongs to: its technique, else its inject. Pure."""
+    from app.services.ctem_cases_view import normalised_technique
+
+    return normalised_technique(entry.get("technique")) or f"inject-{str(entry.get('inject_id') or '').strip()}"
+
+
+def refresh_drafted_rule(payload: dict[str, Any], detail: dict[str, Any], description: object = None) -> bool:
+    """Write the rule a new sighting drafted on an open gap card's *payload* (#6542); whether the card shows a new text.
+
+    The gap the card was filed for keeps its rule in ``rule_draft`` and ``rule_language``: a changed draft
+    replaces them. Another technique of the same fix keeps its own rule in ``rule_drafts``, so its rule is
+    shown beside the first and never replaces it. A draft with no language keeps the one its gap had, as the
+    case's gap record does. The caller writes it only while the card waits for its answer. *description* is
+    the card's, read for a card filed before #6542, whose rule is only there. Mutates *payload*.
+    """
+    from app.services.decision_artifacts import RULE_DRAFTS_KEY, decision_artifacts, drafted_rule_block
+
+    rule = str(detail.get("rule_draft") or "").strip()
+    if not rule:
+        return False
+    shown = {artifact["code"] for artifact in decision_artifacts(payload, description=description)}
+    language = str(detail.get("rule_language") or "").strip() or None
+    slot = _rule_slot(detail)
+    if slot == _rule_slot(payload):
+        block = drafted_rule_block(description)
+        payload["rule_language"] = language or payload.get("rule_language") or (block[0] if block else None)
+        payload["rule_draft"] = rule
+        return rule not in shown
+    stored = payload.get(RULE_DRAFTS_KEY)
+    drafts = [dict(d) for d in (stored if isinstance(stored, list) else []) if isinstance(d, dict)]
+    kept = next((d for d in drafts if _rule_slot(d) == slot), None)
+    if kept is None:
+        kept = {"technique": detail.get("technique"), "inject_id": detail.get("inject_id")}
+        drafts.append(kept)
+    kept.update(rule_draft=rule, rule_language=language or kept.get("rule_language"))
+    payload[RULE_DRAFTS_KEY] = drafts
+    return rule not in shown
+
+
 def item_identity(
     correlation_key: str, payload: dict[str, Any] | None, texts: list[str], event_detail: dict[str, Any] | None
 ) -> tuple[str, str, str] | None:

@@ -760,6 +760,8 @@ async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
 
 #: The card room of a detection gap's context: the case and the opening of its remediation (#3333).
 GAP_CONTEXT_CHARS = 400
+#: How many times a new sighting rebuilds its note when the gap item moves under it (#6542).
+GAP_NOTE_ATTEMPTS = 5
 
 #: What stands in place of a remediation sentence left off the card for an id it holds (#5531).
 GAP_ID_SENTENCE = "(Detail with its id in the item description.)"
@@ -4444,10 +4446,45 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _note_desk_gap(filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None) -> bool:
         """A note on the gap's open decision item naming this simulation (#4380); whether it was written.
 
-        The drafted rule is repeated only when it changed from the one the case recorded.
+        The drafted rule is repeated only when it changed. #6542: while the card waits for its answer, a
+        changed draft is also written in its payload, so the person reads the current rule; once answered,
+        the rule fields never change. The write is refused when the item moved since it was read (an answer
+        landing in between): the item is read again and the note rebuilt from what it holds.
         """
         from app.services.company_managed_writes import agent_writer
-        from app.services.work_item import update_work_item
+        from app.services.work_item import WorkItemMovedError, get_work_item, update_work_item
+
+        item_id = str(filed.get("id"))
+        current: dict[str, Any] | None = filed
+        try:
+            for _attempt in range(GAP_NOTE_ATTEMPTS):
+                if current is None:
+                    return False
+                note, payload, card = _gap_note(current, detail, before)
+                try:
+                    await update_work_item(
+                        item_id,
+                        user_id=str(scope),
+                        note=note,
+                        stamp_note=True,
+                        payload=payload,
+                        expect_updated_at=current.get("updated_at") if payload is not None else None,
+                        writer=agent_writer(is_company_managed=False, agent_id=agent_id),
+                        **card,
+                    )
+                    return True
+                except WorkItemMovedError:
+                    current = await get_work_item(item_id, user_id=str(scope))
+            logger.warning("CTEM case detection gap: item %s kept moving, note not written", item_id)
+        except Exception:
+            logger.warning("CTEM case detection gap: note on item %s not written", item_id, exc_info=True)
+        return False
+
+    def _gap_note(
+        filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None
+    ) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
+        """The note, the payload and the card fields a new sighting writes on the gap item *filed*, as read."""
+        from app.services.ctem_detection_gap_merge import refresh_drafted_rule
 
         technique = f", technique {detail['technique']}" if detail.get("technique") else ""
         lines = [
@@ -4456,10 +4493,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ]
         if detail.get("evidence"):
             lines.append(f"Evidence: {detail['evidence']}")
-        rule = detail.get("rule_draft")
-        if rule and rule != (before or {}).get("rule_draft"):
-            lines.append(f"Drafted rule refreshed ({detail.get('rule_language') or 'rule'}):\n{rule}")
         payload = dict(filed.get("payload") or {}) if isinstance(filed.get("payload"), dict) else None
+        rule = detail.get("rule_draft")
+        changed = bool(rule and rule != (before or {}).get("rule_draft"))
+        heading = "Drafted rule refreshed"
+        if payload is not None and rule:
+            if filed.get("needs_human") and str(filed.get("status") or "") not in ("done", "cancelled"):
+                changed = refresh_drafted_rule(payload, detail, filed.get("description"))
+            else:
+                # Compared on a copy: an answered card keeps the rule the person answered on.
+                changed = changed and refresh_drafted_rule(dict(payload), detail, filed.get("description"))
+                heading = "Rule drafted after the answer, not the one the person answered on"
+        if changed:
+            lines.append(f"{heading} ({detail.get('rule_language') or 'rule'}):\n{rule}")
         card: dict[str, Any] = {}
         if payload is not None:
             before_techniques = [str(v) for v in (payload.get("techniques") or []) if v]
@@ -4470,20 +4516,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     listed.append(str(value))
                 payload[name] = listed
             card = _refreshed_gap_card(filed, payload, detail, before_techniques)
-        try:
-            await update_work_item(
-                str(filed.get("id")),
-                user_id=str(scope),
-                note="\n".join(lines),
-                stamp_note=True,
-                payload=payload,
-                writer=agent_writer(is_company_managed=False, agent_id=agent_id),
-                **card,
-            )
-        except Exception:
-            logger.warning("CTEM case detection gap: note on item %s not written", filed.get("id"), exc_info=True)
-            return False
-        return True
+        return "\n".join(lines), payload, card
 
     def _refreshed_gap_card(
         filed: dict[str, Any], payload: dict[str, Any], detail: dict[str, Any], before: list[str]
@@ -4918,6 +4951,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "fix": _fix_of_key(decision_key),
                 "injects": [i for i in [detail.get("inject_id")] if i],
                 **card_fix,
+                # #6542: the exact rule the person approves, shown as the card's artifact and read by the deploy.
+                **{name: detail.get(name) for name in ("rule_draft", "rule_language") if detail.get("rule_draft")},
             },
             needs_human=True,
             ask=ask,

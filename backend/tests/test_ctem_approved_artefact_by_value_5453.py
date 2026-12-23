@@ -75,7 +75,12 @@ def test_coordinator_holds_the_case_tools_it_is_told_to_read_with() -> None:
 
 
 def test_the_detection_desk_deploy_brief_carries_the_rule_text() -> None:
-    assert "approved_artefact" in desk.CASELESS_DEPLOY_RULE
+    # #6542: the gap item names its rule as the tool writes it, never under a second name.
+    assert "in its payload as rule_draft" in desk.CASELESS_DEPLOY_RULE
+    assert "approved_artefact" not in desk.CASELESS_DEPLOY_RULE
     assert "never a pointer to the task or run that drafted it" in desk.CASELESS_DEPLOY_RULE
     persona = (_PERSONAS / "openaev-detection-desk-orchestrator.md").read_text(encoding="utf-8")
     assert "the deploy brief to the Remediation Coordinator carries that text verbatim" in persona
+    assert "in its payload as `rule_draft`" in persona and "approved_artefact" not in persona
+    coordinator = (_PERSONAS / "ctem-remediation-coordinator.md").read_text(encoding="utf-8")
+    assert "`rule_draft` for a detection gap" in coordinator

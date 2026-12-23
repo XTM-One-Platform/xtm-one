@@ -3034,6 +3034,10 @@ def parse_expect_updated_at(value: str | datetime | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+class WorkItemMovedError(ValueError):
+    """A conditional write refused because the item changed since the writer read it (#4928, #6542)."""
+
+
 def refuse_moved_since_read(item: WorkItem, expected_at: datetime) -> None:
     """Refuse a write built from a read the item has moved past (#4928).
 
@@ -3049,7 +3053,7 @@ def refuse_moved_since_read(item: WorkItem, expected_at: datetime) -> None:
         stored = stored.replace(tzinfo=UTC)
     if stored == expected_at:
         return
-    raise ValueError(
+    raise WorkItemMovedError(
         f"work item {item.id} changed since your read (updated_at {stored.isoformat()}, you read "
         f"{expected_at.isoformat()}): nothing was written. Read it again (get_work_item), rebuild "
         "the change from what it holds now, and write with the new updated_at."

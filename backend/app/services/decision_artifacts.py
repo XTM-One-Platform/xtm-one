@@ -19,6 +19,8 @@ its text only inside its context (``Folded draft <key>:`` and ``Drafted text:`` 
 artifact: title, technique, language and the code itself, read from what the item already keeps:
 
 - its own payload fields ``rule_draft`` (else ``approved_artefact``) and ``rule_language``;
+- each entry of ``payload.rule_drafts``: the rule another technique brought to a gap card that groups
+  several techniques of one fix (#6542);
 - each entry of ``payload.folded_artefacts`` (#5558) that drafts a change;
 - else the ``Drafted rule (<language>):`` block of a desk gap card's description.
 
@@ -37,6 +39,9 @@ CODE_CAP = 20000
 MAX_ARTIFACTS = 50
 #: The block a desk gap card writes its drafted rule under, last in its description (#4380).
 _DRAFTED_RULE = re.compile(r"(?:^|\n)Drafted rule \(([^)\n]*)\):\n(.+)\Z", re.DOTALL)
+#: The payload key of the rules the other techniques of a grouped gap card brought (#6542): a list of
+#: ``{technique, inject_id, rule_draft, rule_language}``, one per technique, the card's own rule left in ``rule_draft``.
+RULE_DRAFTS_KEY = "rule_drafts"
 #: The payload key of the folded entries (``work_item_case_decision_fold.FOLDED_ARTEFACTS_KEY``).
 _FOLDED_KEY = "folded_artefacts"
 
@@ -79,6 +84,13 @@ def artifact_of(entry: object, *, key: str = "", title: str = "", description: o
     }
 
 
+def _grouped_artifacts(entry: Mapping[str, Any], *, key: str = "") -> list[dict[str, Any]]:
+    """The artifacts of the rules the other techniques of a grouped card brought (#6542). Pure."""
+    drafts = entry.get(RULE_DRAFTS_KEY)
+    made = (artifact_of(draft, key=key) for draft in (drafts if isinstance(drafts, list) else []))
+    return [artifact for artifact in made if artifact is not None]
+
+
 def reference_line(artifact: Mapping[str, Any]) -> str:
     """The one line a context carries instead of an artifact's text (#5742). Pure."""
     what = " ".join(str(artifact.get(n) or "").strip() for n in ("language", "technique")).strip()
@@ -97,10 +109,13 @@ def decision_artifacts(payload: object, *, title: str = "", description: object 
     own = artifact_of({k: v for k, v in payload.items() if k != "key"}, key="", title=title, description=description)
     if own is not None:
         found.append(own)
+    found += _grouped_artifacts(payload)
     for entry in payload.get(_FOLDED_KEY) or []:
         made = artifact_of(entry)
         if made is not None:
             found.append(made)
+        if isinstance(entry, Mapping):
+            found += _grouped_artifacts(entry, key=_text(entry.get("key"), 300))
     seen: set[str] = set()
     unique = []
     for artifact in found:
