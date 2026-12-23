@@ -95,6 +95,7 @@ async def test_a_stale_card_write_is_refused_and_the_retry_names_both_runs_addit
                 assert name in validate["effect"]
             # An answer moves the item too (#6542): a refresh built before it is refused and the answer stays.
             await wi_service.answer_work_item(card_id, user_id=uid, option="validate", writer=writer)
+            assert retried is not None
             with pytest.raises(wi_service.WorkItemMovedError):
                 await wi_service.update_work_item(
                     card_id,
@@ -105,6 +106,7 @@ async def test_a_stale_card_write_is_refused_and_the_retry_names_both_runs_addit
                     writer=writer,
                 )
             answered = await wi_service.get_work_item(card_id, user_id=uid)
+            assert answered is not None
             assert answered["payload"]["answer"]["option"] == "validate"
             assert "rule_draft" not in answered["payload"]
             # A write with no guard keeps today's behaviour.

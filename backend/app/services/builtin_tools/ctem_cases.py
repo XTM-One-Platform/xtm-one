@@ -4952,9 +4952,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "injects": [i for i in [detail.get("inject_id")] if i],
                 **card_fix,
                 # #6542: the exact rule the person approves, shown as the card's artifact and read by the deploy.
-                **{
-                    name: detail.get(name) for name in ("rule_draft", "rule_language") if detail.get("rule_draft")
-                },
+                **{name: detail.get(name) for name in ("rule_draft", "rule_language") if detail.get("rule_draft")},
             },
             needs_human=True,
             ask=ask,

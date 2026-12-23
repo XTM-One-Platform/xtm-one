@@ -89,7 +89,7 @@ def items(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 @pytest.fixture
 def validated(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
-    async def _for_ref(_db: object, **_kw: object) -> list:
+    async def _for_ref(_db: object, **_kw: object) -> list[Any]:
         return [env.case.id]
 
     monkeypatch.setattr(store, "case_ids_for_validation_ref", _for_ref)
@@ -110,7 +110,7 @@ async def _propose(case_env: SimpleNamespace, simulation: str, rule: str, **kw: 
         rule_draft=rule,
         **call,
     )
-    return json.loads(answer)
+    return dict(json.loads(answer))
 
 
 def _shown(item: dict[str, Any]) -> list[tuple[str | None, str]]:
