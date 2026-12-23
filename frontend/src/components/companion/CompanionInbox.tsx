@@ -25,7 +25,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlarmClock, Bell, Bot, CheckCheck, CheckCircle2, Database, Hand, ShieldAlert, Sparkles, Users } from "lucide-react";
+import { AlarmClock, Bell, Bot, CheckCheck, CheckCircle2, Database, Hand, Info, LogIn, ShieldAlert, Sparkles, Users } from "lucide-react";
 
 import { ActionProposalList } from "@/components/ui/action-proposal";
 import { Button } from "@/components/ui/button";
@@ -49,6 +49,8 @@ function KindIcon({ item }: { item: NotificationItem }) {
   if (item.kind === "agent_message") return <Bot className={cn(className, "text-filigran-ia-primary")} aria-hidden="true" />;
   if (item.kind === "builtin_tools_outside_allowlist") return <Sparkles className={cn(className, "text-accent")} aria-hidden="true" />;
   if (item.kind === "shared_agent_lending") return <Users className={cn(className, "text-accent")} aria-hidden="true" />;
+  if (item.kind === "integration_sign_in") return <LogIn className={cn(className, "text-accent")} aria-hidden="true" />;
+  if (item.kind === "notice") return <Info className={cn(className, "text-accent")} aria-hidden="true" />;
   if (item.kind === "organization_import") {
     // A background platform import ended (#5216): failed in the error tone.
     return <Database className={cn(className, item.critical ? "text-feedback-error-primary" : "text-accent")} aria-hidden="true" />;

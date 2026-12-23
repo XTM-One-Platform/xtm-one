@@ -143,6 +143,36 @@ describe("CompanionInbox", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("opens the integration a colleague asks to sign in to (#6552)", async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === "/notifications") {
+        return {
+          unread_count: 1,
+          read_at: null,
+          items: [
+            {
+              id: "44444444-4444-4444-8444-444444444444",
+              kind: "integration_sign_in",
+              created_at: new Date().toISOString(),
+              route: "/runs",
+              title: "Sign in to 'Signature service'",
+              subtitle: "Integrations",
+              summary: "Ana asks you to sign in to 'Signature service' with your own account.",
+              critical: false,
+              run_id: null,
+              unread: true,
+            },
+          ],
+        } satisfies NotificationFeed;
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    draw();
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in to 'Signature service'/ }));
+    expect(await screen.findByText("Runs page")).toBeTruthy();
+    expect(api.post).toHaveBeenCalledWith("/notifications/44444444-4444-4444-8444-444444444444/dismiss");
+  });
+
   it("marks everything read on the server", async () => {
     api.post.mockResolvedValueOnce({ ...FEED, unread_count: 0 });
     draw();

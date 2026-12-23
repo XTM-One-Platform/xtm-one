@@ -196,7 +196,7 @@ async def _notify_admins(db: AsyncSession, *, title: str, summary: str, extra: d
             title=title,
             summary=summary,
             source_label="Assignments",
-            extra_data={"notification_source": NOTIFICATION_SOURCE, "path": "/assignments", **extra},
+            extra_data={"notification_source": NOTIFICATION_SOURCE, "path": "/operations/executions", **extra},
         )
     return len(admin_ids)
 

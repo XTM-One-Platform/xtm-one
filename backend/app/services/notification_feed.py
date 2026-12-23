@@ -14,7 +14,10 @@ The items come from the two sources the bell always read:
   ``notify_on_complete``), through ``GET /assignments/runs/all``'s own query,
   visibility included;
 * the person's ``Activity`` rows of the notification types
-  (:data:`BELL_ACTIVITY_TYPES`), routed by their ``notification_source``;
+  (:data:`BELL_ACTIVITY_TYPES`), routed by their ``notification_source``. A
+  source with no kind of its own is a ``notice`` (:data:`NOTICE_SOURCES`), and
+  one the bell must not show is listed in :data:`HIDDEN_SOURCES`: a row is
+  never dropped because nobody taught this module its source (#6552);
 * the work items waiting for the person (#9437): the
   population of the dashboard notice, one entry per item, unless the person
   turned them off (``User.notify_waiting_work_items``). Answering the item
@@ -46,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.base import strip_artifact_markers
 from app.models.notification_read_state import NotificationReadState
-from app.services.decision_links import decision_link, flow_run_link, run_link
+from app.services.decision_links import OPERATIONS_HOME, decision_link, flow_run_link, run_link
 
 #: Activity types an integration auth failure is recorded under (#3218).
 AUTH_FAILURE_ACTIVITY_TYPES: tuple[str, ...] = ("assignment_auth_quarantine", "assignment_auth_failure")
@@ -84,6 +87,8 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "dashboard_alert",
     "shared_agent_lending",
     "organization_import",
+    "integration_sign_in",
+    "notice",
 )
 
 #: The decision kind: every human gate.
@@ -97,6 +102,41 @@ URGENT_KINDS: frozenset[str] = DECISION_KINDS
 #: The decision kinds: an entry of one of them that still waits carries
 #: ``awaiting_answer`` and stays unread until answered (#991).
 UNREAD_UNTIL_ANSWERED_KINDS: frozenset[str] = DECISION_KINDS
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeSource:
+    """How the bell presents a ``notification_source`` that has no kind of its own."""
+
+    #: The page opened when the row carries no usable ``path``.
+    route: str
+    #: The line under the title when the row names no sender.
+    subtitle: str
+    #: Whether it rings a linked phone too: only what stopped working until the
+    #: person acts. The others wait in the bell and the companion's Inbox.
+    phone: bool
+
+
+#: The sources shown as a ``notice``, each opening its own ``path`` (#6552).
+NOTICE_SOURCES: dict[str, NoticeSource] = {
+    "integration_invalid": NoticeSource("/integrations", "Integrations", phone=True),
+    "integration_a2a_credential": NoticeSource("/integrations", "Integrations", phone=True),
+    "agentic_quota_exhausted": NoticeSource("/agents", "Agentic quota", phone=True),
+    "assignment_queue_starvation": NoticeSource("/operations/executions", "Assignments", phone=True),
+    "embedding_default_cleared": NoticeSource("/settings/ai/models", "AI and models", phone=True),
+    "work_item_decision_unreachable": NoticeSource("/tasks/work-items", "Work items", phone=True),
+    "fleet_run_budget": NoticeSource("/fleets", "Fleet run budget", phone=False),
+    "ctem_scanner_egress": NoticeSource("/ctem/cases", "CTEM validation", phone=False),
+    "unpriced_models": NoticeSource("/settings/usage/pricing", "Model pricing", phone=False),
+    "user_deactivation": NoticeSource("/users-and-groups", "Users", phone=False),
+    "work_item_teams_not_sent": NoticeSource("/tasks/work-items", "Work items", phone=False),
+}
+#: A source nobody declared yet: shown, never pushed.
+UNDECLARED_NOTICE = NoticeSource(OPERATIONS_HOME, "Notification", phone=False)
+#: The sources the bell leaves out on purpose, none today. The flow sources are
+#: not here: they are shown, and hidden only while the flow builder's flag is off.
+HIDDEN_SOURCES: frozenset[str] = frozenset()
+
 #: The id prefix of a waiting work item's entry (never a run's or an activity's id).
 WORK_ITEM_WAITING_PREFIX = "work_item:"
 
@@ -147,6 +187,15 @@ def summary_preview(text: str | None, limit: int = SUMMARY_PREVIEW_CHARS) -> str
     clean = strip_artifact_markers(text or "")
     clean = " ".join(clean.split())
     return clean if len(clean) <= limit else f"{clean[:limit]}…"
+
+
+def _notice_route(path: str | None, notice: NoticeSource) -> str:
+    """The page a ``notice`` opens: its own ``path``, else its source's page."""
+    route = _internal_path(path, notice.route)
+    # Rows written before #6552 carry two paths whose pages have moved.
+    if route.startswith("/users/"):
+        return f"/users-and-groups{route}"
+    return notice.route if route == "/assignments" else route
 
 
 def _agent_account_route(account_id: str | None, kind: str | None) -> str:
@@ -389,7 +438,23 @@ def present_activity(activity: Any, *, flows_enabled: bool) -> NotificationItem 
         return item(
             "builtin_tools_outside_allowlist", _internal_path(_str(metadata, "path"), "/agents"), "Built-in tools"
         )
-    return None
+    if source == "integration_sign_in_handoff":
+        # Someone asked the person to sign an integration in with their own
+        # account (#6106), or told them how it ended: the integration's page.
+        return item("integration_sign_in", _internal_path(_str(metadata, "path"), "/integrations"), "Integrations")
+    if source is None or source in HIDDEN_SOURCES:
+        # No source: a run's own row (the bell shows the run, ``present_run``).
+        return None
+    notice = NOTICE_SOURCES.get(source, UNDECLARED_NOTICE)
+    return item("notice", _notice_route(_str(metadata, "path"), notice), notice.subtitle)
+
+
+def rings_phone(activity: Any, item: NotificationItem) -> bool:
+    """Whether *item*, presented from *activity*, is pushed to linked phones: all but some notices."""
+    if item.kind != "notice":
+        return True
+    source = _str(activity.extra_data, "notification_source")
+    return NOTICE_SOURCES.get(source or "", UNDECLARED_NOTICE).phone
 
 
 def merge_items(items: list[NotificationItem]) -> list[NotificationItem]:

@@ -700,7 +700,7 @@ async def _notify_admins(
                     "deactivation_id": str(outcome.episode_id) if outcome.episode_id else None,
                     "source": source,
                     "review_count": pending,
-                    "path": f"/users/{user.id}",
+                    "path": f"/users-and-groups/users/{user.id}",
                 },
             )
     except Exception as exc:
@@ -919,7 +919,7 @@ async def reactivate_user(
                 extra_data={
                     "notification_source": NOTIFICATION_SOURCE,
                     "user_id": str(user.id),
-                    "path": f"/users/{user.id}",
+                    "path": f"/users-and-groups/users/{user.id}",
                 },
             )
     except Exception as exc:

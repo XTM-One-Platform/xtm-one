@@ -1191,7 +1191,7 @@ async def notify_admins_embedding_cleared(db: AsyncSession, impact: DeletionImpa
                     "field": "embedding_model",
                     "previous_model": route.before.model,
                     "deleted_provider_id": str(impact.deleted.provider_id),
-                    "path": "/settings",
+                    "path": "/settings/ai/models",
                 },
             )
         return len(admin_ids)

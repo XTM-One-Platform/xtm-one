@@ -13297,7 +13297,9 @@ export type NotificationKind =
   | "builtin_tools_outside_allowlist"
   | "dashboard_alert"
   | "organization_import"
-  | "shared_agent_lending";
+  | "shared_agent_lending"
+  | "integration_sign_in"
+  | "notice";
 
 /** One notification as the server presents it: the page it opens included. */
 export interface NotificationItem {

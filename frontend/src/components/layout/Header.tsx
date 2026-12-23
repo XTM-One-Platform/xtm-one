@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import { Header as HeaderBar, HeaderGroup } from "@filigran/design-system";
 import { useNavigate } from "react-router-dom";
-import { Bell, Check, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
+import { Bell, Check, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogIn, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useDismissNotification, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
 import { clearAllTokens } from "@/lib/api";
@@ -246,6 +246,10 @@ export function Header() {
                           ) : item.kind === "organization_import" ? (
                             /* A background platform import ended (#5216): failed in the error tone. */
                             <Database className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-accent")} />
+                          ) : item.kind === "integration_sign_in" ? (
+                            <LogIn className="h-3 w-3 text-accent shrink-0" />
+                          ) : item.kind === "notice" ? (
+                            <Info className="h-3 w-3 text-accent shrink-0" />
                           ) : (
                             <CheckCircle2 className="h-3 w-3 text-feedback-success-primary shrink-0" />
                           )}
