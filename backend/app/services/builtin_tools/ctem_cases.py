@@ -2977,8 +2977,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
-        #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history. #6225: *relink_key* alone keeps a
+        #3174: *relink_key* links an existing ticket in place of the managed one, read on the behaviour of the
+        repository it names (#6564) or on the default one, *recreate* opens a new one; the old ticket stays in the
+        case history. #6225: *relink_key* alone keeps a
         live managed ticket followed status-only beside the new one (retired only when gone); with *recreate*
         too, it is replaced and retired. The answer's notes say which ticket stays followed.
         #4801, #6005: a ticket the call opens carries the answered option's own steps, else the *steps* given,
@@ -5453,7 +5454,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="sync_ctem_case_ticket",
             description=(
                 "Create (Mobilize gate), sync, relink/recreate, detach, move_to or adopt_url a CTEM ticket. "
-                "relink_key keeps a live ticket followed; with recreate it replaces it."
+                "relink_key (key or owner/repo#N) keeps a live ticket followed; recreate replaces it."
             ),
             input_schema={
                 "type": "object",
