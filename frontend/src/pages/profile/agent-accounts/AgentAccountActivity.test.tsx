@@ -547,6 +547,25 @@ describe("a mailbox's page", () => {
     }
   });
 
+  it("says why a message handed over without a flag failed", () => {
+    const error = "Could not file the message in the mailbox: Graph answered 403";
+    decisionPage = {
+      total: 1,
+      items: [{ ...MAIL_DECISIONS.items[0], outcome: "failed", group: "failed", reply_error: error }],
+    };
+    try {
+      at("/profile/agent-accounts/mail/decisions", <AgentAccountDecisionsTab account={MAIL_ACCOUNT} />);
+      fireEvent.click(screen.getByText("Can we get a 30% discount?"));
+      expect(
+        screen.getByText("The agent left it to you: nothing was sent, and it is waiting for your answer."),
+      ).toBeTruthy();
+      expect(screen.getByText(error)).toBeTruthy();
+      expect(screen.queryByText("Nothing was posted: the agent could not answer.")).toBeNull();
+    } finally {
+      decisionPage = DECISIONS;
+    }
+  });
+
   it("shows a Handled elsewhere card only when another pipeline took mail", () => {
     at("/profile/agent-accounts/mail", <AgentAccountOverview account={MAIL_ACCOUNT} />);
     expect(screen.queryByText("Another pipeline of the agent took them")).toBeNull();

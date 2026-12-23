@@ -9378,11 +9378,17 @@ async def run_agent_chat(
             # ── Populate messages_out for callers that need tool traces ─
             _fill_messages_out()
 
+            # A JSON answer is read by a program: a figure, a chart or a card
+            # written into it makes it unreadable, so it gets none of them.
+            _json_answer = _effective_output_format == "json"
+
             # ── Inject code interpreter images into response ──────────
             if code_images:
                 from app.services.code_interpreter import inject_code_images
 
-                result = await inject_code_images(
+                # The call also stores the figures: made for a JSON answer too,
+                # which keeps its own text.
+                _with_figures = await inject_code_images(
                     result,
                     code_images,
                     db=db,
@@ -9390,25 +9396,28 @@ async def run_agent_chat(
                     conversation_id=conversation_id,
                     assignment_run_id=parent_run_id,
                 )
+                if not _json_answer:
+                    result = _with_figures
 
             # ── Charts: each ``render_chart`` block at its marker, or
             # after the answer, so the numbers shown are the validated ones.
+            # A JSON answer only loses the markers.
             if turn_charts or (result and "[[CHART:" in result.upper()):
                 from app.services.chat_charts import inject_charts
 
-                result = inject_charts(result, turn_charts)
+                result = inject_charts(result, [] if _json_answer else turn_charts)
 
             # ── Scheduling cards: one per item this turn scheduled,
             # appended from what the tool did, so the card never depends on the
             # model writing a marker.
-            if _scheduled_item_ids and conversation_id:
+            if _scheduled_item_ids and conversation_id and not _json_answer:
                 from app.services.scheduled_work_items import append_markers
 
                 result = append_markers(result, _scheduled_item_ids)
 
             # ── Dashboard cards: one per dashboard this turn built or edited,
             # appended from what the tool did, like the scheduling cards.
-            if _dashboard_ids and result:
+            if _dashboard_ids and result and not _json_answer:
                 from app.services.custom_dashboards import append_markers as append_dashboard_markers
 
                 result = append_dashboard_markers(result, _dashboard_ids)
@@ -9436,7 +9445,7 @@ async def run_agent_chat(
                     result,
                     lambda: collect_platform_link_bases(db, effective_bindings),
                     conversation_id=conversation_id,
-                    json_payload=_effective_output_format == "json",
+                    json_payload=_json_answer,
                     schema=_effective_output_schema if isinstance(_effective_output_schema, dict) else None,
                 )
 

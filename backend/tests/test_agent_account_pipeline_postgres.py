@@ -25,7 +25,7 @@ from app.models.agent import Agent
 from app.models.agent_account import AgentAccount, AgentAccountReply
 from app.models.integration import Integration
 from app.models.user import User
-from app.services import agent_chat, agentic_gate, email_signatures
+from app.services import agent_chat, agentic_gate, email_signatures, platform_events
 from app.services.agent_accounts import activity, pipeline, state, turns
 from app.services.agent_accounts import providers as provider_registry
 from app.services.agent_accounts.events import AccountEvent, ContextMessage
@@ -85,6 +85,10 @@ class MemoryState:
         self.reply_ids: list[uuid.UUID | None] = []
         #: The agent's note on each triaged message.
         self.notes: list[str | None] = []
+        #: Why each decision without a reply failed.
+        self.errors: list[str | None] = []
+        #: ``(name, data, event_id)`` of every platform event raised.
+        self.events: list[tuple[str, dict, str | None]] = []
         self.sent: set[str] = set()
         self.owner_active: list[tuple[str, int]] = []
         self.replied: list[str] = []
@@ -116,11 +120,18 @@ class MemoryState:
         async def conversation_state(account_id, event):
             return False, False, 0
 
-        async def record_decision(account_id, event, decision, outcome, *, reply_id=None, note=None):
+        async def record_decision(account_id, event, decision, outcome, *, reply_id=None, note=None, error=None):
             self.decisions.append(outcome)
             self.senders.append(decision.sender)
             self.reply_ids.append(reply_id)
             self.notes.append(note)
+            self.errors.append(error)
+
+        async def publish(name, data, *, event_id=None):
+            self.events.append((name, dict(data), event_id))
+            return event_id
+
+        monkeypatch.setattr(platform_events, "publish", publish)
 
         async def mark_sent(account_id, conversation_id, message_id):
             self.sent.add(message_id)
@@ -277,6 +288,12 @@ def _event(**overrides) -> AccountEvent:
     }
     values.update(overrides)
     return AccountEvent(**values)
+
+
+async def _notices(scratch, account) -> list[Activity]:
+    """Every notification the account's owner got."""
+    async with scratch.sessions() as db:
+        return list((await db.execute(select(Activity).where(Activity.user_id == account.user_id))).scalars())
 
 
 async def _replies(scratch, account) -> list[AgentAccountReply]:
@@ -471,7 +488,7 @@ async def test_a_turn_stopped_at_a_gated_tool_or_refused_posts_nothing(harness):
 
 
 async def test_a_refused_post_is_recorded_as_failed(harness):
-    provider, _memory, _turn = harness
+    provider, memory, _turn = harness
     provider.fail_send = True
     async with _scratch("acct_pipe_send_fail") as scratch:
         async with scratch.sessions() as db:
@@ -481,6 +498,9 @@ async def test_a_refused_post_is_recorded_as_failed(harness):
         assert reply.status == "failed" and "refused" in reply.error
         async with scratch.sessions() as db:
             assert "refused" in (await db.get(AgentAccount, account.id)).last_error
+        (notice,) = await _notices(scratch, account)
+        assert notice.extra_data["notification_kind"] == "failed" and "refused" in notice.summary
+        assert [name for name, _data, _id in memory.events] == ["agent_account.message_failed"]
 
 
 async def test_a_grace_period_parks_the_message_and_the_humans_answer_wins(harness):
@@ -876,10 +896,35 @@ async def test_a_flag_the_mailbox_refuses_is_recorded_as_failed_with_the_error(m
         async with scratch.sessions() as db:
             account = await _mailbox_account(db, response_mode="shadow")
         await pipeline.process_event(str(account.id), _email())
+        refused = "Could not file the message in the mailbox: Graph answered 403"
         assert memory.decisions == ["failed"] and memory.notes == ["Legal question."]
+        assert memory.errors == [refused]
         async with scratch.sessions() as db:
             stored = await db.get(AgentAccount, account.id)
-        assert stored.last_error == "Could not file the message in the mailbox: Graph answered 403"
+        assert stored.last_error == refused
+        # Shadow mode notifies nobody; the event is raised all the same.
+        assert await _notices(scratch, account) == []
+        assert [(name, data["error"]) for name, data, _id in memory.events] == [
+            ("agent_account.message_failed", refused)
+        ]
+
+
+@pytest.mark.parametrize(("notify_needs_owner", "kind"), [(True, "flagged"), (False, "failed")])
+async def test_a_flag_that_fails_tells_the_owner_once(mailbox, monkeypatch, notify_needs_owner, kind):
+    provider, memory, turn = mailbox
+    turn.answer = _triage("needs_owner", note="Legal question.")
+
+    async def refuse(session, route, mark):
+        raise ProviderError("Graph answered 403")
+
+    monkeypatch.setattr(provider, "mark_message", refuse)
+    async with _scratch("acct_pipe_mail_flag_once") as scratch:
+        async with scratch.sessions() as db:
+            account = await _mailbox_account(db, mailbox_actions={"notify_needs_owner": notify_needs_owner})
+        await pipeline.process_event(str(account.id), _email())
+        assert memory.decisions == ["failed"]
+        assert [n.extra_data["notification_kind"] for n in await _notices(scratch, account)] == [kind]
+        assert [name for name, _data, _id in memory.events] == ["agent_account.message_failed"]
 
 
 async def test_a_mailbox_turn_that_is_not_a_triage_decision_sends_nothing(mailbox):
@@ -888,11 +933,27 @@ async def test_a_mailbox_turn_that_is_not_a_triage_decision_sends_nothing(mailbo
     async with _scratch("acct_pipe_mail_prose") as scratch:
         async with scratch.sessions() as db:
             account = await _mailbox_account(db)
-        await pipeline.process_event(str(account.id), _email())
+        email = _email()
+        await pipeline.process_event(str(account.id), email)
         assert provider.sent == [] and provider.marks == []
         assert memory.decisions == ["failed"]
         (reply,) = await _replies(scratch, account)
         assert reply.status == "failed" and "reply, hand it over or leave it" in reply.error
+        # The lost answer reaches the owner once, and an agent's listener once.
+        (notice,) = await _notices(scratch, account)
+        assert notice.title == "Sam's Teams: the message from Alice failed"
+        assert notice.summary == f"Q4 budget - {reply.error}"
+        assert notice.extra_data == {
+            "notification_source": "agent_account",
+            "notification_kind": "failed",
+            "account_id": str(account.id),
+            "reply_id": str(reply.id),
+        }
+        ((name, data, event_id),) = memory.events
+        assert name == "agent_account.message_failed"
+        assert event_id == f"agent_account.message_failed:{account.id}:{email.message_id}"
+        assert data["error"] == reply.error and data["message_id"] == email.message_id
+        assert data["personal_owner_id"] == str(account.user_id)
 
 
 async def test_an_approved_email_reply_files_the_email_once_it_is_sent(mailbox):

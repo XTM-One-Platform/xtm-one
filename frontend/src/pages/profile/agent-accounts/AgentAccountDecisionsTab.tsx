@@ -473,7 +473,8 @@ function DecisionDetail({ account, entry, kind }: {
               ? t_i18n("It is answered once the current reply is posted.")
               : entry.outcome === "coalesced"
               ? t_i18n("Answered together with a later message of this conversation.")
-              : entry.group === "needs_owner"
+              // An error with no reply: the agent handed the message over and the mailbox refused its flag.
+              : entry.group === "needs_owner" || entry.reply_error
               ? t_i18n("The agent left it to you: nothing was sent, and it is waiting for your answer.")
               : entry.group === "silent"
               ? t_i18n("The agent read the message and chose not to answer.")
@@ -485,6 +486,11 @@ function DecisionDetail({ account, entry, kind }: {
                     ? t_i18n("No reply from this account: another pipeline of the agent took the message first and answers it.")
                     : t_i18n("No reply: the message was not for the agent.")}
           </p>
+        )}
+        {!entry.reply_id && entry.reply_error && (
+          <div className="rounded-sm border border-elevation-subtle bg-elevation-default p-3">
+            <p className="whitespace-pre-wrap break-words content-compact text-feedback-error-primary">{entry.reply_error}</p>
+          </div>
         )}
         {entry.holder_kind && <HolderLine entry={entry} />}
       </div>

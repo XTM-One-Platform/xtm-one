@@ -103,5 +103,6 @@ async def test_the_outlook_mailbox_raises_it_too(published):
 
 
 def test_the_event_is_in_the_catalog_with_its_filter_keys():
-    keys = {e["event"]: e["filter_keys"] for e in platform_events.catalog()}["agent_account.owner_sent"]
-    assert {"account_id", "provider", "thread_id", "message_id"} <= set(keys)
+    keys = {e["event"]: e["filter_keys"] for e in platform_events.catalog()}
+    assert {"account_id", "provider", "thread_id", "message_id"} <= set(keys["agent_account.owner_sent"])
+    assert {"account_id", "message_id", "error"} <= set(keys["agent_account.message_failed"])

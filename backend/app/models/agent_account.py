@@ -282,6 +282,9 @@ class AgentAccountDecision(Base):
     #: the claim's holder value (``inbound_claims``: ``assignment`` or
     #: ``agent_account:<id>``), worded by the frontend. NULL for any other outcome.
     holder: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    #: Why a message that produced no reply is ``failed`` (the mailbox refused
+    #: the flag). NULL when a reply carries the error, and for any other outcome.
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: The trace of the turn that answered the message, its own or the
     #: turn it was merged into (``coalesced``). NULL when no turn ran.
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
