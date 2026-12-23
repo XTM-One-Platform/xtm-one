@@ -488,7 +488,9 @@ function DecisionDetail({ account, entry, kind }: {
           </p>
         )}
         {!entry.reply_id && entry.reply_error && (
-          <p className="whitespace-pre-wrap break-words content-compact text-feedback-error-primary">{entry.reply_error}</p>
+          <div className="rounded-sm border border-elevation-subtle bg-elevation-default p-3">
+            <p className="whitespace-pre-wrap break-words content-compact text-feedback-error-primary">{entry.reply_error}</p>
+          </div>
         )}
         {entry.holder_kind && <HolderLine entry={entry} />}
       </div>

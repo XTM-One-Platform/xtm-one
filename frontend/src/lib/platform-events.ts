@@ -173,7 +173,7 @@ const PLATFORM_EVENT_FAMILY_LABELS = {
   a2a: "Partner agents",
   background_task: "Background tasks",
   video: "Videos",
-  agent_account: "Mailboxes",
+  agent_account: "Agent Accounts",
   platform: "Platform",
   integration: "Integrations",
   ctem_case: "CTEM cases",
