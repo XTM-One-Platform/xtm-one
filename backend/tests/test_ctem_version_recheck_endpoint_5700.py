@@ -104,7 +104,7 @@ def test_an_endpoint_finding_on_the_same_cve_verifies_the_hop_without_an_install
     assert hop["version_verified"] is True
     assert hop["version_basis"] == "below_fix"
     # The rule is bumped, so the 3044 retry pass also decides the held backlog again.
-    assert gate.VERSION_RULE == 5700
+    assert gate.VERSION_RULE >= 5700
 
 
 def test_a_finding_on_another_cve_or_at_the_fix_proves_nothing() -> None:

@@ -1421,6 +1421,31 @@ class PrimaryAssetIndex:
         named = self._labels_of(ref, titles_by_word=titles_by_word)
         return next((str(label) for label in reacher.products.values() if str(label) in named), "")
 
+    def _cited_label(
+        self, reacher: Reacher, ref: str, proven: Sequence[str], seen: Iterable[str], *, titles_by_word: bool = True
+    ) -> str:
+        """#6558: the installed row a hop cites for *ref*, whatever the inventory order, ``""`` when none matches.
+
+        A row that gave the version verdict (*proven*, :func:`proven_rows`) when there is one, else any row *ref*
+        names. Among several: one that carries the product (:func:`names_product`), then one at a version of *seen*
+        (what the signal or an endpoint finding read, a citation choice, never a proof), then a ``cpe`` or
+        ``vendor_product`` match over a ``name`` one, then the inventory order.
+        """
+        rows = list(proven)
+        if not rows:
+            named = self._labels_of(ref, titles_by_word=titles_by_word)
+            rows = [str(label) for label in reacher.products.values() if str(label) in named]
+        if len(rows) < 2:
+            return rows[0] if rows else ""
+        return min(
+            rows,
+            key=lambda label: (
+                not names_product(ref, label),
+                not _same_version(reacher.versions.get(label, ()), seen),
+                match_kind(ref, label) == "name",
+            ),
+        )
+
     def _matching(
         self,
         software: list[str],
@@ -1494,6 +1519,7 @@ class PrimaryAssetIndex:
         fixed_version: str | Sequence[str] | None = None,
         titles_by_word: bool = True,
         cves: Sequence[str] | None = None,
+        running_versions: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1512,6 +1538,9 @@ class PrimaryAssetIndex:
         title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
         *cves* (#5700): the signal's CVE ids; a hop no installed row verified is verified ``below_fix`` by the
         running version an endpoint source's finding on the same CVE and asset recorded below the CVE's fix.
+        #6558: ``software``, ``reference``, ``match`` and ``asset`` are the installed row and the asset the version
+        verdict comes from (:meth:`_cited_label`), never the first one met. *running_versions* (what the signal says
+        runs) only chooses the row to cite when several match: it never verifies a hop.
         """
         if not self.reachers:
             return []
@@ -1530,18 +1559,17 @@ class PrimaryAssetIndex:
             ):
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
-            label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
-            # #6075: a name hop whose label does not carry the reference's product (one shared word, as
-            # ``Console`` for a multi-word CPE) never takes a version verdict from an installed row; the
-            # #5700 endpoint-finding basis on the same CVE and asset still may verify it.
-            installed_ok = not (
-                matched and not family and match_kind(matched, label) == "name" and not names_product(matched, label)
+            # #6075: a row that does not carry the reference's product (one shared word, as ``Console`` for a
+            # multi-word CPE) gives no version verdict (:func:`proven_rows`); #6558: nor does it stop another row's.
+            # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
+            basis, proven = (
+                proven_rows(reacher, matched, fixed_version=fixed_version) if matched not in generic else ("", [])
             )
-            basis = (
-                running_version_basis(reacher, matched, fixed_version=fixed_version)
-                if installed_ok and matched not in generic
-                else ""
-            )
+            if family:
+                label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
+            else:
+                seen = [*(running_versions or ()), *(v for c in cve_ids for v in reacher.cve_versions.get(c, ()))]
+                label = self._cited_label(reacher, matched, proven, seen, titles_by_word=titles_by_word) or matched
             if not basis and not family and matched not in generic:
                 basis = finding_version_basis(reacher, cve_ids, fixed_version=fixed_version)
             verified = bool(basis)
@@ -1549,7 +1577,6 @@ class PrimaryAssetIndex:
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = (
                 not verified
-                and installed_ok
                 and not family
                 and matched not in generic
                 and running_version_not_affected(reacher, matched, fixed_version=fixed_version)
@@ -1558,21 +1585,7 @@ class PrimaryAssetIndex:
             family_only = family and not verified
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
-                if key in found:
-                    # #5238: a chain is not affected only when every asset it reaches is.
-                    found[key]["version_not_affected"] = found[key]["version_not_affected"] and not_affected
-                    if verified and _BASIS_RANK.get(basis, 9) < _BASIS_RANK.get(found[key]["version_basis"], 10):
-                        found[key]["version_verified"] = True
-                        found[key]["version_basis"] = basis
-                    if found[key]["family_only"] and not family_only:
-                        found[key]["family_only"] = False
-                        found[key]["software"], found[key]["reference"] = label, matched
-                        found[key]["match"] = match_kind(matched, label) if matched else ""
-                    elif found[key]["match"] == "name" and matched and match_kind(matched, label) != "name":
-                        found[key]["software"], found[key]["reference"] = label, matched
-                        found[key]["match"] = match_kind(matched, label)
-                    continue
-                found[key] = {
+                hop = {
                     "primary_asset_key": link.primary_asset_key,
                     "software": label,
                     "reference": matched,
@@ -1591,6 +1604,16 @@ class PrimaryAssetIndex:
                     "roles": list(link.roles),
                     "via": link.via,
                 }
+                held = found.get(key)
+                if held is None:
+                    found[key] = hop
+                    continue
+                # #5238: a chain is not affected only when every asset it reaches is.
+                every_not_affected = held["version_not_affected"] and not_affected
+                if _better_hop(hop, held):
+                    # #6558: the whole hop is taken, so the asset and row cited are the ones the verdict comes from.
+                    found[key] = held = hop
+                held["version_not_affected"] = every_not_affected
         rank = {s: n for n, s in enumerate(SOURCE_ORDER)}
         return sorted(
             found.values(), key=lambda h: (h["primary_asset_key"], rank.get(h["source"], 9), h["through"], h["asset"])
@@ -1738,6 +1761,28 @@ def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[
 _BASIS_RANK = {basis: n for n, basis in enumerate(("exact", "range", "release_named", "below_fix", "unread"))}
 
 
+def _better_hop(hop: dict[str, Any], held: dict[str, Any]) -> bool:
+    """Whether *hop* of another asset of the same chain is the one to cite in place of *held* (#6558, pure).
+
+    The stronger version verdict first, then a running product over a bare OS family (#2680), then a ``cpe`` or
+    ``vendor_product`` match over a ``name`` one (#2780); on a tie the first asset met stays.
+    """
+    own, other = (_BASIS_RANK.get(h["version_basis"], len(_BASIS_RANK)) for h in (hop, held))
+    if own != other:
+        return own < other
+    if held["family_only"] != hop["family_only"]:
+        return bool(held["family_only"])
+    return held["match"] == "name" and hop["match"] not in {"", "name"}
+
+
+def _same_version(installed: Iterable[str], seen: Iterable[str]) -> bool:
+    """Whether one *installed* version equals one of *seen* (``7.0.7`` is ``7.0.7.0``, #6558, pure)."""
+    from app.services.ctem_fixed_version import compare_versions
+
+    wanted = [str(v) for v in seen]
+    return any(compare_versions(str(have), want) == 0 for have in installed for want in wanted)
+
+
 #: #4282: a full OS build (``10.0.17763.9000``): four dotted numbers, so its revision is known.
 _OS_BUILD = re.compile(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])")
 #: #4282: the fields of an inventory record that carry the OS build (Intune ``osVersion``, an endpoint's build).
@@ -1799,20 +1844,38 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Se
 
     #4282: a bare OS family reference is verified only by the device's OS build below the fix of its line.
     """
+    return proven_rows(reacher, ref, fixed_version=fixed_version)[0]
+
+
+def proven_rows(
+    reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None
+) -> tuple[str, list[str]]:
+    """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
+
+    The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
+    """
     if ref and is_family_word(ref):
         basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
-        return basis if basis == "below_fix" else ""
+        return (basis if basis == "below_fix" else ""), []
     if not ref or is_generic_word(ref):
-        return ""
+        return "", []
     # #5309: a version is compared only on a label that carries the reference's product name.
-    bases = [
-        basis
+    bases = {
+        label: basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
         if names_product(ref, label)
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
-    ]
-    return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
+    }
+    if not bases:
+        return "", []
+    best = min(bases.values(), key=lambda b: _BASIS_RANK.get(b, 9))
+    rows = [label for label, basis in bases.items() if basis == best]
+    if len(rows) > 1:
+        # ``versioned`` is a set: the inventory order is the one of ``products``.
+        order = {str(label): n for n, label in enumerate(reacher.products.values())}
+        rows.sort(key=lambda label: (order.get(label, len(order)), label))
+    return best, rows
 
 
 def finding_version_basis(
