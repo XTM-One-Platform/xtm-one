@@ -27,6 +27,33 @@ from ._common import (
     _resolve_uploaded_evidence_file,
 )
 
+#: Keys that may carry a vendor's security owner. Drata's v2 sample answers use
+#: ``user``; the ``expand[]`` value that asks for it is ``vendorUser``.
+_VENDOR_OWNER_KEYS = ("user", "vendorUser")
+
+
+def _fmt_vendor_owner(vendor: dict[str, Any]) -> str:
+    """Render a vendor's security owner.
+
+    "none" is said only when Drata returned an empty owner. When the answer
+    carries none of the owner keys the owner is unknown, and that is said
+    instead, so an unexpected answer shape never reads as "no owner".
+    """
+    returned = [vendor[key] for key in _VENDOR_OWNER_KEYS if key in vendor]
+    if not returned:
+        return "unknown (not returned by Drata)"
+    owner = next((person for person in returned if person), None)
+    if owner is None:
+        return "none"
+    if not isinstance(owner, dict):
+        return "unknown (unexpected answer from Drata)"
+    name = _full_name(owner)
+    details = [f"user {owner.get('id', '?')}"]
+    email = owner.get("email")
+    if email and email != name:
+        details.append(email)
+    return f"{name} ({', '.join(details)})"
+
 
 def register(
     base_url: str,
@@ -36,8 +63,11 @@ def register(
 ) -> list[ToolDefinition]:
     """Build the Drata vendors tools and register their callables."""
 
-    async def list_drata_vendors(status: str = "", risk: str = "", category: str = "") -> str:
-        """List vendors/third-parties. Optionally filter by status, risk level, or category."""
+    async def list_drata_vendors(status: str = "", risk: str = "", category: str = "", user_id: int = 0) -> str:
+        """List vendors/third-parties. Optionally filter by status, risk level, category, or security owner."""
+        owner_id = _coerce_int(user_id) if user_id else 0
+        if owner_id is None or owner_id < 0:
+            return "Error: user_id must be a Drata user ID (a positive integer, see list_drata_users)."
         async with egress_client(timeout=30) as client:
             params: dict[str, Any] = {"expand[]": ["vendorUser", "latestSecurityReviews"]}
             if status:
@@ -46,6 +76,8 @@ def register(
                 params["risk"] = risk
             if category:
                 params["category"] = category
+            if owner_id:
+                params["vendorUserIds[]"] = [owner_id]
             items, err = await _common._paginated_fetch(client, f"{base_url}/vendors", headers, params)
             if err:
                 return err
@@ -61,6 +93,7 @@ def register(
                     f"Type: {v.get('type', 'N/A')} | "
                     f"Critical: {v.get('critical', False)} | "
                     f"Impact: {v.get('impactLevel', 'N/A')} | "
+                    f"Security owner: {_fmt_vendor_owner(v)} | "
                     f"Last Review: {review_status}"
                 )
 
@@ -104,6 +137,7 @@ def register(
                 f"Data Stored: {v.get('dataStored', 'N/A')}",
                 f"Has PII: {v.get('hasPii', 'N/A')}",
                 f"MFA Enabled: {v.get('passwordMfaEnabled', 'N/A')}",
+                f"Security owner: {_fmt_vendor_owner(v)}",
                 f"Contact: {v.get('contactAtVendor', 'N/A')} ({v.get('contactsEmail', 'N/A')})",
                 f"Renewal: {v.get('renewalDate', 'N/A')} ({v.get('renewalScheduleType', 'N/A')})",
                 f"Notes: {v.get('notes', 'N/A')}",
@@ -1195,7 +1229,10 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_vendors",
-            description="List vendors/third-parties. Optionally filter by status, risk, or category.",
+            description=(
+                "List vendors/third-parties with their security owner. "
+                "Optionally filter by status, risk, category, or owner."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1235,6 +1272,10 @@ def register(
                             "NONE",
                         ],
                     },
+                    "user_id": {
+                        "type": "integer",
+                        "description": "Only vendors whose security owner is this Drata user ID (see list_drata_users).",
+                    },
                 },
                 "required": [],
             },
@@ -1243,7 +1284,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor",
-            description="Get full details of a specific Drata vendor including services, data handling, security reviews, and documents.",
+            description="Get full details of a specific Drata vendor including its security owner, services, data handling, security reviews, and documents.",
             input_schema={
                 "type": "object",
                 "properties": {
