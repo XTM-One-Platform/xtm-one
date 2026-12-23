@@ -93,7 +93,13 @@ def _members(names: list[str], *, closed: tuple[str, ...] = ()) -> tuple[list[An
     for name in names:
         sid = uuid.uuid4()
         signals.append(
-            SimpleNamespace(id=sid, subject_ref=name, subject_kind="asset", evidence={"health_status": "nosensordata"})
+            SimpleNamespace(
+                id=sid,
+                trigger_path="control_decay",
+                subject_ref=name,
+                subject_kind="asset",
+                evidence={"health_status": "nosensordata"},
+            )
         )
         issues.append(SimpleNamespace(external_id=str(sid), source=loop.SIGNAL_SOURCE, open=name not in closed))
     return signals, issues

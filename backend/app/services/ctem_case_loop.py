@@ -7301,6 +7301,8 @@ CONTROL_MEMBER_RETRIES = 3
 CONTROL_MEMBER_RECOVERED = "recovered on the control read"
 #: #5987: the ``reason`` lead of a closed member the control read lists failing again.
 CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
+#: #6544: the ``reason`` lead of a coverage gap an earlier control read closed without measuring it.
+COVERAGE_GAP_NOT_MEASURED = "reopened, a control read does not measure coverage"
 
 
 def _days_since(value: str, now: datetime) -> int | None:
@@ -7338,12 +7340,12 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
 
 
 async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues: list[str]) -> set[str]:
-    """The member *issues* of *case* whose latest ``issue_closed`` came from a control reconcile (#5987).
+    """The member *issues* of *case* whose latest close or reopen event is a control reconcile's close (#5987).
 
-    Only those may reopen when a read lists their device again: a member another pass closed (the
-    retired-asset pass of ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset,
-    a person) stays closed even when the source still lists the device. One read, none when *issues*
-    is empty.
+    Only those may reopen: when a read lists their device again, or once for a coverage gap the read
+    never measured (#6544). A member another pass closed (the retired-asset pass of
+    ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset, a person) stays closed
+    even when the source still lists the device. One read, none when *issues* is empty.
     """
     if not issues:
         return set()
@@ -7352,7 +7354,7 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
             select(CtemCaseEvent.issue, CtemCaseEvent.reason)
             .where(
                 CtemCaseEvent.case_id == case.id,
-                CtemCaseEvent.kind == "issue_closed",
+                CtemCaseEvent.kind.in_(("issue_closed", "issue_reopened")),
                 CtemCaseEvent.issue.in_(issues),
             )
             .order_by(CtemCaseEvent.at.asc())
@@ -7364,14 +7366,34 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
     return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
 
 
+def control_read_measures(signal: Any, case: Any, key: str) -> bool:
+    """Whether a read of the control *key* says anything about *signal*, a member of *case* (#6544, pure).
+
+    The scoped join (#6400) puts coverage gaps and signals of other controls on a control case: the read
+    never measured those. It speaks for a ``control_decay`` signal whose evidence names its control
+    (:func:`control_fix_of`), and for one naming no control that the case was keyed on before it was
+    re-keyed on its control (its per-device key is kept in the case's keys).
+    """
+    if getattr(signal, "trigger_path", None) != "control_decay":
+        return False
+    named = control_fix_of(signal)
+    if named is not None:
+        return named.key == key
+    own = fix_of(signal).key
+    return own.startswith(PER_ASSET_CONTROL_PREFIX) and own in (getattr(case, "keys", None) or [])
+
+
 async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
     """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
 
-    A member is an asset signal of *case*. One the read no longer lists closes its member issue with the
+    A member is an asset signal of *case* the read measures (:func:`control_read_measures`, #6544): a
+    coverage gap or a signal of another control that joined by scope is left to its own source or a
+    person, and never counts as a member. One the read no longer lists closes its member issue with the
     read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
     the source's page cap, or one that would close every open member (the control passing: the
     validation decides that), closes nothing. A closed member reopens only when this reconcile closed
     it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
+    A ``blind_spot`` issue an earlier reconcile closed reopens once, whatever the read lists (#6544).
     Each member listed gets the read's facts on its
     evidence. Never raises (logged); the caller commits.
     """
@@ -7399,7 +7421,9 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             .scalars()
             .all()
         }
-        rows = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
+        held = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
+        rows = [(s, m) for s, m in held if control_read_measures(s, case, key)]
+        gaps = [(s, m) for s, m in held if s.trigger_path == "blind_spot" and not m.open]
         recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
         open_count = sum(1 for _s, m in rows if m.open)
         capped = len(answer.devices) >= source_members.MAX_DEVICES
@@ -7435,8 +7459,28 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
                 f"{SIGNAL_SOURCE}:{s.id}"
                 for s, m in rows
                 if not m.open and str(s.subject_ref or "").strip().lower() in failing
-            ],
+            ]
+            + [f"{SIGNAL_SOURCE}:{s.id}" for s, _m in gaps],
         )
+        for signal, member in gaps:
+            if f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
+                continue
+            member.open = True
+            changed += 1
+            reason = (
+                f"{COVERAGE_GAP_NOT_MEASURED}: the {source_members.SOURCE_LABEL} read of {control} that closed "
+                f"this issue says nothing about the coverage gap of {signal.subject_ref}"
+            )
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
         for signal, member in rows:
             name = str(signal.subject_ref or "").strip().lower()
             if name not in failing:
