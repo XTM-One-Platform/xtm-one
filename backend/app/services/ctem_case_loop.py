@@ -7155,7 +7155,8 @@ def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
 
     The reading's evidence without its device lists (each member names itself), marked as taken
     from the reading: :func:`control_fix_of` reads the same control, fix or health state from it,
-    so the member lands on the control's case by its key.
+    so the member lands on the control's case by its key. The case the reading itself was found on is
+    left out too (#6543): the member names the case that records it.
     """
 
     def strip(value: Any, depth: int = 0) -> Any:
@@ -7166,8 +7167,52 @@ def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         return value
 
     kept: dict[str, Any] = {k: strip(v, 1) for k, v in evidence.items() if k not in _CONTROL_DEVICE_KEYS}
+    kept.pop("found_on_case", None)
     kept["member_of_control_reading"] = True
     return kept
+
+
+async def _members_held_elsewhere(
+    db: AsyncSession, case: CtemCase, fix: CaseFix, recorded: dict[str, list[uuid.UUID]]
+) -> set[str]:
+    """The devices of *recorded* (device: the signals its side findings name) to record again on *case* (#6543).
+
+    A device recorded on the case is a member of it only when its signal is: one whose every signal is
+    attached to another case, none of them under the key of this control, was taken by another control's
+    case before the key named the control. A signal in no case yet (the gate, the opening) still counts,
+    and so does one already recorded under this control's key: recording it again would change nothing
+    and add one more history event each sweep. No read when *recorded* is empty.
+    """
+    from app.services import ctem_signals
+
+    ids = {signal_id for named in recorded.values() for signal_id in named}
+    if not ids:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemSignal.id, CtemSignal.case_id, CtemSignal.dedupe_key).where(
+                CtemSignal.organization_id == case.organization_id, CtemSignal.id.in_(ids)
+            )
+        )
+    ).all()
+    stored = {signal_id: (case_id, key) for signal_id, case_id, key in rows}
+    control = fix.key.partition(":")[2]
+    out: set[str] = set()
+    for device, named in recorded.items():
+        own_key = ctem_signals.control_member_key(device, control)
+        held = [stored[signal_id] for signal_id in named if signal_id in stored]
+        if held and all(at is not None and at != case.id and key != own_key for at, key in held):
+            out.add(device)
+    return out
+
+
+def _signal_ref_id(ref: Any) -> uuid.UUID | None:
+    """The signal id of a ``signal:<id>`` history reference, else ``None`` (pure)."""
+    kind, _, value = str(ref or "").partition(":")
+    try:
+        return uuid.UUID(value) if kind == SIGNAL_SOURCE else None
+    except ValueError:
+        return None
 
 
 #: #5584 reopen 4: member records one control fold still tries past its deadline, so a late source read moves.
@@ -7186,7 +7231,9 @@ async def _record_control_members(
     with no signal yet is recorded as a side finding of the case (a ``control_decay`` signal on
     the asset, the reading's control in its evidence): the gate decides it and it joins the case
     by the control's key, as a new device of the source would. A device already recorded is a
-    re-sighting and adds nothing. A count with no device list adds nothing. Never raises (logged).
+    re-sighting and adds nothing, unless its signal is attached to another control's case
+    (:func:`_members_held_elsewhere`, #6543): it is then recorded again, as this control's own.
+    A count with no device list adds nothing. Never raises (logged).
 
     #5584 reopen 4: with *deadline* (a ``time.monotonic()`` value) the recording stops once it and a
     floor of :data:`CONTROL_MEMBER_SECONDS` have passed and :data:`CONTROL_MEMBERS_PAST_DEADLINE`
@@ -7204,11 +7251,13 @@ async def _record_control_members(
         readings += [e for e, _ref in signals if isinstance(e, dict)]
         history = (
             await db.execute(
-                select(CtemCaseEvent.reason, CtemCaseEvent.to_value).where(
+                select(CtemCaseEvent.reason, CtemCaseEvent.to_value, CtemCaseEvent.issue).where(
                     CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == side.EVENT_KIND
                 )
             )
         ).all()
+        attached = set(members)
+        elsewhere: dict[str, list[uuid.UUID]] = {}
         refused: dict[str, int] = {}
         for reason, *rest in history:
             to_value = rest[0] if rest else side.RECORDED
@@ -7224,10 +7273,14 @@ async def _record_control_members(
                 subject = str(data.get("subject") or "").strip().lower()
                 if to_value != side.UNRECORDED:
                     members.add(subject)
+                    signal_id = _signal_ref_id(rest[1] if len(rest) > 1 else None)
+                    if signal_id is not None and subject not in attached:
+                        elsewhere.setdefault(subject, []).append(signal_id)
                 else:
                     refused[subject] = refused.get(subject, 0) + 1
             elif isinstance(data.get("evidence"), dict):
                 readings.append(data["evidence"])
+        members -= await _members_held_elsewhere(db, case, fix, elsewhere)
         from types import SimpleNamespace
 
         changed = 0
