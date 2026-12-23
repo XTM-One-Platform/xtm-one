@@ -2764,6 +2764,15 @@ a case note. The Gate answered run pastes it verbatim into the delegation brief
 a delegated run cannot read; the Remediation Coordinator reads it from the case
 with `get_ctem_case` before it refuses, and applies nothing without it.
 
+A detection gap card carries its drafted rule in its payload as `rule_draft` and
+`rule_language` (#6542), the text the card shows as its artifact and the deploy
+brief repeats. While the card waits, a later simulation with a changed draft
+replaces both; once the person answered, they never change, an answer landing
+while the refresh is written included (the write is conditional on the item as it
+was read). A card grouping several techniques of one fix keeps each other
+technique's rule in `rule_drafts`, one artifact each, beside the first. A card
+filed before #6542 still shows the rule of its description.
+
 Organization lessons land in one company-managed skill, "CTEM operator
 decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
 every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a

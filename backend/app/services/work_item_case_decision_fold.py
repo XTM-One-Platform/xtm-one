@@ -141,6 +141,11 @@ ARTEFACT_PAYLOAD_CAP = 8000
 _INTERNAL_PAYLOAD_KEYS: frozenset[str] = frozenset(
     {"answer", "_dispatch_attempts", "folded_artefacts", "_folded_card_keys", "folded_settled", "_platform_cancel"}
 )
+#: The payload field of a grouped gap card holding its other techniques' rules (``decision_artifacts.RULE_DRAFTS_KEY``).
+_RULE_DRAFTS_FIELD = "rule_drafts"
+#: The rule texts an artefact carries whole as its own fields (#6542): left out of its compact payload, so a
+#: long rule never makes the card's control, scope or remediation drop at :data:`ARTEFACT_PAYLOAD_CAP`.
+_RULE_TEXT_FIELDS: frozenset[str] = frozenset({"rule_draft", _RULE_DRAFTS_FIELD})
 #: The answers of a detection gap that applied its change on the case (``record_ctem_case_detection_gap``
 #: action answer): a folded draft of the same change is covered, never asked again (#5741).
 APPLIED_GAP_OUTCOMES: frozenset[str] = frozenset({"done", "apply", "applied", "deploy", "deployed"})
@@ -430,7 +435,8 @@ def _compact_payload(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """*payload* without the platform's bookkeeping, ``None`` when it does not fit :data:`ARTEFACT_PAYLOAD_CAP`. Pure."""
     import json
 
-    kept = {k: v for k, v in payload.items() if isinstance(k, str) and k not in _INTERNAL_PAYLOAD_KEYS}
+    left_out = _INTERNAL_PAYLOAD_KEYS | _RULE_TEXT_FIELDS
+    kept = {k: v for k, v in payload.items() if isinstance(k, str) and k not in left_out}
     if not kept:
         return None
     try:
@@ -457,6 +463,9 @@ def folded_artefact(
             value = payload.get(name)
             if value not in (None, "", [], {}):
                 entry[name] = value if isinstance(value, int | float | bool) else str(value)[:ARTEFACT_CAP]
+        drafts = payload.get(_RULE_DRAFTS_FIELD)
+        if isinstance(drafts, list) and drafts:
+            entry[_RULE_DRAFTS_FIELD] = list(drafts)
         compact = _compact_payload(payload)
         if compact is not None:
             entry[ARTEFACT_PAYLOAD_FIELD] = compact
@@ -1434,7 +1443,7 @@ async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> lis
         for name, value in kept_payload.items() if isinstance(kept_payload, Mapping) else ():
             if name not in _INTERNAL_PAYLOAD_KEYS:
                 payload[name] = value
-        for name in _ARTEFACT_FIELDS:
+        for name in (*_ARTEFACT_FIELDS, _RULE_DRAFTS_FIELD):
             if name in entry:
                 payload[name] = entry[name]
         payload[REFILED_FROM_KEY] = str(decision.id)
