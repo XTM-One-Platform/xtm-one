@@ -562,6 +562,13 @@ the recommendation marked, the deadline (in UTC when the viewer's zone is
 unknown), the links, and "From <source> by <agent>". Agents never write card
 JSON: they pass a decision.
 
+**Times on a Teams card (#6551).** The bot card writes `{{DATE()}}` / `{{TIME()}}`,
+which Teams shows in each viewer's zone. The link card and its decided card are
+posted through Graph as a user, where Microsoft does not document that rendering,
+so `decision_answer_links.reader_time` writes the time on the server in the
+recipient's `users.timezone` and names the zone (`2026-12-23 17:00
+(Europe/Paris)`), in UTC when none is stored.
+
 **Object buttons (#1177).** Every surface (Teams bot card, Teams and email
 link card, the decided card, Google Chat, Slack) renders the ask's `links` as
 open-url buttons placed before "Open in XTM One", from one list,

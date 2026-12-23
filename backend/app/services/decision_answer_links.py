@@ -37,7 +37,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -226,12 +226,29 @@ def _option_row(option: dict[str, Any], recommended: bool, language: str | None)
     }
 
 
+def reader_time(at: datetime, time_zone: str | None) -> str:
+    """*at* in the reader's *time_zone* (IANA), the zone named; in UTC when it is unset or unknown (#6551).
+
+    Written on the server: Microsoft does not document the ``DATE`` / ``TIME`` functions of
+    the bot card for a card posted as a user, and an unread one shows as raw text.
+    """
+    from app.services.scheduled_work_items import zone_of
+
+    utc = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+    zone = zone_of(time_zone)
+    if zone is None or zone.key == "UTC":
+        return f"{utc:%Y-%m-%d %H:%M} UTC"
+    # A TextBlock reads markdown: the underscores of America/Port_of_Spain would be italics.
+    return f"{utc.astimezone(zone):%Y-%m-%d %H:%M} ({zone.key.replace('_', ' ')})"
+
+
 def link_card(
     decision: Decision,
     recipient_id: uuid.UUID,
     surface: str,
     language: str | None = None,
     kicker: str | None = None,
+    time_zone: str | None = None,
 ) -> dict[str, Any]:
     """The Adaptive Card a Graph message posted as a user carries: ``Action.OpenUrl`` only.
 
@@ -242,8 +259,9 @@ def link_card(
     request, a ticket: :func:`decision_ask.card_links`, #1177) and "Open in XTM
     One". Each option button
     answers it in one click from the recipient's session. Its words are in
-    *language* (en, fr, es, ja). ``providers/microsoft/_cards.py``
-    ``parse_card`` accepts it as is.
+    *language* (en, fr, es, ja), its deadline in the recipient's *time_zone*
+    (:func:`reader_time`). ``providers/microsoft/_cards.py`` ``parse_card``
+    accepts it as is.
     """
     from app.services.channel_notices import notice
 
@@ -271,7 +289,7 @@ def link_card(
         body.append(
             {
                 "type": "TextBlock",
-                "text": f"{notice('card_label_deadline', language)}: {decision.deadline:%Y-%m-%d %H:%M} UTC",
+                "text": f"{notice('card_label_deadline', language)}: {reader_time(decision.deadline, time_zone)}",
                 "isSubtle": True,
                 "wrap": True,
             }
@@ -337,21 +355,24 @@ def link_text(decision: Decision, recipient_id: uuid.UUID, surface: str, languag
     return "\n".join(lines)
 
 
-def decided_card(decision: Decision, answered_by_name: str | None, language: str | None = None) -> dict[str, Any]:
-    """The card a sent link card is replaced with once decided: who, which option, when.
+def decided_card(
+    decision: Decision, answered_by_name: str | None, language: str | None = None, time_zone: str | None = None
+) -> dict[str, Any]:
+    """The card a sent link card is replaced with once decided: who, which option, when (in *time_zone*).
 
     No answer button; the buttons of the objects of the ask (a pull request, a
     ticket) stay, so the person still reaches what was decided on (#1177).
     """
     ask = decision.ask or {}
     state = decided_state(decision, answered_by_name)
+    when = ""
     if decision.status == "answered":
         chosen = state["label"] or (state["text"] and "a written answer") or "an answer"
         line = f"Answered: {chosen}"
         if state["answered_by"]:
             line += f", by {state['answered_by']}"
         if decision.answered_at is not None:
-            line += f", {decision.answered_at:%Y-%m-%d %H:%M} UTC"
+            when = f", {reader_time(decision.answered_at, time_zone)}"
     else:
         line = f"This decision is {decision.status}: it takes no answer."
     body: list[dict[str, Any]] = [
@@ -362,7 +383,8 @@ def decided_card(decision: Decision, answered_by_name: str | None, language: str
             "size": "Medium",
             "wrap": True,
         },
-        {"type": "TextBlock", "text": line[:600], "wrap": True},
+        # A long label is cut, never the time after it.
+        {"type": "TextBlock", "text": line[: 600 - len(when)] + when, "wrap": True},
     ]
     if state["text"]:
         body.append({"type": "TextBlock", "text": str(state["text"])[:1500], "wrap": True, "isSubtle": True})

@@ -96,6 +96,7 @@ def _send_arguments(
     target: Mapping[str, Any],
     language: str | None = None,
     kicker: str | None = None,
+    time_zone: str | None = None,
 ) -> dict[str, Any]:
     """The send tool's arguments: the link card for Teams, the link text for an email."""
     kind = target_kind(target)
@@ -107,7 +108,7 @@ def _send_arguments(
             "body": answer_links.link_text(decision, recipient_id, _SURFACE[kind], language),
             "content_type": "text",
         }
-    card = answer_links.link_card(decision, recipient_id, _SURFACE[kind], language, kicker)
+    card = answer_links.link_card(decision, recipient_id, _SURFACE[kind], language, kicker, time_zone)
     return {**_where(target), "message": question[:300], "card": card}
 
 
@@ -115,6 +116,16 @@ def message_id_of(answer: str) -> str | None:
     """The message id a send or edit tool answered, else ``None``."""
     found = _MESSAGE_ID.search(answer or "")
     return found.group(1) if found else None
+
+
+async def _time_zone(db: AsyncSession, user_id: uuid.UUID | None) -> str | None:
+    """The IANA time zone stored for the card's reader, else ``None`` (the card then says UTC)."""
+    from app.models.user import User
+
+    if user_id is None:
+        return None
+    zone: str | None = await db.scalar(select(User.timezone).where(User.id == user_id))
+    return zone
 
 
 def _sender(decision_id: uuid.UUID, user_id: Any, agent_id: Any) -> SimpleNamespace:
@@ -141,9 +152,13 @@ async def send_link_card(
     records a ``notified`` event naming the message so the answer can update
     it. A refused send raises :class:`NotifyError` and records nothing.
     *language* writes the card's words, *kicker* is the line above the question.
+    A deadline is written in the time zone of *recipient_id* (#6551).
     """
     kind = target_kind(target)
-    arguments = _send_arguments(decision, recipient_id, target, language, kicker)
+    # The email text carries no deadline: only a card needs the zone.
+    needs_zone = kind != "email" and decision.deadline is not None
+    time_zone = await _time_zone(db, recipient_id) if needs_zone else None
+    arguments = _send_arguments(decision, recipient_id, target, language, kicker, time_zone)
     async with (caller or notify.agent_graph_caller)(_sender(decision.id, user_id, agent_id), integration) as call:
         sent, answer = await call(_SEND[kind], arguments)
     message_id = (message_id_of(answer) if kind != "email" else "") if sent else None
@@ -350,9 +365,11 @@ async def update_sent_cards(
         return counts
     from app.services.channel_notices import user_notice_language
 
-    # The kept object buttons are worded in the reader's language, as the sent card was (#1177).
-    language = await user_notice_language(db, recipient_user_id(decision.recipient))
-    card = answer_links.decided_card(decision, answered_by_name, language)
+    # The kept object buttons are worded in the reader's language, as the sent card was (#1177),
+    # and the time of the answer is in the reader's zone (#6551).
+    reader = recipient_user_id(decision.recipient)
+    language = await user_notice_language(db, reader)
+    card = answer_links.decided_card(decision, answered_by_name, language, await _time_zone(db, reader))
     for sent in await _sent_cards(db, decision_id):
         kind = target_kind(sent)
         arguments = {**_where(sent), "message_id": str(sent["message_id"]), "message": "", "card": card}
