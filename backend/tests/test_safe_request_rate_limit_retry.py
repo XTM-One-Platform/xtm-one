@@ -32,6 +32,7 @@ from app.integrations.http import (
     _RATE_LIMIT_MAX_DELAY,
     _RATE_LIMIT_MAX_RETRIES,
     TRANSIENT_RETRY_STATUSES,
+    RequestAttempts,
     _parse_retry_after,
     safe_request,
 )
@@ -520,6 +521,32 @@ async def test_timeout_is_not_retried():
     assert resp is None and err is not None
     assert "Outage" not in err
     mock_sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "sent"), [(503, 1), (429, 2)])
+async def test_slow_attempt_stops_a_transient_retry_never_a_rate_limit_one(status: int, sent: int):
+    """``slow_attempt_seconds`` covers ``retry_statuses`` alone, and
+    ``attempts`` is filled without changing the answer."""
+    client = _FakeClient([_make_response(status), _make_response(200)])
+    attempts = RequestAttempts()
+
+    with patch("app.integrations.http.asyncio.sleep", new_callable=AsyncMock):
+        resp, err = await safe_request(
+            client,
+            "get",
+            "https://example.com/slow",
+            "TestProvider",
+            "query",
+            retry_statuses=TRANSIENT_RETRY_STATUSES,
+            slow_attempt_seconds=0.0,
+            attempts=attempts,
+        )
+
+    assert len(client._calls) == attempts.count == sent
+    assert attempts.last_seconds >= 0.0
+    assert (err is None) == (sent == 2)
+    assert (resp is None) == (sent == 1)
 
 
 @pytest.mark.asyncio

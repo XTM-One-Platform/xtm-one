@@ -55,6 +55,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
 from urllib.parse import urlparse, urlsplit
@@ -104,6 +105,10 @@ _RATE_LIMIT_MAX_DELAY = 30.0
 # default because non-idempotent calls (mutations) could be applied twice
 # when the first attempt succeeded behind a failing proxy.
 TRANSIENT_RETRY_STATUSES = frozenset({502, 503, 504})
+
+# What a 5xx error ends with. A caller that knows the failure is no outage
+# (a query too heavy for its proxy) takes it out of the error.
+SERVER_OUTAGE_HINT = " The service may be temporarily unavailable."
 
 # A connection that was never established (DNS, refused, TLS handshake) is
 # retried for every verb: no byte of the request reached the provider, so a
@@ -282,7 +287,7 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
     if status >= 500:
         return (
             f"Error: {provider} server error ({status}) while trying to "
-            f"{action}. The service may be temporarily unavailable."
+            f"{action}.{SERVER_OUTAGE_HINT}"
         )
 
     detail = _extract_error_detail(resp)
@@ -1158,6 +1163,20 @@ async def _note_integration_rate_limit() -> None:
         logger.debug("Could not report an integration 429 to assignment dispatch", exc_info=True)
 
 
+@dataclass
+class RequestAttempts:
+    """What the attempts of one :func:`safe_request` call did.
+
+    Passed in by a caller that words its answer from them, and filled as the
+    call goes: the ``(response, error)`` answer stays the same.
+    """
+
+    #: Requests sent, the first one included.
+    count: int = 0
+    #: How long the last request took, the waits between attempts left out.
+    last_seconds: float = 0.0
+
+
 async def safe_request(
     client: httpx.AsyncClient | AutoRefreshClient,
     method: str,
@@ -1168,6 +1187,8 @@ async def safe_request(
     expected_statuses: set[int] | None = None,
     retry_statuses: frozenset[int] | set[int] | None = None,
     max_total_seconds: float | None = None,
+    slow_attempt_seconds: float | None = None,
+    attempts: RequestAttempts | None = None,
     **kwargs: Any,
 ) -> tuple[httpx.Response | None, str | None]:
     """Execute an HTTP request with standardised error handling and 429 retry.
@@ -1255,6 +1276,15 @@ async def safe_request(
         past it is not made, and the response in hand is answered as if the
         retries were exhausted. For a caller whose own timeout bounds the
         call, not one attempt.
+    slow_attempt_seconds:
+        Optional limit on one attempt, the waits left out: a
+        ``retry_statuses`` response that took this long or longer is not
+        retried. For a query, where a slow gateway error means the work was
+        too heavy and the same request would fail again. A 429 is retried
+        whatever its attempt took.
+    attempts:
+        Optional :class:`RequestAttempts` this call fills with the number of
+        requests sent and the duration of the last one.
     **kwargs:
         Passed through to the underlying HTTP method (``headers``, ``json``,
         ``params``, ``content``, etc.).
@@ -1276,7 +1306,15 @@ async def safe_request(
             network_error=network_error,
         )
 
+    def _attempt_ended(attempt: int, attempt_started: float) -> float:
+        seconds = time.monotonic() - attempt_started
+        if attempts is not None:
+            attempts.count = attempt + 1
+            attempts.last_seconds = seconds
+        return seconds
+
     for attempt in range(_RATE_LIMIT_MAX_RETRIES + 1):
+        attempt_started = time.monotonic()
         try:
             # Dispatch through ``request()`` rather than ``getattr(client, method)``
             # so a request body (``json``/``content``/``data``) can ride on *any*
@@ -1290,6 +1328,7 @@ async def safe_request(
             # behaviour-preserving change for every call that already worked.
             resp: httpx.Response = await client.request(method.upper(), url, **kwargs)
         except httpx.HTTPError as exc:
+            _attempt_ended(attempt, attempt_started)
             # A destination-policy refusal is no outage: no connection was
             # attempted and a retry would be refused again.
             is_connect = (
@@ -1319,6 +1358,7 @@ async def safe_request(
             _note(None, attempt, network_error=True)
             return None, err
 
+        attempt_seconds = _attempt_ended(attempt, attempt_started)
         _UNREACHABLE_SINCE.pop(provider, None)
 
         if resp.status_code >= 500:
@@ -1333,6 +1373,13 @@ async def safe_request(
         has_retries_left = attempt < _RATE_LIMIT_MAX_RETRIES
         requested_wait = _requested_wait_seconds(resp) if is_limited_403 else None
         if is_limited_403 and (requested_wait is None or requested_wait > _RATE_LIMIT_MAX_DELAY):
+            has_retries_left = False
+        if (
+            is_transient
+            and not is_rate_limited
+            and slow_attempt_seconds is not None
+            and attempt_seconds >= slow_attempt_seconds
+        ):
             has_retries_left = False
 
         if (is_rate_limited or is_transient) and has_retries_left:
@@ -1373,7 +1420,7 @@ async def safe_request(
             # 403 is a refusal: a rate limit sent as 403 is still logged.
             if is_limited_403 or not (expected_statuses and resp.status_code in expected_statuses):
                 # When a 429 or ``is_transient`` / ``is_transient`` is True at this
-                # point the retries are necessarily exhausted
+                # point the retries are exhausted or stopped by a limit
                 # (``has_retries_left`` is False), so surface that explicitly
                 # in the log so operators can spot sustained throttling or a
                 # genuinely down upstream without crawling per-attempt lines.
@@ -1382,7 +1429,7 @@ async def safe_request(
                 elif is_rate_limited:
                     label = f"rate limit exceeded after {_RATE_LIMIT_MAX_RETRIES} retries"
                 elif is_transient:
-                    label = f"transient error ({resp.status_code}) persisted after {_RATE_LIMIT_MAX_RETRIES} retries"
+                    label = f"transient error ({resp.status_code}) persisted after {attempt} retries"
                 else:
                     label = "HTTP error"
                 _log_request_warning(provider, method, log_path, err, label=label)

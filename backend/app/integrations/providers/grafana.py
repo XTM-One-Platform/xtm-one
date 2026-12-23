@@ -36,7 +36,9 @@ from app.core.egress import egress_client
 from app.core.redaction import redact_secrets
 from app.integrations.file_delivery import deliver_file, fetch_file, link_lines
 from app.integrations.http import (
+    SERVER_OUTAGE_HINT,
     TRANSIENT_RETRY_STATUSES,
+    RequestAttempts,
     format_entity_list,
     parse_compound_token,
     safe_request,
@@ -145,31 +147,45 @@ async def _grafana_request(
 
 #: The longest upstream detail a Loki server error quotes.
 _LOKI_ERROR_DETAIL_CHARS = 300
+#: A Loki query attempt that ran this long before a gateway error was too heavy
+#: for the proxy (commonly cut at 30 s or 60 s), whatever the error body says:
+#: the same query sent again would fail again.
+_LOKI_SLOW_ATTEMPT_SECONDS = 20.0
 _TIMEOUT_WORDS_RE = re.compile(r"time[d ]?out|deadline|context canceled", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
-def _loki_server_error(err: str, resp: httpx.Response | None, elapsed_ms: int) -> str:
+def _loki_server_error(err: str, resp: httpx.Response | None, elapsed_ms: int, attempts: RequestAttempts) -> str:
     """A Loki query's server error with its upstream cause and elapsed time.
 
-    A 502/503/504 from the datasource proxy (after the transient retries)
-    otherwise reads "temporarily unavailable" whatever the cause: a heavy
-    unanchored query that hits the gateway timeout needs a narrower query,
-    an outage a later retry. Other failures pass through unchanged.
+    A 502/503/504 from the datasource proxy otherwise reads "temporarily
+    unavailable" whatever the cause: a heavy unanchored query that hits the
+    gateway timeout needs a narrower query, an outage a later retry. The last
+    attempt's own duration tells a slow query, never the total: fast failures
+    and the waits between them add up too. Other failures pass through
+    unchanged.
     """
     if resp is None or resp.status_code < 500:
         return err
     status = resp.status_code
     text = _HTML_TAG_RE.sub(" ", resp.text or "")
     detail = redact_secrets(" ".join(text.split()))[:_LOKI_ERROR_DETAIL_CHARS]
-    lines = [err, f"HTTP {status} after {elapsed_ms} ms (retries included)."]
+    slow = attempts.last_seconds >= _LOKI_SLOW_ATTEMPT_SECONDS
+    too_heavy = slow or status == 504 or bool(_TIMEOUT_WORDS_RE.search(detail))
+    lines = [
+        err.replace(SERVER_OUTAGE_HINT, "") if too_heavy else err,
+        f"HTTP {status} after {elapsed_ms} ms (retries included). "
+        f"Attempts: {attempts.count}, the last one {int(attempts.last_seconds * 1000)} ms.",
+    ]
     if detail:
         lines.append(f"Upstream said: {detail}")
-    if status == 504 or _TIMEOUT_WORDS_RE.search(detail):
+    if too_heavy:
+        cause = "slow query" if slow else "gateway timeout"
         lines.append(
-            "Verdict: gateway timeout. The query is too heavy for the proxy: "
+            f"Verdict: {cause}. The query is too heavy for the proxy: "
             "narrow the time range, add stream labels to the selector, or drop "
-            "a regex line filter, then query again."
+            "a regex line filter, then query again. If a narrow query fails the "
+            "same way, check_datasource_health shows whether Grafana reaches Loki."
         )
     else:
         lines.append(
@@ -754,10 +770,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         path: str,
         action: str,
         params: dict[str, Any],
+        **request_options: Any,
     ) -> tuple[httpx.Response | None, str | None]:
         """GET ``path`` (e.g. ``loki/api/v1/labels``) through the datasource
         proxy. The failed response comes back with its error, so a caller can
-        read the status; a 404 names the route it was answered on."""
+        read the status; a 404 names the route it was answered on.
+        ``request_options`` are ``safe_request``'s own (``attempts``...)."""
         uid = datasource_uid or await _datasource_uid(client, datasource_id)
         routes: list[str] = []
         if uid:
@@ -776,6 +794,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 headers=headers,
                 params=params,
                 expected_statuses=set(),
+                **request_options,
             )
             if not err:
                 return resp, None
@@ -1259,10 +1278,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "direction": direction,
         }
 
+        attempts = RequestAttempts()
         started = time.monotonic()
         async with egress_client(timeout=_TIMEOUT_QUERY) as client:
             # The failed response comes back so a server error names its
-            # upstream cause (_loki_server_error).
+            # upstream cause (_loki_server_error). A slow gateway error is
+            # not retried: the same heavy query would only load Loki again.
             resp, err = await _datasource_proxy_get(
                 client,
                 datasource_id,
@@ -1270,10 +1291,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "loki/api/v1/query_range",
                 "query Loki logs",
                 params,
+                slow_attempt_seconds=_LOKI_SLOW_ATTEMPT_SECONDS,
+                attempts=attempts,
             )
             if err:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
-                return _loki_server_error(err, resp, elapsed_ms)
+                return _loki_server_error(err, resp, elapsed_ms, attempts)
             return _format_loki_logs(resp.json())
 
     async def get_loki_labels(
