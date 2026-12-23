@@ -9,7 +9,7 @@ link against PostgreSQL is in ``test_decision_answer_links_842_s9b_postgres.py``
 
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -158,6 +158,52 @@ def test_link_card_has_the_web_card_layout_in_the_recipient_language() -> None:
     assert err is None and parsed is not None
 
 
+def _deadline_text(card: dict[str, Any]) -> str:
+    return str([b["text"] for b in card["body"] if b["type"] == "TextBlock"][-1])
+
+
+@pytest.mark.parametrize("language", ["en", "fr", "es", "ja"])
+def test_link_card_deadline_is_in_the_readers_time_zone(language: str) -> None:
+    """#6551: the reader's local time with its zone named, under the localised label."""
+    from app.services.channel_notices import notice
+
+    row = _decision(deadline=datetime(2026, 12, 23, 16, 0, tzinfo=UTC))
+    card = links.link_card(row, ALICE, "teams_chat", language, time_zone="Europe/Paris")
+    assert _deadline_text(card) == f"{notice('card_label_deadline', language)}: 2026-12-23 17:00 (Europe/Paris)"
+    parsed, err = parse_card(card)
+    assert err is None and parsed is not None
+
+
+def test_a_deadline_stored_with_an_offset_keeps_its_instant_and_its_link_expiry() -> None:
+    """#6551: 21:30+05:30 is 16:00 UTC; only the written time follows the reader."""
+    deadline = datetime(2026, 12, 23, 21, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    row = _decision(deadline=deadline)
+    card = links.link_card(row, ALICE, "teams_chat", "en", time_zone="Europe/Paris")
+    assert _deadline_text(card).endswith(": 2026-12-23 17:00 (Europe/Paris)")
+    assert _deadline_text(links.link_card(row, ALICE, "teams_chat", "en")).endswith(": 2026-12-23 16:00 UTC")
+    assert row.deadline is deadline
+    token = card["actions"][0]["url"].rsplit("/", 1)[1]
+    expires = int(datetime(2026, 12, 23, 16, 0, tzinfo=UTC).timestamp())
+    assert links.read_token(token, now=expires - 1).expires == expires
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "written"),
+    [
+        (None, "2026-07-01 23:30 UTC"),
+        ("", "2026-07-01 23:30 UTC"),
+        ("UTC", "2026-07-01 23:30 UTC"),
+        ("Not/AZone", "2026-07-01 23:30 UTC"),
+        ("Europe/Paris", "2026-07-02 01:30 (Europe/Paris)"),
+        ("America/Port_of_Spain", "2026-07-01 19:30 (America/Port of Spain)"),
+    ],
+)
+def test_reader_time_names_the_zone_and_falls_back_to_utc(time_zone: str | None, written: str) -> None:
+    at = datetime(2026, 7, 1, 23, 30, tzinfo=UTC)
+    assert links.reader_time(at, time_zone) == written
+    assert links.reader_time(at.replace(tzinfo=None), time_zone) == written
+
+
 @pytest.mark.parametrize("language", ["en", "es", "ja"])
 def test_link_card_words_follow_the_language(language: str) -> None:
     from app.services.channel_notices import notice
@@ -197,6 +243,17 @@ def test_decided_card_names_the_answer_and_carries_no_button() -> None:
     assert card["body"][1]["text"] == "Answered: Merge, by Alice, 2026-11-22 01:00 UTC"
     parsed, err = parse_card(card)
     assert err is None and parsed is not None
+
+
+def test_decided_card_time_is_in_the_readers_zone_and_never_cut() -> None:
+    """#6551: a label past the 600-character line is cut, the time after it stays whole."""
+    when = datetime(2026, 11, 22, 1, 0, tzinfo=UTC)
+    row = _decision(status="answered", answer={"option": "A"}, answered_at=when)
+    text = links.decided_card(row, "Alice", "en", "Europe/Paris")["body"][1]["text"]
+    assert text == "Answered: Merge, by Alice, 2026-11-22 02:00 (Europe/Paris)"
+    row.ask["options"][0]["label"] = "x" * 700
+    text = links.decided_card(row, "Alice", "en", "Europe/Paris")["body"][1]["text"]
+    assert len(text) == 600 and text.endswith("x, 2026-11-22 02:00 (Europe/Paris)")
 
 
 def test_decided_card_of_a_written_answer_shows_the_text() -> None:

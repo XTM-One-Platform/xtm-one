@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -90,7 +91,11 @@ async def _setup(
     session: AsyncSession, *, title: str = "Release 7.2", key: str | None = None
 ) -> tuple[User, Agent, WorkItem]:
     alice = User(
-        id=uuid.uuid4(), email=f"alice-{uuid.uuid4().hex[:6]}@example.com", full_name="Alice", language="fr-fr"
+        id=uuid.uuid4(),
+        email=f"alice-{uuid.uuid4().hex[:6]}@example.com",
+        full_name="Alice",
+        language="fr-fr",
+        timezone="Asia/Tokyo",
     )
     session.add(alice)
     await session.flush()
@@ -195,11 +200,43 @@ async def test_agent_sends_the_card_once_and_it_turns_decided(
         )
         assert counts == {"updated": 1, "refused": 0}
         assert edits[0][3]["message_id"] == "2001" and "actions" not in edits[0][3]["card"]
+        # The time of the answer in the recipient's stored zone (#6551).
+        assert decision.answered_at is not None
+        local = decision.answered_at.astimezone(ZoneInfo("Asia/Tokyo"))
+        assert edits[0][3]["card"]["body"][1]["text"].endswith(f", {local:%Y-%m-%d %H:%M} (Asia/Tokyo)")
         # No notify ask: the item's end sends no text.
         row = await session.get(WorkItem, item.id)
         assert row is not None
         assert notify.notify_spec(row.payload) is None
         assert notify.due_for_delivery(row, datetime.now(UTC)) is None
+
+
+async def test_the_card_deadline_is_in_the_recipients_stored_zone(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """#6551: the sent card reads ``users.timezone`` of the recipient; the stored deadline does not change."""
+    deadline = datetime(2099, 12, 23, 16, 0, tzinfo=UTC)
+    async with sessions() as session:
+        alice, agent, item = await _setup(session)
+        decision = (await session.execute(select(Decision).where(Decision.source_id == item.id))).scalar_one()
+        decision.deadline = deadline
+        await session.commit()
+    seen: Seen = []
+    graph = _graph({"send_microsoft_chat_message": (True, "Chat message sent. Message ID: 8. Sent at: now.")}, seen)
+    async with sessions() as session:
+        await cards.send_agent_card(
+            session,
+            item,
+            agent_id=agent.id,
+            agent_name=agent.name,
+            user_id=alice.id,
+            integration=INTEGRATION,
+            target=CHAT,
+            caller=graph,
+        )
+    texts = [b.get("text") for b in seen[0][3]["card"]["body"]]
+    assert texts[-1] == "Répondre avant: 2099-12-24 01:00 (Asia/Tokyo)"
+    async with sessions() as session:
+        row = (await session.execute(select(Decision).where(Decision.source_id == item.id))).scalar_one()
+        assert row.deadline == deadline
 
 
 async def test_a_test_item_reaches_only_the_own_chat(sessions: async_sessionmaker[AsyncSession]) -> None:
