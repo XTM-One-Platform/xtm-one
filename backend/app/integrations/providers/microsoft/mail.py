@@ -46,6 +46,7 @@ from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDef
 from . import _send_confirm as send_confirm
 from . import _signature_images as _sig_images
 from ._attachment_dedupe import duplicates_line, remove_duplicate_file_attachments, removed_note
+from ._body_links import format_body_links
 from ._body_window import format_body_window
 from ._common import (
     _BASE_URL,
@@ -61,8 +62,8 @@ from ._mail_window import next_page_token, page_params, pages_line, received_fil
 from ._message_type import PLAIN_MESSAGE, message_type
 from ._outlook import (
     _ATTACHMENT_FILE_IDS_PROPERTY,
+    _FULL_LISTS_PROPERTY,
     _attach_files,
-    _body_links,
     _build_email_search_query,
     _calendar_url,
     _clean_message_id,
@@ -1239,6 +1240,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         raw_offset: int = 0,
         include_headers: bool = False,
         body_offset: int = 0,
+        full_lists: bool = False,
     ) -> str:
         """Read a specific email by ID with full body content, recipients, and thread context.
 
@@ -1251,7 +1253,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         (List-Unsubscribe, Precedence, Auto-Submitted) is only in them.
         A long body is answered by window from ``body_offset``, each window
         naming the characters left and the offset of the next one
-        (``format_body_window``): never cut in silence.
+        (``format_body_window``): never cut in silence. The attachments and
+        the links of the body come with the first window alone.
+        ``full_lists`` lists every link and every inline image, where the
+        default stops at the first links and groups the repeated images.
         """
         message_id = _clean_message_id(message_id)
         if err := _validate_message_id(message_id, "get_microsoft_email"):
@@ -1283,8 +1288,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 tags += "[FLAGGED] "
             # ``hasAttachments`` ignores inline attachments (a pasted
             # screenshot): a ``cid:`` reference in the body is the only sign.
-            attachments_block = ""
-            if m.get("hasAttachments") or "cid:" in (raw_body or ""):
+            first_window = int(body_offset or 0) <= 0
+            attachments_block = (
+                "" if first_window else "Attachments and links in the body: listed by the read without body_offset.\n"
+            )
+            links_block = format_body_links(raw_body, "Links in the body", full=full_lists) if first_window else ""
+            if first_window and (m.get("hasAttachments") or "cid:" in (raw_body or "")):
                 attachments, att_err = await _list_outlook_attachments(
                     ctx, client, f"{_BASE_URL}/me/messages/{message_id}"
                 )
@@ -1298,6 +1307,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                             "Read one inline and save it as a file with "
                             "get_microsoft_attachment, passing this email's ID as "
                             "message_id and the attachment_id.",
+                            full=full_lists,
                         )
                         + "\n"
                         + (f"{duplicates}; send_microsoft_draft removes the extra copies.\n" if duplicates else "")
@@ -1305,8 +1315,6 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             raw_block = await _raw_email_block(client, message_id, raw_body, raw_offset) if include_raw else ""
             kind = await _meeting_kind(client, message_id, m)
             web_link = m.get("webLink") or ""
-            links = _body_links(raw_body)
-            links_block = "Links in the body:\n" + "\n".join(f"- {url}" for url in links) + "\n" if links else ""
             return (
                 f"{tags}\n"
                 f"ID: {m.get('id', '')}\n"
@@ -2872,6 +2880,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "The character of the body text the answer starts at, for a long body the previous answer says was truncated (default 0).",
                         "default": 0,
                     },
+                    "full_lists": _FULL_LISTS_PROPERTY,
                 },
                 "required": ["message_id"],
             },
