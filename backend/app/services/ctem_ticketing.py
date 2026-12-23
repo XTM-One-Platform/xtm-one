@@ -1773,7 +1773,11 @@ def _earlier_record(case: CtemCase, key: str) -> dict[str, Any]:
 
 
 def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
-    """Every ticket the sync manages on *case*, one per target (#5153): the newest of each, oldest target first."""
+    """Every ticket the sync manages on *case*, one per target (#5153): the newest of each, oldest target first.
+
+    #6564: a ticket a relink left behind (``sync.followed``) is followed status-only while another behaviour
+    holds the ticket a person chose (``sync.pinned``), as it is beside a newer ticket of its own behaviour.
+    """
     seen: dict[str, dict[str, Any]] = {}
     for ticket in reversed(list(case.tickets or [])):
         if (
@@ -1784,7 +1788,9 @@ def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
             and not is_detached(ticket)
         ):
             seen.setdefault(ticket_target(ticket), ticket)
-    return list(reversed(list(seen.values())))
+    found = list(reversed(list(seen.values())))
+    chosen = any(t["sync"].get("pinned") and not t["sync"].get("followed") for t in found)
+    return [t for t in found if not (chosen and t["sync"].get("followed"))]
 
 
 #: #5620: the stale-ticket window when no behaviour states one (``TicketingSync.stale_decision_days``).
@@ -1920,6 +1926,24 @@ def _follow(case: CtemCase, ticket: dict[str, Any]) -> dict[str, Any]:
     marked = {**ticket, "sync": {**sync, "followed": True}}
     case.tickets = [marked if t is ticket else t for t in (case.tickets or [])]
     return marked
+
+
+def _same_ticket_key(one: str, other: str) -> bool:
+    """Whether two keys name one ticket (#6564): the same text, a GitHub ``owner/name`` read in any letter case."""
+    return one == other or (bool(parse_ticket_repository(one)) and one.casefold() == other.casefold())
+
+
+def _put_last(case: CtemCase, target: str, key: str) -> None:
+    """Make the ticket *key* just linked on *target* the newest of *case* (#6564), a hand-written record of it dropped.
+
+    :func:`managed_ticket` reads the newest entry, and a ticket linked again keeps the place of its older one.
+    """
+    tickets = [t for t in case.tickets or [] if isinstance(t, dict)]
+    linked = [
+        t for t in tickets if t.get("sync") and not is_retired(t) and _of_target(t, target) and t.get("key") == key
+    ]
+    rest = [t for t in tickets if t not in linked]
+    case.tickets = [t for t in rest if t.get("sync") or not _same_ticket_key(str(t.get("key") or ""), key)] + linked
 
 
 async def pull_followed_tickets(
@@ -2095,6 +2119,8 @@ class SyncOutcome:
     description: str = ""
     #: What became of the approved steps handed to an existing ticket (#6448), ``None`` when none were.
     steps: StepsDelivery | None = None
+    #: The key of the ticket a relink linked, or found linked, as the tracker writes it (#6564); else empty.
+    linked_key: str = ""
 
 
 async def ensure_ticket(
@@ -4429,6 +4455,7 @@ async def relink_ticket(
     steps: Sequence[str] = (),
     shown_priority: str = "",
     replace: bool = False,
+    target: str = "",
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
@@ -4445,22 +4472,41 @@ async def relink_ticket(
     ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
     so a refusal keeps it; the new ticket carries *preconditions* (#2947) and the
     approved *steps* (#4801).
+    #6564: *target* is the behaviour the key was read on when the key names one (a GitHub key): the ticket is
+    recorded under it and pinned, as an adopted one (:func:`adopt_case_ticket`), so every later sync follows it
+    there and routing never moves it. A live ticket of another behaviour is followed status-only too.
     """
+    from app.services.ctem_ticketing_targets import correlation_for
+
     now = now or datetime.now(UTC)
     current = managed_ticket(case)
     wanted = (key or "").strip()
     if wanted:
-        if (current is not None and str(current.get("key")) == wanted) or any(
-            str(t.get("key")) == wanted for t in followed_tickets(case)
-        ):
-            return SyncOutcome(notes=[f"the case is already linked to {wanted}"], code="already_linked")
+        managed = managed_tickets(case) if target else [current] if current is not None else []
+        held = next((t for t in managed if _same_ticket_key(str(t.get("key")), wanted)), None)
+        if held is not None and target:
+            _pin(case, ticket_target(held))
+        held = held or next((t for t in followed_tickets(case) if _same_ticket_key(str(t.get("key")), wanted)), None)
+        if held is not None:
+            return SyncOutcome(
+                notes=[f"the case is already linked to {wanted}"],
+                code="already_linked",
+                linked_key=str(held.get("key")),
+            )
+        if target:
+            # The ticket this one takes the place of: its own behaviour's, else the case's newest.
+            current = managed_ticket(case, target) or current
         try:
             remote = await adapter.read_status(wanted)
         except TicketingError as exc:
             return SyncOutcome(
                 error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
             )
-        correlation = ((current or {}).get("sync") or {}).get("correlation") or correlation_of(case)
+        # #6564: a ticket's correlation is its behaviour's own, reused from a ticket of that behaviour alone.
+        same = current is not None and ticket_target(current) == (target or PROFILE_TICKET_TARGET)
+        correlation = (((current or {}).get("sync") or {}).get("correlation") if same else "") or correlation_for(
+            correlation_of(case), target or PROFILE_TICKET_TARGET
+        )
         # #6448: whose ticket it is, before anything is written: what the case already knew of it, else what the
         # ticket proves. A failed read leaves the origin out, and the next sync asks again before any write.
         known = _earlier_record(case, remote.key)
@@ -4497,8 +4543,11 @@ async def relink_ticket(
                 priority=remote.priority,
                 relinked_from=(str((current or {}).get("key") or "") or None) if retires else None,
                 **known,
+                **({"pinned": True, **_target_extra(target)} if target else {}),
             ),
         )
+        if target:
+            _put_last(case, target, remote.key)
         notes = [f"the case is linked to {remote.key}"]
         if ownership.origin_of({"sync": known}) == ownership.LINKED:
             notes.append(f"{remote.key} was written outside the sync: its text, fields and status are left as they are")
@@ -4508,7 +4557,7 @@ async def relink_ticket(
                 if retires
                 else f"{current.get('key')} stays followed: its status still reaches the case"
             )
-        return SyncOutcome(updated=True, action="relinked", notes=notes)
+        return SyncOutcome(updated=True, action="relinked", notes=notes, linked_key=remote.key)
     if current is None:
         # The first ticket is opened by sync_case with create: the Mobilize gate for an agent, the case page's
         # open for a person (#5149, ``POST /ctem/cases/{id}/ticket/open``); a recreate only replaces one.
@@ -4633,7 +4682,8 @@ async def sync_one(
     creation the settings keep for a person answers ``refused`` (#2901). No
     ticketing declared: ``connected`` false with the reason and the settings
     link, never an error. *relink_key* or *recreate* (#3174) retire the managed
-    ticket and link that ticket, or open a new one (:func:`relink_ticket`). A ticket
+    ticket and link that ticket, or open a new one (:func:`relink_ticket`); a GitHub
+    *relink_key* is read on the GitHub behaviour of its repository (#6564). A ticket
     the call opens carries the approved *steps* (#4801); a plain sync never writes them.
     #5541: *move_to* moves the case's ticket to that behaviour (:func:`move_case_ticket`); *adopt_url*
     brings a ticket written outside the sync onto the case (:func:`adopt_case_ticket`).
@@ -4689,12 +4739,28 @@ async def sync_one(
         if outcome.refused:
             answer["refused"] = outcome.refused
         return answer
-    routed = uses_team_behaviors(behaviors) and not (detach or relink_key.strip() or recreate)
-    default = behaviors.default()
-    adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
+    relinked = relink_key.strip()
+    routed = uses_team_behaviors(behaviors) and not (detach or relinked or recreate)
+    default = behavior = behaviors.default()
+    # #6564: a key that names a repository says where its ticket lives, whatever the default behaviour is
+    # connected to; any other key is read on the default one.
+    repository = "" if detach or not behaviors.any_configured else parse_ticket_repository(relinked)
+    adapter: Any
+    if repository:
+        behavior, adapter = await _adopting_behavior(db, behaviors, relinked)
+    else:
+        adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
     if isinstance(adapter, str) and not routed:
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
-    if routed:
+    if repository and behavior is None:
+        outcome = SyncOutcome(
+            notes=[
+                f"no connected ticket behavior can hold {relinked}: add a GitHub one for {repository} first; "
+                "the case keeps its ticket"
+            ],
+            code="not_connected",
+        )
+    elif routed:
         # #5153: the case's assets routed to its named targets, one ticket per (case, target).
         outcome = await sync_case_routed(
             db,
@@ -4731,14 +4797,14 @@ async def sync_one(
                 now=now,
             )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
-    elif relink_key.strip() or recreate:
+    elif relinked or recreate:
         outcome = await relink_ticket(
             db,
             case,
             adapter,
-            default.sync if default is not None else None,
-            integration=default.integration if default is not None else "",
-            key=relink_key,
+            behavior.sync if behavior is not None else None,
+            integration=behavior.integration if behavior is not None else "",
+            key=relinked,
             base_url=base_url,
             now=now,
             by_person=by_person,
@@ -4746,18 +4812,21 @@ async def sync_one(
             steps=steps,
             shown_priority=shown_priority,
             replace=replace,
+            target=behavior.id if repository and behavior is not None else "",
         )
-        linked = str((managed_ticket(case) or {}).get("key") or "") == relink_key.strip()
-        if rewrite_with and relink_key.strip() and linked and not outcome.error:
+        # #6564: by the key the tracker gave the linked ticket, which may be written otherwise than the one asked.
+        held = next((t for t in managed_tickets(case) if str(t.get("key") or "") == outcome.linked_key), None)
+        if rewrite_with and held is not None and not outcome.error:
             await _hand_steps(
                 db,
                 case,
                 adapter,
-                default.sync if default is not None else None,
+                behavior.sync if behavior is not None else None,
                 outcome,
                 rewrite_with,
                 base_url=base_url,
                 now=now,
+                target=ticket_target(held),
             )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
@@ -4949,6 +5018,7 @@ async def sync_case_routed(
         routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
     if not routed:
         outcome.notes.append("no ticket behavior takes this case")
+        outcome.notes.extend(_untaken_notes(case))
         return outcome
     gated_once: dict[str, str] | None = None
     gate_read = False
@@ -5075,6 +5145,7 @@ async def sync_case_routed(
             db, case, behaviors, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
         )
         _merge_outcome(outcome, moved, ticket_target(ticket))
+    outcome.notes.extend(_untaken_notes(case))
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
     ask_loop_after_detach(db, events, case, outcome, now)
@@ -5088,6 +5159,20 @@ async def sync_case_routed(
 MOVE_REFUSALS = ("unknown_target", "key_unreadable", "already_linked", "case_not_open", "not_connected")
 _GITHUB_ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)
 _JIRA_KEY = re.compile(r"(?:^|/browse/|selectedIssue=)([A-Z][A-Z0-9_]+-\d+)(?:$|[/?#&])")
+
+
+def _untaken_notes(case: CtemCase) -> list[str]:
+    """One note per ticket recorded by hand that a routed step left out of the sync (#6564), as :func:`sync_case` says.
+
+    A record whose ticket the case also holds in the sync is not named: that ticket is followed.
+    """
+    synced = [str(t.get("key") or "") for t in case.tickets or [] if isinstance(t, dict) and t.get("sync")]
+    return [
+        f"the recorded ticket {t.get('integration')}:{t.get('key')} is not taken by a ticket behavior of this case: "
+        "kept as a reference, not synced"
+        for t in hand_recorded_tickets(case)
+        if not any(_same_ticket_key(str(t.get("key")), key) for key in synced)
+    ]
 
 
 def hand_recorded_tickets(case: CtemCase) -> list[dict[str, Any]]:
