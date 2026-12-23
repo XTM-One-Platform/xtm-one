@@ -38,7 +38,10 @@ Your phone then receives what your notification bell shows:
 - the results of runs set to notify you;
 - reminders an agent scheduled for you;
 - messages an agent sends you (see below);
+- a colleague asking you to sign an integration in;
 - integration problems, security audit findings, API keys about to expire, and the other notices of the bell.
+
+A few notices ask nothing urgent of you and stay in the bell and the Inbox, without ringing your phone: a fleet over its run budget, a scanner that cannot reach the internet, models without a price, a deactivated or reactivated account, and a Teams message a work item could not send.
 
 A tap opens the notification's page in the companion.
 

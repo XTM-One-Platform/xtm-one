@@ -730,6 +730,7 @@ async def _give_up_on_web(db: Any, item: Any, spec: Mapping[str, Any], error: st
     """Tell the item's user on the web that the Teams message could not be sent."""
     if not item.user_id:
         return
+    from app.services.decision_links import work_item_link
     from app.services.notify import notify_web_user
 
     await notify_web_user(
@@ -738,7 +739,11 @@ async def _give_up_on_web(db: Any, item: Any, spec: Mapping[str, Any], error: st
         title=f"Teams notification not sent: {item.title}"[:500],
         summary=f"The Teams message to {target_label(spec)} could not be sent: {error}",
         source_label="Work items",
-        extra_data={"work_item_id": str(item.id)},
+        extra_data={
+            "notification_source": "work_item_teams_not_sent",
+            "work_item_id": str(item.id),
+            "path": work_item_link(item.id),
+        },
     )
 
 

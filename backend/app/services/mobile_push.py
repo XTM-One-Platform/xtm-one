@@ -2,11 +2,13 @@
 
 """Web Push to linked phones: the bell's notifications, delivered to the pocket.
 
-What is pushed is exactly what the bell shows (``services/notification_feed``
-presents it, route included), so a phone and the web app never say two
-different things. Delivery runs in the worker (``send_notification_push_job``),
-queued only once the notification is committed (``queue_push``), and never
-blocks the run or the request that raised it.
+What is pushed is what the bell shows (``services/notification_feed`` presents
+it, route included), so a phone and the web app never say two different things;
+a few operational notices stay in the bell only
+(``notification_feed.rings_phone``). Delivery runs in the worker
+(``send_notification_push_job``), queued only once the notification is
+committed (``queue_push``), and never blocks the run or the request that
+raised it.
 
 The subscription a phone hands us is hostile input: its endpoint is a URL the
 browser chose, so it is held to the browser push services' hosts
@@ -496,7 +498,7 @@ async def deliver_queued_push(db: AsyncSession, *, user_id: str, ref_kind: str, 
     """The worker side: present the notification as the bell does and push it."""
     from app.core.feature_flags import is_feature_enabled
     from app.models.activity import Activity
-    from app.services.notification_feed import present_activity, present_run
+    from app.services.notification_feed import present_activity, present_run, rings_phone
 
     # Queued before the flag went off: dropped like every later one.
     if not companion_enabled():
@@ -511,6 +513,8 @@ async def deliver_queued_push(db: AsyncSession, *, user_id: str, ref_kind: str, 
         if row is None or row.user_id != owner:
             return None
         item = present_activity(row, flows_enabled=is_feature_enabled("FLOW_BUILDER"))
+        if item is not None and not rings_phone(row, item):
+            return None
     elif ref_kind == "run":
         view = await _run_view(db, uuid.UUID(ref_id))
         if view is None:

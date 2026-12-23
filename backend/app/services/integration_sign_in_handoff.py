@@ -217,7 +217,10 @@ async def _audit(db: AsyncSession, actor: Any, integration: Any, summary: str, d
     )
 
 
-async def _notify(db: AsyncSession, user_id: Any, *, title: str, summary: str, integration: Any, kind: str) -> None:
+async def _notify(
+    db: AsyncSession, user_id: Any, *, title: str, summary: str, integration: Any, kind: str, path: str | None = None
+) -> None:
+    """One bell entry, opening *path* (the integration's page by default)."""
     from app.services.notify import notify_web_user
 
     try:
@@ -231,7 +234,7 @@ async def _notify(db: AsyncSession, user_id: Any, *, title: str, summary: str, i
                 "notification_source": NOTIFICATION_SOURCE,
                 "handoff_event": kind,
                 "integration_id": str(integration.id),
-                "path": f"/integrations/{integration.id}",
+                "path": path or f"/integrations/{integration.id}",
             },
         )
     except Exception as exc:  # a notice never fails the write
@@ -316,6 +319,7 @@ async def _withdraw(db: AsyncSession, row: Any, integration: Any, actor: Any, *,
         summary=f"The request to sign in to '{name}' was {reason}; you no longer have access to it.",
         integration=integration,
         kind=reason,
+        path="/integrations",
     )
     if reason != "replaced" and _uuid(getattr(actor, "id", None)) != row.requested_by_user_id:
         await _notify(
