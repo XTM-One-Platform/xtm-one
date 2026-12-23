@@ -182,6 +182,24 @@ async def test_an_email_handed_to_the_owner_is_its_own_group_with_the_agents_not
         assert row.note == "A pricing decision."
 
 
+async def test_a_failure_without_a_reply_says_why(sessions):
+    """A flag the mailbox refused has no reply to carry its error: the log keeps it, until a later outcome."""
+    async with _scratch("acct_activity_error") as scratch:
+        sessions(scratch)
+        async with scratch.sessions() as db:
+            _owner, account = await _owner_and_account(db)
+        account_id = str(account.id)
+        await activity.record_decision(account_id, _event("m1"), _ANSWER, "failed", note="Legal.", error="Refused: 403")
+        async with scratch.sessions() as db:
+            (entry,), _total = await activity.list_decisions(
+                db, account.id, activity.DecisionFilters(group="failed"), limit=10, offset=0
+            )
+        assert entry["reply_error"] == "Refused: 403" and entry["decision"].note == "Legal."
+        await activity.record_decision(account_id, _event("m1"), _ANSWER, "flagged")
+        (row,) = await _rows(scratch, account)
+        assert row.error is None
+
+
 async def test_a_mail_another_pipeline_took_is_handled_elsewhere_with_its_holder(sessions):
     """``already_handled`` is its own group, filtered and counted, the holder kept as data (no note)."""
     async with _scratch("acct_activity_handled") as scratch:

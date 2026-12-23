@@ -421,6 +421,7 @@ def test_the_owners_notification_opens_the_results_given_to_them():
         _agent_account_route(account_id, "instruction")
         == f"/profile/agent-accounts/{account_id}/replies?status=to_owner"
     )
+    assert _agent_account_route(account_id, "failed") == f"/profile/agent-accounts/{account_id}/decisions?group=failed"
 
 
 async def test_an_instruction_run_again_after_a_platform_stop_is_not_a_duplicate(quiet_state, monkeypatch):

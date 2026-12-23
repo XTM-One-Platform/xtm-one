@@ -133,12 +133,14 @@ async def record_decision(
     reply_id: uuid.UUID | None = None,
     note: str | None = None,
     holder: str | None = None,
+    error: str | None = None,
 ) -> None:
     """Record what the account did with *event*; a later outcome of the same message replaces the earlier one.
 
     *note* is the agent's own line on its triage (``triage.Triage.note``), and
     only that. *holder* is the claim's holder of a message another pipeline of
-    the agent took (``already_handled``), kept as data. On a
+    the agent took (``already_handled``), kept as data. *error* is why a
+    message that produced no reply failed; a reply carries its own. On a
     session of its own: the log never decides whether the caller's work
     commits. Never raises.
     """
@@ -165,6 +167,7 @@ async def record_decision(
         "sender_match": decision.sender if decision else None,
         "note": note or None,
         "holder": (holder or None) and holder[:80],
+        "error": (error or None) and error[:2000],
         "reply_id": reply_id,
         "message_at": event.created_at,
         "created_at": now,
@@ -186,6 +189,7 @@ async def record_decision(
             "sender_match": insert.excluded.sender_match,
             "note": func.coalesce(insert.excluded.note, row.note),
             "holder": insert.excluded.holder,
+            "error": insert.excluded.error,
             "reply_id": func.coalesce(insert.excluded.reply_id, row.reply_id),
             "conversation_name": func.coalesce(insert.excluded.conversation_name, row.conversation_name),
             "updated_at": insert.excluded.updated_at,
@@ -356,7 +360,7 @@ async def list_decisions(
                 "group": group_of(effective),
                 "reply_status": reply_status,
                 "reply_text": sent_text or draft_text,
-                "reply_error": reply_error,
+                "reply_error": reply_error or decision.error,
             }
         )
     return items, int(total)

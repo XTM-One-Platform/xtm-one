@@ -150,12 +150,14 @@ def summary_preview(text: str | None, limit: int = SUMMARY_PREVIEW_CHARS) -> str
 
 
 def _agent_account_route(account_id: str | None, kind: str | None) -> str:
-    """An agent account's replies: the waiting ones for a draft, the handed-over ones when flagged, an instruction's result."""
+    """An agent account's replies: the waiting ones for a draft, the handed-over or failed ones, an instruction's result."""
     if not _is_uuid(account_id):
         return "/profile/agent-accounts"
     account = f"/profile/agent-accounts/{account_id}"
     if kind == "flagged":
         return f"{account}/decisions?group=needs_owner"
+    if kind == "failed":
+        return f"{account}/decisions?group=failed"
     if kind == "instruction":
         # The result of the owner's @me instruction, given to them alone.
         return f"{account}/replies?status=to_owner"

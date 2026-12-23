@@ -339,6 +339,21 @@ async def publish_owner_sent(account: AgentAccount, event: AccountEvent) -> None
     )
 
 
+async def _publish_failed(account: AgentAccount, event: AccountEvent, error: str) -> None:
+    """Raise ``agent_account.message_failed``: the account did not do what it was to do with *event*.
+
+    Any provider, whatever the account's mode. The event id is the account and
+    the message, so a message starts one run per subscriber.
+    """
+    from app.services import platform_events
+
+    await platform_events.publish(
+        "agent_account.message_failed",
+        {**platform_events.agent_account_message_data(account, event), "error": error[:500]},
+        event_id=f"agent_account.message_failed:{account.id}:{event.message_id}",
+    )
+
+
 @dataclass(frozen=True)
 class SenderDirectory:
     """Who a sender is in XTM One: the active user one of their addresses names, and its groups."""
@@ -831,7 +846,7 @@ async def _answer_turn(
     try:
         session = await open_session(db, account, provider)
     except AccountUnavailableError as exc:
-        await _record_failure(db, account, event, decision, str(exc))
+        await _record_failure(db, account, agent, event, decision, str(exc))
         return
 
     # The owner's own later messages never cancel their instruction: they asked.
@@ -934,16 +949,18 @@ async def _answer_turn(
     except Exception as exc:
         logger.exception("Agent account %s: the agent turn failed", account_id)
         await _link_resumed_trace(db, cut_trace_id, trace_out)
-        await _record_failure(db, account, event, decision, f"The agent failed: {type(exc).__name__}")
+        await _record_failure(db, account, agent, event, decision, f"The agent failed: {type(exc).__name__}")
         return
     await _link_resumed_trace(db, cut_trace_id, trace_out)
     if errors.get("error_code"):
-        await _record_failure(db, account, event, decision, f"The agent did not answer ({errors['error_code']}).")
+        await _record_failure(
+            db, account, agent, event, decision, f"The agent did not answer ({errors['error_code']})."
+        )
         return
     if approvals:
         # What the turn returned explains the pause: never posted as the account.
         await _record_failure(
-            db, account, event, decision, "The agent stopped at a tool that needs approval; nothing was posted."
+            db, account, agent, event, decision, "The agent stopped at a tool that needs approval; nothing was posted."
         )
         return
     text = (text or "").strip()
@@ -952,7 +969,9 @@ async def _answer_turn(
     if decision.owner_instruction:
         result = instructions.read(text, decision.destination)
         if result is None:
-            await _record_failure(db, account, event, decision, "The agent gave no result for the owner's instruction.")
+            await _record_failure(
+                db, account, agent, event, decision, "The agent gave no result for the owner's instruction."
+            )
             return
         text = result.text
         to_owner, note = await _instruction_destination(account, event, result)
@@ -964,7 +983,7 @@ async def _answer_turn(
         )
         if triaged is None:
             await _record_failure(
-                db, account, event, decision, "The agent did not say whether to reply, hand it over or leave it."
+                db, account, agent, event, decision, "The agent did not say whether to reply, hand it over or leave it."
             )
             return
         if triaged.decision != "reply":
@@ -984,7 +1003,7 @@ async def _answer_turn(
             progress.acted = True
             await _triaged(db, session, provider, account, agent, event, decision, handed)
         else:
-            await _record_failure(db, account, event, decision, too_many)
+            await _record_failure(db, account, agent, event, decision, too_many)
         return
     # The agent account that posted the message may record it only once its
     # send returns, after the notification reached this one: asked again now.
@@ -1023,8 +1042,12 @@ async def _answer_turn(
         await _notify_pending(db, account, agent, reply)
     elif reply.status == "sent" and account.notify_on_send:
         await _notify_sent(db, account, agent, reply)
+    elif reply.status == "failed":
+        await _notify_failed(db, account, agent, event, decision, reply.error or "", reply_id=reply.id)
     await db.commit()
     await activity.record_decision(account_id, event, decision, reply.status, reply_id=reply.id, note=note)
+    if reply.status == "failed":
+        await _publish_failed(account, event, reply.error or "")
     await sender_turns.note(
         getattr(account, "agent_id", None),
         account_id,
@@ -1328,22 +1351,26 @@ async def _triaged(
     handed-over message notifies them. Shadow mode sends nothing and files
     nothing, but a handed-over message is still flagged when the owner asked
     for it: the flag is how the owner finds what the account handed over.
-    A flag that fails records the decision as ``failed`` (the account's last
-    error says why), never a silent "handed to you".
+    A flag that fails records the decision as ``failed`` with the mailbox's
+    error, never a silent "handed to you". The owner is told once: of the
+    message handed to them, or of the failure when they turned that off.
     """
     actions = triage.effective_mailbox_actions(account.mailbox_actions)
     handed_over = triaged.decision == "needs_owner"
     shadow = decision.response_mode == "shadow"
     mark = triage.mark_for(triaged.decision, actions, shadow=shadow)
     failure = await _mark(session, provider, account, event.route, mark)
+    unflagged = failure if mark.flag else None
     if not shadow and handed_over and actions["notify_needs_owner"]:
         await _notify_flagged(db, account, agent, event, triaged.note)
+    elif unflagged:
+        await _notify_failed(db, account, agent, event, decision, unflagged)
     if not mark.empty or not shadow:
         await db.commit()
-    outcome = triage.OUTCOMES[triaged.decision]
-    if failure and mark.flag:
-        outcome = "failed"
-    await activity.record_decision(str(account.id), event, decision, outcome, note=triaged.note)
+    outcome = "failed" if unflagged else triage.OUTCOMES[triaged.decision]
+    await activity.record_decision(str(account.id), event, decision, outcome, note=triaged.note, error=unflagged)
+    if unflagged:
+        await _publish_failed(account, event, unflagged)
 
 
 async def _mark(
@@ -1360,7 +1387,7 @@ async def _mark(
     except ProviderError as exc:
         logger.error("Agent account %s could not file a message: %s", account.id, exc)
         account.last_error = f"Could not file the message in the mailbox: {exc}"[:2000]
-        return str(exc) or "error"
+        return account.last_error
     return None
 
 
@@ -1629,16 +1656,19 @@ async def _follow_thread(provider: AccountProvider, account: AgentAccount, reply
 
 
 async def _record_failure(
-    db: AsyncSession, account: AgentAccount, event: AccountEvent, decision: Decision, error: str
+    db: AsyncSession, account: AgentAccount, agent: Agent | None, event: AccountEvent, decision: Decision, error: str
 ) -> None:
+    """Record that *event* got no answer and why; tell the owner and raise the event."""
     account.last_error = error[:2000]
     reply = _new_reply(account, event, decision, draft="")
     reply.draft_text = None
     reply.status = "failed"
     reply.error = error[:2000]
     db.add(reply)
+    await _notify_failed(db, account, agent, event, decision, error, reply_id=reply.id)
     await db.commit()
     await activity.record_decision(str(account.id), event, decision, "failed", reply_id=reply.id)
+    await _publish_failed(account, event, error)
 
 
 async def _notify_pending(
@@ -1725,6 +1755,42 @@ async def _notify_flagged(
             "notification_source": NOTIFICATION_SOURCE,
             "notification_kind": "flagged",
             "account_id": str(account.id),
+        },
+    )
+
+
+async def _notify_failed(
+    db: AsyncSession,
+    account: AgentAccount,
+    agent: Agent | None,
+    event: AccountEvent,
+    decision: Decision,
+    error: str,
+    *,
+    reply_id: uuid.UUID | None = None,
+) -> None:
+    """Tell the owner a message got no answer: which one, and why. Shadow mode sends nothing, so it tells nobody."""
+    if decision.response_mode == "shadow":
+        return
+    from app.services.notify import notify_web_user
+
+    about = event.conversation_name or event.text[:160]
+    what = (
+        "your instruction failed"
+        if decision.owner_instruction
+        else f"the message from {event.sender_name or 'someone'} failed"
+    )
+    await notify_web_user(
+        db,
+        str(account.user_id),
+        title=f"{account.name}: {what}",
+        summary=(f"{about} - {error}" if about else error)[:400],
+        source_label=agent.name if agent else account.name,
+        extra_data={
+            "notification_source": NOTIFICATION_SOURCE,
+            "notification_kind": "failed",
+            "account_id": str(account.id),
+            **({"reply_id": str(reply_id)} if reply_id else {}),
         },
     )
 

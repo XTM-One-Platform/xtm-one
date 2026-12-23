@@ -518,6 +518,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": _AGENT_ACCOUNT_KEYS,
     },
+    "agent_account.message_failed": {
+        "description": (
+            "An agent account (mailbox or chat) failed on a message it was to handle: the agent's answer could "
+            "not be read, the turn failed, the reply was refused or the email could not be flagged. Payload adds "
+            "error. Heard by the account's agent (scope own) and its fleet (scope fleet), for the account's "
+            "owner only; once per message."
+        ),
+        "filter_keys": (*_AGENT_ACCOUNT_KEYS, "error"),
+    },
     "platform.release.deployed": {
         "description": (
             "A new build of the platform was first seen serving (once per build, whatever the number of "
