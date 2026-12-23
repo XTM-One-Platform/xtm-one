@@ -624,6 +624,12 @@ async def _stack_redis() -> Any | None:
 _DECODED: dict[str, tuple[str, Any]] = {}
 #: Keys :data:`_DECODED` holds at most (one stack, one read per viewer and product).
 _DECODED_MAX = 64
+#: #6299: the keys whose last part names a state of one thing (the software store's generation, the stack's digest):
+#: a new state replaces the older ones, which no read asks for again. Kept until the 64-key bound, each held a whole
+#: matcher stack (about 8,000 entries on ctem.one) or OpenCTI read.
+_STATE_KEYED = ("ctem:cases:matcher-stack:", "ctem:cases:opencti-read:")
+#: The states of one thing kept: the current one, and the one before for a read already started on it.
+_DECODED_STATES = 2
 #: The background decode of each key whose held value answers meanwhile (#4152), one at a time.
 _DECODING: dict[str, asyncio.Task[None]] = {}
 
@@ -647,6 +653,11 @@ async def _store_with_generation(client: Any, key: str, payload: str, ex: int) -
 
 def _keep_decoded(key: str, generation: str, value: Any) -> None:
     _DECODED.pop(key, None)
+    if key.startswith(_STATE_KEYED):
+        family = key.rpartition(":")[0]
+        states = [k for k in _DECODED if k.rpartition(":")[0] == family]
+        for old in states[: max(0, len(states) - _DECODED_STATES + 1)]:
+            del _DECODED[old]
     while len(_DECODED) >= _DECODED_MAX:
         _DECODED.pop(next(iter(_DECODED)))
     _DECODED[key] = (generation, value)
