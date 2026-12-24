@@ -80,8 +80,8 @@ def test_one_success_one_error_one_timeout_played_one_of_three() -> None:
     assert partial["note"].startswith("partial scenario: 1 of 3 techniques played")
     assert partial["conclusive"] is False
     assert partial["not_executed"] == [
-        {"technique": "T1053.005", "status": "ERROR"},
-        {"technique": "T1567", "status": "TIMEOUT"},
+        {"technique": "T1053.005", "status": "ERROR", "inject_id": "inj-B"},
+        {"technique": "T1567", "status": "TIMEOUT", "inject_id": "inj-C"},
     ]
     assert set(partial["ids"]) == {"T1053.005", "T1567"}
     assert "T1053.005 (ERROR)" in partial["note"] and "T1567 (TIMEOUT)" in partial["note"]
@@ -99,7 +99,7 @@ def test_an_inject_with_no_status_row_never_started() -> None:
     executions = _executions(A="SUCCESS", B="SUCCESS")
     partial = scenario_mod.partial_validation([_scenario(), _window()], "sim-5720", executions=executions)
     assert partial is not None and partial["played"] == 2
-    assert partial["not_executed"] == [{"technique": "T1567", "status": "NOT_STARTED"}]
+    assert partial["not_executed"] == [{"technique": "T1567", "status": "NOT_STARTED", "inject_id": "inj-C"}]
 
 
 def test_an_unreadable_status_read_says_the_played_set_is_unknown() -> None:
@@ -192,8 +192,8 @@ async def test_the_validation_entry_records_what_executed(
     entry = env.case.validations[-1]
     assert entry["partial_scenario"]["played"] == 1 and entry["partial_scenario"]["total"] == 3
     assert entry["partial_scenario"]["not_executed"] == [
-        {"technique": "T1053.005", "status": "ERROR"},
-        {"technique": "T1567", "status": "TIMEOUT"},
+        {"technique": "T1053.005", "status": "ERROR", "inject_id": "inj-B"},
+        {"technique": "T1567", "status": "TIMEOUT", "inject_id": "inj-C"},
     ]
     assert entry["run_order"] == ["inj-A"]
     assert entry.get("conclusive") is False

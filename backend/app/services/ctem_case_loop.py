@@ -3057,6 +3057,29 @@ def _untested_ids(ids: list[Any] | None) -> list[str]:
     return seen[:VALIDATION_UNTESTED_MAX]
 
 
+def _not_executed_row(raw: Any) -> dict[str, Any] | None:
+    """One step that did not execute as a validation entry keeps it (pure, #5720, #6590).
+
+    ``{technique, status, inject_id, title, technique_played}``, each absent when not known: a step with no
+    ATT&CK technique is kept with its inject id or title. ``None`` when nothing names the step.
+    """
+    if not isinstance(raw, dict):
+        return None
+    technique = str(raw.get("technique") or "").strip().upper()
+    inject_id = str(raw.get("inject_id") or "").strip()[:80]
+    title = " ".join(str(raw.get("title") or "").split())[:200]
+    mapped = bool(_TECHNIQUE_ID.match(technique))
+    if not (mapped or inject_id or title):
+        return None
+    return {
+        **({"technique": technique} if mapped else {}),
+        "status": str(raw.get("status") or "").upper()[:40],
+        **({"inject_id": inject_id} if inject_id else {}),
+        **({"title": title} if title else {}),
+        **({"technique_played": True} if mapped and raw.get("technique_played") is True else {}),
+    }
+
+
 async def record_validation(
     db: AsyncSession,
     case: CtemCase,
@@ -3147,9 +3170,9 @@ async def record_validation(
     ``case_assets``, ``default``, ``sample`` or ``custom``, with ``asset_count`` and
     ``scope_label`` (the group or sample named), kept on the entry so the case reads
     "Validated on 1 asset (sample: Windows sample)". ``not_tested`` and ``partial_scenario`` (#5154):
-    the requested ids with no template and the scenario's played part (``played``, ``total``, its
-    untested ids and summary) and ``protocol_mismatch`` (#4623, the reason a check proves nothing about
-    the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
+    the requested ids that were not tested and the scenario's played part (``played``, ``total``, its
+    untested ids, its steps that did not execute and summary) and ``protocol_mismatch`` (#4623, the reason
+    a check proves nothing about the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
     the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
@@ -3182,12 +3205,8 @@ async def record_validation(
             ],
             "summary": cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_DETAIL_MAX) or None,
         }
-        # #5720: the launched techniques that did not execute, with their execution status.
-        not_executed = [
-            {"technique": str(r["technique"]).upper()[:40], "status": str(r.get("status") or "").upper()[:40]}
-            for r in partial_scenario.get("not_executed") or []
-            if isinstance(r, dict) and _TECHNIQUE_ID.match(str(r.get("technique") or "").upper())
-        ]
+        # #5720: the launched steps that did not execute, with their execution status.
+        not_executed = [row for r in partial_scenario.get("not_executed") or [] if (row := _not_executed_row(r))]
         if not_executed:
             entry["partial_scenario"]["not_executed"] = not_executed[:200]
     versions = running_version_rows(running_versions)

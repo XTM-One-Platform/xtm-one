@@ -2304,6 +2304,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
                         conclusive = True
                 partial = None
+                coverage: list[tuple[str, list[str]]] | None = None
+                listed = list(untested)
                 dropped = 0
                 # The case history before the write, read once (#4817): the scenario's untested part and
                 # the events this call writes are both taken from it, so the post-commit read stays the
@@ -2329,24 +2331,35 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     partial = scenario_mod.partial_validation(
                         history_before, ref, executions=executions, executions_unread=unread
                     )
+                    coverage = scenario_mod.coverage_parts(
+                        history_before, ref, listed, executions=executions, executions_unread=unread
+                    )
                     # #5574: an inject id the caller lists stands for its techniques; an unknown id is dropped.
                     dropped = scenario_mod.unmapped_count(history_before, ref, untested)
                     untested = scenario_mod.untested_of(history_before, ref, untested)
+                rows = (partial or {}).get("not_executed") or []
                 # #5154: the caller's note stays whole and first; the generated parts go after it, their ids
                 # in their own fields on the entry, never in front of the verdict.
                 generated: list[tuple[str, list[str]]] = []
-                if untested:
+                if coverage is not None:
+                    # #6590: a launched step that failed is "not executed" with its status, whoever listed it;
+                    # "no template" is said only of an id that has no step, and nothing when that is unknown.
+                    generated.extend(coverage)
+                elif untested:
                     # #1458: an id with no template was not tested; no negative is ever recorded for it.
                     generated.append(("not tested (no template)", untested))
-                    if result in rules.PASSING_RESULTS:
-                        conclusive = False
                 if dropped:
-                    # #5574: a listed id that maps to no inject of the launch is dropped, never stored raw,
-                    # but the caller still qualified the result: it stays non-conclusive.
+                    # #5574: a listed id that maps to no inject of the launch is dropped, never stored raw.
                     generated.append((f"not tested: {dropped} listed id(s) matched no inject of the launch", []))
-                    if result in rules.PASSING_RESULTS:
-                        conclusive = False
-                if partial is not None:
+                if listed and result in rules.PASSING_RESULTS:
+                    # The caller qualified the result, whatever each id matched: it stays non-conclusive.
+                    conclusive = False
+                if partial is not None and partial["played"] is not None and not partial["ids"] and rows:
+                    # #6590: every technique played, and the failed steps are named by their own part above.
+                    if partial["total"]:
+                        summary = f"partial scenario: {partial['played']} of {partial['total']} techniques played"
+                        generated.append((summary, []))
+                elif partial is not None:
                     played = (
                         f"partial scenario: {partial['played']} of {partial['total']} techniques played; not tested"
                         if partial["played"] is not None
@@ -2354,8 +2367,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         else f"partial scenario: played set unknown of {partial['total']} techniques; not playable"
                     )
                     generated.append((played, partial["ids"]))
-                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
-                        conclusive = False
+                if partial is not None and partial["conclusive"] is False and result in rules.PASSING_RESULTS:
+                    conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -2399,8 +2412,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "total": partial["total"],
                             "not_tested": partial["ids"],
                             "summary": partial["note"],
-                            # #5720: the launched techniques that did not execute, with their status.
-                            **({"not_executed": partial["not_executed"]} if partial.get("not_executed") else {}),
+                            # #5720: the launched steps that did not execute, with their status.
+                            **({"not_executed": rows} if rows else {}),
                         }
                         if partial is not None
                         else None
@@ -2436,8 +2449,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["not_tested_dropped"] = dropped
                 if partial is not None:
                     answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
-                    if partial.get("not_executed"):
-                        answer["partial_scenario"]["not_executed"] = partial["not_executed"]
+                    if rows:
+                        answer["partial_scenario"]["not_executed"] = rows
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if composed["truncated"]:
@@ -5329,7 +5342,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Ids with no template.",
+                        "description": "Ids with no step.",
                     },
                     "evidence_type": {
                         "type": "string",
