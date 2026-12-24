@@ -928,6 +928,127 @@ async def test_get_incident_with_a_page_of_alerts_or_less_has_no_paging_line(mon
     assert "past the last alert" not in result.content
 
 
+def _comments(total: int) -> list[dict[str, Any]]:
+    """*total* comments, newest first as Graph answered them: ``note 1`` is the oldest."""
+    return [
+        {
+            "createdDateTime": f"2026-12-{n:02d}T10:00:00.1234567Z",
+            "createdByDisplayName": "Ana",
+            "comment": f"note {n}.",
+        }
+        for n in range(total, 0, -1)
+    ]
+
+
+async def _comment_section(monkeypatch: pytest.MonkeyPatch, comments: list[dict[str, Any]], **arguments: Any) -> str:
+    """The answer from its Comments header on, alerts not listed."""
+    graph = _Graph([_incident(7, comments=comments)])
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", include_alerts=False, **arguments)
+    assert not result.is_error
+    content = str(result.content)
+    return content[content.index("Comments (") :]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_get_incident_lists_the_newest_comments_and_names_the_next_offset(
+    monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """#6566: the newest comment is listed whatever Graph's order, and the one left out is said."""
+    comments = _comments(6) if newest_first else _comments(6)[::-1]
+
+    section = await _comment_section(monkeypatch, comments)
+
+    assert section.splitlines() == [
+        "Comments (6), newest first:",
+        *(f"  - [2026-12-{n:02d}T10:00:00] Ana: note {n}." for n in (6, 5, 4, 3, 2)),
+        "  Listed comments 1 to 5 of 6. For the rest, call get_defender_incident again with comment_offset=5.",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_incident_comment_offset_reads_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    section = await _comment_section(monkeypatch, _comments(6), comment_offset=5)
+
+    assert section.splitlines() == [
+        "Comments (6), newest first:",
+        "  (from comment 6)",
+        "  - [2026-12-01T10:00:00] Ana: note 1.",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_incident_comment_offset_past_the_end_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    section = await _comment_section(monkeypatch, _comments(3), comment_offset=10)
+
+    assert "comment_offset=10 is past the last comment (3)" in section
+    assert "note" not in section
+
+
+@pytest.mark.asyncio
+async def test_get_incident_with_a_page_of_comments_or_less_has_no_closing_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    section = await _comment_section(monkeypatch, _comments(5))
+
+    assert len(section.splitlines()) == 6
+    assert "get_defender_incident" not in section
+
+
+@pytest.mark.asyncio
+async def test_get_incident_sorts_comments_on_the_instant_with_undated_ones_last(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As text, 10:00:00Z sorts after 10:00:00.5Z, and 11:30+02:00 after both."""
+    comments = [
+        {"comment": "undated"},
+        {"createdDateTime": "not a date", "comment": "unreadable"},
+        {"createdDateTime": "2026-12-01T11:30:00+02:00", "comment": "first"},
+        {"createdDateTime": "2026-12-01T10:00:00Z", "comment": "second"},
+        {"createdDateTime": "2026-12-01T10:00:00.5Z", "comment": "third"},
+    ]
+
+    section = await _comment_section(monkeypatch, comments)
+
+    listed = [line.rsplit(": ", 1)[1] for line in section.splitlines()[1:]]
+    assert listed == ["third", "second", "first", "undated", "unreadable"]
+
+
+@pytest.mark.asyncio
+async def test_get_incident_returns_a_long_comment_whole_on_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    comments = _comments(6)
+    long_text = "x" * 200 + " the end"
+    comments[0]["comment"] = comments[5]["comment"] = long_text
+
+    short = await _comment_section(monkeypatch, comments)
+    assert long_text not in short
+    assert "cut at 200 characters" in short
+    assert "again with full_comments=true." in short
+
+    full = await _comment_section(monkeypatch, comments, full_comments=True)
+    assert long_text in full
+    assert "cut at" not in full
+    # The next call keeps the full text.
+    assert "again with comment_offset=5 and full_comments=true." in full
+
+    # On a later page, the call named for the whole text keeps the page.
+    rest = await _comment_section(monkeypatch, comments, comment_offset=5)
+    assert "again with comment_offset=5 and full_comments=true." in rest
+
+
+@pytest.mark.asyncio
+async def test_get_incident_paging_comments_leaves_the_alerts_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _alert_section(**arguments: Any) -> str:
+        graph = _Graph([_incident(7, alerts=_alerts(35), comments=_comments(6))])
+        result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="7", **arguments)
+        content = str(result.content)
+        return content[content.index("Alerts (") :]
+
+    default = await _alert_section()
+    assert "Listed alerts 1 to 25 of 35" in default
+    assert await _alert_section(comment_offset=5, full_comments=True) == default
+
+
 @pytest.mark.asyncio
 async def test_list_alerts_filters_on_incident_id(monkeypatch):
     graph = _Graph([{"value": [{"id": "al1", "title": "A", "incidentId": "7"}]}])
