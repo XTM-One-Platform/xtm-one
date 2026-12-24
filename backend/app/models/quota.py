@@ -10,6 +10,9 @@ durability and reporting.
 ``QuotaGlobalUsage`` is the platform-wide counterpart: the counters
 the license ceilings and ``platform_limit`` are enforced against, flushed
 from the same Redis buffer and attributed to no user.
+
+``QuotaLicenseYear`` places the yearly license ceiling on the license
+anniversary (``services/license_year.py``).
 """
 
 import uuid
@@ -105,3 +108,20 @@ class QuotaGlobalUsage(Base):
         default=lambda: datetime.now(UTC),
         server_default=func.now(),
     )
+
+
+class QuotaLicenseYear(Base):
+    """What a platform-wide calendar-year counter held when a contract year began.
+
+    One row per quota type a license ceiling adds up and per contract year. The
+    usage of the contract year is the calendar-year counters it spans, less
+    ``count_at_start``.
+    """
+
+    __tablename__ = "quota_license_years"
+
+    usage_type: Mapped[str] = mapped_column(String(30), primary_key=True)
+
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+
+    count_at_start: Mapped[int] = mapped_column(Integer, nullable=False)

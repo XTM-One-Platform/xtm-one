@@ -892,6 +892,27 @@ def _no_durable_quota_baseline(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _calendar_license_year(monkeypatch):
+    """Keep the contract year of the yearly license ceiling out of the unit suite.
+
+    It is read from the database (the license, the marks).
+    A unit test has none: its contract year is the calendar year, with nothing
+    counted before it. ``test_license_year_postgres.py`` puts the real one back.
+    """
+    from datetime import UTC, datetime
+
+    from app.services import quota
+    from app.services.agent_failure_pool import _window_from_anchor
+    from app.services.license_year import LicenseYear
+
+    async def _calendar_year(_db, _redis, now: datetime) -> LicenseYear:
+        return LicenseYear(_window_from_anchor(datetime(now.year, 1, 1, tzinfo=UTC), now, "calendar"), {})
+
+    monkeypatch.setattr(quota, "_load_license_year", _calendar_year)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _frozen_quota_clock(monkeypatch):
     """Read every quota period at one frozen instant.
 

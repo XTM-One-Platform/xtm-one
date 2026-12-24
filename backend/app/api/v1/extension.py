@@ -50,7 +50,6 @@ from app.services.quota import (
     quota_payer,
     refund_agentic_usage_for_failure,
     refund_agentic_usage_for_provider_outage,
-    seconds_until_period_reset,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,7 +111,7 @@ async def execute_extension_task(
         raise HTTPException(
             status_code=429,
             detail=str(exc),
-            headers={"Retry-After": str(seconds_until_period_reset(exc.period))},
+            headers={"Retry-After": str(exc.retry_after_seconds())},
         ) from exc
 
     # Execution telemetry: recorded here rather than by ``enforce_agentic_quota``

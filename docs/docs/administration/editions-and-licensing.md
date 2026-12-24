@@ -29,6 +29,8 @@ When Enterprise Edition comes from a connected platform and no Filigran license 
 
 Installing a Filigran license replaces the allowance with the capacity the license carries. `Settings` > `Quotas` shows which ceilings apply and where they come from, and lets you set per-user defaults and group or user overrides within them.
 
+The yearly quota is counted from your license start date and starts again on each anniversary of it, not on 1 January. A license reissued during the contract, to add capacity for example, keeps the same start date and the usage already counted; a renewal starts a new year. Under the included allowance, the year starts on the date the platform was created. The daily and monthly quotas start again at midnight UTC and on the first of the month.
+
 A license period with no quota has no ceiling, whether the certificate carries no quota for it or a quota of `0`, and whatever the license's start date. Licenses issued from 27 September 2026 write an unlimited period as no quota.
 
 ## Activating Enterprise Edition

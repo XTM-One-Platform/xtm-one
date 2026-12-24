@@ -292,7 +292,7 @@ async def test_an_expired_code_leaves_no_trace(monkeypatch):
 
 
 class _LicenseStub:
-    """Only the two fields ``resolve_pool_window`` reads off a licence."""
+    """Only the two fields ``resolve_year_window`` reads off a licence."""
 
     def __init__(self, validated: bool, start: datetime | None):
         self.license_validated = validated
