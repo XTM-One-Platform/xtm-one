@@ -179,7 +179,7 @@ async def test_the_answer_link_page_carries_the_artifacts_its_context_refers_to(
     item_id = uuid.uuid4()
     db = _ItemDb(item)
     row = SimpleNamespace(source_type="work_item", source_id=item_id, status="open")
-    [shown] = await decisions_api._link_artifacts(db, row)  # type: ignore[arg-type]
+    [shown] = (await decisions_api._link_item_facts(db, row))["artifacts"]  # type: ignore[arg-type]
     assert (shown["key"], shown["code"]) == ("gap:a:T1046:no_rule", KQL)
     assert db.reads == [item_id]
     # A closed decision, another source or a missing item read nothing more and show none.
@@ -187,6 +187,6 @@ async def test_the_answer_link_page_carries_the_artifacts_its_context_refers_to(
         SimpleNamespace(source_type="work_item", source_id=item_id, status="answered"),
         SimpleNamespace(source_type="run", source_id=item_id, status="open"),
     ):
-        assert await decisions_api._link_artifacts(db, other) == []  # type: ignore[arg-type]
+        assert (await decisions_api._link_item_facts(db, other))["artifacts"] == []  # type: ignore[arg-type]
     assert db.reads == [item_id]
-    assert await decisions_api._link_artifacts(_ItemDb(None), row) == []  # type: ignore[arg-type]
+    assert (await decisions_api._link_item_facts(_ItemDb(None), row))["artifacts"] == []  # type: ignore[arg-type]

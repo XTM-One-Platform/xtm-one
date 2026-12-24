@@ -43,6 +43,8 @@ def build_decision_chat_answer_tools(
     async def _record(work_item_id: str, quote: str, option: str = "") -> str:
         from app.services import work_item as work_item_service
         from app.services import work_item_chat_answer as chat_answer
+        from app.services.channel_notices import notice
+        from app.services.decision_cards import held_answer_key
 
         try:
             item = await chat_answer.answer_in_conversation(
@@ -58,12 +60,11 @@ def build_decision_chat_answer_tools(
         except Exception as exc:
             logger.error("record_decision_answer failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the answer could not be recorded. Nothing was answered."
-        if item.get("answer_warning"):
+        if held := held_answer_key(item):
             # Recorded, held (#6580): never told as applied or handed back.
             return (
-                f"Recorded the answer on work item `{item.get('id')}`, NOT applied ({item['answer_warning']}): the "
-                "case changed after this decision was filed, so the item still waits. Tell the person their answer "
-                "is kept and not applied. Do not answer it again in this turn."
+                f"Recorded the answer on work item `{item.get('id')}`, NOT applied; the item still waits. "
+                f"Tell the person: {notice(held, 'en')} Do not answer it again in this turn."
             )
         return (
             f"Answered work item `{item.get('id')}` from this conversation: status {item.get('status')}; "

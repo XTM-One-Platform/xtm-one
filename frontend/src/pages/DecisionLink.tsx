@@ -49,6 +49,7 @@ import {
   type DecisionLinkView,
 } from "@/hooks/api/useDecisionLinkApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
+import { heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 
@@ -87,6 +88,8 @@ function linkDecisionView(view: DecisionLinkView, t_i18n: Translate): DecisionVi
     deadline: view.deadline ?? ask.deadline ?? null,
     links: ask.links ?? [],
     freeText: view.option === TEXT_LINK_OPTION ? "open" : "none",
+    // An answer the platform holds is shown with why, never the options again (#6580).
+    answered: heldAnswered(t_i18n, view.held_answer),
   };
 }
 
@@ -170,19 +173,29 @@ function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
   const decided = view.decided;
   const cancelled = decided?.status === "cancelled" || view.status === "cancelled";
   const keepsWaiting = now && view.status === "open";
+  // Recorded, held since the case changed (#6580): never told as sent.
+  const held = now ? heldAnswerToast(t_i18n, view) : null;
   const answer = decided?.label || decided?.option || decided?.text?.trim() || (keepsWaiting ? view.option_label : null) || null;
   const when = decided?.answered_at ? formatShortDateTimeIntl(intl, decided.answered_at) : null;
   return (
     <>
       <div className="flex items-center gap-2">
         <Icon
-          name={cancelled ? "ban" : "circle-check"}
+          name={held ? "triangle-alert" : cancelled ? "ban" : "circle-check"}
           size={20}
-          className={cancelled ? "shrink-0 text-default-secondary" : "shrink-0 text-feedback-success-primary"}
+          className={
+            held
+              ? "shrink-0 text-feedback-warning-primary"
+              : cancelled
+                ? "shrink-0 text-default-secondary"
+                : "shrink-0 text-feedback-success-primary"
+          }
           aria-hidden
         />
         <span className="content-base font-medium" data-testid="decision-link-state" data-state={now ? "answered" : cancelled ? "closed" : "decided"}>
-          {keepsWaiting
+          {held
+            ? held.title
+            : keepsWaiting
             ? t_i18n("Your answer is recorded; the work item keeps waiting.")
             : now
             ? t_i18n("Your answer is recorded.")
@@ -191,6 +204,11 @@ function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
               : t_i18n("This decision is already answered.")}
         </span>
       </div>
+      {held && (
+        <p className="content-compact text-default-secondary" data-testid="decision-link-held">
+          {held.description}
+        </p>
+      )}
       <Question view={view} />
       {!cancelled && answer && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 content-compact" data-testid="decision-link-decided">

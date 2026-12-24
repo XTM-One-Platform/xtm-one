@@ -365,7 +365,8 @@ account is deactivated, and those whose run may not be given the item's tools
 (below): `payload.answer.unapplied_reason` and the item's note
 name it, the card toast says it by the agent's name (`answer_warning`
 `owner_disabled`, `owner_deactivated`, `owner_tools_denied` or
-`owner_read_only`, `answer_warning_agent`), and the
+`owner_read_only`, `answer_warning_agent`; an answer held since the CTEM
+case changed has its own codes, see `ctem-cases.md`), and the
 filing warning of `create_work_item` / `update_work_item` names it at filing.
 The card never says the automations are off. Every pending answer of an agent
 is applied once when a consumer appears: the agent enabled, a `work_item` or

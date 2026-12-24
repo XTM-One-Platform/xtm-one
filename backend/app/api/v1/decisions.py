@@ -206,21 +206,25 @@ async def _answered_by_name(db: AsyncSession, row: Decision) -> str | None:
     return (getattr(person, "full_name", None) or getattr(person, "email", None)) if person else None
 
 
-async def _link_artifacts(db: AsyncSession, row: Decision) -> list[dict[str, Any]]:
-    """The drafted rules an open work item decision approves (#5742): the link page shows them as the card does.
+async def _link_item_facts(db: AsyncSession, row: Decision) -> dict[str, Any]:
+    """What the link page reads of an open work item decision: its drafted rules (#5742) and a held answer (#6580).
 
     A folded or re-filed context names its drafted rule in one reference line, so the page that answers it
     must show the rule too; read from the item, no write. Any other source, or a closed decision, has none.
     """
     if row.source_type != "work_item" or row.status != "open":
-        return []
+        return {"artifacts": [], "held_answer": None}
     from app.models.work_item import WorkItem
+    from app.services.ctem_decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
 
     item = await db.get(WorkItem, row.source_id)
     if item is None:
-        return []
-    return decision_artifacts(item.payload, title=item.title or "", description=item.description)
+        return {"artifacts": [], "held_answer": None}
+    return {
+        "artifacts": decision_artifacts(item.payload, title=item.title or "", description=item.description),
+        "held_answer": held_answer(item.payload),
+    }
 
 
 async def _link_view(db: AsyncSession, link: answer_links.AnswerLink, row: Decision) -> dict[str, Any]:
@@ -236,8 +240,8 @@ async def _link_view(db: AsyncSession, link: answer_links.AnswerLink, row: Decis
         "deadline": row.deadline.isoformat() if row.deadline else None,
         "source_link": decision_link(row.source_type, row.source_id),
         "decided": None if row.status == "open" else answer_links.decided_state(row, await _answered_by_name(db, row)),
-        # The drafted rules the context references, shown as artifacts on the card (#5742).
-        "artifacts": await _link_artifacts(db, row),
+        # The drafted rules the context references, and the answer the platform holds, as the card shows them.
+        **await _link_item_facts(db, row),
     }
 
 

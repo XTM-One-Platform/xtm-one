@@ -628,7 +628,8 @@ def held_answer_key(result: dict[str, Any] | None) -> str | None:
     reason = (result or {}).get("answer_warning")
     if not reason:
         return None
-    return "card_answer_held_stale_evidence" if reason == "stale_evidence" else "card_answer_held"
+    known = ("stale_evidence", "rescope_requested")
+    return f"card_answer_held_{reason}" if reason in known else "card_answer_held"
 
 
 async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, language: str) -> dict[str, Any]:

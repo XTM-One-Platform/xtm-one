@@ -302,6 +302,24 @@ def joined_signals(payload: object) -> list[str]:
     return [str(s) for s in raw if str(s).strip()] if isinstance(raw, list) else []
 
 
+def held_answer(payload: object) -> dict[str, Any] | None:
+    """The answer *payload* records without applying it (#6580), for the surfaces that draw its card; else ``None``. Pure.
+
+    ``{reason, label, answered_by, answered_at, joined}``: why it is held (the ``not_applied`` value), the
+    option's label or the typed words, who and when, and how many signals joined the case after the filing.
+    """
+    answer = payload.get("answer") if isinstance(payload, dict) else None
+    if not isinstance(answer, dict) or not answer.get(NOT_APPLIED_KEY) or not answer.get("answered_at"):
+        return None
+    return {
+        "reason": str(answer[NOT_APPLIED_KEY]),
+        "label": answer.get("label") or answer.get("text") or None,
+        "answered_by": answer.get("answered_by") or None,
+        "answered_at": str(answer["answered_at"]),
+        "joined": len(joined_signals(payload)),
+    }
+
+
 def closes_on_answer(option: object) -> bool:
     """Whether an answer with *option* (key or label) closes the case: not relevant, accept risk, resolve (#5169). Pure."""
     import re
@@ -531,6 +549,7 @@ __all__ = [
     "flag_joined_during_run",
     "flag_on_join",
     "flag_open_decisions",
+    "held_answer",
     "join_not_applied_note",
     "joined_signals",
     "not_applied_note",

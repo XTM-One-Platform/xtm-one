@@ -50,6 +50,7 @@ import {
   useRespondToHumanInput,
   useSubmitApprovalDecisions,
 } from "@/hooks/api/useAssignmentApi";
+import { heldAnswerToast } from "@/components/decisions/held-answer";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
@@ -134,8 +135,14 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
   const send = async ({ option, text }: { option?: string; text?: string }) => {
     if (aiOff || !mine || (!option && !text)) return;
     try {
-      await answer.mutateAsync({ id: row.id, option, text });
-      toast({ title: t_i18n("Answer sent"), description: t_i18n("The agent has your answer and goes on."), variant: "success" });
+      const outcome = await answer.mutateAsync({ id: row.id, option, text });
+      toast(
+        heldAnswerToast(t_i18n, outcome) ?? {
+          title: t_i18n("Answer sent"),
+          description: t_i18n("The agent has your answer and goes on."),
+          variant: "success",
+        },
+      );
       onAnswered();
     } catch (e) {
       console.error("decision answer failed", e);
@@ -154,7 +161,7 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
         </Link>
       </Button>
       <DecisionCard
-        view={waitingDecisionView(row)}
+        view={waitingDecisionView(row, t_i18n)}
         canAnswer={mine && !aiOff}
         readOnlyNote={!mine ? t_i18n("Read only: this decision is addressed to someone else.") : (aiReason ?? undefined)}
         pending={answer.isPending}

@@ -64,7 +64,7 @@ afterEach(cleanup);
 
 describe("waiting decision helpers", () => {
   it("maps a row to the shared card: the ask, the deadline, who asks", () => {
-    const view = waitingDecisionView(row("work_item", "w", { deadline: "2026-11-23T10:00:00Z" }));
+    const view = waitingDecisionView(row("work_item", "w", { deadline: "2026-11-23T10:00:00Z" }), String as never);
     expect(view.question).toBe("Question of w");
     expect(view.options.map((o) => o.key)).toEqual(["A", "B"]);
     expect(view.recommendation).toBe("A");
@@ -73,8 +73,8 @@ describe("waiting decision helpers", () => {
   });
 
   it("renders a run's question as Markdown, the others as text", () => {
-    expect(waitingDecisionView(row("hitl", "r")).questionMarkdown).toBe(true);
-    expect(waitingDecisionView(row("work_item", "w")).questionMarkdown).toBe(false);
+    expect(waitingDecisionView(row("hitl", "r"), String as never).questionMarkdown).toBe(true);
+    expect(waitingDecisionView(row("work_item", "w"), String as never).questionMarkdown).toBe(false);
   });
 
   it("names the source kind then its name in the From column", () => {

@@ -29,8 +29,11 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_decision_retarget as retarget
+from app.services import decision_router
+from app.services.channel_notices import notice
 from app.services.company_managed_writes import person_writer
 from app.services.ctem_signal_listeners import _aikido_signal
+from app.services.decision_cards import held_answer_key
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row
 from tests.test_work_item_workspace_scope_postgres import _make_agent, _make_user, _pointed_at_db
@@ -222,6 +225,42 @@ async def test_the_same_close_sent_five_times_is_held_once(published: list[Any])
         async with db.sessions() as session:
             assert await _rows(session, case_id, "loop_requested") == 1
         assert len(published) == 1
+
+
+@pytest.mark.parametrize(
+    ("warning", "key"),
+    [
+        ("stale_evidence", "card_answer_held_stale_evidence"),
+        ("stale_target", "card_answer_held"),
+        ("rescope_requested", "card_answer_held_rescope_requested"),
+        (None, None),
+    ],
+)
+def test_every_chat_card_words_a_held_answer_as_not_applied(warning: str | None, key: str | None) -> None:
+    result = {"status": "blocked", **({"answer_warning": warning} if warning else {})}
+    assert held_answer_key(result) == key
+    for language in ("en", "es", "fr", "ja") if key else ():
+        assert notice(str(key), language) not in (key, notice("card_answer_sent", language))
+
+
+async def test_the_router_and_the_card_reads_carry_the_held_answer() -> None:
+    org = uuid.uuid4()
+    async with _database() as db:
+        async with db.sessions() as session:
+            case = await _case(session, _signal(org, "1"))
+            person, item = await _decision(session, case, payload=_held("s1", "s2"))
+            await session.commit()
+            item_id = item.id
+        async with _pointed_at_db(db.sessions), db.sessions() as session:
+            result = await decision_router.answer_decision(session, f"work_item:{item_id}", person, option=CLOSE)
+            assert (result["answer_warning"], result["answer_warning_count"]) == ("stale_evidence", 2)
+        async with db.sessions() as session:
+            stored = await session.get(WorkItem, item_id)
+            assert stored is not None
+            held = retarget.held_answer(stored.payload)
+            assert held is not None and held["answered_at"]
+            assert (held["reason"], held["label"], held["joined"]) == ("stale_evidence", "Close not relevant", 2)
+            assert retarget.held_answer(_held("s1")) is None, "flagged, not answered"
 
 
 async def test_a_grouped_close_a_signal_holds_says_why_and_runs_the_case() -> None:
