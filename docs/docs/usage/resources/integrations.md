@@ -540,6 +540,21 @@ An agent connected to HubSpot reads what happened to a record the way its activi
 - **Inbound report.** `get_hubspot_inbound_engagement_report` audits inbound follow-up in one call: every contact that submitted the named forms (or made any form conversion) in a date range, then per region (the owner's primary team, or a contact property), country, owner or form: submitted, assigned, touched, touched within 24 hours, first-touch delay, first-touch channel (manual email, sequence email, call, meeting), replied, meeting booked and held, deal created, and the contacts nobody has touched. It reads up to 2,000 contacts within four minutes and says what it could not read.
 - **Scopes.** These tools need the private app scopes listed on the integration's setup guide: the engagement scopes (`sales-email-read`, `crm.objects.emails.read`, `crm.objects.notes.read`, `crm.objects.calls.read`, `crm.objects.meetings.read`, `crm.objects.tasks.read`), `files.ui_hidden.read` for engagement attachments, `forms`, `automation.sequences.read`, the `crm.schemas.*.read` scopes for labels and `settings.users.teams.read`. Each tool states the scopes it needs, and a tool that meets a missing one names the scope and itself: add it to the private app in HubSpot (the token does not change) and retry. A timeline or report missing one type still returns the rest.
 
+### LinkedIn: reading your messages
+
+A personal LinkedIn integration can let an agent read your LinkedIn messages: list your conversations, find the ones waiting for your answer, read a thread and draft a reply. **You send the reply yourself in LinkedIn**: LinkedIn reserves sending for approved partners, so no tool sends a message.
+
+- **Who can use it.** LinkedIn offers this access (the Member Data Portability API) to members located in the European Economic Area and Switzerland only.
+- **One-time setup.** It needs its own app and its own token, beside the LinkedIn sign-in, which does not change:
+    1. On [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), create an app associated with LinkedIn's own Page **Member Data Portability (Member) Default Company**, not with yours.
+    2. On the app's **Products** tab, request access to **Member Data Portability API (Member)**.
+    3. Open **Docs and tools** > **OAuth Token Tools** > **Create token**, select that app and the scope `r_dma_portability_self_serve`, request the token and allow access.
+    4. Paste the token in the **Member data portability token** field of the integration, with the account type **Personal Account**, and save. The token is stored encrypted and never shown again.
+    5. Run **Test connection**: it checks the sign-in and this token separately and says which one fails. Generate a new token when LinkedIn reports this one expired or revoked.
+- **Tools.** `list_linkedin_conversations` gives each conversation's participants with their profile link, the date and author of its last message and its message count; it filters on the conversations where the other person wrote last, on dates and on text. `read_linkedin_messages` reads one conversation, oldest to newest. Agents get both tools only once the token is set.
+- **How fresh the answers are.** The history comes from a snapshot LinkedIn prepares after you allow access; it may not be ready at once. The latest messages come from LinkedIn's changelog, which covers the last 28 days and only what happened after you allowed access. An inbox is read from LinkedIn at most about once an hour, as LinkedIn recommends, so a reply you just sent may not show yet. Every answer states when it was read and what is missing. A message deleted in LinkedIn can remain in the snapshot.
+- **Privacy.** Messages are read on demand and kept in memory for up to an hour, never written to the logs. What an agent quotes from them stays in its conversation. Anyone you let use the integration's own credential can read these messages; a person who connects their own account to a shared integration cannot.
+
 ### Mattermost: notifying a self-hosted chat
 
 A Mattermost integration lets an agent post in the channels a SOC team watches and read what was said there.

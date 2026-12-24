@@ -4622,13 +4622,18 @@ async def _resolve_token(
                 format_exception_message(exc),
             )
 
-    # LinkedIn: prepend account_type and organization_id from extra_config
+    # LinkedIn: append account_type, organization_id and, on a personal account,
+    # the member data portability token its message tools read with
     if provider == "linkedin" and integ.extra_config_enc:
         try:
             extra = await _reveal_extra(integ)
             account_type = extra.get("account_type", "personal").strip()
             org_id = extra.get("organization_id", "").strip()
-            return f"{token}||{account_type}||{org_id}"
+            compound = f"{token}||{account_type}||{org_id}"
+            portability_token = str(extra.get("portability_token") or "").strip()
+            if portability_token and account_type != "page":
+                compound += f"||{portability_token}"
+            return compound
         except Exception as exc:
             logger.warning(
                 "Failed to extract account_type from extra_config for '%s' (linkedin): %s",
