@@ -160,10 +160,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
     ),
     r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
     r"|assets_by_reference"
-    r"|_identifier_assets|_case_assets"
-    r"|_affected_hosts|host_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
+    r"|name_candidates|_record_candidates|host_candidates|_case_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
-        "title counts distinct hosts (#5924); the case routes commit after the merge before answering"
+        "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
     r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
         "inventory reads only (select on the asset software and asset tables); since #6247 the list "
