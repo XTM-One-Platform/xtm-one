@@ -102,8 +102,8 @@ async def test_an_open_defender_case_reroutes_on_its_own_host_and_records_the_ne
     monkeypatch.setattr(owner_of, "default_owner", no_default)
     _no_decider(monkeypatch, (SAM, "fallback: CTEM decider (administrator)"))
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=None)
-    # Reads: the open cases, the case's signals, the newest system owner event's reason.
-    db = Session([case], [_defender()], [STALE])
+    # Reads: the open cases, the case's signals, the newest system owner event's reason and evidence.
+    db = Session([case], [_defender()], [(STALE, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
     assert calls == [["desktop-qn6l1c3"]]
     events = [r for r in db.added if isinstance(r, CtemCaseEvent)]
