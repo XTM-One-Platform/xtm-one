@@ -52,10 +52,10 @@
             "items": {
               "type": "object",
               "properties": {
-                "product": {"type": "string"},
+                "product": {"type": "string", "description": "Inventory read: the exploited product. Discovery read: the surface or population read, e.g. internet-facing Windows hosts."},
                 "source": {"type": "string", "enum": ["inventory", "discovery"]},
                 "result": {"type": "string", "enum": ["none", "candidate", "confirmed", "failed", "not_run", "unreadable"]},
-                "pointer": {"type": ["string", "null"], "description": "A confirmed read: the evidence (asset, version). An unreadable class: what read points at it being present. Else null."}
+                "pointer": {"type": ["string", "null"], "description": "A confirmed read: the evidence (asset, version). An unreadable class: what read points at it being present. A discovery read written none: each host its calls returned, by name or id, and why it is not exposed. Else null."}
               },
               "required": ["product", "source", "result"],
               "additionalProperties": false
