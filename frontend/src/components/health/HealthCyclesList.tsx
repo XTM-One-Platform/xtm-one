@@ -51,7 +51,7 @@ function CycleRow({ cycle }: { cycle: HealthCycle }) {
         aria-expanded={open}
       >
         {open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
-        <DigestStatusBadge status={status} />
+        <DigestStatusBadge status={status} specialist={cycle.specialist} />
         <span className="shrink-0 content-compact font-medium text-default-primary">
           {cycle.specialist === "orchestrator" ? healthName : t_i18n(labelOf(HEALTH_SPECIALIST_LABELS, cycle.specialist))}
         </span>

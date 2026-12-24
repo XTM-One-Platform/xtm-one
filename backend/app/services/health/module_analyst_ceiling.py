@@ -27,7 +27,8 @@ Every ``chat`` / ``chat_stream`` / ``chat_stream_with_tools`` call then:
 Over any ceiling, or with no price row for the model (the dollar ceiling cannot be
 enforced, so it is refused rather than guessed), the call is not made: the loop gets
 an answer with ``stop_reason`` ``budget_exhausted`` and no tool call, so the run ends
-with what it has written. The fleet budget of ``budget.py`` never sees this run
+with what it has written, and the refusal's code is kept on the run's open cycle
+(:func:`note_refusal`). The fleet budget of ``budget.py`` never sees this run
 (``cycles._book_runs`` skips it): one ceiling, one ledger, no double count.
 """
 
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -63,6 +65,29 @@ REFUSAL_TEXT: Final[dict[str, str]] = {
     mab.REFUSED_CYCLE_CEILING_REACHED: "The Module Analyst's limit for this cycle is reached: the investigation stops here.",
     REFUSED_NO_PRICE: "The Module Analyst's model has no price: its spend limit cannot be enforced, the investigation stops here.",
 }
+
+#: The refusals that are not a ceiling reached: the ceiling cannot be enforced at all.
+UNENFORCEABLE_REFUSALS: Final[frozenset[str]] = frozenset({mab.REFUSED_CEILING_NOT_SET, REFUSED_NO_PRICE})
+
+
+async def note_refusal(db: Any, run_id: uuid.UUID, code: str) -> None:
+    """Keep *code* on the open cycle *run_id* works for: ``cycles._settle_cycle`` closes it with that reason.
+
+    The run itself keeps ``budget_exhausted`` and a sentence only, the same for a ceiling
+    reached and for one that cannot be enforced.
+    """
+    from sqlalchemy import select, update
+
+    from app.models.health import HealthCycle
+    from app.models.health_cycle import HealthCycleRun
+
+    cycle = select(HealthCycleRun.cycle_id).where(HealthCycleRun.run_id == run_id)
+    await db.execute(
+        update(HealthCycle)
+        .where(HealthCycle.id.in_(cycle), HealthCycle.status == "open")
+        .values(stop_reason=code)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _chars(value: Any) -> int:
@@ -113,6 +138,7 @@ class ModuleAnalystCeilingLLM:
         inner: Any,
         *,
         model: str | None,
+        run_id: uuid.UUID | None = None,
         session_factory: Callable[[], Any] | None = None,
         price_resolver: Callable[[Any, str], Awaitable[Any]] | None = None,
         settings_loader: Callable[[Any], Awaitable[Any]] | None = None,
@@ -120,6 +146,7 @@ class ModuleAnalystCeilingLLM:
     ) -> None:
         self._inner = inner
         self._model = model
+        self._run_id = run_id
         self._session_factory = session_factory
         self._price_resolver = price_resolver
         self._settings_loader = settings_loader
@@ -193,7 +220,7 @@ class ModuleAnalystCeilingLLM:
             price = await self._price_row(db, model)
             worst = self._priced({"input_tokens": tokens - int(out_cap), "output_tokens": int(out_cap)}, price)
             if worst is None:
-                self.refusal = REFUSED_NO_PRICE
+                await self._refuse(db, REFUSED_NO_PRICE)
                 return None
             refusal = await mab.reserve(
                 db,
@@ -205,11 +232,23 @@ class ModuleAnalystCeilingLLM:
             )
             if refusal is not None:
                 await db.rollback()
-                self.refusal = refusal
+                await self._refuse(db, refusal)
                 return None
             await db.commit()
         self.cycle_tokens_used += tokens
         return now, tokens, worst
+
+    async def _refuse(self, db: Any, code: str) -> None:
+        """Set :attr:`refusal` and keep it on the run's cycle; a failed write never makes the call go through."""
+        self.refusal = code
+        if self._run_id is None:
+            return
+        try:
+            await note_refusal(db, self._run_id, code)
+            await db.commit()
+        except Exception:
+            logger.exception("Module Analyst: the refusal %s could not be kept on its cycle", code)
+            await db.rollback()
 
     async def _book(self, held: tuple, usage: dict[str, Any] | None) -> None:
         now, tokens, cost = held

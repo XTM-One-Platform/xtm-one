@@ -181,7 +181,7 @@ async def test_the_wrapper_reads_through_to_the_provider(monkeypatch):
 def test_the_engine_wraps_the_provider_only_for_the_exempt_module_analyst_run():
     source = inspect.getsource(assignment_engine_mod.execute_assignment_run)
     assert "if _module_analyst_exempt:" in source
-    assert "ModuleAnalystCeilingLLM(llm, model=wf_resolved_model)" in source
+    assert "ModuleAnalystCeilingLLM(llm, model=wf_resolved_model, run_id=run.id)" in source
     assert "llm=_loop_llm," in source
 
 

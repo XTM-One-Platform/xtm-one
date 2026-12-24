@@ -407,6 +407,9 @@ async def build_digest(db: AsyncSession, cycle: HealthCycle) -> CycleDigest:
         digest.skipped.append({"what": "run", "reason": run.status})
     if cycle.status == "budget_reached":
         digest.skipped.append({"what": "budget", "reason": cycle.stop_reason or "budget_reached"})
+    elif cycle.status == "completed" and cycle.stop_reason:
+        # A module checker stopped because its ceiling cannot be enforced (``cycles._checker_end``).
+        digest.skipped.append({"what": "budget", "reason": cycle.stop_reason})
     for status in _NOT_SUCCESS_EXPERIMENTS:
         count = (digest.experiments or {}).get(status)
         if count:

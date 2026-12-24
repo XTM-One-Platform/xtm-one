@@ -125,11 +125,13 @@ function WeeklyModules({ modules, unavailable }: { modules: HealthDigest["module
   );
 }
 
-export function DigestStatusBadge({ status }: { status: HealthDigest["status"] | "open" }) {
+/** A cycle's status; a module checker stops at its own ceiling, not at the fleet budget (dev-docs 12.5), as its card says. */
+export function DigestStatusBadge({ status, specialist }: { status: HealthDigest["status"] | "open"; specialist: string }) {
   const { t_i18n } = useFormatter();
+  const ceiling = status === "budget_reached" && isModuleCheckerRole(specialist);
   return (
     <Badge variant={HEALTH_DIGEST_STATUS_VARIANTS[status] ?? "outline"} className="shrink-0 whitespace-nowrap">
-      {t_i18n(labelOf(HEALTH_DIGEST_STATUS_LABELS, status))}
+      {ceiling ? t_i18n("Ceiling reached") : t_i18n(labelOf(HEALTH_DIGEST_STATUS_LABELS, status))}
     </Badge>
   );
 }
@@ -209,7 +211,7 @@ export function CycleDigestView({ digest }: { digest: HealthDigest }) {
           <ul className="mt-1 list-disc pl-5 content-compact text-default-primary">
             {digest.skipped.map((skip, index) => (
               <li key={index}>
-                {t_i18n(healthSkipLabel(skip.what))}: {t_i18n(healthReasonLabel(skip.reason))}
+                {t_i18n(healthSkipLabel(moduleChecker && skip.what === "budget" ? "run" : skip.what))}: {t_i18n(healthReasonLabel(skip.reason))}
                 {skip.count !== undefined && ` (${n(skip.count)})`}
               </li>
             ))}
