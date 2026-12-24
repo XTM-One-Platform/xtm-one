@@ -14942,6 +14942,8 @@
   "Unlink {name}": "Dissocier {name}",
   "Messages from agents": "Messages des agents",
   "Your answer": "Votre réponse",
+  "Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.": "Votre réponse est enregistrée, pas encore appliquée : rien d'autre à envoyer. Revérifier est envoyé à {agent}.",
+  "Your answer is already recorded. To send another one, use Change the answer on the card.": "Votre réponse est déjà enregistrée. Pour en envoyer une autre, modifiez-la sur la carte.",
   "Open your day, your notifications and your assistant from your home screen, full screen, like an app.": "Ouvrez votre journée, vos notifications et votre assistant depuis votre écran d'accueil, en plein écran, comme une application.",
   "Not notified yet": "Pas encore de notification",
   "QR code of {url}": "QR code de {url}",
