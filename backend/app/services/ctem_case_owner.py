@@ -62,7 +62,9 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -73,7 +75,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
 from app.services.inventory.asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
 from app.services.inventory.asset_owners import FROM_GROUP as ASSET_FROM_GROUP
-from app.services.inventory.asset_owners import EffectiveOwner, OwnerRef
+from app.services.inventory.asset_owners import EffectiveOwner, OwnerReads, OwnerRef
 
 logger = logging.getLogger(__name__)
 
@@ -620,6 +622,7 @@ async def route_case(
     *,
     decider: tuple[Any, ...] | None = None,
     default: str | None = None,
+    reads: OwnerReads | None = None,
 ) -> Route:
     """The route of a case over its affected asset *names* (#5148): the majority owner, the default, the decider.
 
@@ -629,7 +632,7 @@ async def route_case(
     owner. One savepoint for the inventory reads: a failed read routes on the default and the decider
     only. *decider* is the decider already read by the caller (one read per sweep), *default* the
     default case owner text the caller read (:func:`default_owner`); ``None`` reads the environment
-    seed alone.
+    seed alone. *reads* are the organization's reads the cases of one pass share (#6596).
     """
     from app.services.inventory.asset_owners import effective_owners
 
@@ -642,10 +645,12 @@ async def route_case(
                 # One name is one host: nothing to join, no identifier lookup.
                 found = await host_candidates(db, organization_id, names) if len(set(names)) > 1 else {}
                 also = [uuid.UUID(a) for a in dict.fromkeys(a for ids in found.values() for a in ids)]
-                assets, rank, exclude, by_name = await _case_assets(
-                    db, organization_id, names, **({"also": also} if also else {})
+                shared: dict[str, Any] = {} if reads is None else {"reads": reads}
+                extra: dict[str, Any] = {**shared, "also": also} if also else shared
+                assets, rank, exclude, by_name = await _case_assets(db, organization_id, names, **extra)
+                owners = (
+                    await effective_owners(db, organization_id, assets, exclude=exclude, **shared) if assets else {}
                 )
-                owners = await effective_owners(db, organization_id, assets, exclude=exclude) if assets else {}
                 hosts = affected_hosts(
                     names, {n: found.get(n) or sorted(str(a) for a in by_name.get(n, ())) for n in names}
                 )
@@ -775,7 +780,12 @@ AssetsByName = dict[str, set[uuid.UUID]]
 
 
 async def _case_assets(
-    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], *, also: Sequence[uuid.UUID] = ()
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    names: Sequence[str],
+    *,
+    also: Sequence[uuid.UUID] = (),
+    reads: OwnerReads | None = None,
 ) -> tuple[list[uuid.UUID], dict[uuid.UUID, int], dict[uuid.UUID, set[uuid.UUID]], AssetsByName]:
     """The canonical assets of the affected *names*, their criticality rank, the groups each never inherits from,
     and the assets each name's records belong to (#5924).
@@ -785,7 +795,7 @@ async def _case_assets(
     records in a group are foreign there is excluded from it.
 
     *also* are the assets the names match otherwise than by a record's name (an FQDN, another spelling,
-    #6596): their owners count too.
+    #6596): their owners count too. *reads* are the organization's reads the cases of one pass share.
     """
     from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
 
@@ -827,15 +837,21 @@ async def _case_assets(
     ]
     if typed:
         others: dict[uuid.UUID, set[str]] = {}
-        for group_id, category in (
-            await db.execute(
-                select(member.group_id, record.category)
-                .join(record, record.id == member.record_id)
-                .where(member.group_id.in_(typed), member.record_id.not_in(list(asset_of)))
-                .distinct()
-            )
-        ).all():
-            others.setdefault(group_id, set()).add(str(category or ""))
+        if reads is not None:
+            held = await _group_categories(db, organization_id, reads)
+            for g in typed:
+                own_records = Counter(category_of[r] for r in members[g])
+                others[g] = {c for c, n in held.get(g, {}).items() if n > own_records[c]}
+        else:
+            for group_id, category in (
+                await db.execute(
+                    select(member.group_id, record.category)
+                    .join(record, record.id == member.record_id)
+                    .where(member.group_id.in_(typed), member.record_id.not_in(list(asset_of)))
+                    .distinct()
+                )
+            ).all():
+                others.setdefault(group_id, set()).add(str(category or ""))
         for g in typed:
             kept: dict[uuid.UUID, bool] = {}
             for r in members[g]:
@@ -845,6 +861,28 @@ async def _case_assets(
                 if not keep:
                     exclude.setdefault(asset_id, set()).add(g)
     return list(dict.fromkeys(asset_of.values())), rank, exclude, by_name
+
+
+async def _group_categories(
+    db: AsyncSession, organization_id: uuid.UUID, reads: OwnerReads
+) -> dict[uuid.UUID, dict[str, int]]:
+    """How many records of each category each group of *organization_id* holds, read once per *reads* (#6596)."""
+    from app.models.organization_asset_record import OrganizationAssetGroupMember, OrganizationAssetRecord
+
+    if organization_id not in reads.categories:
+        record, member = OrganizationAssetRecord, OrganizationAssetGroupMember
+        rows = await db.execute(
+            select(member.group_id, record.category, func.count(func.distinct(record.id)))
+            .join(record, record.id == member.record_id)
+            .where(record.organization_id == organization_id)
+            .group_by(member.group_id, record.category)
+        )
+        found: dict[uuid.UUID, dict[str, int]] = {}
+        for group_id, category, count in rows.all():
+            of_group, name = found.setdefault(group_id, {}), str(category or "")
+            of_group[name] = of_group.get(name, 0) + int(count)
+        reads.categories[organization_id] = found
+    return reads.categories[organization_id]
 
 
 async def host_candidates(
@@ -1098,10 +1136,16 @@ async def owner_fingerprint(db: AsyncSession, organization_id: uuid.UUID | None)
     return fingerprint_of(((k, s, u, g) for k, s, u, g in rows), default)
 
 
-async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH) -> int:
+async def route_open_cases(
+    db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH, deadline: float | None = None
+) -> int:
     """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many events written.
 
-    The caller commits. A case where a person ever set or cleared the owner (an
+    Without *deadline* the caller commits. With one (a ``time.monotonic()`` value, #6596) each case is committed
+    as it is routed and the pass stops before the next case past it, one case at least: a stop or a cancellation
+    keeps every case routed before it, and the next pass goes on with the others, their mark still stale. Each
+    case is then read again under its row lock, so a case another writer holds, a person took or somebody closed
+    since the batch was read is left alone. A case where a person ever set or cleared the owner (an
     ``owner`` event by another actor than *actor*) is left as it is. Every case
     routed gets its routing mark (:func:`routed_mark`), which keeps it out of
     the next pass; an ``owner`` event is written only when the owner or the
@@ -1154,14 +1198,25 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
     if not cases:
         return 0
     defaults_by_org: dict[Any, str] = {}
+    reads = OwnerReads()
     decider = await decider_owner(db)
     count = 0
-    for case in cases:
+    for position, case in enumerate(cases):
+        if deadline is not None:
+            if position:
+                await db.commit()
+                if time.monotonic() >= deadline:
+                    logger.info("CTEM case owners: deadline reached, %d of %d cases routed", position, len(cases))
+                    return count
+            still = select(CtemCase).where(CtemCase.id == case.id, *open_cases, ~settled)
+            still = still.with_for_update(skip_locked=True, key_share=True).execution_options(populate_existing=True)
+            if (await db.execute(still)).scalar_one_or_none() is None:
+                continue
         names = await _routing_names(db, case, await _asset_signals(db, case.id))
         org = case.organization_id
         if org not in defaults_by_org:
             defaults_by_org[org] = await default_owner(db, org)
-        route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org])
+        route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org], reads=reads)
         mark = marks.get(org)
         if getattr(case, "remediation_kind", None) == "patch":
             # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
@@ -1310,6 +1365,6 @@ async def _fallback_marks(db: AsyncSession, open_cases: Sequence[Any]) -> dict[A
     return marks
 
 
-async def backfill_owners(db: AsyncSession, *, now: Any, actor: str = "system") -> int:
-    """The case sweep's owner pass (#2452, #2560): :func:`route_open_cases`. The caller commits."""
-    return await route_open_cases(db, now=now, actor=actor)
+async def backfill_owners(db: AsyncSession, *, now: Any, actor: str = "system", deadline: float | None = None) -> int:
+    """The case sweep's owner pass (#2452, #2560): :func:`route_open_cases`. The caller commits its last case."""
+    return await route_open_cases(db, now=now, actor=actor, deadline=deadline)

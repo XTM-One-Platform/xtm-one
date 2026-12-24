@@ -59,11 +59,11 @@ def _inventory(
     async def by_record(_db: Any, _org: Any, names: Any) -> dict[str, list[tuple[str, str]]]:
         return {n: [(str(a), n) for a in sorted((records or {})[n], key=str)] for n in names if n in (records or {})}
 
-    async def assets(_db: Any, _org: Any, names: Any, *, also: Any = ()) -> Any:
+    async def assets(_db: Any, _org: Any, names: Any, *, also: Any = (), reads: Any = None) -> Any:
         by_name = {n: set(ids) for n, ids in (records or {}).items() if n in names}
         return list(dict.fromkeys([*also, *(a for ids in by_name.values() for a in ids)])), {}, {}, by_name
 
-    async def effective(_db: Any, _org: Any, ids: Any, *, exclude: Any = None) -> Any:
+    async def effective(_db: Any, _org: Any, ids: Any, *, exclude: Any = None, reads: Any = None) -> Any:
         return {a: (owners or {}).get(a, GROUP) for a in ids}
 
     monkeypatch.setattr(ctem_cases_source, "held_identifier_index", held)

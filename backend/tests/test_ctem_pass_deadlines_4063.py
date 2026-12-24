@@ -159,6 +159,30 @@ async def test_a_step_left_running_by_a_cancelled_sweep_runs_last(
     assert ran[0] == "evidence waits" and ran[-1] == "announce"
 
 
+@pytest.mark.parametrize("last", [True, False])
+async def test_an_owners_step_out_of_time_is_gone_on_with_at_the_next_cycle(
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, last: bool
+) -> None:
+    """#6596: a sweep whose last step, the owners, stopped at the deadline is not complete."""
+    key, owners = loop.SWEEP_STEP_KEY.format(vertical="cyber"), loop.SWEEP_STEPS.index("owners")
+    # Cancelled inside the owners step, the last sweep left it to run last.
+    redis.kv[key] = f"{owners}:running" if last else f"{owners}:next"
+    ran: list[str] = []
+    _steps(monkeypatch, ran, slow={"owners": 0.2})
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 0.1)  # type: ignore[arg-type]
+    assert ran[-1] == "owners"
+    # Run first, the sweep stops before the step after it, as for any step.
+    resumed = "owners" if last else "retired"
+    assert counts["stopped_at_step"] == loop.SWEEP_STEPS.index(resumed)
+    assert redis.kv[key] == f"{loop.SWEEP_STEPS.index(resumed)}:next"
+
+    ran.clear()
+    _steps(monkeypatch, ran)
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    assert ran[0] == resumed and "owners" in ran
+    assert "stopped_at_step" not in counts and key not in redis.kv
+
+
 async def test_a_sweep_without_deadline_runs_every_step_and_leaves_the_commit_to_the_caller(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
