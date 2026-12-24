@@ -108,7 +108,7 @@ async def test_a_decision_filed_after_the_join_is_not_flagged(decisions: dict[st
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["new", "analyzing", "remediating", "resolved"])
+@pytest.mark.parametrize("state", ["new", "remediating", "resolved"])
 async def test_a_case_not_waiting_on_a_decision_flags_nothing(decisions: dict[str, list[Any]], state: str) -> None:
     case = _case(state)
     item = _decision(case.id)

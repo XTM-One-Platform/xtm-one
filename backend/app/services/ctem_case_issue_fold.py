@@ -17,7 +17,12 @@ are one issue of the case.
   that member as a sighting: the member's evidence merged (every product kept), its ``seen_count``
   summed and ``last_seen_at`` widened. The signal is linked to the case (``case_id``, ``case_opened``,
   ``decision.folded_into_member``) but adds no issue row and no history row. A signal that names no CVE
-  is never folded: it joins as before.
+  is compared by its advisory (#6580, :func:`advisory_identity`): the same GHSA id, package, installed
+  version, repository, file **and** source entry (:data:`SOURCE_ENTRY_EVIDENCE`: the source's own id of the
+  scanned repository or branch). An entry that differs or is not known folds nothing: two branches of one
+  repository are two findings. The boot repair below reads the CVE identity alone.
+- **At a source close** (:func:`mark_source_state`, :func:`member_of`, :func:`open_at_source`, #6580): a
+  member closes only once it and every signal folded into it closed at source.
 - **Once over the stored cases** (:func:`repair_duplicate_members`, :func:`run_upgrade_repair`): per
   case, the members with one identity fold into the oldest (its row open when any of them was); the
   other rows go, with their ``signal``, ``issue_closed`` and ``issue_reopened`` history rows, and the
@@ -29,6 +34,7 @@ are one issue of the case.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -51,6 +57,13 @@ MEMBER_SCAN_LIMIT = 2000
 MEMBER_EVENT_KINDS: tuple[str, ...] = ("signal", "issue_closed", "issue_reopened")
 #: The decision key naming the member a joining signal folded into.
 FOLDED_INTO = "folded_into_member"
+#: The evidence key of the source's own id of the entry (repository, branch, image) a finding sits on (#6580).
+SOURCE_ENTRY_EVIDENCE = "source_entry"
+#: The decision key set (ISO 8601) on a case signal its source closed, removed when the source reopens it (#6580).
+CLOSED_AT_SOURCE = "closed_at_source"
+_GHSA_ID = re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
+#: The evidence keys a source names an advisory id in.
+_ADVISORY_KEYS: tuple[str, ...] = ("ghsa_id", "cve", "cve_id", "cves")
 UPGRADE_REPAIR_VERSION = "6301b"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}"
@@ -77,6 +90,44 @@ def member_identity(signal: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]
     return provider, cves, assets
 
 
+def advisory_identity(signal: Any) -> tuple[str, ...] | None:
+    """The identity of a dependency finding known by its GHSA id alone (#6580, pure); ``None`` when a part is unknown.
+
+    ``(source, GHSA ids, package, installed version, repository, file, source entry)``, case folded. A signal
+    naming a CVE keeps :func:`member_identity`. The installed version may be empty (unknown on both sides
+    compares equal); any other unknown part answers ``None``: the finding is never claimed identical.
+    """
+    from app.services.ctem_case_loop import affected_package, signal_cves
+
+    evidence = getattr(signal, "evidence", None)
+    if not isinstance(evidence, dict) or signal_cves(signal):
+        return None
+    values: list[object] = []
+    for name in _ADVISORY_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    values += [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
+    ids = sorted({m.group(0).upper() for v in values if isinstance(v, str) for m in _GHSA_ID.finditer(v)})
+
+    def said(name: str) -> str:
+        return str(evidence.get(name) or "").strip().casefold()
+
+    known = (
+        str(getattr(signal, "source_provider", "") or "").strip().lower(),
+        " ".join(ids),
+        affected_package(evidence).casefold(),
+        said("code_repo_name") or said("container_repo_name"),
+        said("affected_file"),
+        said(SOURCE_ENTRY_EVIDENCE),
+    )
+    return (*known, said("installed_version")) if all(known) else None
+
+
+def join_identity(signal: Any) -> tuple[Any, ...] | None:
+    """What a joining signal is compared by: its CVE identity, else its advisory identity (#6580, pure)."""
+    return member_identity(signal) or advisory_identity(signal)
+
+
 def _member_join(case_id: Any, *, open_only: bool) -> Any:
     clause = (
         (CtemCaseIssue.case_id == case_id)
@@ -88,7 +139,7 @@ def _member_join(case_id: Any, *, open_only: bool) -> Any:
 
 async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.UUID) -> CtemSignal | None:
     """The oldest open member signal of *case_id* with the identity of *signal*, else ``None``."""
-    identity = member_identity(signal)
+    identity = join_identity(signal)
     if identity is None:
         return None
     query = (
@@ -104,9 +155,85 @@ async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.U
     if signal.id is not None:
         query = query.where(CtemSignal.id != signal.id)
     for row in (await db.execute(query)).scalars():
-        if member_identity(row) == identity:
+        if join_identity(row) == identity:
             return row
     return None
+
+
+def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None) -> None:
+    """Record on *signal* that its source closed it, or (``None``) reopened it (#6580)."""
+    decision = dict(signal.decision) if isinstance(signal.decision, dict) else {}
+    decision.pop(CLOSED_AT_SOURCE, None)
+    if closed_at is not None:
+        decision[CLOSED_AT_SOURCE] = closed_at.isoformat()
+    signal.decision = decision
+
+
+async def _row_of(db: AsyncSession, case_id: uuid.UUID, external_id: str) -> CtemCaseIssue | None:
+    return (
+        await db.execute(
+            select(CtemCaseIssue).where(
+                CtemCaseIssue.case_id == case_id,
+                CtemCaseIssue.source == SIGNAL_SOURCE,
+                CtemCaseIssue.external_id == external_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | None:
+    """The issue row that stands for *signal* on its case: its own, else the one it folded into (#6580).
+
+    A signal the boot repair folded names no member: it is found by its CVE identity.
+    """
+    case_id = signal.case_id
+    if case_id is None:
+        return None
+    row = await _row_of(db, case_id, str(signal.id))
+    if row is not None:
+        return row
+    ref = str((signal.decision or {}).get(FOLDED_INTO) or "") if isinstance(signal.decision, dict) else ""
+    if ref.startswith(f"{SIGNAL_SOURCE}:"):
+        row = await _row_of(db, case_id, ref.partition(":")[2])
+        if row is not None:
+            return row
+    identity = member_identity(signal)
+    if identity is None:
+        return None
+    found = await db.execute(
+        select(CtemCaseIssue, CtemSignal)
+        .join(CtemSignal, _member_join(case_id, open_only=False))
+        .where(func.lower(CtemSignal.source_provider) == identity[0])
+        .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+        .limit(MEMBER_SCAN_LIMIT)
+    )
+    return next((issue for issue, other in found.all() if member_identity(other) == identity), None)
+
+
+async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
+    """How many signals standing behind *member* (its own and those folded into it) their source has not closed (#6580)."""
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .outerjoin(CtemCaseIssue, _member_join(member.case_id, open_only=False))
+                .where(
+                    CtemSignal.case_id == member.case_id,
+                    (CtemCaseIssue.id.is_(None)) | (cast(CtemSignal.id, String) == member.external_id),
+                )
+            )
+        ).scalars()
+    )
+    own = next((row for row in rows if str(row.id) == member.external_id), None)
+    identity = member_identity(own) if own is not None else None
+    ref = f"{SIGNAL_SOURCE}:{member.external_id}"
+    count = 0
+    for row in rows:
+        decision = row.decision if isinstance(row.decision, dict) else {}
+        same = row is own or decision.get(FOLDED_INTO) == ref or (identity and member_identity(row) == identity)
+        if same and not decision.get(CLOSED_AT_SOURCE):
+            count += 1
+    return count
 
 
 def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -> None:
@@ -355,9 +482,16 @@ async def run_upgrade_repair() -> dict[str, int]:
 
 
 __all__ = [
+    "CLOSED_AT_SOURCE",
+    "SOURCE_ENTRY_EVIDENCE",
     "UPGRADE_REPAIR_VERSION",
+    "advisory_identity",
     "fold_into_member",
+    "join_identity",
+    "mark_source_state",
     "member_identity",
+    "member_of",
+    "open_at_source",
     "open_member_like",
     "repair_duplicate_members",
     "run_upgrade_repair",

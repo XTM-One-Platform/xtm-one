@@ -31,7 +31,8 @@ given.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -345,10 +346,11 @@ async def flag_on_join(db: Any, case: Any, *, signal_id: str, now: datetime) -> 
 
     The retarget's flag (#3484) for the other way a case's facts move under a
     waiting decision: a confirmed signal joining the case. Only a case waiting
-    on a person (``waiting_decision``) is read; a decision already naming the
-    signal is left as it is. Never fails the join: an unreadable list flags none.
+    on a person (``waiting_decision``), or analysed again while its decision is still
+    open (``analyzing``, #6580: a held close moved it there), is read; a decision already
+    naming the signal is left as it is. Never fails the join: an unreadable list flags none.
     """
-    if getattr(case, "state", None) != "waiting_decision" or not str(signal_id or "").strip():
+    if getattr(case, "state", None) not in ("waiting_decision", "analyzing") or not str(signal_id or "").strip():
         return []
     from app.services.work_item import stamped_note
 
@@ -377,6 +379,98 @@ async def flag_on_join(db: Any, case: Any, *, signal_id: str, now: datetime) -> 
         item.last_activity_at = now
         flagged.append(item)
     return flagged
+
+
+async def request_recheck(
+    db: Any, case: Any, events: Any, *, signals: list[str], decisions: list[Any], now: datetime
+) -> bool:
+    """Ask the loop of *case* to run again since *signals* outdated its open *decisions* (#6580); whether asked.
+
+    What a retarget does with ``queue_retargeted`` (#3882), for a join: no state moves (a second join of the
+    burst still flags the decision), and joins within ``ctem_case_loop.JOIN_BURST_WINDOW`` of a request ask
+    once. The caller publishes *events* after its commit. Never fails the join it rides on: the stall sweep
+    raises a case left with an outdated decision (``ctem_case_stall``).
+    """
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_cases_store as store
+
+    if getattr(case, "demo", False):
+        return False
+    try:
+        async with db.begin_nested():
+            await case_loop.locked_case(db, case.id)
+            history = (await store.events_of(db, [case.id])).get(case.id, [])
+            ids = ", ".join(str(getattr(item, "id", "")) for item in decisions)
+            return case_loop.request_loop(
+                db,
+                events,
+                case,
+                actor="system",
+                reason=(
+                    f"signal(s) {', '.join(signals)} joined after decision(s) {ids} were filed: re-score the case on "
+                    "every joined signal, cancel each decision the new facts change and file it again naming them"
+                ),
+                history=list(history),
+                now=now,
+                window=case_loop.JOIN_BURST_WINDOW,
+            )
+    except Exception:
+        logger.warning("CTEM case %s: re-check at a signal join not requested", case.id, exc_info=True)
+        return False
+
+
+async def flag_joined_during_run(item_id: str) -> list[str]:
+    """Flag a decision just filed when signals joined its case during the run that filed it (#6580); their ids.
+
+    The run read the case before those signals: the new decision does not count them, and the join could not
+    flag a decision that did not exist yet. A signal the decision names is counted. The loop is asked to run
+    again unless it was asked since the last of them joined. Reads and writes in its own session; never raises.
+    """
+    from app.core.database import async_session
+    from app.models.assignment import AssignmentRun
+    from app.models.ctem_case import CtemCase
+    from app.models.work_item import WorkItem
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_cases as rules
+    from app.services import ctem_cases_store as store
+
+    try:
+        async with async_session() as db:
+            item = await db.get(WorkItem, uuid.UUID(str(item_id)))
+            case_id = _case_id(getattr(item, "correlation_key", None)) if item is not None else None
+            if item is None or case_id is None:
+                return []
+            run = await db.get(AssignmentRun, item.origin_run_id) if item.origin_run_id else None
+            started = getattr(run, "started_at", None)
+            if started is None or not any(d.id == item.id for d in await open_decisions(db, str(case_id))):
+                return []
+            history = list((await store.events_of(db, [case_id])).get(case_id, []))
+            told = f"{item.description or ''} {item.payload or {}} {item.ask or {}}"
+            late = [
+                (at, str(e.issue).partition(":")[2])
+                for e in history
+                if e.kind == "signal" and str(e.issue or "").startswith("signal:")
+                if (at := rules.as_utc(e.at)) is not None and at > started
+            ]
+            late = [(at, signal) for at, signal in late if signal not in told]
+            case = await db.get(CtemCase, case_id) if late else None
+            if case is None:
+                return []
+            now = datetime.now(UTC)
+            flagged = [d for _, signal in late for d in await flag_on_join(db, case, signal_id=signal, now=now)]
+            signals = [signal for _, signal in late]
+            events = case_loop.PendingEvents()
+            newest = max(at for at, _ in late)
+            asked = any(e.kind == case_loop.LOOP_REQUESTED and (rules.as_utc(e.at) or newest) > newest for e in history)
+            if flagged and not asked:
+                await request_recheck(db, case, events, signals=signals, decisions=[item], now=now)
+            await db.commit()
+        await case_loop.publish_pending(events)
+        return signals if flagged else []
+    except Exception:
+        # The decision is filed whatever this read answers; the stall sweep covers a flagged one.
+        logger.warning("CTEM decision %s: signals joined during its run not read", item_id, exc_info=True)
+        return []
 
 
 async def rerun_for_joined_signals(db: Any, item: Any, *, signals: list[str], actor: str, now: datetime) -> Any:
@@ -434,12 +528,14 @@ __all__ = [
     "STALE_KEY",
     "closes_on_answer",
     "decision_version",
+    "flag_joined_during_run",
     "flag_on_join",
     "flag_open_decisions",
     "join_not_applied_note",
     "joined_signals",
     "not_applied_note",
     "open_decisions",
+    "request_recheck",
     "rerun_for_joined_signals",
     "stale_evidence_close",
     "stale_retarget",

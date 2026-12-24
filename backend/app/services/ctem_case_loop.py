@@ -75,6 +75,8 @@ CASE_RESCOPE_REQUESTED = "ctem_case.rescope_requested"
 LOOP_REQUESTED = "loop_requested"
 #: A second ask on the same case within this window raises nothing and writes nothing (#4353).
 LOOP_REQUEST_WINDOW = timedelta(minutes=10)
+#: Signals joining a case within this window of one another ask the loop once (#6580).
+JOIN_BURST_WINDOW = timedelta(minutes=1)
 #: ``owner_kind`` of :data:`CASE_OWNER_CHANGED`: the person owning the case, or the fleet running it.
 OWNER_KIND_PERSON = "person"
 OWNER_KIND_FLEET = "fleet"
@@ -1638,8 +1640,10 @@ def queue_retargeted(
     return True
 
 
-def recent_loop_request(history: list[Any], now: datetime) -> datetime | None:
-    """When the newest ``loop_requested`` row of *history* was written, if within :data:`LOOP_REQUEST_WINDOW` of *now*."""
+def recent_loop_request(
+    history: list[Any], now: datetime, *, window: timedelta = LOOP_REQUEST_WINDOW
+) -> datetime | None:
+    """When the newest ``loop_requested`` row of *history* was written, if within *window* of *now*."""
     newest: datetime | None = None
     for event in history:
         if getattr(event, "kind", None) != LOOP_REQUESTED:
@@ -1647,7 +1651,7 @@ def recent_loop_request(history: list[Any], now: datetime) -> datetime | None:
         at = rules.as_utc(getattr(event, "at", None))
         if at is not None and (newest is None or at > newest):
             newest = at
-    if newest is None or now - newest >= LOOP_REQUEST_WINDOW:
+    if newest is None or now - newest >= window:
         return None
     return newest
 
@@ -1661,6 +1665,7 @@ def request_loop(
     reason: str,
     history: list[Any],
     now: datetime,
+    window: timedelta = LOOP_REQUEST_WINDOW,
 ) -> bool:
     """Ask the loop to run again on one open *case* (#4353); whether asked.
 
@@ -1668,10 +1673,10 @@ def request_loop(
     open is never raised ``stalled``: an approved re-scope had no way to start the loop. This
     writes one ``loop_requested`` row (actor, reason) and queues ``ctem_case.rescope_requested``,
     raised by the caller's ``publish_pending`` after its commit. A second ask within
-    :data:`LOOP_REQUEST_WINDOW` (a retry, a double click) writes and raises nothing. The caller
+    *window* (a retry, a double click) writes and raises nothing. The caller
     has checked the case is open and readable by *actor*.
     """
-    if recent_loop_request(history, now) is not None:
+    if recent_loop_request(history, now, window=window) is not None:
         return False
     text = " ".join((reason or "").split())[:2000]
     db.add(_event(case.id, actor, LOOP_REQUESTED, now, reason=text or None))
@@ -2238,9 +2243,9 @@ async def open_from_signal(
         # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
         if extra not in (case.keys or []):
             case.keys = [*(case.keys or []), extra]
-    await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
-    if not created:
-        await flag_decisions_on_join(db, signal, case, now=now)
+    folded = await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    if not created and not folded:
+        await flag_decisions_on_join(db, signal, case, events=events, now=now)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
@@ -2319,8 +2324,8 @@ async def join_case(
     if not await case_opening.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
-    await _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False)
-    await flag_decisions_on_join(db, signal, case, now=at)
+    if not await _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False):
+        await flag_decisions_on_join(db, signal, case, events=events, now=at)
     return True
 
 
@@ -2458,8 +2463,8 @@ async def join_held_signal(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
     }
     at = now or datetime.now(UTC)
-    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
-    await flag_decisions_on_join(db, signal, case, now=at)
+    if not await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False):
+        await flag_decisions_on_join(db, signal, case, events=events, now=at)
     return case
 
 
@@ -2537,8 +2542,8 @@ async def join_threat_hits(
         "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
     }
     at = now or datetime.now(UTC)
-    await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False)
-    await flag_decisions_on_join(db, signal, case, now=at)
+    if not await _link(db, signal, case, vertical=vertical, events=events, now=at, created=False):
+        await flag_decisions_on_join(db, signal, case, events=events, now=at)
     return case
 
 
@@ -2568,17 +2573,24 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
     return True
 
 
-async def flag_decisions_on_join(db: AsyncSession, signal: CtemSignal, case: CtemCase, *, now: datetime) -> list[Any]:
+async def flag_decisions_on_join(
+    db: AsyncSession, signal: CtemSignal, case: CtemCase, *, events: PendingEvents | None = None, now: datetime
+) -> list[Any]:
     """Flag the open decisions of *case* a joining *signal* outdates (#5169); the flagged items.
 
     A signal joining a case that waits on a person changes the facts its open
     ``ctem:`` decisions were asked on: each gets a stamped note naming the signal
     and ``stale_evidence`` in its payload, as a retarget flags them (#3484), so
-    the case page shows it and a close answered on it is not applied.
+    the case page shows it and a close answered on it is not applied. #6580: a join
+    that flags one asks the loop to run at once, one ask per burst of joins; the
+    callers skip a signal that folded into a member, which brings no new fact.
     """
-    from app.services.ctem_decision_retarget import flag_on_join
+    from app.services.ctem_decision_retarget import flag_on_join, request_recheck
 
-    return await flag_on_join(db, case, signal_id=str(signal.id), now=now)
+    flagged = await flag_on_join(db, case, signal_id=str(signal.id), now=now)
+    if flagged and events is not None:
+        await request_recheck(db, case, events, signals=[str(signal.id)], decisions=flagged, now=now)
+    return flagged
 
 
 async def _link(
@@ -2590,12 +2602,13 @@ async def _link(
     events: PendingEvents | None,
     now: datetime,
     created: bool,
-) -> None:
-    """Attach *signal* to *case*: one ``signal`` member and one history row, unless an open member has its identity.
+) -> bool:
+    """Attach *signal* to *case*; whether it folded into an open member. One ``signal`` member and one history row, unless an open member has its identity.
 
     #6301: one case issue per CVE x asset. A joining signal whose source, CVEs and assets an open member
     of the case already has folds into that member as a sighting (``ctem_case_issue_fold``): no new issue
-    row, no new "A signal joined the case" row; the signal is still linked to the case.
+    row, no new "A signal joined the case" row; the signal is still linked to the case. #6580: a finding
+    known by its GHSA id alone folds on its advisory identity.
     """
     from app.services import ctem_case_issue_fold as issue_fold
 
@@ -2611,6 +2624,7 @@ async def _link(
     if events is not None:
         events.verticals.add(vertical)
         events.frame(case, "created" if created else "signal", now)
+    return member is not None
 
 
 def _product_label(signal: CtemSignal) -> str | None:
@@ -4563,7 +4577,8 @@ async def close_signal_members(
     resolved on a passing provider re-scan reference (:func:`record_validation`,
     kind :data:`RESCAN_KIND`), so the proof rule and the events stay those of
     any validation. A case already closed, or with members still open, only
-    records the closed member. *note* (#4207): the evidence the close read (the
+    records the closed member. #6580: a member other signals folded into closes once
+    the source closed every one of them; until then a note says how many it waits for. *note* (#4207): the evidence the close read (the
     version pinned and the commit), written on the event and the validation. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
@@ -4583,22 +4598,39 @@ async def close_signal_members(
         .scalars()
         .all()
     )
+    from app.services import ctem_case_issue_fold as issue_fold
+
     closed = 0
+    # Each signal is marked first: two of one source object may stand behind one member (#6580).
+    fresh = {s.id for s in signals if not (s.decision or {}).get(issue_fold.CLOSED_AT_SOURCE)}
+    for signal in signals:
+        issue_fold.mark_source_state(signal, closed_at=now)
+    await db.flush()
     for signal in signals:
         case_id = signal.case_id
         if case_id is None:
             continue
-        member = (
-            await db.execute(
-                select(CtemCaseIssue).where(
-                    CtemCaseIssue.case_id == case_id,
-                    CtemCaseIssue.source == SIGNAL_SOURCE,
-                    CtemCaseIssue.external_id == str(signal.id),
-                    CtemCaseIssue.open.is_(True),
+        # The case lock first: two folded signals closing at once must each see the other's mark.
+        await locked_case(db, case_id)
+        member = await issue_fold.member_of(db, signal)
+        if member is None or not member.open:
+            continue
+        waiting = await issue_fold.open_at_source(db, member)
+        if waiting:
+            if signal.id in fresh:
+                reason = (
+                    f"closed at source: {provider} {external_id}; {waiting} finding(s) of the same issue still open"
                 )
-            )
-        ).scalar_one_or_none()
-        if member is None:
+                db.add(
+                    _event(
+                        case_id,
+                        rules.SYSTEM_ACTOR,
+                        "note",
+                        now,
+                        issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                        reason=reason[:300],
+                    )
+                )
             continue
         member.open = False
         closed += 1
@@ -4608,7 +4640,7 @@ async def close_signal_members(
                 rules.SYSTEM_ACTOR,
                 "issue_closed",
                 now,
-                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                 reason=(note or f"closed at source: {provider} {external_id}")[:300],
             )
         )
@@ -4751,22 +4783,17 @@ async def reopen_signal_members(
         .scalars()
         .all()
     )
+    from app.services import ctem_case_issue_fold as issue_fold
+
     reopened = 0
     for signal in signals:
         case_id = signal.case_id
         if case_id is None:
             continue
-        member = (
-            await db.execute(
-                select(CtemCaseIssue).where(
-                    CtemCaseIssue.case_id == case_id,
-                    CtemCaseIssue.source == SIGNAL_SOURCE,
-                    CtemCaseIssue.external_id == str(signal.id),
-                    CtemCaseIssue.open.is_(False),
-                )
-            )
-        ).scalar_one_or_none()
-        if member is None:
+        issue_fold.mark_source_state(signal, closed_at=None)
+        # #6580: a signal folded into a member reopens that member.
+        member = await issue_fold.member_of(db, signal)
+        if member is None or member.open:
             continue
         case = await locked_case(db, case_id)
         if case is None:
@@ -4776,7 +4803,12 @@ async def reopen_signal_members(
         reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
         db.add(
             _event(
-                case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason
+                case_id,
+                rules.SYSTEM_ACTOR,
+                "issue_reopened",
+                now,
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                reason=reason,
             )
         )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):

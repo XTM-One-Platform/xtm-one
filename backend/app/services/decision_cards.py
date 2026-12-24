@@ -623,6 +623,14 @@ def _refusal_key(exc: HTTPException) -> str:
     return "card_decision_failed"
 
 
+def held_answer_key(result: dict[str, Any] | None) -> str | None:
+    """The notice of an answer recorded but not applied (#6580), from ``answer_decision``'s result; else ``None``. Pure."""
+    reason = (result or {}).get("answer_warning")
+    if not reason:
+        return None
+    return "card_answer_held_stale_evidence" if reason == "stale_evidence" else "card_answer_held"
+
+
 async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, language: str) -> dict[str, Any]:
     """Refresh or answer a decision card as *user*, and answer with their card."""
     from app.services.decision_router import answer_decision
@@ -663,7 +671,7 @@ async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, lang
         )
     public = row.public_id
     try:
-        await answer_decision(db, public, user, option=option, text=text, surface="teams_card")
+        result = await answer_decision(db, public, user, option=option, text=text, surface="teams_card")
     except HTTPException as exc:
         logger.info("Teams decision card answer on %s refused: %s", public, exc.status_code)
         await db.rollback()
@@ -677,6 +685,10 @@ async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, lang
     row = await _row_for(db, {"id": public})
     if row is None:
         raise ValueError("card data names no decision")
+    held = held_answer_key(result)
     return render_decision_card(
-        await load_view(db, row, user, language), language, banner=notice("card_answer_sent", language), banner_ok=True
+        await load_view(db, row, user, language),
+        language,
+        banner=notice(held or "card_answer_sent", language),
+        banner_ok=held is None,
     )

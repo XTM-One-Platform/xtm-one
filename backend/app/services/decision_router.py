@@ -214,7 +214,9 @@ async def _dispatch(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if item is None:
         raise HTTPException(status_code=404, detail="Decision not found")
-    return {"source_type": "work_item", "source_id": str(ref.source_id), "status": item.get("status")}
+    # An answer recorded but held (#6580) says so on every channel: the reason, and how many signals joined.
+    held = {k: item[k] for k in ("answer_warning", "answer_warning_count") if item.get(k)}
+    return {"source_type": "work_item", "source_id": str(ref.source_id), "status": item.get("status"), **held}
 
 
 async def answer_decision(

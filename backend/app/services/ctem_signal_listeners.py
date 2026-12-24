@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.integrations.providers.opencti.cvss import opencti_cvss
+from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
 
 logger = logging.getLogger(__name__)
 
@@ -665,6 +666,9 @@ _AIKIDO_SUBJECT_KEYS = ("affected_package", "affected_file", "code_repo_name", "
 #: delivery names alone is resolved to its repository name by ``note_event`` (#5579,
 #: :mod:`app.services.ctem_aikido_repo_names`): Aikido's ids match no inventory row.
 _AIKIDO_ASSET_KEYS = ("code_repo_name", "code_repo_id", "container_repo_name", "container_repo_id")
+#: #6580: the ids that name the repository or image entry an issue sits on. Aikido keeps one entry per
+#: scanned branch under one repository name, so the entry tells two branches apart where the name does not.
+_AIKIDO_ENTRY_KEYS = ("code_repo_id", "container_repo_id")
 #: Facts copied to the evidence as they are. Never the secret: a ``leaked_secret`` issue
 #: keeps its type, file and repository, the source link stays in Aikido.
 _AIKIDO_FACT_KEYS = (
@@ -768,6 +772,11 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     assets = [str(b[k]).strip() for b in bodies for k in _AIKIDO_ASSET_KEYS if str(b.get(k) or "").strip()]
     if assets:
         evidence["assets"] = list(dict.fromkeys(assets))
+    entries = [
+        f"{k}:{v}" for k in _AIKIDO_ENTRY_KEYS if (v := next((str(b[k]).strip() for b in bodies if b.get(k)), ""))
+    ]
+    if entries:
+        evidence[SOURCE_ENTRY_EVIDENCE] = " ".join(entries)
     fixed = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_FIXED_KEYS if _text(b.get(k))), "")
     if fixed and not scan:
         evidence["fixed_version"] = fixed

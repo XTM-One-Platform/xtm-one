@@ -431,6 +431,8 @@ class CloseSession(FakeSession):
         self.case = case
 
     async def execute(self, _statement):
+        if "LEFT OUTER JOIN" in str(_statement):
+            return SimpleNamespace(scalars=lambda: _Rows())  # #6580: no other signal folded into the member
         # Past the planned reads: the close's read of the case's open items and timers (#3337), none.
         value = self.reads.pop(0) if self.reads else _Rows()
         if isinstance(value, _Rows):

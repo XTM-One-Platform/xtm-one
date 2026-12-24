@@ -339,19 +339,22 @@ async def answer_reply(db: AsyncSession, channel_user_id: str, raw_reply_id: str
     ask = row.ask if isinstance(row.ask, dict) else {}
     if not any(str(o.get("key", "")) == key for o in _options(ask)):
         return notice("card_changed", language)
-    from app.services.decision_cards import missing_typed_value
+    from app.services.decision_cards import held_answer_key, missing_typed_value
 
     if missing_typed_value(ask, key, None):
         # A reply carries no text, and this option's answer is the typed value (#4794).
         return notice("card_needs_text", language)
     public = row.public_id
     try:
-        await answer_decision(db, public, user, option=key, surface=SURFACE)
+        result = await answer_decision(db, public, user, option=key, surface=SURFACE)
     except HTTPException as exc:
         logger.info("WhatsApp decision reply on %s refused: %s", public, exc.status_code)
         await db.rollback()
         return notice(_refusal_key(exc), language)
     await db.commit()
+    held = held_answer_key(result)
+    if held is not None:
+        return notice(held, language)
     fresh = await db.get(Decision, row_id)
     view = await load_view(db, fresh or row, user, language)
     who = view.answered_by_name or getattr(user, "full_name", None) or notice("card_someone", language)

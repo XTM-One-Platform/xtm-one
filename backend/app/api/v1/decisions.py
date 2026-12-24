@@ -306,7 +306,7 @@ async def answer_by_link(
         if option is None and not text:
             raise HTTPException(status_code=400, detail="Write an answer first.")
         try:
-            await answer_decision(db, row.public_id, user, option=option, text=text, surface=link.surface)
+            result = await answer_decision(db, row.public_id, user, option=option, text=text, surface=link.surface)
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
@@ -318,7 +318,9 @@ async def answer_by_link(
             # This click recorded the answer, the decision closed or kept open on purpose by a keep-waiting
             # option (#5653): the page says it is recorded either way, never shows the card again.
             if fresh is not None:
-                return {**await _link_view(db, link, fresh), "answered_now": True}
+                # Recorded but held (#6580): the page says why instead of "sent".
+                held = {k: result[k] for k in ("answer_warning", "answer_warning_count") if result.get(k)}
+                return {**await _link_view(db, link, fresh), "answered_now": True, **held}
     # Single use: the second click (or a click after another surface answered) shows the decided state.
     await db.commit()
     db.expire_all()

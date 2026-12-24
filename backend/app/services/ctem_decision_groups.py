@@ -800,6 +800,7 @@ async def fan_out(
     option: str,
     answer: Mapping[str, Any],
     note: str,
+    reruns: list[Any] | None = None,
 ) -> tuple[list[uuid.UUID], bool]:
     """Answer the case items of *group* with *option*: ``(ids answered, group still waiting)``.
 
@@ -807,8 +808,10 @@ async def fan_out(
     rest grouped (``ValueError`` when it names none); ``approve_all`` and
     ``decline_all`` answer every member. Each member receives an option of its
     own gate (:func:`member_answer`); one whose gate offers none for the answer
-    is given its own card back and is not in the ids answered. The caller
-    commits, then publishes each answered item's transition (answered) so the
+    is given its own card back and is not in the ids answered. A close a joined
+    signal holds (#6580) is stored on the member's own card with its reason, and
+    its case asked to run again: the events to publish are added to *reruns*. The
+    caller commits, then publishes each answered item's transition (answered) so the
     fleet's listener applies it.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
@@ -846,7 +849,14 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
-    from app.services.ctem_decision_retarget import stale_evidence_close, stale_retarget
+    from app.services.ctem_decision_retarget import (
+        NOT_APPLIED_EVIDENCE,
+        NOT_APPLIED_KEY,
+        join_not_applied_note,
+        rerun_for_joined_signals,
+        stale_evidence_close,
+        stale_retarget,
+    )
 
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
@@ -859,10 +869,26 @@ async def fan_out(
             returned.append(item.id)
             continue
         mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None)
-        if mapped is not None and stale_evidence_close(item, *mapped) is not None:
-            # A close asked before a signal joined its case (#5169): never applied through the group,
-            # asked again on its own card, where the answer path records it and re-runs the case.
-            _back_to_own_card(item, group, now)
+        joined = stale_evidence_close(item, *mapped) if mapped is not None else None
+        if mapped is not None and joined is not None:
+            # A close asked before a signal joined its case (#5169): never applied through the group. The
+            # member's own card holds the answer and says why, and its case runs again (#6580).
+            item.payload = {
+                **(item.payload or {}),
+                "answer": {
+                    **{k: v for k, v in answer.items() if k in ("text", "answered_by", "answered_at", "question")},
+                    "option": mapped[0],
+                    "label": mapped[1],
+                    "via_group": str(group.id),
+                    NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE,
+                },
+            }
+            _back_to_own_card(item, group, now, why=join_not_applied_note(joined))
+            rerun = await rerun_for_joined_signals(
+                db, item, signals=joined, actor=str(answer.get("answered_by") or "system"), now=now
+            )
+            if rerun is not None and reruns is not None:
+                reruns.append(rerun)
             returned.append(item.id)
             continue
         if mapped is None:

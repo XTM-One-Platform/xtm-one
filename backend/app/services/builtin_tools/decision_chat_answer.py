@@ -58,6 +58,13 @@ def build_decision_chat_answer_tools(
         except Exception as exc:
             logger.error("record_decision_answer failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the answer could not be recorded. Nothing was answered."
+        if item.get("answer_warning"):
+            # Recorded, held (#6580): never told as applied or handed back.
+            return (
+                f"Recorded the answer on work item `{item.get('id')}`, NOT applied ({item['answer_warning']}): the "
+                "case changed after this decision was filed, so the item still waits. Tell the person their answer "
+                "is kept and not applied. Do not answer it again in this turn."
+            )
         return (
             f"Answered work item `{item.get('id')}` from this conversation: status {item.get('status')}; "
             "the card reads answered in chat with the quote and its link, and the item is back in its "
