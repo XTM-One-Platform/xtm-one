@@ -15,6 +15,7 @@
  * instead of a link away (one way to answer a decision).
  */
 import { useEffect, useRef, type ReactNode } from "react";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
 import { useWorkItem, useWorkItems } from "@/hooks/api/useWorkItemApi";
@@ -189,6 +190,7 @@ export function CaseGateDecision({
         title={titled ? (record.title || t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")) : undefined}
         byLabel={gateAnswererName(record, history, personName)}
         applying={gateApplying.phase}
+        held={holdsAnswer(item)}
         testId={`${testId}-record`}
       />
       <CaseGateApplyingNotice workItemId={record.work_item_id} applying={gateApplying} testId={testId} />

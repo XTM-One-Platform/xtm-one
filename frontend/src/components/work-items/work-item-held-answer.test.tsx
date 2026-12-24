@@ -33,6 +33,7 @@ const ITEM = {
   needs_human: true,
   is_company_managed: false,
   correlation_key: "ctem:mobilize:c1",
+  context: { owner_agent: { id: "a1", name: "Loop", accessible: true } },
   ask: {
     question: "Close as not relevant?",
     options: [
@@ -66,6 +67,8 @@ describe("a held close (#6580)", () => {
     expect(screen.getByText("Answer recorded, not applied yet")).toBeInTheDocument();
     expect(screen.getByTestId("work-item-decision-answered-line")).toHaveTextContent("Close as not relevant by Ada");
     expect(screen.getByTestId("work-item-decision-still-waiting")).toHaveTextContent("2 new signals joined the case");
+    expect(screen.getByTestId("work-item-ask-effect")).toHaveTextContent("nothing more to send");
+    expect(screen.getByTestId("work-item-ask-agent-do")).toBeDisabled();
     expect(screen.getByTestId("work-item-decision-change")).not.toHaveAttribute("open");
   });
 

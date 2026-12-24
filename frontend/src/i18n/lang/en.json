@@ -14942,6 +14942,8 @@
   "Unlink {name}": "Unlink {name}",
   "Messages from agents": "Messages from agents",
   "Your answer": "Your answer",
+  "Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.": "Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.",
+  "Your answer is already recorded. To send another one, use Change the answer on the card.": "Your answer is already recorded. To send another one, use Change the answer on the card.",
   "Open your day, your notifications and your assistant from your home screen, full screen, like an app.": "Open your day, your notifications and your assistant from your home screen, full screen, like an app.",
   "Not notified yet": "Not notified yet",
   "QR code of {url}": "QR code of {url}",

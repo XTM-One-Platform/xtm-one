@@ -26,6 +26,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import { Icon, Tabs, TabsContent, TabsList, TabsTrigger } from "@filigran/design-system";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import type { CtemCaseDecisionCard, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
 import { useWorkItem } from "@/hooks/api/useWorkItemApi";
@@ -95,6 +96,7 @@ function DecisionCardPanel({ card }: { card: CtemCaseDecisionCard }) {
         record={decisionCardRecord(card)}
         title={card.title || t_i18n("Decision")}
         applying={card.waiting ? null : "applying"}
+        held={holdsAnswer(item)}
         testId="ctem-case-decision-card-record"
       />
       {asks && (

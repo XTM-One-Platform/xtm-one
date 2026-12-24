@@ -46,6 +46,15 @@ export function isHeldAnswer(warning: string | null | undefined): warning is Hel
   return warning === "stale_evidence" || warning === "stale_target" || warning === "rescope_requested";
 }
 
+/**
+ * Whether a work item holds an answer that needs nothing more from the person: every line around its card says so
+ * instead of asking for an answer. A close that asks for another scope still waits for them. Pure.
+ */
+export function holdsAnswer(item: { payload?: unknown } | null | undefined): boolean {
+  const reason = (item?.payload as { answer?: { not_applied?: unknown } | null } | null | undefined)?.answer?.not_applied;
+  return reason === "stale_evidence" || reason === "stale_target";
+}
+
 /** Why the answer is held, one or two sentences. Pure. */
 function heldAnswerText(t_i18n: Translate, reason: HeldAnswerReason, joined = 0): string {
   if (reason === "stale_evidence") {

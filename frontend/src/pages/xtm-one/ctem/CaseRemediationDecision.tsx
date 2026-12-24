@@ -14,6 +14,7 @@
  * and wrote no option (#2786); a waiting decision always shows.
  */
 import type * as React from "react";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -91,6 +92,7 @@ export function CaseRemediationDecision({
             byLabel={gateAnswererName(record, history, personName)}
             optionLabel={chosenLabel}
             applying={applying.phase}
+            held={holdsAnswer(item)}
             // Once decided, the card is one line naming the option picked: no option list, not even behind Details.
             testId="ctem-case-remediation-record"
           />

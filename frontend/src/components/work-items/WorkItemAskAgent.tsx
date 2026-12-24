@@ -31,7 +31,7 @@ import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCheck, CircleHelp, RefreshCw, Send, Wand2 } from "lucide-react";
 
-import { heldAnswerToast } from "@/components/decisions/held-answer";
+import { heldAnswerToast, holdsAnswer } from "@/components/decisions/held-answer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -271,8 +271,12 @@ export function WorkItemAskAgent({
   // server always refuses is disabled with a tip that says why.
   const deciding = waitsForDecision(item);
   const recommended = recommendedOption(item);
-  const pickOnCard = t_i18n("This work item waits for your decision: choose one of its options on the decision card.");
-  const refusedHere: Partial<Record<SentAskAction, boolean>> = deciding ? { solved: true, do: !recommended } : {};
+  // An answer the platform holds (#6580): Do it would only send the recommended option on top of it.
+  const held = deciding && holdsAnswer(item);
+  const pickOnCard = held
+    ? t_i18n("Your answer is already recorded. To send another one, use Change the answer on the card.")
+    : t_i18n("This work item waits for your decision: choose one of its options on the decision card.");
+  const refusedHere: Partial<Record<SentAskAction, boolean>> = deciding ? { solved: true, do: held || !recommended } : {};
 
   const sent: { key: SentAskAction; icon: typeof RefreshCw; label: string; tip: string }[] = [
     {
@@ -383,7 +387,9 @@ export function WorkItemAskAgent({
           <p className="content-compact text-default-secondary" data-testid="work-item-ask-effect">
             {pending
               ? t_i18n("Already sent, waiting for {agent}.", { agent: agentName })
-              : deciding
+              : held
+                ? t_i18n("Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.", { agent: agentName })
+                : deciding
                 ? recommended
                   ? t_i18n(
                       "This work item waits for your decision: pick an option on the card, or Do it to take the recommended one. Re-check is sent to {agent}.",

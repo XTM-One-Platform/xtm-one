@@ -14,6 +14,7 @@ import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScenario, CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
@@ -247,6 +248,7 @@ export function CaseValidation({
             record={record}
             byLabel={gateAnswererName(record, history, personName)}
             applying={applying.phase}
+            held={holdsAnswer(item)}
             testId="ctem-case-validation-record"
           />
         )}

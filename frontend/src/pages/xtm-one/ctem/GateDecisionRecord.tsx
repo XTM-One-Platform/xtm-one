@@ -285,6 +285,7 @@ export function GateDecisionRecord({
   title,
   byLabel,
   applying = null,
+  held = false,
   optionLabel: givenOptionLabel = null,
   testId = "ctem-gate-record",
 }: {
@@ -296,6 +297,8 @@ export function GateDecisionRecord({
    * sentence; the chip reads "Being applied" (applying, timeout) or "Not applied" (failed run).
    */
   applying?: GateApplyingPhase | null;
+  /** Its answer is recorded, not applied (#6580): the card says why, so no line here asks for an answer. */
+  held?: boolean;
   /** The gate's own title when the record stands alone or shares its card; a card with one gate already titles it. */
   title?: string;
   /** Who answered when the record does not name them (gateAnswererName, or the analyst's mark in OpenCTI). */
@@ -356,7 +359,7 @@ export function GateDecisionRecord({
   // A waiting gate with no decision filed has nothing to answer (#1954): the card's own line says what resumes it.
   const nextSentence =
     waiting && record.decision_filed === false ? null : (GATE_CHIP_NEXT as Partial<Record<GateChip, string>>)[chip];
-  const explained = !(applying && waiting) && EXPLAINED_STATUS.has(status);
+  const explained = !((applying || held) && waiting) && EXPLAINED_STATUS.has(status);
 
   // The decision line in words: who chose what, why it passed, of whom it waits, or what the outcome means.
   const summary: React.ReactNode = answered

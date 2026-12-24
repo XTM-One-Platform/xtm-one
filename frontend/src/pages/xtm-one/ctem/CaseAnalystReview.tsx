@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseThreatPackage } from "@/hooks/api/useCtemCasesApi";
@@ -136,6 +137,7 @@ export function CaseAnalystReview({
             record={record}
             byLabel={record.answered_by?.name ? null : (gateAnswererName(record, history, personName) ?? who)}
             applying={applying.phase}
+            held={holdsAnswer(item)}
             testId="ctem-case-analyst-review-record"
           />
         )}
