@@ -280,8 +280,8 @@ export function caseDecisionAnchor(workItemId: string): string {
 
 /** What the loop waits on for a case it owns while no run works it. */
 export type CaseLoopWait =
-  /** A gate waits for a person: its key and the decision item, when one was filed. */
-  | { kind: "gate"; gate: string; workItemId: string | null; title?: string | null }
+  /** A gate waits for a person: its key and the decision item, when one was filed. `held`: its answer is recorded, not applied (#6580). */
+  | { kind: "gate"; gate: string; workItemId: string | null; title?: string | null; held?: true }
   /** No gate is open, but open decision cards of the case wait for a person (#5740): how many, and the oldest by its title. */
   | { kind: "decisions"; count: number; workItemId: string | null; title?: string | null }
   /** No gate is open: the stage the case reached. */
@@ -294,7 +294,9 @@ export type CaseLoopWait =
 /**
  * What the loop waits on (Sam, 25 Nov 2026): the newest gate record still
  * waiting, else the case state, read from the case itself, never a generic
- * sentence. A waiting record without a filed decision still names its gate.
+ * sentence. A waiting record without a filed decision still names its gate. A gate
+ * whose answer is held (#6580) waits for nobody: it is named, as held, only when
+ * nothing else of the case waits for a person.
  */
 export function caseLoopWait(input: {
   state: CtemCaseState | null | undefined;
@@ -305,16 +307,22 @@ export function caseLoopWait(input: {
   catchUp?: CaseCatchUp;
   /** The open decision cards keyed outside the gate catalog (#5740): named when no gate waits. */
   caseDecisions?: readonly CtemCaseDecisionCard[];
+  /** The work item ids of the gates whose recorded answer is held (`useHeldGates`, #6580). */
+  heldGates?: ReadonlySet<string>;
 }): CaseLoopWait {
   const waiting = [...(input.gates ?? []), ...(input.otherDecisions ?? [])].filter((g) => g.status === "waiting");
-  if (waiting.length > 0) {
-    const gate = waiting.reduce((a, b) => ((a.asked_at ?? "") >= (b.asked_at ?? "") ? a : b));
-    return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null };
-  }
+  const isHeld = (g: CtemCaseGateRecord) => !!g.work_item_id && !!input.heldGates?.has(g.work_item_id);
+  const newest = (records: readonly CtemCaseGateRecord[]) => {
+    const gate = records.reduce((a, b) => ((a.asked_at ?? "") >= (b.asked_at ?? "") ? a : b));
+    return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null } as const;
+  };
+  const open = waiting.filter((g) => !isHeld(g));
+  if (open.length > 0) return newest(open);
   // #5875: a PIR desk filing card decides a filing outside cases: it never names what the case waits on.
   const cards = (input.caseDecisions ?? []).filter((d) => d.waiting && isCaseDecisionCard(d));
   // The backend lists them oldest first: the row names that one (UX round 1 on #5834, B4).
   if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null, title: cards[0].title ?? null };
+  if (waiting.length > 0) return { ...newest(waiting), held: true };
   if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };
   return input.state ? { kind: "stage", state: input.state } : { kind: "unknown" };
 }

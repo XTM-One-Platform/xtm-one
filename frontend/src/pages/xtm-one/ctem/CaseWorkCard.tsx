@@ -406,7 +406,15 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
   const ended = last ? (last.completed_at ?? last.created_at) : null;
   return (
     <div className="flex flex-col gap-2" data-testid="ctem-case-work-loop">
-      {wait.kind === "gate" && (
+      {gateWait?.held && (
+        // Answered and held (#6580): the case waits for nobody, so nothing here asks for an answer.
+        <LoopRow testId="ctem-case-work-gate-held">
+          <span className="min-w-0 font-medium content-base">
+            {t_i18n("Decision recorded: {gate}", { gate: gateWait.title || t_i18n(GATE_LABEL[gateWait.gate] ?? "A decision") })}
+          </span>
+        </LoopRow>
+      )}
+      {wait.kind === "gate" && !wait.held && (
         <LoopRow testId="ctem-case-work-gate">
           <span className="flex min-w-0 flex-col">
             <span className="content-compact text-default-secondary">{t_i18n("Waits for a decision")}</span>
@@ -518,7 +526,9 @@ function WorkedBy({
           ? t_i18n("Queued since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
           : t_i18n("Running since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
         : wait.kind === "gate" || wait.kind === "decisions"
-          ? t_i18n("Waits for a person")
+          ? wait.kind === "gate" && wait.held
+            ? t_i18n("Answer recorded, not applied yet")
+            : t_i18n("Waits for a person")
           : wait.kind === "catch_up"
             ? caseCatchUpLabel(wait.reading, t_i18n)
             : wait.kind === "stage"

@@ -99,6 +99,7 @@ import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseChatButton } from "./ctem/CaseChatButton";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
+import { useHeldGates } from "./ctem/gate-applying";
 import { byCaseActivity, caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
 import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
@@ -300,6 +301,8 @@ export default function CtemCaseDetail() {
     [agenticLicensed, assignments.data, assignments.isError, agents.data, caseRuns, kase],
   );
   // What the loop waits on between runs: its open gate, else the stage the case reached.
+  // A gate whose recorded answer is held waits for nobody (#6580).
+  const heldGates = useHeldGates();
   const loopWait = useMemo(
     () =>
       caseLoopWait({
@@ -310,8 +313,9 @@ export default function CtemCaseDetail() {
         catchUp: kase ? caseCatchUp(kase) : undefined,
         // The open cards keyed outside the gate catalog, named when no gate waits (#5740).
         caseDecisions: kase?.case_decisions,
+        heldGates,
       }),
-    [kase],
+    [kase, heldGates],
   );
   const loopState = useMemo(() => ({ sources: caseSources(registrations) }), [registrations]);
   const moduleUrls = useModuleBaseUrls();

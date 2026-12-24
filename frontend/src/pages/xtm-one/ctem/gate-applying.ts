@@ -29,6 +29,11 @@ export const COLLAPSE_MS = 300;
 const answers = new Map<string, GateAnswer>();
 /** The phase each answered gate reads (by its decision's work item id), written where `useGateApplyingState` runs. */
 const phases = new Map<string, GateApplyingPhase>();
+/**
+ * The gates whose recorded answer the platform holds (#6580), by their decision's work item id: they wait for nobody,
+ * and nothing is being applied. Written where `useGateAnswerState` reads the item; replaced, never mutated.
+ */
+let held: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -45,6 +50,8 @@ function subscribe(listener: () => void) {
 /** Keep the answer sent on a gate's decision, so the page shows it being applied. */
 export function recordGateAnswer(workItemId: string, label: string | null, at: number = Date.now()) {
   answers.set(workItemId, { label, at });
+  // An answer sent after a held one is applied: the gate no longer reads held.
+  held = withHeld(workItemId, false);
   emit();
 }
 
@@ -70,6 +77,33 @@ export function recordGatePhase(workItemId: string | null | undefined, phase: Ga
     return;
   }
   emit();
+}
+
+/** The held gates with *workItemId* added or removed; the same set when nothing changes. */
+function withHeld(workItemId: string, holds: boolean): ReadonlySet<string> {
+  if (held.has(workItemId) === holds) return held;
+  const next = new Set(held);
+  if (holds) next.add(workItemId);
+  else next.delete(workItemId);
+  return next;
+}
+
+/** Keep whether a gate's recorded answer is held (#6580), so every reader of the gate says the same state. */
+export function recordGateHeld(workItemId: string | null | undefined, holds: boolean) {
+  if (!workItemId) return;
+  const next = withHeld(workItemId, holds);
+  if (next === held) return;
+  held = next;
+  emit();
+}
+
+/** The work item ids of the gates whose answer is held, live. */
+export function useHeldGates(): ReadonlySet<string> {
+  return useSyncExternalStore(
+    subscribe,
+    () => held,
+    () => held,
+  );
 }
 
 /** The answer this page sent on a decision, live; null when none. */
@@ -109,20 +143,25 @@ export function applyPollDelay(elapsedMs: number): number | null {
   return 5_000;
 }
 
+type GatesAnsweredPhase = "applying" | "failed" | "held";
+
 /**
  * Where the gates of the waiting card stand together (by their decision's work
- * item id): null unless every one has an answer kept on the page (the card then
- * still "Waits for a decision", #2746 UX round 1, B2); "failed" when the run
- * applying any of them failed (the card reads "Decision not applied", #2757 UX
- * round 3, B1); else "applying" ("Decision being applied"). Null for an empty list.
+ * item id): null unless every one has an answer, kept on the page or held (the
+ * card then still "Waits for a decision", #2746 UX round 1, B2); "failed" when the
+ * run applying any of them failed (the card reads "Decision not applied", #2757 UX
+ * round 3, B1); "held" when the platform holds one of them ("Answer recorded, not
+ * applied yet", #6580); else "applying" ("Decision being applied"). Null for an
+ * empty list.
  */
-export function gatesAnsweredPhase(workItemIds: readonly (string | null | undefined)[]): "applying" | "failed" | null {
-  if (workItemIds.length === 0 || !workItemIds.every((id) => !!id && answers.has(id))) return null;
-  return workItemIds.some((id) => !!id && phases.get(id) === "failed") ? "failed" : "applying";
+export function gatesAnsweredPhase(workItemIds: readonly (string | null | undefined)[]): GatesAnsweredPhase | null {
+  if (workItemIds.length === 0 || !workItemIds.every((id) => !!id && (answers.has(id) || held.has(id)))) return null;
+  if (workItemIds.some((id) => !!id && phases.get(id) === "failed")) return "failed";
+  return workItemIds.some((id) => !!id && held.has(id)) ? "held" : "applying";
 }
 
 /** `gatesAnsweredPhase`, live. */
-export function useGatesAnsweredPhase(workItemIds: readonly (string | null | undefined)[]): "applying" | "failed" | null {
+export function useGatesAnsweredPhase(workItemIds: readonly (string | null | undefined)[]): GatesAnsweredPhase | null {
   return useSyncExternalStore(
     subscribe,
     () => gatesAnsweredPhase(workItemIds),

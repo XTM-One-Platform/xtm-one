@@ -297,7 +297,10 @@ export function GateDecisionRecord({
    * sentence; the chip reads "Being applied" (applying, timeout) or "Not applied" (failed run).
    */
   applying?: GateApplyingPhase | null;
-  /** Its answer is recorded, not applied (#6580): the card says why, so no line here asks for an answer. */
+  /**
+   * Its answer is recorded, not applied (#6580): the card says why. The chip reads "Answer recorded", with no
+   * recipient, wait or deadline, and no line asks for an answer.
+   */
   held?: boolean;
   /** The gate's own title when the record stands alone or shares its card; a card with one gate already titles it. */
   title?: string;
@@ -313,7 +316,7 @@ export function GateDecisionRecord({
   const answered = status === "answered";
   const passed = status === "passed_automatically";
   const waiting = status === "waiting";
-  const stillWaits = waiting && !applying;
+  const stillWaits = waiting && !applying && !held;
   const reason = passed ? gateRecordReason(record.reason) : null;
   // Their directory name, else what the card knows (the History actor, the analyst's mark), else "A person": never the raw id.
   const decidedBy = record.answered_by?.name || byLabel || t_i18n("A person");
@@ -492,6 +495,10 @@ export function GateDecisionRecord({
               {t_i18n("Being applied")}
             </ToneBadge>
           )
+        ) : held && waiting ? (
+          <ToneBadge tone="neutral" icon={<CaseIcon name={GATE_CHIP_ICON.answered} />} data-testid={`${testId}-status`} data-phase="held">
+            {t_i18n("Answer recorded")}
+          </ToneBadge>
         ) : (
           <ToneBadge tone={GATE_CHIP_TONE[chip]} icon={<CaseIcon name={GATE_CHIP_ICON[chip]} />} data-testid={`${testId}-status`}>
             {DECIDED_CHIP.has(chip) ? t_i18n("Decision taken") : t_i18n(GATE_CHIP_LABEL[chip])}
