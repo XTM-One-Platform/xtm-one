@@ -2900,17 +2900,20 @@ async def _evaluated_turn(
     return offered, answers
 
 
-async def _offered_tools(builtin_tool_ids: list[str], *, evaluation_mode: bool, overrides: dict) -> set[str]:
-    """The tools one turn of an agent binding *builtin_tool_ids* offers the model, with *overrides* passed."""
+async def _evaluated_turn_seen(
+    agent: SimpleNamespace, *, evaluation_mode: bool, overrides: dict
+) -> tuple[set[str], str]:
+    """The tools one turn of *agent* offers the model and its system prompt, with *overrides* passed."""
     from app.llm.base import ChatResponse
 
     offered: set[str] = set()
+    system: list[str] = []
 
     async def _loop(**kwargs):
         offered.update(tool.name for tool in kwargs["tools"] or [])
+        system.extend(m.content for m in kwargs["messages"] if m.role == "system")
         return ChatResponse(content="the answer", model="fake-model", stop_reason="end_turn")
 
-    agent = _loop_agent(builtin_tool_ids=builtin_tool_ids)
     with (
         patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
         patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
@@ -2933,6 +2936,13 @@ async def _offered_tools(builtin_tool_ids: list[str], *, evaluation_mode: bool, 
             evaluation_overrides=overrides,
             eval_result_out={} if evaluation_mode else None,
         )
+    return offered, "\n".join(system)
+
+
+async def _offered_tools(builtin_tool_ids: list[str], *, evaluation_mode: bool, overrides: dict) -> set[str]:
+    """The tools one turn of an agent binding *builtin_tool_ids* offers the model, with *overrides* passed."""
+    agent = _loop_agent(builtin_tool_ids=builtin_tool_ids)
+    offered, _system = await _evaluated_turn_seen(agent, evaluation_mode=evaluation_mode, overrides=overrides)
     return offered
 
 
@@ -2952,6 +2962,30 @@ async def test_a_variant_s_removed_group_is_absent_from_the_evaluated_turn_and_c
     assert evaluated == configured - group_only
     assert chat == await _offered_tools(bound, evaluation_mode=False, overrides={})
     assert group_only <= chat
+
+
+@pytest.mark.asyncio
+async def test_a_variant_s_removed_integration_is_named_nowhere_in_the_evaluated_prompt():
+    """``removed_integration_providers`` takes the provider out of every prompt line the turn
+    builds from the bindings: the missing-integration notice of a template no integration fills
+    and the multiple-messaging-platforms directive. A chat turn keeps both."""
+    removed = {"removed_integration_providers": ["slack"]}
+
+    def agent() -> SimpleNamespace:
+        return _loop_agent(
+            integration_template_bindings=["slack"],
+            channel_config={"teams": {"channel_bot_id": "00000000-0000-4000-8000-000000000001"}},
+        )
+
+    _tools, configured = await _evaluated_turn_seen(agent(), evaluation_mode=True, overrides={})
+    _tools, evaluated = await _evaluated_turn_seen(agent(), evaluation_mode=True, overrides=removed)
+    _tools, chat = await _evaluated_turn_seen(agent(), evaluation_mode=False, overrides=removed)
+
+    for prompt in (configured, chat):
+        assert "NOT connected: Slack" in prompt
+        assert "Multiple messaging platforms" in prompt
+    assert "Slack" not in evaluated
+    assert "Multiple messaging platforms" not in evaluated
 
 
 def _sandbox_case(recorded: list[tuple[str, dict, str]]):

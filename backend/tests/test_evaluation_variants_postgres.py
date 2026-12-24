@@ -192,7 +192,7 @@ async def test_a_change_the_agent_refuses_answers_422_and_writes_nothing(changes
 
 
 async def _bind_elements(sessions, seed) -> SimpleNamespace:
-    """The seeded agent with one element of each removable kind, a pipeline step and a deck tool."""
+    """The seeded agent with one element of each removable kind, a pipeline step and a group with sub-suites."""
     async with sessions() as db:
         tool = CustomTool(user_id=seed.admin.id, name="Enricher")
         step = CustomTool(user_id=seed.admin.id, name="Normaliser")
@@ -203,7 +203,7 @@ async def _bind_elements(sessions, seed) -> SimpleNamespace:
         await db.flush()
         deleted = str(uuid.uuid4())
         agent = await db.get(Agent, uuid.UUID(seed.agent_id))
-        agent.builtin_tool_ids = ["web_search", "generate_presentation", "template_search"]
+        agent.builtin_tool_ids = ["web", "generate_presentation", "coordination"]
         agent.custom_tool_ids = [str(tool.id), str(step.id), deleted]
         agent.mcp_server_ids = [str(server.id)]
         agent.knowledge_base_ids = [str(base.id)]
@@ -227,14 +227,14 @@ async def test_a_variant_removes_an_element_of_each_kind_and_names_the_rows():
     async with _scratch("variants_removals") as scratch:
         seed = await _seed(scratch.sessions)
         bound = await _bind_elements(scratch.sessions, seed)
-        targets = ["builtin_tool:web_search", bound.tool, bound.server, bound.base, "integration:opencti", bound.peer]
+        targets = ["builtin_tool:web", bound.tool, bound.server, bound.base, "integration:opencti", bound.peer]
         changes = [{"op": "remove", "target": target} for target in targets]
         async with _client(scratch.sessions, seed.admin) as client:
             response = await client.post(_url(seed), json=_body(seed, "Bare", changes))
 
         assert response.status_code == 201, response.text
         assert [(c["target"], c["target_name"]) for c in response.json()["changes"]] == [
-            ("builtin_tool:web_search", None),
+            ("builtin_tool:web", None),
             (bound.tool, "Enricher"),
             (bound.server, "Intel feed"),
             (bound.base, "Playbooks"),
@@ -252,8 +252,9 @@ async def test_a_variant_removes_an_element_of_each_kind_and_names_the_rows():
         ("{deleted}", "Custom tool {id} no longer exists"),
         ("{step}", "pipeline runs custom tool"),
         ("integration:slack", "pipeline runs integration 'slack'"),
-        # ``generate_presentation`` carries it along: the turn adds it back.
-        ("builtin_tool:template_search", "adds built-in tool group 'template_search' back"),
+        # Sub-suites the turn wires from ``coordination`` and ``generate_presentation``: never bound.
+        ("builtin_tool:shared_state", "does not bind built-in tool group 'shared_state'"),
+        ("builtin_tool:template_search", "does not bind built-in tool group 'template_search'"),
     ],
 )
 async def test_a_removal_no_run_would_measure_is_refused(target, message):

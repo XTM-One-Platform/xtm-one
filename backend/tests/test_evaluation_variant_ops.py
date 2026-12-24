@@ -26,7 +26,7 @@ SKILL = "0b9e7d14-58a2-4c3f-8e61-7d2c9a1b5e02"
 ROW = "9a4d2c71-6e3b-4f8a-b215-3c7e1d9f0a03"
 # A target of every element kind a variant removes (phase 3).
 REMOVABLE = (
-    "builtin_tool:web_search",
+    "builtin_tool:web",
     f"custom_tool:{ROW}",
     f"mcp_server:{ROW}",
     f"knowledge_base:{ROW}",

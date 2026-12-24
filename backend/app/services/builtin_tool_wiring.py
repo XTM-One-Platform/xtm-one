@@ -420,6 +420,26 @@ def builtin_wiring_keys(
     return out
 
 
+def turn_builtin_keys(
+    tool_ids: Iterable[str] | None,
+    allowed_map: Mapping[str, list[str] | None] | None,
+    *,
+    sandbox: bool = False,
+) -> list[str]:
+    """The keys an agent turn wires from its built-in selection *tool_ids*.
+
+    The deck companions (``ensure_deck_tools``), then :func:`builtin_wiring_keys`,
+    then, for a sandbox copy, without the groups no copy carries
+    (``sandbox_tool_ids``). One expansion for the turn and for the evaluation
+    variants, which refuse to remove a group it adds back.
+    """
+    from app.services.builtin_tools import ensure_deck_tools
+    from app.services.health.sandbox.copies import sandbox_tool_ids
+
+    keys = builtin_wiring_keys(ensure_deck_tools(list(tool_ids or ())), allowed_map)
+    return sandbox_tool_ids(keys) if sandbox else keys
+
+
 def seed_selection(
     groups: Iterable[str] = (),
     *,

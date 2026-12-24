@@ -1471,10 +1471,17 @@ def test_every_tool_assembly_path_guarantees_the_deck_companion():
     """Chat, General Assistant and the assignment engine all resolve the
     effective built-in ids through ``ensure_deck_tools`` - a deck
     agent that could not list templates could not answer the tool's question."""
-    from app.services import agent_chat, assignment_engine, general_chat
+    from app.services import agent_chat, assignment_engine, builtin_tool_wiring, general_chat
 
-    for module in (agent_chat, general_chat, assignment_engine):
+    for module in (general_chat, assignment_engine):
         assert "ensure_deck_tools(" in inspect.getsource(module), module.__name__
+    # The chat turn expands through the helper the evaluation variants share.
+    assert "turn_builtin_keys(" in inspect.getsource(agent_chat)
+    assert "ensure_deck_tools(" in inspect.getsource(builtin_tool_wiring.turn_builtin_keys)
+    assert builtin_tool_wiring.turn_builtin_keys(["generate_presentation"], None)[:2] == [
+        "generate_presentation",
+        "template_search",
+    ]
 
 
 # -- The admin setting ---------------------------------------------------------
