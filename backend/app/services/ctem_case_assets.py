@@ -29,6 +29,8 @@ records them with their provenance:
 - :func:`inventory_names`, :func:`fold_names` and :func:`fold_issue` (#4295): the
   names an issue gives one host (its record name, its hostname, its FQDN) folded
   to that inventory asset, once, with the other names as ``asset_aliases``;
+- :func:`name_candidates` (#6596): the assets a name matches, the one lookup behind the
+  title, the owner ratio and the asset list of a case;
 - :func:`repair_case_asset_aliases`: how many open cases fold one inventory
   asset named twice at read (nothing is stored), the cached views refreshed
   (apply) and a post-state check of the fold (#4351).
@@ -47,7 +49,8 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections import ChainMap
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -711,11 +714,9 @@ async def inventory_names(
                 if ambiguous is not None:
                     ambiguous.update({v: list(c) for v, c in looked.candidates.items() if v not in out})
             else:
-                referenced: dict[str, set[uuid.UUID]] = {}
                 if index is None:
                     index = await store.identifier_index(db, organization_id)
-                elif len(wanted) <= store.MAX_LOOKUP_KEYS:
-                    referenced = await store.assets_by_reference(db, organization_id, wanted)
+                referenced = await store.assets_by_reference(db, organization_id, wanted)
                 for value in wanted:
                     assets = [index.assets[i] for i in referenced.get(value, ()) if i in index.assets]
                     if not assets:
@@ -723,7 +724,8 @@ async def inventory_names(
                     if len(assets) == 1:
                         out[value] = (str(assets[0].id), assets[0].name or value)
                     elif len(assets) > 1 and ambiguous is not None:
-                        ambiguous[value] = [(str(a.id), a.name or value) for a in assets[: store.MAX_POSSIBLE_MATCHES]]
+                        # #6596: every candidate, never a sample: a cut list could settle on a wrong one.
+                        ambiguous[value] = [(str(a.id), a.name or value) for a in assets]
     except Exception:  # a read is served unfolded whatever the inventory answers
         logger.info("CTEM case asset identities unavailable", exc_info=True)
         return {}
@@ -775,12 +777,13 @@ def settle_ambiguous(
     resolved: Mapping[str, tuple[str, str]],
     ambiguous: Mapping[str, list[tuple[str, str]]],
 ) -> dict[str, tuple[str, str]]:
-    """#6306: the names of one issue the matcher answered ambiguous, settled on the issue's own asset (pure).
+    """The ambiguous names of one issue (#6306) or one case (#6596), settled on an asset it names itself (pure).
 
     A device's directory id two inventory records hold (two unreconciled records of one laptop) is
-    ambiguous to the matcher; when exactly one of its candidates is an asset the same issue already
-    names, the id is that asset's (the finding paired them), so it folds as its alias. Any other
-    ambiguous name stays unresolved: never guessed.
+    ambiguous to the matcher; when exactly one of its candidates is an asset *names* already names
+    with certainty, the id is that asset's, so it folds as its alias. Any other ambiguous name stays
+    unresolved: never guessed. The one rule of the fold and of the host count
+    (:func:`~app.services.ctem_case_owner.affected_hosts`).
     """
     listed = [str(n or "").strip() for n in names]
     own = {resolved[n][0]: resolved[n] for n in listed if n in resolved}
@@ -801,14 +804,18 @@ def fold_issue(
 
     A host its evidence recorded as not in the inventory that the inventory now answers joins the
     assets (as that asset, or as one of its aliases) and leaves ``assets_not_in_inventory``, so one
-    host is never an inventory asset and "not in the inventory" at once. #6306: a name the matcher
-    answered *ambiguous* folds onto the one candidate the issue already names (:func:`settle_ambiguous`).
+    host is never an inventory asset and "not in the inventory" at once. #6306: such a name the matcher
+    answered *ambiguous* folds onto the one candidate the issue already names (:func:`settle_ambiguous`): one
+    finding paired them. An ambiguous name among the ``assets`` is settled over its whole case, before
+    (:func:`fold_issues`, #6596).
     """
     from dataclasses import replace
 
     unmatched = tuple(getattr(issue, "assets_not_in_inventory", ()) or ())
-    if ambiguous:
-        settled = settle_ambiguous([*issue.assets, *unmatched], resolved, ambiguous)
+    if ambiguous and unmatched:
+        listed = {str(n or "").strip() for n in issue.assets}
+        paired = settle_ambiguous([*issue.assets, *unmatched], resolved, ambiguous)
+        settled = {n: hit for n, hit in paired.items() if n not in listed}
         if settled:
             resolved = {**resolved, **settled}
     now_known = [n for n in unmatched if str(n or "").strip() in resolved]
@@ -825,81 +832,141 @@ def fold_issue(
 
 
 async def fold_issues(
-    db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any], *, index: Any = None
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    issues: dict[str, Any],
+    *,
+    index: Any = None,
+    cases: Mapping[str, Sequence[str]] | None = None,
 ) -> int:
     """Fold the assets of every issue of *issues* (member id to ``SourceIssue``) in place, one lookup (#4295).
 
-    *index* is the inventory's identifier index when the caller already read it (#4152).
-    Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
+    *index* is the inventory's identifier index when the caller already read it (#4152). *cases* are the cases
+    each member is on (#6596): an ambiguous name folds only onto an asset its own case names, so the list and
+    the case page answer the same; ``None`` when *issues* are one case, and a member it does not hold is read
+    alone. Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
-    # Ordered (#5924): the host join names a host by its first name met.
-    names = list(
-        dict.fromkeys(
-            a
-            for issue in issues.values()
-            for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
-        )
-    )
-    ambiguous: dict[str, list[tuple[str, str]]] = {}
-    extra: dict[str, Any] = {"ambiguous": ambiguous} if index is None else {"index": index, "ambiguous": ambiguous}
-    resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
+    assets = list(dict.fromkeys(a for issue in issues.values() for a in issue.assets))
+    recorded = [a for issue in issues.values() for a in getattr(issue, "assets_not_in_inventory", ()) or ()]
+    if not assets and not recorded:
+        return 0
     held = {} if index is None else {"index": index}
-    resolved = {**resolved, **await host_identities(db, organization_id, names, resolved, **held)}
-    ambiguous = {n: c for n, c in ambiguous.items() if n not in resolved}
+    found = await name_candidates(db, organization_id, assets, recorded=recorded, **held)
+    certain = {n: hits[0] for n, hits in found.items() if len(hits) == 1}
+    ambiguous = {n: hits for n, hits in found.items() if len(hits) > 1}
+    if not certain:
+        return 0
+    scopes = {m: ("",) if cases is None else tuple(cases.get(m) or (m,)) for m in issues}
+    settled = _settled_by_case(issues, scopes, certain, ambiguous) if ambiguous else {}
     changed = 0
     for member_id, issue in list(issues.items()):
-        folded = fold_issue(issue, resolved, ambiguous) if resolved else issue
+        first, *others = (settled.get(s, {}) for s in scopes[member_id])
+        # A member of several cases folds one way: only a name every one of them settles alike.
+        own = {n: hit for n, hit in first.items() if all(o.get(n) == hit for o in others)}
+        folded = fold_issue(issue, ChainMap(own, certain) if own else certain, ambiguous)
         if folded is not issue:
             issues[member_id] = folded
             changed += 1
     return changed
 
 
-#: Most names the host join of a fold reads (#5924): past it the fold keeps the matcher's answer alone.
-HOST_JOIN_MAX = 1000
+def _settled_by_case(
+    issues: Mapping[str, Any],
+    scopes: Mapping[str, Sequence[str]],
+    certain: Mapping[str, tuple[str, str]],
+    ambiguous: Mapping[str, list[tuple[str, str]]],
+) -> dict[str, dict[str, tuple[str, str]]]:
+    """Per case, its ambiguous names settled on an asset the case itself names (:func:`settle_ambiguous`, #6596, pure)."""
+    named: dict[str, list[str]] = {}
+    for member_id, issue in issues.items():
+        for scope in scopes[member_id]:
+            named.setdefault(scope, []).extend(issue.assets)
+    return {s: hits for s, names in named.items() if (hits := settle_ambiguous(names, certain, ambiguous))}
 
 
-async def host_identities(
+#: Most names one statement of :func:`_record_candidates` looks up (#6596): more names are read in more statements.
+NAMES_PER_READ = 1000
+
+
+async def name_candidates(
     db: AsyncSession,
     organization_id: uuid.UUID | None,
     names: Iterable[str],
-    resolved: Mapping[str, tuple[str, str]],
     *,
+    recorded: Iterable[str] = (),
     index: Any = None,
-) -> dict[str, tuple[str, str]]:
-    """Per name of a host several names or canonical assets carry, the one identity the fold counts (#5924).
+) -> dict[str, list[tuple[str, str]]]:
+    """Per name, the ``(id, name)`` of every inventory asset it matches: the one lookup of a case's hosts (#6596).
 
-    The matcher leaves a name on two unreconciled assets (two device ids of one laptop) unresolved,
-    and two names of one host each resolve alone: the case then counted the host twice. Names that
-    share a canonical asset (:func:`ctem_case_owner.affected_hosts`) get one ``(id, name)``: the
-    first matcher answer of the host, else its first asset and first name. Merging the records
-    stays an inventory matter. ``{}`` when nothing joins or the inventory cannot be read.
-    *index*: the inventory's identifier index the caller already holds (#6303).
+    One asset is a certain answer, several an ambiguous one, a name matching nothing is left out. The first
+    lookup that answers a name wins, so its title, its owner ratio and its page rest on the same answer: the
+    inventory matcher (:func:`inventory_names`), the source records of that name, then the name without
+    apostrophes, hyphens and spaces (:func:`loose_key`), as :func:`lookup_names` reads a row of the page.
+    *recorded* are names read by the matcher alone: the hosts an evidence recorded as not in the inventory.
+    Whatever the number of names, the answer is the same. A lookup that cannot be read answers nothing.
+    *index*: the inventory's identifier index the caller already holds (#6303), else it is read once.
     """
-    from app.services.ctem_case_owner import host_assets
+    from app.services.inventory import asset_store
 
     listed = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
-    if organization_id is None or not 1 < len(listed) <= HOST_JOIN_MAX:
+    if organization_id is None:
         return {}
-    found = await host_assets(db, organization_id, listed, **({} if index is None else {"index": index}))
-    if found is None:
-        return {}
-    hosts, assets = found
-    members: dict[Any, list[str]] = {}
-    for name in listed:
-        host = next((hosts.host_of[a] for a in assets.get(name, ()) if a in hosts.host_of), None)
-        if host is not None:
-            members.setdefault(host, []).append(name)
-    out: dict[str, tuple[str, str]] = {}
-    for group in members.values():
-        held = {a for n in group for a in assets.get(n, ())}
-        if len(group) < 2 and len(held) < 2:
-            continue
-        first = next((resolved[n] for n in group if n in resolved), None)
-        identity = first or (str(min(held, key=str)), group[0])
-        for name in group:
-            out[name] = identity
+    if index is None:
+        try:
+            async with db.begin_nested():
+                index = await asset_store.identifier_index(db, organization_id)
+        except Exception:  # the inventory never breaks a read
+            logger.info("CTEM case asset index unavailable", exc_info=True)
+    ambiguous: dict[str, list[tuple[str, str]]] = {}
+    held = {} if index is None else {"index": index}
+    resolved = await inventory_names(db, organization_id, [*listed, *recorded], ambiguous=ambiguous, **held)
+    out = {n: [hit] for n, hit in resolved.items()}
+    out.update({n: hits for n, hits in ambiguous.items() if n not in out})
+    if left := [n for n in listed if n not in out]:
+        out.update(await _record_candidates(db, organization_id, left))
+    if index is not None and (left := [n for n in listed if n not in out]):
+        out.update(_loose_candidates(left, index))
     return out
+
+
+async def _record_candidates(
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+) -> dict[str, list[tuple[str, str]]]:
+    """Per name, the assets whose source records carry exactly that name (#5924, #6596)."""
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
+    record, asset = OrganizationAssetRecord, OrganizationAsset
+    keys = {n: asset_key(n)[:200] for n in names}
+    wanted = list(dict.fromkeys(keys.values()))
+    found: dict[str, dict[str, str]] = {}
+    try:
+        async with db.begin_nested():
+            for start in range(0, len(wanted), NAMES_PER_READ):
+                rows = await db.execute(
+                    select(record.name_key, asset.id, asset.name)
+                    .join(asset, asset.id == record.asset_id)
+                    .where(
+                        record.organization_id == organization_id,
+                        record.name_key.in_(wanted[start : start + NAMES_PER_READ]),
+                    )
+                )
+                for key, asset_id, name in rows.all():
+                    found.setdefault(str(key), {})[str(asset_id)] = str(name or "")
+    except Exception:  # the inventory never breaks a read
+        logger.info("CTEM case asset records unavailable", exc_info=True)
+        return {}
+    return {n: sorted((i, label or n) for i, label in found[k].items()) for n, k in keys.items() if k in found}
+
+
+def _loose_candidates(names: Sequence[str], index: Any) -> dict[str, list[tuple[str, str]]]:
+    """Per name, the assets of *index* that carry it without apostrophes, hyphens and spaces (#5928, #6596, pure)."""
+    wanted = {loose for n in names if (loose := loose_key(n))}
+    by_loose: dict[str, list[tuple[str, str]]] = {}
+    for asset in index.assets.values():
+        if (loose := loose_key(asset.name)) in wanted:
+            by_loose.setdefault(loose, []).append((str(asset.id), str(asset.name)))
+    return {n: sorted(by_loose[k]) for n in names if (k := loose_key(n)) in by_loose}
 
 
 #: The case ids a repair answer names, at most.

@@ -88,7 +88,9 @@ def _wire(
     async def no(*_a: Any, **_kw: Any) -> bool:
         return False
 
-    async def fold_issues(db: Any, organization_id: Any, issues: dict[str, Any], *, index: Any = None) -> int:
+    async def fold_issues(
+        db: Any, organization_id: Any, issues: dict[str, Any], *, index: Any = None, **_kw: Any
+    ) -> int:
         folds.append(index)
         return 0
 

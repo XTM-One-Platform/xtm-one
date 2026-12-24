@@ -2461,7 +2461,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     if primary is not None:
         # #4295: one row per inventory asset, the record name and the hostname of one host folded together.
         index = await identities if identities is not None else None
-        await fold_asset_identities(db, primary.id, view.issues, **({} if index is None else {"index": index}))
+        await fold_asset_identities(db, primary.id, view.issues, index=index, vertical=vertical)
     lap("asset identities")
     # Where a slow view build spends its time (#2232): the product reads alone were 5-7 s of 60-616 s.
     logger.info(
@@ -2556,6 +2556,7 @@ async def fold_asset_identities(
     *,
     index: Any = None,
     held: bool = False,
+    vertical: str | None = None,
 ) -> None:
     """Fold each issue's asset names by inventory identity, in place (#4295); never fails a view build.
 
@@ -2563,7 +2564,8 @@ async def fold_asset_identities(
     without one (or whose read fails) keeps its names unfolded. No issue: nothing is read. *index*:
     the inventory's identifier index already read (:func:`_identifier_index_apart`, #4152). *held* (a read
     of one case, #6303): the index this worker holds (:func:`held_identifier_index`), never a scan of every
-    source record for a few names; when it cannot be read the names are looked up as asked.
+    source record for a few names; when it cannot be read the fold reads it. *vertical* (a whole view): the
+    issues are on many cases, each folded on the names of its own case (#6596); without it they are one case.
     """
     from app.services import ctem_case_assets
     from app.services.organizations import get_primary
@@ -2578,9 +2580,22 @@ async def fold_asset_identities(
             organization_id = primary.id
         if held and index is None:
             index = await held_identifier_index(organization_id)
-        await ctem_case_assets.fold_issues(db, organization_id, issues, **({} if index is None else {"index": index}))
+        extra: dict[str, Any] = {} if index is None else {"index": index}
+        if vertical is not None:
+            extra["cases"] = await _member_cases(db, organization_id, vertical)
+        await ctem_case_assets.fold_issues(db, organization_id, issues, **extra)
     except Exception:
         logger.info("CTEM cases: asset identities not folded", exc_info=True)
+
+
+async def _member_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> dict[str, tuple[str, ...]]:
+    """The cases each member is on (#6596); ``{}`` when unreadable: each member is then folded on its own names."""
+    try:
+        async with db.begin_nested():
+            return await store.member_cases(db, organization_id=organization_id, vertical=vertical)
+    except Exception as exc:  # the fold never fails a view build
+        logger.info("CTEM cases: the cases of the members unread: %s", format_exception_message(exc))
+        return {}
 
 
 async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str, list[str]]:

@@ -59,11 +59,7 @@ async def test_fold_issues_settles_the_ambiguous_answer_of_the_matcher(monkeypat
             ambiguous[DEVICE_ID] = [(LAPTOP, "lapt-x"), (OTHER, "lapt-x-intune")]
         return {"lapt-x": (LAPTOP, "lapt-x")}
 
-    async def no_join(*_a: Any, **_kw: Any) -> dict[str, tuple[str, str]]:
-        return {}
-
     monkeypatch.setattr(case_assets, "inventory_names", matcher)
-    monkeypatch.setattr(case_assets, "host_identities", no_join)
     issues = {"signal:s-1": _signal("lapt-x", unmatched=(DEVICE_ID,))}
     assert await case_assets.fold_issues(object(), uuid.uuid4(), issues) == 1  # type: ignore[arg-type]
     assert issues["signal:s-1"].assets_not_in_inventory == ()

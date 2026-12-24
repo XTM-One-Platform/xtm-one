@@ -1388,14 +1388,26 @@ then the existing AI assessment and facts grid unchanged.
   the instance default; a sync that suggests the same owners keeps it). Routing version 7 (#5148) re-routes every
   open system-routed case once on the owner references; the reason of an owner set on the asset itself reads
   `asset owner (3 of 4 affected assets)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
-  or the owning team changes, or when the same owner is found for another reason than the case's newest system
-  `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
+  or the owning team changes, or when the same owner is found for another reason, or with other unreconciled names,
+  than the case's newest system `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
   on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
   run; a case where a person ever set or cleared the owner is never touched. The affected assets a route reads
   are the case's own, as the case page shows them (`case_signal_asset_names`, #5145, routing version 6): each
   signal's asset subject, its scope's asset sources and the inventory assets its gate decision matched
-  (`decision_assets`: a Defender signal names its host only there), over up to `ROUTE_SIGNALS` signals of the case;
-  the assets running the product (`running_asset_names`) only when the signals name no asset at all (#5114).
+  (`decision_assets`: a Defender signal names its host only there), over every signal of the case, as the title reads
+  them (#6596); the assets running the product (`running_asset_names`) only when the signals name no asset at all
+  (#5114).
+- **One device count (#5924, #6596)**: a patch title (`on N devices`), the owner ratio, `asset_count` and
+  `asset_table.total` count the same hosts. One lookup says which inventory assets a name matches
+  (`ctem_case_assets.name_candidates`: the inventory matcher, else the source records of that name, else the name
+  without apostrophes, hyphens and spaces), whatever the number of names, and one rule joins names
+  (`settle_ambiguous`, used by `ctem_case_owner.affected_hosts` and by the fold `fold_issues`): two names are one host
+  when they match the same single asset, or when an ambiguous name has exactly one candidate its own case names on its
+  own. Any other ambiguous name stays one row flagged `ambiguous`: it never joins two devices, and two spellings of
+  one device whose records were never reconciled count as two, on purpose. The scope is the case, on the list too
+  (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
+  that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
+  what they are (`unreconciled_note`). Routing version 9 re-routes and re-titles the open cases once.
 - **Response tab and decision routing (#5151)**: CTEM > Cases > Configuration has three tabs: Exposure policy,
   Validation & Risk (`/ctem/cases/configuration/validation-risk` since #5511: the validation sample groups first,
   moved from CTEM > Inventory > Sources, then risk appetite and costs, whose card header holds the profile form's Edit,
