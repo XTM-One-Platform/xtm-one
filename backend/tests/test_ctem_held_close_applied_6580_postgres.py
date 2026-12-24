@@ -279,6 +279,20 @@ async def test_an_exploitation_report_after_the_join_keeps_the_close_held() -> N
         assert row["changed"] == ["a new exploitation report"]
 
 
+async def test_an_exposure_proven_without_a_new_score_keeps_the_close_held() -> None:
+    async with _outdated() as case:
+        await case.score(FIRST_SCORE, branches=[BRANCH_B])
+        await case.recheck()
+        async with case.db.sessions() as session:
+            at = RECHECK + timedelta(minutes=1)
+            proven = "Verdict scoping: proven affected. The vulnerable call is reached."
+            session.add(CtemCaseEvent(case_id=case.case_id, actor="a", kind="note", at=at, reason=proven))
+            await session.commit()
+        assert (await case.answer())["answer_warning"] == "stale_evidence"
+        (row,) = await held.apply_held_answers(case.case_id)
+        assert (row["applied"], row["changed"]) == (False, ["the exposure is now proven"])
+
+
 async def test_a_score_that_does_not_count_every_signal_or_predates_the_join_settles_nothing() -> None:
     async with _outdated() as case:
         await case.score(FIRST_SCORE, branches=[BRANCH_B], signals=[{"id": s} for s in case.joined])
