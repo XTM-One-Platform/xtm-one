@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from app.models.agent_memory_entry import AgentMemoryEntry
@@ -222,6 +223,21 @@ async def test_embed_failure_falls_back_to_recency() -> None:
     with patch(_EMBED_PATH, new=AsyncMock(return_value=None)):
         text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, query="some question")
 
+    assert db.kinds() == ["probe", "recency"]
+    assert "Fallback fact" in text
+
+
+async def test_a_failing_provider_falls_back_to_recency() -> None:
+    """A search raises when its query cannot be embedded; the context load
+    shares the embedding helper and must not."""
+    provider = SimpleNamespace(embed=AsyncMock(side_effect=RuntimeError("provider unavailable")))
+    db = _FakeDB(probe_id=uuid.uuid4(), recent=[_entry("Fallback fact")])
+
+    text = await load_persistent_context(
+        db, agent_id=_AGENT_ID, user_id=_USER_ID, query="some question", _provider_model=(provider, "m")
+    )
+
+    provider.embed.assert_awaited_once()
     assert db.kinds() == ["probe", "recency"]
     assert "Fallback fact" in text
 
