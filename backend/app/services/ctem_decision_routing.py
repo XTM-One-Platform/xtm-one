@@ -362,17 +362,29 @@ async def route_decision(db: Any, case: Any) -> DecisionRoute:
     try:
         owner = getattr(case, "owner_user_id", None)
         group = getattr(case, "owner_group_id", None)
+        # One owner (#5271): a team decides when its group grants decide, a person by their own right.
+        owner_decides = await _grants_decide(db, group) if group is not None else await _decides(db, owner)
+        if owner_decides:
+            # #6303: the owner is the first link of the chain, so nothing after it is read (the case page
+            # asked the fallback, the operators and every member of the team, one statement each).
+            return pick_route(
+                owner_user_id=owner,
+                owner_group_id=group,
+                owner_decides=True,
+                owning_group_deciders=(),
+                fallback=Fallback(),
+                fallback_decides=False,
+                operators=(),
+            )
         fallback = await decision_fallback(db, getattr(case, "organization_id", None))
         if fallback.group_id is not None:
             fallback_decides = await _grants_decide(db, fallback.group_id)
         else:
             fallback_decides = await _decides(db, fallback.user_id)
-        # One owner (#5271): a team decides when its group grants decide, a person by their own right.
-        owner_decides = await _grants_decide(db, group) if group is not None else await _decides(db, owner)
         return pick_route(
             owner_user_id=owner,
             owner_group_id=group,
-            owner_decides=owner_decides,
+            owner_decides=False,
             owning_group_deciders=await _group_deciders(db, group),
             fallback=fallback,
             fallback_decides=fallback_decides,

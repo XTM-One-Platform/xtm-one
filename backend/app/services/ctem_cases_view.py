@@ -1106,9 +1106,15 @@ async def _product_view(
                     mark("cache", "case-hit")
                     _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                     return kept
-                mark("cache", "scoped")
-                scoped = await _case_view(db, client, user_id, vertical, members)
-                await _keep_case_view(client, case_key, scoped)
+                # #6303: the case page and its chat ask the same view at the same moment: one of them reads it.
+                async with _singleflight(case_key):
+                    kept = await _cached_case_view(client, case_key)
+                    if kept is not None:
+                        mark("cache", "case-shared")
+                        return kept
+                    mark("cache", "scoped")
+                    scoped = await _case_view(db, client, user_id, vertical, members)
+                    await _keep_case_view(client, case_key, scoped)
                 _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return scoped
         elif stale_ok:

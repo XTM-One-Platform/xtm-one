@@ -1779,9 +1779,11 @@ async def _read_opencti_scoped(
     Software, restricted to the case's vulnerabilities (``toId``), so each issue
     carries the version knowledge the full read gives it.
     """
-    software, complete, err = await _read_stack_software(
-        client, base_url, headers, _OCTI_STACK_SOFTWARE, stack, graphql=_graphql
-    )
+    # #6303: the stack lookup is the viewer's held one, as the whole read's (#4152); the relations and the
+    # remediations stay read live.
+    viewer = _stack_viewer.get()
+    key = await asyncio.to_thread(stack_software_key, viewer, base_url, stack) if viewer else None
+    software, complete, err, _how = await _stack_software(client, base_url, headers, stack, key)
     if err:
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
@@ -2481,8 +2483,11 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     looked up by id, bounded. A member the viewer cannot read stays out of the
     view (Restricted), a product that fails is ``missing``. The view is never
     cached: it judges only these members.
+
+    #6303: the signal members are read beside the products and the access checks, in a session of
+    their own as :func:`read_view` reads them, and each step is a phase of the request's timings.
     """
-    from app.services.ctem_cases_view import ViewerView
+    from app.services.ctem_cases_view import ViewerView, timed
 
     vertical = normalize_vertical(vertical)
     out = SourceRead()
@@ -2492,43 +2497,73 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
         if external_id:
             wanted.setdefault(member_source, []).append(external_id)
     view = ViewerView()
-    if vertical == VERTICAL_CYBER and (wanted.get("opencti") or wanted.get("openaev")):
-        await _read_case_members(db, user_id, out, wanted)
-    view.missing, view.reasons, view.complete = list(out.missing), dict(out.reasons), out.complete
-    view.judged, view.built_at = set(members), datetime.now(UTC)
-    # One session: the two credential checks run one after the other, never concurrently.
-    view.opencrq = await _reads_opencrq(db, user_id)
-    view.opencti = await _reads_opencti(db, user_id)
-    view.openaev = await _reads_openaev(db, user_id)
-    closed, opened = [*out.closed, *out.looked_up], list(out.issues)
-    # #2563: the same primary assets as the list row the viewer's view gives this case.
-    # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
-    # request; an index that could not be read is named on the view, so the case page says so.
-    reach = asyncio.create_task(_case_primary_asset_reach(db))
-    reached = await _reach_primary_assets(db, None, [*closed, *opened], reach=reach)
-    closed, opened = reached[: len(closed)], reached[len(closed) :]
-    view.primary_assets_unread = _reach_unread(reach)
+    signals = (
+        asyncio.create_task(_case_signals_apart(user_id, wanted["signal"]), name="ctem-case-signals")
+        if wanted.get("signal")
+        else None
+    )
+    try:
+        if vertical == VERTICAL_CYBER and (wanted.get("opencti") or wanted.get("openaev")):
+            async with timed("source-products"):
+                await _read_case_members(db, user_id, out, wanted)
+        view.missing, view.reasons, view.complete = list(out.missing), dict(out.reasons), out.complete
+        view.judged, view.built_at = set(members), datetime.now(UTC)
+        async with timed("source-access"):
+            # One session: the credential checks run one after the other, never concurrently.
+            view.opencrq = await _reads_opencrq(db, user_id)
+            view.opencti = await _reads_opencti(db, user_id)
+            view.openaev = await _reads_openaev(db, user_id)
+        closed, opened = [*out.closed, *out.looked_up], list(out.issues)
+        # #2563: the same primary assets as the list row the viewer's view gives this case.
+        # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
+        # request; an index that could not be read is named on the view, so the case page says so.
+        reach = asyncio.create_task(_case_primary_asset_reach(db))
+        reached = await _reach_primary_assets(db, None, [*closed, *opened], reach=reach)
+        closed, opened = reached[: len(closed)], reached[len(closed) :]
+        view.primary_assets_unread = _reach_unread(reach)
+        found = await signals if signals is not None else []
+    except BaseException:
+        await _cancel_side_reads(signals)
+        raise
     for issue in closed:
         view.issues[issue.member_id] = issue
-    for issue in opened:
-        view.issues[issue.member_id] = issue
-        view.open_ids.add(issue.member_id)
-    for issue in await signal_member_issues(db, user_id, wanted.get("signal") or []):
+    for issue in [*opened, *found]:
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
     # #4295: one row per inventory asset, as the whole view folds them (the organization read inside the fold).
-    await fold_asset_identities(db, None, view.issues)
+    async with timed("source-fold"):
+        await fold_asset_identities(db, None, view.issues, held=True)
     return view
 
 
+async def _case_signals_apart(user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+    """The signal members *ids* of one case *user_id* may read, in a session of its own (#6303), not folded:
+    the case view folds its members together. An error fails the view, as the read on the request did."""
+    from app.services.ctem_cases_view import timed
+    from app.services.organizations import get_primary
+
+    async with timed("source-signals"), _open_session() as own:
+        primary = await get_primary(own)
+        if primary is None:
+            return []
+        return await _signal_members(own, organization_id=primary.id, user_id=user_id, ids=ids)
+
+
 async def fold_asset_identities(
-    db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any], *, index: Any = None
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    issues: dict[str, Any],
+    *,
+    index: Any = None,
+    held: bool = False,
 ) -> None:
     """Fold each issue's asset names by inventory identity, in place (#4295); never fails a view build.
 
     No *organization_id*: the primary organization is read here, inside the guard, so a view build
     without one (or whose read fails) keeps its names unfolded. No issue: nothing is read. *index*:
-    the inventory's identifier index already read (:func:`_identifier_index_apart`, #4152).
+    the inventory's identifier index already read (:func:`_identifier_index_apart`, #4152). *held* (a read
+    of one case, #6303): the index this worker holds (:func:`held_identifier_index`), never a scan of every
+    source record for a few names; when it cannot be read the names are looked up as asked.
     """
     from app.services import ctem_case_assets
     from app.services.organizations import get_primary
@@ -2541,6 +2576,8 @@ async def fold_asset_identities(
             if primary is None:
                 return
             organization_id = primary.id
+        if held and index is None:
+            index = await held_identifier_index(organization_id)
         await ctem_case_assets.fold_issues(db, organization_id, issues, **({} if index is None else {"index": index}))
     except Exception:
         logger.info("CTEM cases: asset identities not folded", exc_info=True)
@@ -2608,7 +2645,7 @@ async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -
     found = await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=list(ids))
     # #4295: a signal read apart from a view folds its assets as the view does.
     folded = {issue.member_id: issue for issue in found}
-    await fold_asset_identities(db, primary.id, folded)
+    await fold_asset_identities(db, primary.id, folded, held=True)
     return list(folded.values())
 
 
@@ -2834,10 +2871,13 @@ async def warm_primary_asset_reach() -> bool:
 
 async def keep_primary_asset_reach_warm() -> None:
     """Warm the index at the start, then read each held one again every :data:`REACH_KEEP_WARM_SECONDS`
-    in the background (#4671), so a view never finds it cold after a quiet quarter of an hour."""
+    in the background (#4671), so a view never finds it cold after a quiet quarter of an hour.
+    #6303: the identifier index a case view folds its names with is kept the same way, after it."""
     await warm_primary_asset_reach()
+    await warm_identifier_index()
     while True:
         await asyncio.sleep(REACH_KEEP_WARM_SECONDS)
+        await warm_identifier_index()
         if not _reach_memo:
             # #6247: an index that could not be read is never held: the turn reads it again.
             await warm_primary_asset_reach()
@@ -2861,12 +2901,74 @@ async def _identifier_index_apart(organization_id: uuid.UUID) -> Any:
     of a view build (#4152). ``None`` when it cannot be read: the fold then reads it itself, or not."""
     from app.services.inventory import asset_store
 
+    started = time.monotonic()
     try:
         async with _open_session() as own:
-            return await asset_store.identifier_index(own, organization_id)
+            index = await asset_store.identifier_index(own, organization_id)
     except Exception as exc:  # the fold never fails a view build
         logger.info("CTEM cases: inventory identifier index unread: %s", format_exception_message(exc))
         return None
+    if len(_identifier_memo) >= _REACH_MEMO_MAX:
+        _identifier_memo.clear()
+    _identifier_memo[str(organization_id)] = (started, index)
+    return index
+
+
+#: #6303: each organization's identifier index as this worker last read it, with the time of its read. A
+#: case view that found no cached view scanned and normalised every source record of the organization to
+#: fold the few names of one case: most of the 2.1 to 3.6 s of its ``source`` phase on ctem.one. Held
+#: with the windows of the primary asset index (:data:`_REACH_MEMO_SECONDS`, :data:`_REACH_STALE_SECONDS`):
+#: a renamed or merged asset reaches the fold of a case view within 900 s, and at the read that follows
+#: the first one past 60 s.
+_identifier_memo: dict[str, tuple[float, Any]] = {}
+#: The one read of each organization's index in flight on this worker, shared by its callers.
+_IDENTIFIER_READS: dict[str, asyncio.Task[Any]] = {}
+
+
+def _read_identifier_index(organization_id: uuid.UUID) -> asyncio.Task[Any]:
+    key = str(organization_id)
+    running = _IDENTIFIER_READS.get(key)
+    if running is None:
+        running = asyncio.create_task(_identifier_index_apart(organization_id), name="ctem-identifier-index-read")
+        _IDENTIFIER_READS[key] = running
+        running.add_done_callback(lambda _t: _IDENTIFIER_READS.pop(key, None))
+    return running
+
+
+async def held_identifier_index(organization_id: uuid.UUID) -> Any:
+    """The identifier index this worker holds for *organization_id*, read again in the background once it is
+    :data:`_REACH_MEMO_SECONDS` old (#6303). A cold one is read once for every concurrent caller; ``None``
+    when it cannot be read. A cancelled caller leaves the shared read running for the others."""
+    held = _identifier_memo.get(str(organization_id))
+    if held is not None:
+        age = time.monotonic() - held[0]
+        if age < _REACH_MEMO_SECONDS + _REACH_STALE_SECONDS:
+            if age >= _REACH_MEMO_SECONDS:
+                _read_identifier_index(organization_id)
+            return held[1]
+    return await asyncio.shield(_read_identifier_index(organization_id))
+
+
+async def warm_identifier_index() -> bool:
+    """Read the primary organization's identifier index into this worker's memo (#6303). Never raises."""
+    from app.services.organizations import get_primary
+
+    started = time.perf_counter()
+    try:
+        async with _open_session() as db:
+            primary = await get_primary(db)
+        if primary is None:
+            return False
+        index = await _read_identifier_index(primary.id)
+    except Exception as exc:  # a warm-up never fails the process
+        logger.info("CTEM cases: inventory identifier index not warmed: %s", format_exception_message(exc))
+        return False
+    logger.info(
+        "CTEM cases: inventory identifier index %s in %.0f ms",
+        "warmed" if index is not None else "not held",
+        (time.perf_counter() - started) * 1000,
+    )
+    return index is not None
 
 
 async def _cancel_side_reads(*tasks: asyncio.Task[Any] | None) -> None:
