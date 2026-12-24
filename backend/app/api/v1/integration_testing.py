@@ -254,6 +254,16 @@ async def test_provider_connectivity(
     # provider checks it on the Pages it administers instead.
     if provider == "linkedin":
         from app.integrations.providers.linkedin import check_linkedin_connectivity
+        from app.services.vault import SecretUnavailableError, holds_any_reference, reveal_json_field
+
+        if integration is not None and extra and holds_any_reference(extra.get("portability_token")):
+            try:
+                extra = await reveal_json_field(integration, "extra_config_enc")
+            except SecretUnavailableError:
+                return {
+                    "status": "error",
+                    "message": "The member data portability token cannot be read from the vault.",
+                }
 
         return await check_linkedin_connectivity(token, extra, name)
 

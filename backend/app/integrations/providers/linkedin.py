@@ -23,6 +23,9 @@ Endpoints used:
   - /rest/organizations — organization details
   - /rest/organizationalEntityShareStatistics — page analytics
 
+The member's own messages are read with a second, optional credential (the
+member data portability token): see ``linkedin_messages``.
+
 Reading posts and their media needs ``r_organization_social`` (page mode) or
 LinkedIn's restricted ``r_member_social`` (personal posts, approved apps only),
 and a media download link needs ``w_organization_social``: a personal token
@@ -48,7 +51,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
-from app.integrations.providers import social_media
+from app.integrations.providers import linkedin_messages, social_media
 from app.integrations.providers.social_media import (
     MIB,
     MediaLimits,
@@ -168,14 +171,35 @@ class LinkedInIntegration(BaseIntegration):
 
 
 async def check_linkedin_connectivity(token: str | None, extra: dict | None, name: str) -> dict[str, str]:
-    """The "Test connection" verdict of a LinkedIn integration.
+    """The "Test connection" verdict of a LinkedIn integration, each credential it holds checked.
+
+    A personal integration may hold a member data portability token beside its
+    sign-in: the message then says which of the two works and which fails.
+    """
+    signed_in = await _check_sign_in(token, extra, name)
+    portability_token = str((extra or {}).get("portability_token") or "").strip()
+    if not portability_token or _is_page(extra):
+        return signed_in
+    accepted, portability = await linkedin_messages.check_portability_token(portability_token)
+    return {
+        "status": signed_in["status"] if accepted else "error",
+        "message": f"LinkedIn sign-in: {signed_in['message'].rstrip('.')}. Messages: {portability}",
+    }
+
+
+def _is_page(extra: dict[str, Any] | None) -> bool:
+    return str((extra or {}).get("account_type") or "personal").strip() == "page"
+
+
+async def _check_sign_in(token: str | None, extra: dict[str, Any] | None, name: str) -> dict[str, str]:
+    """Whether the OAuth token works.
 
     A Page (organization) token carries the Community Management scopes and no
     ``openid`` / ``profile``, so ``/v2/userinfo`` refuses it: it is checked on
     the Pages it administers (``organizationAcls``). A personal token is
     checked on the member profile.
     """
-    page = str((extra or {}).get("account_type") or "personal").strip() == "page"
+    page = _is_page(extra)
     if page:
         url = f"{_BASE_URL}/rest/organizationAcls"
         params: dict[str, str] | None = {
@@ -376,9 +400,13 @@ def _format_li_post(post: dict, resolved: dict[str, dict]) -> str:
 def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build LinkedIn integration tools.
 
-    ``token`` is ``access_token||account_type||organization_id``.
+    ``token`` is ``access_token||account_type||organization_id``, followed by
+    ``||portability_token`` on a personal integration that holds one: the
+    message tools are offered only then.
     """
-    access_token, account_type, organization_id = parse_compound_token(token, 3, defaults=("", "personal", ""))
+    access_token, account_type, organization_id, portability_token = parse_compound_token(
+        token, 4, defaults=("", "personal", "", ""), greedy_last=True
+    )
     refresh_fn = _kwargs.get("refresh_fn")
     persist_file_fn = _kwargs.get("persist_file_fn")
     hdrs = _headers(access_token)
@@ -1113,6 +1141,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     executor.register("list_linkedin_posts", list_linkedin_posts)
     executor.register("download_linkedin_media", download_linkedin_media)
 
+    message_tools = (
+        linkedin_messages.build_message_tools(portability_token, executor)
+        if portability_token and account_type != "page"
+        else []
+    )
+
     source = "integration:linkedin"
     return [
         ToolDefinition(
@@ -1421,4 +1455,5 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             source=source,
         ),
+        *message_tools,
     ]

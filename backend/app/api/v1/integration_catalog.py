@@ -10918,7 +10918,7 @@ PROVIDER_CATALOG = {
     },
     "linkedin": {
         "name": "LinkedIn",
-        "description": "Posts (text, images, video, documents), Pages (Organizations), Analytics, Comments, Reactions",
+        "description": "Posts (text, images, video, documents), Pages (Organizations), Analytics, Comments, Reactions, Messages (read only)",
         "logo": "/logos/linkedin.svg",
         "category": "integration",
         "integration_category": "social_media",
@@ -10957,11 +10957,16 @@ PROVIDER_CATALOG = {
         ],
         "needs_shared_webhook": True,
         "auth_type": "oauth",
-        # What its sign-in learns about the account: a person's own credential
-        # never reads the integration's.
-        "account_config_keys": ["organizations", "organization_id"],
+        # What its sign-in learns about the account, and the token that reads
+        # its owner's messages: a person's own credential never reads the
+        # integration's.
+        "account_config_keys": ["organizations", "organization_id", "portability_token"],
         "fields": ["client_id", "client_secret"],
-        "extra_fields": {"account_type": "Account type"},
+        "extra_fields": {
+            "account_type": "Account type",
+            "portability_token": "Member data portability token (optional - lets agents read your LinkedIn messages; for members in the European Economic Area and Switzerland, see the setup guide)",
+        },
+        "extra_field_visible_when": {"portability_token": {"account_type": ["personal"]}},
         "extra_field_options": {
             "account_type": [
                 {"value": "personal", "label": "Personal Account"},
@@ -10992,6 +10997,11 @@ PROVIDER_CATALOG = {
                 "  - LinkedIn will validate the URL with a challenge-response handshake (handled automatically).",
                 "  - The webhook is re-validated every 2 hours — keep the endpoint reachable.",
                 "  - Subscribe to Organization Social Action Notifications via the Event Subscription API.",
+                "To let agents read your messages (personal account, members in the European Economic Area and Switzerland), create a second app:",
+                "  - Associate it with LinkedIn's own 'Member Data Portability (Member) Default Company' Page, not with yours.",
+                "  - Under 'Products', request access to 'Member Data Portability API (Member)'.",
+                "  - Open 'Docs and tools' > 'OAuth Token Tools' > 'Create token', select that app and the scope r_dma_portability_self_serve, then request the token and allow access.",
+                "  - Paste the token in the 'Member data portability token' field.",
             ],
             "permissions_personal": [
                 {"scope": "r_verify", "description": "Get your profile verification"},
@@ -11553,6 +11563,9 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "zendesk": "acme||agent@example.com||__dummy__",
     "tenable": "https://dummy.example.com||__dummy__||__dummy__",
     "intel471": "__dummy__||__dummy__",
+    # LinkedIn's token is access_token||account_type||organization_id||portability_token;
+    # the message tools are offered with the last part only.
+    "linkedin": "__dummy__||personal||||__dummy__",
     # Aikido's token is region||client_id||client_secret.
     "aikido": "eu||__dummy__||__dummy__",
     # Airwallex's token is environment||client_id||login_as||api_key.

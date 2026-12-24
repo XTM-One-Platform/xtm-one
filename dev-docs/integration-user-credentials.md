@@ -69,7 +69,7 @@ An `Integration` row holds two different things:
 
 | Configuration (shared by design) | Credential (personal by nature) |
 |---|---|
-| provider, base URL, `extra_config` settings, the OAuth app (`client_id_enc` / `client_secret_enc`, `authorize_url`, `token_url`, scopes), an imported OpenAPI spec and its selected tools, `tool_overrides`, relay route, sharing columns | `access_token_enc`, `refresh_token_enc`, `token_expires_at`, `api_key_enc`, and the account-derived part of `extra_config` (Jira `cloud_id` / `sites`, Facebook `pages` / `page_access_token`, LinkedIn `organizations`, GitHub installations) |
+| provider, base URL, `extra_config` settings, the OAuth app (`client_id_enc` / `client_secret_enc`, `authorize_url`, `token_url`, scopes), an imported OpenAPI spec and its selected tools, `tool_overrides`, relay route, sharing columns | `access_token_enc`, `refresh_token_enc`, `token_expires_at`, `api_key_enc`, and the account-derived part of `extra_config` (Jira `cloud_id` / `sites`, Facebook `pages` / `page_access_token`, LinkedIn `organizations` and `portability_token`, GitHub installations) |
 
 Sharing the row shares both. The personal-token rule
 (`services/integration_credentials.py`) only decides whether the one OAuth
