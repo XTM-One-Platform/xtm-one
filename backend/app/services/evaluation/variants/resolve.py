@@ -154,20 +154,31 @@ async def _check_persona(db: AsyncSession, agent: Agent, change: Change) -> None
             raise ChangeRefusedError(f"Version {version} is the persona the agent runs")
 
 
+def _builtin_group_runs(group: str, tool_name: str) -> bool:
+    """Whether built-in *group* carries *tool_name*: the group, one of its sub-suites or one of its functions."""
+    from app.services.builtin_allowed_tools import builtin_group_functions
+    from app.services.builtin_tool_wiring import sub_suite_group
+
+    return tool_name == group or sub_suite_group(tool_name) == group or tool_name in builtin_group_functions(group)
+
+
 def _pipeline_names(agent: Agent, kind: str, element: str) -> bool:
     """Whether a step of *agent*'s pipeline (``prepare_tool_ref``, ``finalize_tool_ref``) runs *element*."""
     for ref in (agent.prepare_tool_ref, agent.finalize_tool_ref):
         if not isinstance(ref, dict):
             continue
-        if kind == "integration" and ref.get("source") == "integration" and ref.get("provider") == element:
+        source = ref.get("source")
+        if kind == "integration" and source == "integration" and ref.get("provider") == element:
             return True
-        if kind == "custom_tool" and ref.get("source") == "custom_tool" and str(ref.get("tool_id")) == element:
+        if kind == "custom_tool" and source == "custom_tool" and str(ref.get("tool_id")) == element:
+            return True
+        if kind == "builtin_tool" and source == "builtin" and _builtin_group_runs(element, str(ref.get("tool_name"))):
             return True
     return False
 
 
 async def _check_removal(db: AsyncSession, agent: Agent, target: Target) -> None:
-    from app.services.builtin_tools import ensure_deck_tools
+    from app.services.builtin_tool_wiring import turn_builtin_keys
 
     kind, element = target.kind, str(target.element_id)
     label = KIND_LABELS[kind]
@@ -181,9 +192,12 @@ async def _check_removal(db: AsyncSession, agent: Agent, target: Target) -> None
         raise ChangeRefusedError(
             f"The agent's pipeline runs {label} '{element}' before or after the model: it is not the model's to use"
         )
-    # The turn's own additions (``run_agent_chat``): a group another one carries along stays.
-    if kind == "builtin_tool" and element in ensure_deck_tools(sorted(bound - {element})):
-        raise ChangeRefusedError(f"The turn adds {label} '{element}' back whatever the agent binds")
+    # The turn's own expansion of the other groups (``run_agent_chat``): a group it carries along stays.
+    if kind == "builtin_tool":
+        others = [group for group in agent.builtin_tool_ids or () if str(group) != element]
+        added = turn_builtin_keys(others, agent.builtin_allowed_tools, sandbox=bool(agent.is_sandbox))
+        if element in added:
+            raise ChangeRefusedError(f"The turn adds {label} '{element}' back whatever the agent binds")
 
 
 async def _check(db: AsyncSession, agent: Agent, change: Change) -> None:

@@ -57,3 +57,20 @@ def test_a_channel_without_a_bot_and_no_bindings_count_for_nothing():
 
     assert bound_messaging_platforms(agent) == set()
     assert bound_messaging_platforms(_agent()) == set()
+
+
+def test_a_slot_binding_counts_as_its_provider():
+    agent = _agent(integration_bindings={"slack#2": ["i1"]}, channel_config={"teams": {"channel_bot_id": "b1"}})
+
+    assert bound_messaging_platforms(agent) == {"slack", "teams"}
+
+
+def test_an_integration_a_variant_removes_is_no_platform():
+    """An evaluation variant's removed provider leaves the turn, its platform with it; a bot stays."""
+    agent = _agent(
+        integration_bindings={"slack#2": ["i1"]},
+        integration_template_bindings=["slack"],
+        channel_config={"teams": {"channel_bot_id": "b1"}},
+    )
+
+    assert bound_messaging_platforms(agent, {"slack"}) == {"teams"}

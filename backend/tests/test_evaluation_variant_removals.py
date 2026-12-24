@@ -2,7 +2,8 @@
 
 What an agent binds of each removable kind, how a variant's removals overlay a
 run's version snapshot (and fail the run when the agent no longer binds the
-element), and how a removed list filters what the turn assembles. The checks
+element), and how a removed list filters what the turn assembles. The built-in
+group checks, which read no row, run here; those
 that read rows run in ``tests/test_evaluation_variants_postgres.py``; the turn
 itself in ``tests/test_agent_chat_evaluation.py``.
 """
@@ -16,7 +17,8 @@ import pytest
 
 from app.services.evaluation.overrides import EMPTY_OVERRIDES, OVERRIDE_KEYS, REMOVED_ELEMENT_KEYS, removed_ids, without
 from app.services.evaluation.variants.apply import VariantUnavailableError, variant_overrides
-from app.services.evaluation.variants.resolve import bound_elements
+from app.services.evaluation.variants.ops import ChangeRefusedError, check_change
+from app.services.evaluation.variants.resolve import bound_elements, check_against_agent
 from app.services.integration_tools import AgentIntegrationBindings
 
 # Fixed: every xdist worker collects the same test ids.
@@ -31,7 +33,7 @@ def _agent(**fields) -> SimpleNamespace:
     bound = {
         "id": uuid.uuid4(),
         "skill_ids": [],
-        "builtin_tool_ids": ["web_search", "coordination"],
+        "builtin_tool_ids": ["web", "coordination"],
         "custom_tool_ids": [str(TOOL)],
         "mcp_server_ids": [str(SERVER)],
         "knowledge_base_ids": [str(BASE)],
@@ -50,7 +52,7 @@ def test_every_removable_kind_has_its_own_override_key():
 @pytest.mark.parametrize(
     ("kind", "bound"),
     [
-        ("builtin_tool", {"web_search", "coordination"}),
+        ("builtin_tool", {"web", "coordination"}),
         ("custom_tool", {str(TOOL)}),
         ("mcp_server", {str(SERVER)}),
         ("knowledge_base", {str(BASE)}),
@@ -80,7 +82,7 @@ def test_a_removed_list_filters_ids_as_text_and_keeps_their_order():
 
 def test_outside_evaluation_mode_nothing_is_removed():
     """Chat reads the accessor too, and gets nothing: the agent as configured."""
-    assert without(["web_search"], EMPTY_OVERRIDES.get("removed_builtin_tool_ids")) == ["web_search"]
+    assert without(["web"], EMPTY_OVERRIDES.get("removed_builtin_tool_ids")) == ["web"]
 
 
 def test_a_removed_provider_leaves_the_bindings_with_every_slot_and_its_withheld_entries():
@@ -106,7 +108,7 @@ async def _applied(changes: list[dict], agent: SimpleNamespace | None = None, **
 async def test_each_removed_element_joins_its_kind_s_list():
     applied = await _applied(
         [
-            {"op": "remove", "target": "builtin_tool:web_search"},
+            {"op": "remove", "target": "builtin_tool:web"},
             {"op": "remove", "target": f"custom_tool:{TOOL}"},
             {"op": "remove", "target": f"mcp_server:{SERVER}"},
             {"op": "remove", "target": f"knowledge_base:{BASE}"},
@@ -118,7 +120,7 @@ async def test_each_removed_element_joins_its_kind_s_list():
 
     assert applied == {
         "temperature": 0.3,
-        "removed_builtin_tool_ids": ["web_search"],
+        "removed_builtin_tool_ids": ["web"],
         "removed_custom_tool_ids": [str(TOOL)],
         "removed_mcp_server_ids": [str(SERVER)],
         "removed_knowledge_base_ids": [str(BASE)],
@@ -129,16 +131,16 @@ async def test_each_removed_element_joins_its_kind_s_list():
 
 async def test_a_removal_joins_the_snapshot_s_list_once():
     applied = await _applied(
-        [{"op": "remove", "target": "builtin_tool:web_search"}],
-        removed_builtin_tool_ids=["an-earlier-one", "web_search"],
+        [{"op": "remove", "target": "builtin_tool:web"}],
+        removed_builtin_tool_ids=["an-earlier-one", "web"],
     )
-    assert applied["removed_builtin_tool_ids"] == ["an-earlier-one", "web_search"]
+    assert applied["removed_builtin_tool_ids"] == ["an-earlier-one", "web"]
 
 
 @pytest.mark.parametrize(
     ("target", "unbound"),
     [
-        ("builtin_tool:web_search", {"builtin_tool_ids": ["coordination"]}),
+        ("builtin_tool:web", {"builtin_tool_ids": ["coordination"]}),
         (f"custom_tool:{TOOL}", {"custom_tool_ids": []}),
         (f"mcp_server:{SERVER}", {"mcp_server_ids": None}),
         (f"knowledge_base:{BASE}", {"knowledge_base_ids": []}),
@@ -150,3 +152,76 @@ async def test_a_run_whose_agent_no_longer_binds_the_element_fails_naming_it(tar
     """Removing what the agent no longer has would measure nothing (D3)."""
     with pytest.raises(VariantUnavailableError, match="no longer binds"):
         await _applied([{"op": "remove", "target": target}], _agent(**unbound))
+
+
+def _checked(**fields) -> SimpleNamespace:
+    """An agent the save checks read: a model turn, no pipeline unless *fields* give one."""
+    return _agent(
+        **{
+            "skip_llm": False,
+            "llm_model_source": None,
+            "prepare_tool_ref": None,
+            "finalize_tool_ref": None,
+            "builtin_allowed_tools": None,
+            "is_sandbox": False,
+            **fields,
+        }
+    )
+
+
+async def _check_removal_of(agent: SimpleNamespace, group: str) -> None:
+    await check_against_agent(None, agent, [check_change("remove", f"builtin_tool:{group}")])  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["cti", "stix_bundle_validator", "fimi_analytics"])
+async def test_a_group_a_builtin_pipeline_step_runs_is_not_removable(tool_name):
+    """The step names the group, one of its sub-suites or one of its functions: it runs whatever the model is offered."""
+    agent = _checked(builtin_tool_ids=["cti", "web"], finalize_tool_ref={"source": "builtin", "tool_name": tool_name})
+
+    with pytest.raises(ChangeRefusedError, match="pipeline runs built-in tool group 'cti'"):
+        await _check_removal_of(agent, "cti")
+    await _check_removal_of(agent, "web")
+
+
+@pytest.mark.asyncio
+async def test_a_group_the_turn_adds_back_from_another_is_not_removable(monkeypatch):
+    """The check runs the turn's own expansion (``turn_builtin_keys``) over the other groups."""
+    from app.services.builtin_tools import presentation
+
+    monkeypatch.setattr(presentation, "DECK_COMPANION_TOOL_IDS", ("template_search", "web"))
+
+    with pytest.raises(ChangeRefusedError, match="adds built-in tool group 'web' back"):
+        await _check_removal_of(_checked(builtin_tool_ids=["generate_presentation", "web"]), "web")
+    await _check_removal_of(_checked(builtin_tool_ids=["cti", "web"]), "web")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sub_suite", ["shared_state", "work_items", "workset"])
+async def test_a_sub_suite_the_turn_wires_from_a_group_is_no_target(sub_suite):
+    """``coordination`` wires its sub-suites in the turn; the agent binds the group, never them."""
+    with pytest.raises(ChangeRefusedError, match=f"does not bind built-in tool group '{sub_suite}'"):
+        await _check_removal_of(_checked(builtin_tool_ids=["coordination"]), sub_suite)
+
+
+@pytest.mark.asyncio
+async def test_the_ctem_step_reads_the_bindings_without_a_removed_search_engine(monkeypatch):
+    """The step makes the web exploitation check mandatory when a Search engine is bound: not one
+    the variant took from the model, which could then not run the search the step asks for."""
+    from app.services import agent_chat
+    from app.services.builtin_tools import ctem_relevance
+
+    seen: list[bool] = []
+
+    def _build(*, search: bool):
+        seen.append(search)
+        return [], None
+
+    monkeypatch.setattr(ctem_relevance, "build_ctem_relevance_score_tool", _build)
+    agent = _agent(name="Scorer", integration_bindings={"brave_search": ["i1"], "opencti": ["i2"]})
+    ref = {"source": "builtin", "tool_name": "ctem_relevance_score"}
+
+    for removed in (frozenset(), {"opencti"}, {"brave_search"}):
+        await agent_chat._load_pipeline_tool_unbound(None, ref, "u", agent, removed_providers=removed)  # type: ignore[arg-type]
+
+    assert seen == [True, True, False]
