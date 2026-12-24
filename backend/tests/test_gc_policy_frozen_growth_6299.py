@@ -181,12 +181,13 @@ def test_the_frozen_objects_are_counted_once_a_minute_at_most() -> None:
 
 
 def test_a_growth_collection_names_its_reason_and_the_next_limit(caplog: pytest.LogCaptureFixture) -> None:
-    worker = _Worker(live=MILLION)
-    worker.froze(2 * MILLION, dead=2 * MILLION)
+    # Installed at INFO too: the install line also says "whole heap collected", whatever level a test before left.
     with caplog.at_level("INFO", logger="app.gc_policy"):
+        worker = _Worker(live=MILLION)
+        worker.froze(2 * MILLION, dead=2 * MILLION)
         worker.thaws_after(130)
     lines = [r.getMessage() for r in caplog.records]
-    line = next(line for line in lines if "whole heap collected" in line)
+    line = next(line for line in lines if "whole heap collected in " in line)
     assert "(growth), 2000000 unreachable" in line and "past 2000000 frozen objects" in line
 
 
