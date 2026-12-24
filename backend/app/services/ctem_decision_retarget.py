@@ -76,8 +76,8 @@ JOIN_NOTE = (
     "A close answered on it is recorded, not applied; the case runs again to file it anew naming the joined signal."
 )
 JOIN_NOT_APPLIED_NOTE = (
-    "not applied: signal(s) {signals} joined the case after this decision was filed; the case is analysed again "
-    "and the decision filed anew naming them"
+    "not applied: signal(s) {signals} joined the case after this decision was filed; the case is analysed again. "
+    "A not-relevant close then applies when nothing changed, else the decision is filed anew naming them"
 )
 #: The words a close option starts with, as a person reads its key or label (#5169).
 _CLOSE_LEADS: tuple[str, ...] = (
@@ -426,7 +426,8 @@ async def request_recheck(
                 actor="system",
                 reason=(
                     f"signal(s) {', '.join(signals)} joined after decision(s) {ids} were filed: re-score the case on "
-                    "every joined signal, cancel each decision the new facts change and file it again naming them"
+                    "every joined signal first, then cancel each decision the new facts change and file it again "
+                    "naming them"
                 ),
                 history=list(history),
                 now=now,
@@ -522,7 +523,8 @@ async def rerun_for_joined_signals(db: Any, item: Any, *, signals: list[str], ac
     events = case_loop.PendingEvents()
     reason = (
         f"close answered on decision {getattr(item, 'id', '')} filed before signal(s) {', '.join(signals)} joined: "
-        "re-score the case, cancel that decision and file it again naming the joined signal(s)"
+        "re-score the case on the joined signal(s) first; when the platform then applies the answer, file nothing, "
+        "else cancel that decision and file it again naming them"
     )
     if case.state == "waiting_decision":
         moved = case_status.move(case, "analyzing", now, actor=actor, reason=reason)

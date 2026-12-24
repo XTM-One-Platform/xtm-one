@@ -799,6 +799,7 @@ async def fan_out(
     *,
     option: str,
     answer: Mapping[str, Any],
+    person: str | None = None,
     note: str,
     reruns: list[Any] | None = None,
 ) -> tuple[list[uuid.UUID], bool]:
@@ -857,6 +858,7 @@ async def fan_out(
         stale_evidence_close,
         stale_retarget,
     )
+    from app.services.work_item_answer_consumers import BY_USER_KEY
 
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
@@ -880,6 +882,7 @@ async def fan_out(
                     "option": mapped[0],
                     "label": mapped[1],
                     "via_group": str(group.id),
+                    **({BY_USER_KEY: person} if person else {}),
                     NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE,
                 },
             }

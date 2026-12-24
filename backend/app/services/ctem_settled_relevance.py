@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -222,22 +223,14 @@ async def settled_record(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     return None
 
 
-async def member_facts(db: AsyncSession, case: Any) -> dict[str, Any]:
-    """What the members of *case* carried: any KEV, any PIR match, the highest CVSS and EPSS.
+def known_facts(rows: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, Any]:
+    """What signals carried, each ``(evidence, decision, trigger path, provider)``: any KEV, any PIR match, the
+    highest CVSS and EPSS (pure).
 
     ``by_source`` holds the highest of each score per source, ``""`` for an unnamed one (#6438).
     """
-    from app.models.ctem_signal import CtemSignal
-
     by_source: dict[str, dict[str, float]] = {"cvss": {}, "epss": {}}
     known: dict[str, Any] = {"kev": False, "pir": False, "cvss": None, "epss": None, "by_source": by_source}
-    rows = (
-        await db.execute(
-            select(CtemSignal.evidence, CtemSignal.decision, CtemSignal.trigger_path, CtemSignal.source_provider).where(
-                CtemSignal.case_id == case.id
-            )
-        )
-    ).all()
     for evidence, decision, path, provider in rows:
         facts = signal_facts(evidence, decision, path, provider)
         known["kev"] = known["kev"] or facts["kev"]
@@ -251,6 +244,20 @@ async def member_facts(db: AsyncSession, case: Any) -> dict[str, Any]:
             source = facts[f"{name}_source"]
             by_source[name][source] = max(value, by_source[name].get(source, value))
     return known
+
+
+async def member_facts(db: AsyncSession, case: Any) -> dict[str, Any]:
+    """What the members of *case* carried (:func:`known_facts`)."""
+    from app.models.ctem_signal import CtemSignal
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.evidence, CtemSignal.decision, CtemSignal.trigger_path, CtemSignal.source_provider).where(
+                CtemSignal.case_id == case.id
+            )
+        )
+    ).all()
+    return known_facts((evidence, decision, path, provider) for evidence, decision, path, provider in rows)
 
 
 async def member_cves(db: AsyncSession, case: Any) -> set[str]:
@@ -378,6 +385,7 @@ __all__ = [
     "CVSS_STEP",
     "EPSS_STEP",
     "hold_on_settled",
+    "known_facts",
     "member_cves",
     "member_facts",
     "new_relevance_fact",

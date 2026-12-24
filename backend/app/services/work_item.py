@@ -2634,6 +2634,11 @@ async def create_work_item(
             if needs_human and structured_ask:
                 # A case the card names must exist (#2778): a warning, never a refusal.
                 ask_warnings += await ctem_gate_order.case_reference_warnings(db, key, structured_ask, reason)
+        if needs_human and structured_ask:
+            from app.services.ctem_held_close import with_previous_answer
+
+            # A card replacing one that held a person's close shows that answer and what changed (#6580).
+            structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
         if red_key:
             await _lock_main_red(db, red_key)
             carriers = await _main_red_carriers(db, user_id, red_key)
@@ -2997,6 +3002,13 @@ async def _absorb_case_cards(db: Any, item: WorkItem, now: datetime) -> None:
             logger.info("CTEM decision %s took in %d open card(s) of its case (#5558)", item.id, absorbed)
     except Exception:
         logger.warning("CTEM decision %s: the open cards of its case were not folded", item.id, exc_info=True)
+
+
+async def _refuse_withdrawing_held_close(db: Any, item: WorkItem, writer: CompanyManagedWriter) -> None:
+    """An agent re-scores a case before it cancels a decision holding a person's close (#6580): ``ValueError``."""
+    from app.services.ctem_held_close import refuse_withdrawal
+
+    await refuse_withdrawal(db, item, by_agent=writer.agent_id is not None)
 
 
 async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
@@ -3659,6 +3671,7 @@ async def update_work_item(
             item.ask = None
         _clear_person_wait_if_finished(item)
         if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _refuse_withdrawing_held_close(db, item, writer)
             await _end_withdrawn_gate(db, item, now)
         if fleet_impact is not None:
             await check_targets(
@@ -4833,6 +4846,7 @@ async def complete_work_item(
         item.status = status
         _clear_person_wait_if_finished(item)
         if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _refuse_withdrawing_held_close(db, item, writer)
             await _end_withdrawn_gate(db, item, now)
         if result is not None:
             item.result = result
@@ -6208,6 +6222,7 @@ async def answer_work_item(
     in_conversation: dict[str, str] | None = None,
     accepted_until: datetime | None = None,
     from_card: bool = False,
+    held_since: datetime | None = None,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
 
@@ -6240,6 +6255,10 @@ async def answer_work_item(
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
     (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names; there
     any option but a decline, a park or a close accepts, given by a person on any channel (#5445).
+
+    *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
+    close held for joined signals after a re-check found nothing changed (#6580,
+    ``ctem_held_close.apply_held_answers``); the conditions are read again here, under the item's lock.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -6328,7 +6347,8 @@ async def answer_work_item(
                 proposed=proposed_reason(accept_gate, ask, chosen),
             )
             check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
-        answer: dict[str, Any] = {"answered_at": now.isoformat()}
+        answered_at = held_since or now
+        answer: dict[str, Any] = {"answered_at": answered_at.isoformat()}
         if ask.get("question") or item.blocked_reason:
             answer["question"] = ask.get("question") or item.blocked_reason
         # What the card showed when the person answered: a draft validation applies only that (#6073).
@@ -6399,6 +6419,14 @@ async def answer_work_item(
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
             return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
+        from app.services import ctem_held_close
+
+        by_person = answered_as_person(uid, acting_as)
+        recheck: ctem_held_close.Assessment | None = None
+        if joined is not None:
+            # A not-relevant close the case's re-check found unchanged applies with no second question (#6580).
+            recheck = await ctem_held_close.settled_by_recheck(db, item, option=key, label=label, by_person=by_person)
+            joined = joined if recheck is None else None
         if joined is not None and _repeats_held_answer(item.payload, NOT_APPLIED_EVIDENCE, key, words):
             # The same close is already held (#6580): nothing new to record, the case is already asked to run.
             await db.rollback()
@@ -6408,7 +6436,11 @@ async def answer_work_item(
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
             # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.
             payload = dict(item.payload or {})
-            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE}
+            from app.services.work_item_answer_consumers import BY_USER_KEY
+
+            # Who answered, by id: the platform applies the answer as that person alone (#6580).
+            answerer = {BY_USER_KEY: str(uid)} if by_person else {}
+            payload["answer"] = {**answer, **answerer, NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE}
             item.payload = payload
             said = f"[{key}] {label}" if key else words
             who = f" by {answered_by}" if answered_by else ""
@@ -6454,11 +6486,15 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         payload = dict(item.payload or {})
         payload.pop("_dispatch_attempts", None)
+        if recheck is not None and recheck.recheck_at is not None:
+            answer[ctem_held_close.APPLIED_AFTER_RECHECK_KEY] = recheck.recheck_at.isoformat()
         payload["answer"] = answer
         item.payload = payload
         said = f"[{key}] {label}" if key else ""
         if words:
             said = f"{said}: {words}" if said else words
+        if recheck is not None:
+            said = f"{said} ({ctem_held_close.applied_words(recheck, answered_at=answered_at)})"
         if by_recipient and getattr(item, "needs_human", None):
             # An answer the recipient tier admitted is audited with its person (#1910).
             await _audit_recipient_write(
@@ -6538,6 +6574,10 @@ async def answer_work_item(
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
             await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        if recheck is not None:
+            ctem_held_close.record_on_case(
+                db, item, recheck, label=label, who=answered_by, answered_at=answered_at, now=now
+            )
         from app.services import ctem_case_asset_retire
 
         if (
@@ -6588,7 +6628,13 @@ async def answer_work_item(
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).
             fanned, still_waiting = await ctem_decision_groups.fan_out(
-                db, item, option=key, answer=answer, note=note, reruns=reruns
+                db,
+                item,
+                option=key,
+                answer=answer,
+                person=str(uid) if by_person else None,
+                note=note,
+                reruns=reruns,
             )
             if still_waiting:
                 item.last_activity_at = now

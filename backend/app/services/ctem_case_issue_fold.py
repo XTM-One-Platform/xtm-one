@@ -90,6 +90,20 @@ def member_identity(signal: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]
     return provider, cves, assets
 
 
+def advisory_ids(signal: Any) -> set[str]:
+    """Every GHSA and CVE id *signal* names, upper case (#6580, pure)."""
+    from app.services.ctem_case_loop import signal_cves
+
+    held = getattr(signal, "evidence", None)
+    evidence: dict[str, Any] = held if isinstance(held, dict) else {}
+    values: list[object] = [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
+    for name in _ADVISORY_KEYS:
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    ghsa = {m.group(0).upper() for v in values if isinstance(v, str) for m in _GHSA_ID.finditer(v)}
+    return ghsa | {str(cve).upper() for cve in signal_cves(signal)}
+
+
 def advisory_identity(signal: Any) -> tuple[str, ...] | None:
     """The identity of a dependency finding known by its GHSA id alone (#6580, pure); ``None`` when a part is unknown.
 
@@ -102,19 +116,13 @@ def advisory_identity(signal: Any) -> tuple[str, ...] | None:
     evidence = getattr(signal, "evidence", None)
     if not isinstance(evidence, dict) or signal_cves(signal):
         return None
-    values: list[object] = []
-    for name in _ADVISORY_KEYS:
-        raw = evidence.get(name)
-        values.extend(raw if isinstance(raw, list) else [raw])
-    values += [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
-    ids = sorted({m.group(0).upper() for v in values if isinstance(v, str) for m in _GHSA_ID.finditer(v)})
 
     def said(name: str) -> str:
         return str(evidence.get(name) or "").strip().casefold()
 
     known = (
         str(getattr(signal, "source_provider", "") or "").strip().lower(),
-        " ".join(ids),
+        " ".join(sorted(advisory_ids(signal))),
         affected_package(evidence).casefold(),
         said("code_repo_name") or said("container_repo_name"),
         said("affected_file"),
