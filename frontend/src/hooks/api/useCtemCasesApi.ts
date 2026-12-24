@@ -256,6 +256,10 @@ interface CtemCaseValidation {
   scope?: "case_assets" | "default" | "sample" | "custom";
   asset_count?: number;
   scope_label?: string;
+  /** The versions the check read on its assets, absent when it read none (a port scan). */
+  running_versions?: { asset?: string | null; product?: string | null; version?: string | null }[];
+  /** "active" (it probed the asset) or "passive"; absent when the writer did not say. */
+  source_mode?: string | null;
 }
 
 /** A member issue the caller sees. */
@@ -787,7 +791,42 @@ export interface CtemCaseAssetSource {
 }
 
 /** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
-export type CtemCaseAssetRowState = "exposed" | "fix_unknown" | "no_data" | "accepted" | "fixed" | "not_affected";
+export type CtemCaseAssetRowState =
+  | "exposed"
+  | "fix_unknown"
+  /** #6581: the three states only a case its checks close has: no check settles the asset, a mitigation is proven, a check found it not exposed. */
+  | "to_check"
+  | "no_data"
+  | "mitigated"
+  | "accepted"
+  | "fixed"
+  | "not_exposed"
+  | "not_affected";
+
+/** #6581: the newest check of the case that speaks for an asset, on a case no version closes. */
+export interface CtemCaseAssetCheck {
+  /** "unnamed": it failed on several assets without naming one; "test_failed": a failed test that proves nothing open. */
+  result: "failed" | "unnamed" | "test_failed" | "passed" | "not_exposed" | "mitigated";
+  provider: string | null;
+  ref?: string | null;
+  /** When the evidence was observed, else when it was recorded. */
+  at: string | null;
+  source_mode?: string | null;
+  /** A detection or behaviour test, not a scan. */
+  test?: boolean;
+}
+
+/** #6581: the devices a check decides, per what closes them; `closed` once the case is resolved. */
+export interface CtemCaseAssetClosingChecks {
+  checked: number;
+  tested: number;
+  unnamed: number;
+  to_check: number;
+  mitigated: number;
+  closed: boolean;
+  /** On a closed case, the devices no check proves settled. */
+  unproven: number;
+}
 
 /** #6338: a finding of another product than the case's on the same device, on its row's one line (#6477). */
 export interface CtemCaseAssetOtherProduct {
@@ -808,8 +847,10 @@ interface CtemCaseAssetValidated {
 
 /** #6338: what closes the case, from its rows. */
 interface CtemCaseAssetClosing {
-  counts: Record<CtemCaseAssetRowState, number>;
+  counts: Partial<Record<CtemCaseAssetRowState, number>>;
   closable: boolean;
+  /** #6581: null on a case a version closes; absent on an older API. */
+  checks?: CtemCaseAssetClosingChecks | null;
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -844,6 +885,9 @@ export interface CtemCaseAssetRow {
   reading_at?: string | null;
   other_products?: CtemCaseAssetOtherProduct[];
   validated?: CtemCaseAssetValidated | null;
+  /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
+  check?: CtemCaseAssetCheck | null;
+  by_check?: boolean;
 }
 
 export interface CtemCaseAssetTable {
@@ -861,6 +905,8 @@ export interface CtemCaseAssetTable {
   open_at_source: number;
   /** #6338: what closes the case, from the same rows. */
   closing?: CtemCaseAssetClosing;
+  /** #6581: no version closes the case: its rows are read from its checks. */
+  led_by_checks?: boolean;
 }
 
 export interface CtemCaseProvenance {

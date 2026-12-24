@@ -9,6 +9,8 @@
  * it only names it and explains it from the same row's data, in the catalog's words (never the backend's sentence).
  */
 import type {
+  CtemCaseAssetCheck,
+  CtemCaseAssetClosingChecks,
   CtemCaseAssetOtherProduct,
   CtemCaseAssetRow,
   CtemCaseAssetRowState,
@@ -22,21 +24,37 @@ import type { HotTone } from "@/components/ui/tone-badge";
 export const ROW_STATE_LABEL = {
   exposed: "Exposed (asset state)",
   fix_unknown: "Fix unknown (asset state)",
+  to_check: "To check (asset state)",
   no_data: "No data (asset state)",
+  mitigated: "Mitigated (asset state)",
   accepted: "Accepted (asset state)",
   fixed: "Fixed (asset state)",
+  not_exposed: "Not exposed (asset state)",
   not_affected: "Not affected (asset state)",
 } as const satisfies Record<CtemCaseAssetRowState, string>;
 
 /** Worst first: the order the table sorts and the filter lists. */
-export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = { exposed: 0, fix_unknown: 1, no_data: 2, accepted: 3, fixed: 4, not_affected: 5 };
+export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = {
+  exposed: 0,
+  fix_unknown: 1,
+  to_check: 2,
+  no_data: 3,
+  mitigated: 4,
+  accepted: 5,
+  fixed: 6,
+  not_exposed: 7,
+  not_affected: 8,
+};
 
 export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
   exposed: "orange",
   fix_unknown: "yellow",
+  to_check: "yellow",
   no_data: "neutral",
+  mitigated: "blue",
   accepted: "blue",
   fixed: "green",
+  not_exposed: "green",
   not_affected: "neutral",
 };
 
@@ -136,11 +154,26 @@ export function assetLine(row: CtemCaseAssetRow, unnamed: string): AssetLine {
 }
 
 /** Every source behind a row, the ones its state rests on first: the case product's, then the other products'. */
-export function rowSources(row: CtemCaseAssetRow): CtemCaseAssetSource[] {
+function rowSources(row: CtemCaseAssetRow): CtemCaseAssetSource[] {
   const exposing = exposingProduct(row);
   const rest = otherProductsByState(row).filter((o) => o !== exposing);
   return [...sourcesByState(exposing?.sources ?? []), ...sourcesByState(row.sources), ...rest.flatMap((o) => sourcesByState(o.sources))];
 }
+
+/** Every provider behind a row, the check its state rests on first (#6581): what the Source filter reads. */
+export function rowProviders(row: CtemCaseAssetRow): string[] {
+  return [...new Set([...(row.check?.provider ? [row.check.provider] : []), ...rowSources(row).map((s) => s.provider)])];
+}
+
+/** What a check answered on the asset (#6581), as the tooltip and the panel name it. @i18n-keys */
+export const CHECK_RESULT_LABEL = {
+  failed: "Failed (asset check)",
+  unnamed: "Failed, asset not named (asset check)",
+  test_failed: "Failed (asset check)",
+  passed: "Passed (asset check)",
+  not_exposed: "Not exposed (asset check)",
+  mitigated: "Passed on a mitigation (asset check)",
+} as const satisfies Record<CtemCaseAssetCheck["result"], string>;
 
 /** Why a row is in its state, the sentences the tooltip and the panel write (#6338). @i18n-keys */
 export const STATE_REASON = {
@@ -160,6 +193,15 @@ export const STATE_REASON = {
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
+  checkActive: "An active check by {source} proved the exposure",
+  checkFailed: "A check by {source} proved the exposure",
+  testFailed: "A test by {source} failed on this asset",
+  checkPassed: "A check by {source} no longer finds the exposure",
+  checkNotExposed: "A check by {source} found it not exposed",
+  checkMitigated: "A check by {source} proved a mitigation, not the permanent fix",
+  checkUnnamed: "A check by {source} failed without naming which asset is exposed",
+  checkUnsettled: "A test by {source} failed, which does not say whether the asset is still exposed",
+  notChecked: "Not checked yet: no conclusive check covers this asset",
 } as const;
 
 /** A catalog key and its values: the sentence the page writes for a row's state. */
@@ -168,11 +210,31 @@ export interface StateReason {
   values?: Record<string, string>;
 }
 
+/** The sentence of a row whose state rests on a check of the case (#6581). */
+function checkReason(check: CtemCaseAssetCheck): string {
+  switch (check.result) {
+    case "failed":
+      if (check.test) return STATE_REASON.testFailed;
+      return check.source_mode === "active" ? STATE_REASON.checkActive : STATE_REASON.checkFailed;
+    case "passed":
+      return STATE_REASON.checkPassed;
+    case "not_exposed":
+      return STATE_REASON.checkNotExposed;
+    case "mitigated":
+      return STATE_REASON.checkMitigated;
+    case "unnamed":
+      return STATE_REASON.checkUnnamed;
+    case "test_failed":
+      return STATE_REASON.checkUnsettled;
+  }
+}
+
 /**
  * Why a row is in its state (#6338), from the row's own data: the source that reports it, the retest that read it, or
  * the reading against the fix. `source` names a provider as the page does.
  */
 export function stateReason(row: CtemCaseAssetRow, source: (provider: string) => string, date: (iso: string) => string = (iso) => iso): StateReason {
+  if (row.by_check && row.check) return { key: checkReason(row.check), values: { source: source(row.check.provider ?? "") } };
   const open = row.sources.find((s) => s.state === "open");
   const fixedAt = row.sources.find((s) => s.state === "fixed");
   const otherOpen = exposingProduct(row);
@@ -205,8 +267,20 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };
+    // The three states only a check gives (#6581); a row to check with no check at all has its own sentence.
+    case "to_check":
+    case "mitigated":
+    case "not_exposed":
+      return { key: STATE_REASON.notChecked };
   }
 }
+
+/** The short reason a "To check" badge carries beside it (#6581). @i18n-keys */
+const TO_CHECK_SHORT = {
+  not_checked: "Not checked yet (to check reason)",
+  unnamed: "Failed, asset not named (to check reason)",
+  test_failed: "Test failed (to check reason)",
+} as const;
 
 /** The short reason a "No data" badge carries beside it (#6338: "No data" never stands alone). @i18n-keys */
 export const NO_DATA_SHORT = {
@@ -220,6 +294,29 @@ export function noDataShort(row: CtemCaseAssetRow): keyof typeof NO_DATA_SHORT |
   if (!row.in_inventory) return "not_in_inventory";
   return row.state_at ? "silent" : "no_source";
 }
+
+/** The catalog key of the short reason drawn beside a "To check" or "No data" badge, null on any other state. */
+export function shortReason(row: CtemCaseAssetRow): string | null {
+  if (row.state === "to_check") {
+    const result = row.by_check ? row.check?.result : undefined;
+    return TO_CHECK_SHORT[result === "unnamed" || result === "test_failed" ? result : "not_checked"];
+  }
+  const short = noDataShort(row);
+  return short ? NO_DATA_SHORT[short] : null;
+}
+
+/**
+ * What a check must say to close the case (#6581), one plural sentence per kind of row, in the backend's order
+ * (`ctem_case_asset_table._check_parts`); the counts are the server's. @i18n-keys
+ */
+export const CHECK_CONDITION = {
+  checked: "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}",
+  tested: "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}",
+  unnamed:
+    "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}",
+  to_check: "{count, plural, one {a check clears # device still to check} other {a check clears # devices still to check}}",
+  mitigated: "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}",
+} as const satisfies Record<Exclude<keyof CtemCaseAssetClosingChecks, "closed" | "unproven">, string>;
 
 /** What closes the case, counted from its rows (#6338), the counts the closing line writes. */
 export interface ClosingCounts {
@@ -242,6 +339,8 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
   let noData = table.ids_only?.count ?? 0;
   const fixes = new Set<string>();
   for (const row of table.rows) {
+    // A row a check proves exposed closes on a new check (#6581), counted by the server in `closing.checks`.
+    if (row.state === "exposed" && row.by_check) continue;
     if (row.state === "exposed") {
       const reported = row.sources.some((s) => s.state === "open") || (row.other_products ?? []).some((o) => o.state === "exposed");
       if (reported) bySource += 1;

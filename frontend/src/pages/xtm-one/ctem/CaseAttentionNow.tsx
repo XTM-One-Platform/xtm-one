@@ -90,6 +90,8 @@ const WHY_NOW_REASON = {
   likely_exploited: "likely to be exploited soon (why now)",
   exposure_proven: "our exposure is proven (why now)",
   exposure_read: "a version read proved our exposure (why now)",
+  exposure_active: "an active check proved our exposure (why now)",
+  exposure_checked: "a check proved our exposure (why now)",
   not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
   not_stopped: "a simulated attack was not stopped (why now)",
   relevant: "relevant to us above the bar (why now)",

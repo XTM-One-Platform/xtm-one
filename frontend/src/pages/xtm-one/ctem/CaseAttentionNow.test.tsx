@@ -421,9 +421,32 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     const read = kase({
       kev_count: 0,
       primary_asset_count: 0,
-      validations: [{ provider: "defender", kind: "version", ref: "r1", result: "failed", conclusive: true, evidence_type: "exposure", at: "2026-11-21T12:00:00Z" }],
+      validations: [
+        {
+          provider: "defender",
+          kind: "version",
+          ref: "r1",
+          result: "failed",
+          conclusive: true,
+          evidence_type: "exposure",
+          source_mode: "active",
+          running_versions: [{ asset: "srv-01", product: "OpenSSH", version: "9.1" }],
+          at: "2026-11-21T12:00:00Z",
+        },
+      ],
     });
     expect(caseWhyNowReasons(read, NOW)).toEqual(["exposure_read"]);
+    // #6581: no version read, so the sentence names the active check, or a check alone when its mode is not active.
+    const scan = (source_mode?: string) =>
+      kase({
+        kev_count: 0,
+        primary_asset_count: 0,
+        validations: [{ provider: "openaev", kind: "rescan", ref: "r3", result: "failed", conclusive: true, evidence_type: "exposure", source_mode, at: "2026-11-21T12:00:00Z" }],
+      });
+    expect(caseWhyNowReasons(scan("active"), NOW)).toEqual(["exposure_active"]);
+    expect(caseWhyNowReasons(scan("passive"), NOW)).toEqual(["exposure_checked"]);
+    expect(caseWhyNowReasons(scan(), NOW)).toEqual(["exposure_checked"]);
+    expect(caseWhyNowReasons({ ...scan("active"), scoping: { verdict: "proven affected", score: null, bar: null, at: "2026-11-21T12:00:00Z" } }, NOW)).toEqual(["exposure_proven"]);
     const inconclusive = kase({
       kev_count: 0,
       primary_asset_count: 0,

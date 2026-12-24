@@ -1843,16 +1843,49 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   owner") until a source reads it, counted in `inferred_count`.
   `with_head_counts` then serves an unknown `asset_count` as the table's total
   with `asset_count_source` `gate_inferred`.
+- A case no version closes (#6581, `ctem_case_check_evidence`): on the
+  remediation kinds of `CHECK_KINDS` (`close_exposure`, `restore_control`,
+  `restore_coverage`, `migrate_cryptography`, `rotate_credential`,
+  `decommission`, `supplier_action`), whatever product label the case carries,
+  and on `manual` or `config` with no fix, version or finding on any asset,
+  each row is read from the checks recorded on the case (`validations`); the
+  table says so in `led_by_checks`. `patch`, `upgrade` and a case of unknown
+  kind keep the rules above. The row carries `check` (`result`, `provider`,
+  `ref`, `at`, `recorded_at`, `source_mode`, `test`) and `by_check` (its state
+  rests on it), and three states exist only there: `to_check` (no check
+  settles the asset), `mitigated` (a pass with `mitigation_only`) and
+  `not_exposed`. What counts is what moved the case: a pass counts unless
+  `conclusive` is false, a missing value included; pending and inconclusive
+  entries never do; a failed detection or behaviour test proves the exposure
+  only on `restore_control` and `restore_coverage`, elsewhere the row is
+  `to_check`. Which assets: the ones the entry names (`assets`, `run_order`,
+  `unresolved`, `running_versions`), else every row when it ran on the case's
+  assets and `asset_count` is not lower than the case's; a sample, a group or a
+  lower count says nothing about a row, and a failure over several assets that
+  names none leaves them `to_check`, never exposed. Which is newest: the
+  observation (`observed_at`, else `at`), so an old scan recorded late never
+  hides a newer one; at the same time the entry written last wins. An accepted
+  risk, a source still reporting open after the check and another product open
+  on the device keep their rule. `closing.checks` counts the rows per what
+  closes them (`checked`, `tested`, `unnamed`, `to_check`, `mitigated`), with
+  `closed` and `unproven` once the case is resolved: the page writes its line
+  from it, and no proven-exposed device is offered to be set apart. The page
+  leaves out the version, severity, CVSS, EPSS and KEV columns no row fills.
+  The table never moves a case.
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,
   `closed_over_open_source` (a fixed or not-affected row over a source open
   after the reading it rests on), `counted_affected_when_not`,
-  `not_read_beside_version`, `fix_not_a_version`; per case
+  `not_read_beside_version`, `fix_not_a_version`, and `contradicts_check`
+  (#6581: a row that contradicts the newest check of the case, read again from
+  its `validations`); per case
   `open_count_mismatch`, `state_counts_mismatch`,
   `closing_says_fixed_over_open` and `resolved_over_open` (a resolved case a
   source still reports open). `GET /ctem/cases/consistency` (administrators,
-  read only, `limit` up to 2000 newest vulnerability cases) answers the counts
+  read only, `limit` up to 2000 newest cases of `CASE_KINDS`: the vulnerability
+  cases and, since #6581, the ones their checks close, read with the assets
+  their signals name) answers the counts
   per contradiction, the resolved-over-open breakdown by `resolution_kind` and
   up to 5 case ids each; a case whose read fails is counted `cases_unread`.
   Run it before and after a deploy. The end-to-end scenarios of

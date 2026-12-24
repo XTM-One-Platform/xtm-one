@@ -4,7 +4,8 @@
  * The finding behind one row of the case asset table (#6338), in a panel over the case page: opened from the row's
  * state badge, so the reader sees why the device is in its state without leaving the case (Sam, 20 Dec 2026). One
  * section per source that reports the case product on the device, then the other products a source reports there,
- * each with the finding's link at its source and its own page. Everything comes from the case read: no second request.
+ * each with the finding's link at its source and its own page. On a case no version closes (#6581) the check that
+ * speaks for the asset comes first. Everything comes from the case read: no second request.
  */
 import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
@@ -12,11 +13,11 @@ import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { SlideOver } from "@/components/ui/slide-over";
 import { ToneBadge } from "@/components/ui/tone-badge";
-import type { CtemCaseAssetRow, CtemCaseAssetSource } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetCheck, CtemCaseAssetRow, CtemCaseAssetSource } from "@/hooks/api/useCtemCasesApi";
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { signalProviderName } from "@/lib/signal-provider-name";
-import { ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_LABEL, sourcesByState, stateReason } from "./case-asset-rows";
+import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_LABEL, sourcesByState, stateReason } from "./case-asset-rows";
 import { safeHref } from "./finding-detail";
 import { INVENTORY_PATH } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -83,12 +84,32 @@ function SourceFinding({ source, product }: { source: CtemCaseAssetSource; produ
   );
 }
 
+/** The check of the case that speaks for the asset (#6581): who ran it, what it answered, when, under which reference. */
+function CheckEvidence({ check }: { check: CtemCaseAssetCheck }) {
+  const { t_i18n, intl } = useFormatter();
+  const name = check.provider ? signalProviderName(check.provider, t_i18n) : t_i18n("Check");
+  const cleared = check.result === "passed" || check.result === "not_exposed";
+  return (
+    <section className="flex flex-col gap-2 rounded-sm border border-elevation-subtle p-3" data-testid="ctem-case-asset-drawer-check" data-source={check.provider ?? undefined} aria-label={name}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {check.provider && <SourceLogo source={check.provider} />}
+        <span className="content-base font-medium">{name}</span>
+        <ToneBadge tone={cleared ? "green" : check.result === "mitigated" ? "blue" : "orange"}>{t_i18n(CHECK_RESULT_LABEL[check.result])}</ToneBadge>
+      </div>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+        {check.at && <Fact label={t_i18n("Checked on (asset check)")}>{intl.formatDate(check.at, { dateStyle: "medium", timeStyle: "short" })}</Fact>}
+        {check.ref && <Fact label={t_i18n("Reference")}>{check.ref}</Fact>}
+      </dl>
+    </section>
+  );
+}
+
 export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow | null; onClose: () => void }) {
   const { t_i18n, intl } = useFormatter();
   const reason = row ? stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" })) : null;
   const deviceHref = row?.in_inventory && row.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(row.asset_id)}` : null;
   return (
-    <SlideOver open={!!row} onClose={onClose} label={t_i18n("Finding on this device")} width="w-full sm:w-[min(640px,90vw)]">
+    <SlideOver open={!!row} onClose={onClose} label={row?.by_check ? t_i18n("Check of this device") : t_i18n("Finding on this device")} width="w-full sm:w-[min(640px,90vw)]">
       {row && reason && (
         <div className="flex h-full min-h-0 flex-col" data-testid="ctem-case-asset-drawer">
           <div className="flex items-start justify-between gap-3 border-b border-elevation-subtle p-4">
@@ -112,7 +133,8 @@ export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow
             </Button>
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 content-base">
-            {row.sources.length === 0 && (row.other_products ?? []).length === 0 && (
+            {row.check && <CheckEvidence check={row.check} />}
+            {!row.check && row.sources.length === 0 && (row.other_products ?? []).length === 0 && (
               <p className="content-compact text-default-secondary">{t_i18n("No source reports a finding on this device.")}</p>
             )}
             {sourcesByState(row.sources).map((source) => (

@@ -365,3 +365,59 @@ async def test_a_resolved_case_over_a_finding_open_at_source_is_reported() -> No
         # Every row agrees with its inputs: no other contradiction.
         others = {k: v for k, v in report["by_contradiction"].items() if k != "resolved_over_open"}
         assert set(others.values()) == {0}
+
+
+async def test_the_report_reads_a_case_its_checks_close_with_the_asset_its_signal_names() -> None:
+    """#6581: an exposed port, no product, no version, no finding: the scan recorded on the case is the row's proof."""
+    scan = {
+        "provider": "openaev",
+        "kind": "rescan",
+        "ref": "scan-1",
+        "result": "failed",
+        "conclusive": True,
+        "evidence_type": "exposure",
+        "source_mode": "active",
+        "scope": "case_assets",
+        "asset_count": 1,
+        "observed_at": (NOW - timedelta(days=2)).isoformat(),
+        "at": NOW.isoformat(),
+    }
+    async with _database() as sessions, sessions() as session:
+        org = await _org(session, [_host("srv-10")])
+        case = await _case(
+            session, org, [], label=None, fix=None, kind="close_exposure", state="remediating", validations=[scan]
+        )
+        session.add(
+            CtemSignal(
+                id=uuid.uuid4(),
+                organization_id=org,
+                case_id=case.id,
+                trigger_path="proven_exploitable",
+                lens="inside",
+                source_provider="openaev",
+                source_external_id="port-1",
+                subject_kind="asset",
+                subject_ref="srv-10",
+                dedupe_key="openaev:port-1",
+                evidence={},
+                state="case_opened",
+                decision={"outcome": "case"},
+                recorded_via="listener",
+                recorded_by="system",
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+                observed_at=NOW,
+                seen_count=1,
+            )
+        )
+        await session.commit()
+
+        answer = await _table(session, case, ["srv-10"])
+        row = _rows(answer)["srv-10"]
+        assert row["state"] == "exposed" and row["last_seen"] == scan["observed_at"]
+        assert answer["state_counts"]["exposed"] == 1 and answer["state_counts"]["no_data"] == 0
+
+        report = await consistency.report(session, organization_id=org)
+        # The report reads the row itself: an empty table would hide the case (point 6).
+        assert report["cases_read"] == 1 and report["rows_read"] == 1 and report["cases_unread"] == 0
+        assert set(report["by_contradiction"].values()) == {0}

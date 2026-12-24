@@ -935,9 +935,9 @@ def fold(
             row["by_check"] = checked is not None
             seen = (row["check"] or {}).get("at")
             # The check read the asset itself: its date is a sighting, unless it names no asset.
-            if row["check"] and row["check"]["result"] != evidence.UNNAMED:
-                if not row["last_seen"] or evidence.is_before(row["last_seen"], seen):
-                    row["last_seen"] = seen
+            sighted = bool(row["check"]) and row["check"]["result"] != evidence.UNNAMED
+            if sighted and (not row["last_seen"] or evidence.is_before(row["last_seen"], seen)):
+                row["last_seen"] = seen
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
             row, now=now, led_by_checks=led_by_checks
         )

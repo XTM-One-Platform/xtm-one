@@ -217,7 +217,7 @@ function threatName(value: string | null | undefined): string {
 /**
  * Why now, in reasons a CISO reads in three seconds (#5284, Sam 13 Dec 2026: "this is not very
  * understandable the why now ... we have to do better"): exploited in the wild, likely to be exploited,
- * exposure proven (by scoping or by a version read), an attack not detected or not stopped in a
+ * exposure proven (by scoping, a version read or another check, #6581), an attack not detected or not stopped in a
  * validation (scope addition 4, Sam 13 Dec 2026: "everything is low... I need to understand"),
  * relevant to us, on primary assets, past or close to its SLA. Read from the case facts only, in
  * this order; empty when the case carries none of them.
@@ -227,6 +227,8 @@ export type CaseWhyNowReason =
   | "likely_exploited"
   | "exposure_proven"
   | "exposure_read"
+  | "exposure_active"
+  | "exposure_checked"
   | "not_detected"
   | "not_stopped"
   | "relevant"
@@ -249,12 +251,15 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   if (caseKevCount(kase) > 0) reasons.push("exploited");
   else if ((caseMaxEpss(kase) ?? 0) >= EPSS_LIKELY) reasons.push("likely_exploited");
   const scoping = kase.scoping;
-  // A conclusive failed check: "exposure" is the version read that proved the weakness, "validation" a
-  // simulated attack (detection or behaviour test) that went through (useCtemCasesApi evidence_type, #1500).
+  // A conclusive failed check: "exposure" proved the weakness, "validation" is a simulated attack (detection or
+  // behaviour test) that went through (useCtemCasesApi evidence_type, #1500). An exposure is a version read only
+  // when it carries the versions it read, an active check only when its source says so (#6581).
   const failed = (kase.validations ?? []).filter((v) => v.result === "failed" && v.conclusive !== false);
-  const read = failed.some((v) => (v.evidence_type ?? "").toLowerCase() === "exposure");
+  const proofs = failed.filter((v) => (v.evidence_type ?? "").toLowerCase() === "exposure");
   if (scoping?.verdict === "proven affected") reasons.push("exposure_proven");
-  else if (read) reasons.push("exposure_read");
+  else if (proofs.some((v) => (v.running_versions ?? []).length > 0)) reasons.push("exposure_read");
+  else if (proofs.some((v) => v.source_mode === "active")) reasons.push("exposure_active");
+  else if (proofs.length > 0) reasons.push("exposure_checked");
   if (caseUndetectedCount(kase) > 0) reasons.push("not_detected");
   else if (failed.some((v) => isAttackSimulation(v))) reasons.push("not_stopped");
   // The rule that qualified the threat (#5355), never the tile's figures again: the PIR, the exploited

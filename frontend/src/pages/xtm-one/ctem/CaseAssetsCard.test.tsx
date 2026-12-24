@@ -7,9 +7,9 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, closingCounts, exposingProduct, noDataShort, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -378,5 +378,98 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getAllByText("Microsoft Edge 131.0.2903.70, Google Chrome 131.0.6778.86").length).toBeGreaterThan(0);
     const noData = screen.getAllByTestId("ctem-case-asset-state").find((b) => b.getAttribute("data-state") === "no_data")!;
     expect(within(noData).getByText("Not in inventory (no data reason)")).toBeTruthy();
+  });
+});
+
+describe("CaseAssetsCard on a case no version closes (#6581)", () => {
+  const NO_CHECKS = { checked: 0, tested: 0, unnamed: 0, to_check: 0, mitigated: 0, closed: false, unproven: 0 };
+
+  /** A row read from a check: no version, no finding, no score. */
+  function checkRow(name: string, state: CtemCaseAssetRowState, result: CtemCaseAssetCheck["result"] | null, extra: Partial<CtemCaseAssetRow> = {}): CtemCaseAssetRow {
+    return row(name, state, {
+      running_versions: [],
+      fixed_version: null,
+      version_status: "not_read",
+      sources: [],
+      last_seen: result ? "2026-12-11T09:30:00Z" : null,
+      state_at: result ? "2026-12-11T09:30:00Z" : null,
+      severity: null,
+      cvss: null,
+      cvss_version: null,
+      epss: null,
+      kev: false,
+      check: result ? { result, provider: "openaev", ref: "scan-1", at: "2026-12-11T09:30:00Z", source_mode: "active", test: false } : null,
+      by_check: result != null,
+      ...extra,
+    });
+  }
+
+  function checkTable(rows: CtemCaseAssetRow[], checks: Partial<CtemCaseAssetClosingChecks>) {
+    return table(rows, { led_by_checks: true, closing: { counts: {}, closable: true, checks: { ...NO_CHECKS, ...checks } } });
+  }
+
+  it("shows a proven-exposed server as exposed, with who proved it, when, and what closes it", async () => {
+    draw(checkTable([checkRow("srv-01", "exposed", "failed")], { checked: 1 }));
+    const badge = screen.getByTestId("ctem-case-asset-state");
+    expect(badge.getAttribute("data-state")).toBe("exposed");
+    expect(badge.getAttribute("data-source")).toBe("openaev");
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing.textContent).toBe("What closes this case: Closes when a new check no longer finds the exposure on 1 device.");
+    expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
+    fireEvent.focus(badge);
+    const tip = (await screen.findAllByTestId("ctem-case-asset-state-tip"))[0];
+    expect(tip.textContent).toContain("An active check by OpenAEV proved the exposure");
+    expect(within(tip).getByTestId("ctem-case-asset-state-tip-check").textContent).toBe("SourceOpenAEVResultFailed (asset check)Checked on (asset check)Dec 11, 2026");
+    expect(tip.textContent).not.toContain("open the finding");
+  });
+
+  it("opens the check in the panel, never an empty one", () => {
+    draw(checkTable([checkRow("srv-01", "exposed", "failed")], { checked: 1 }));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    const check = within(screen.getByTestId("ctem-case-asset-drawer")).getByTestId("ctem-case-asset-drawer-check");
+    expect(check.textContent).toContain("OpenAEV");
+    expect(check.textContent).toContain("scan-1");
+    expect(screen.queryByText("No source reports a finding on this device.")).toBeNull();
+  });
+
+  it("leaves out the columns no row can fill, keeps Last seen, and offers the check's source as a filter", () => {
+    draw(checkTable([checkRow("srv-01", "exposed", "failed")], { checked: 1 }));
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    for (const gone of ["Running version", "Fixed version", "Severity", "CVSS", "EPSS", "KEV"]) expect(headers.some((h) => h?.includes(gone))).toBe(false);
+    expect(headers.some((h) => h?.includes("Last seen"))).toBe(true);
+    expect(screen.getAllByRole("button", { name: /^Source/ }).length).toBeGreaterThanOrEqual(1);
+    expect(rowProviders(checkRow("srv-01", "exposed", "failed"))).toEqual(["openaev"]);
+  });
+
+  it("keeps a version column one row fills", () => {
+    draw(checkTable([checkRow("srv-01", "exposed", "failed", { running_versions: ["OpenSSH 9.1"] })], { checked: 1 }));
+    expect(screen.getAllByRole("columnheader").some((h) => h.textContent?.includes("Running version"))).toBe(true);
+  });
+
+  it("never says a version when a check speaks, and says when none did", () => {
+    const key = (r: CtemCaseAssetRow) => stateReason(r, provider).key;
+    expect(key(checkRow("a", "fixed", "passed"))).toBe("A check by {source} no longer finds the exposure");
+    expect(key(checkRow("b", "not_exposed", "not_exposed"))).toBe("A check by {source} found it not exposed");
+    expect(key(checkRow("c", "mitigated", "mitigated"))).toBe("A check by {source} proved a mitigation, not the permanent fix");
+    expect(key(checkRow("d", "to_check", "unnamed"))).toBe("A check by {source} failed without naming which asset is exposed");
+    expect(key(checkRow("e", "to_check", "test_failed"))).toMatch(/does not say whether/);
+    expect(key(checkRow("f", "to_check", null))).toBe("Not checked yet: no conclusive check covers this asset");
+    expect(shortReason(checkRow("d", "to_check", "unnamed"))).toBe("Failed, asset not named (to check reason)");
+    expect(shortReason(checkRow("f", "to_check", null))).toBe("Not checked yet (to check reason)");
+  });
+
+  it("asks for a check on the devices none covers", () => {
+    draw(checkTable([checkRow("srv-01", "exposed", "failed"), checkRow("srv-02", "to_check", null)], { checked: 1, to_check: 1 }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toContain(
+      "Closes when a new check no longer finds the exposure on 1 device and a check clears 1 device still to check.",
+    );
+  });
+
+  it("says a resolved case is closed, and names what no check proves", () => {
+    const { unmount } = draw(checkTable([checkRow("srv-01", "fixed", "passed")], { closed: true }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toContain("the case is closed.");
+    unmount();
+    draw(checkTable([checkRow("srv-01", "to_check", null)], { closed: true, unproven: 1 }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toContain("no check proves it fixed on 1 device.");
   });
 });
