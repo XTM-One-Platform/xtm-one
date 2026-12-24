@@ -122,6 +122,40 @@ async def test_get_email_reads_a_response_once_more_for_its_verdict(graph):
     assert len(graph) == 2
 
 
+def _conversation_lines(answer: str) -> list[str]:
+    return [line for line in answer.split("\n") if line.startswith("Conversation ID:")]
+
+
+@pytest.mark.asyncio
+async def test_get_email_names_the_conversation_the_listing_names(graph):
+    read = await _call("get_microsoft_email", message_id=_id(0))
+    assert _conversation_lines(read.content) == ["Conversation ID: AAQkconv0000"]
+    assert len(graph) == 1
+    listed = await _call("list_microsoft_emails", folder="sentitems", count=3)
+    assert _conversation_lines(listed.content)[0] == _conversation_lines(read.content)[0]
+
+
+@pytest.mark.asyncio
+async def test_get_email_names_the_conversation_in_a_later_body_window(graph):
+    read = await _call("get_microsoft_email", message_id=_id(0), body_offset=2)
+    assert _conversation_lines(read.content) == ["Conversation ID: AAQkconv0000"]
+    assert len(graph) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [{}, {"conversationId": None}, {"conversationId": ""}])
+async def test_get_email_prints_no_conversation_line_without_an_id(monkeypatch, missing):
+    message = {key: value for key, value in _message(0).items() if key != "conversationId"} | missing
+
+    async def fake_safe_request(_client, _method, _url, _provider, _op, **_kwargs):
+        return _Response(message), None
+
+    monkeypatch.setattr(ms._common, "safe_request", fake_safe_request)
+    read = await _call("get_microsoft_email", message_id=_id(0))
+    assert "Subject: Subject 0\n" in read.content
+    assert "Conversation ID" not in read.content
+
+
 @pytest.mark.asyncio
 async def test_the_listings_carry_the_type_in_the_same_call(graph):
     compact = await _call("list_microsoft_emails", folder="sentitems", count=3, include_preview=False)

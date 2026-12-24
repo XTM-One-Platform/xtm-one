@@ -1314,6 +1314,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     )
             raw_block = await _raw_email_block(client, message_id, raw_body, raw_offset) if include_raw else ""
             kind = await _meeting_kind(client, message_id, m)
+            conversation_id = m.get("conversationId") or ""
             web_link = m.get("webLink") or ""
             return (
                 f"{tags}\n"
@@ -1322,7 +1323,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 + format_recipient_lines(m)
                 + f"Subject: {m.get('subject', '')}\n"
                 f"Date: {m.get('receivedDateTime', '')}\n"
-                f"Has Attachments: {'Yes' if m.get('hasAttachments') else 'No'}\n"
+                + (f"Conversation ID: {conversation_id}\n" if conversation_id else "")
+                + f"Has Attachments: {'Yes' if m.get('hasAttachments') else 'No'}\n"
                 f"Sent by platform: {'Yes' if is_platform_sent(m) else 'No'}\n"
                 f"Message type: {kind}\n"
                 + (f"Web link: {web_link}\n" if web_link else "")
