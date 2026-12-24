@@ -266,6 +266,10 @@ async def list_agent_memories(
 #: to the caller; the body then holds the text matches alone.
 SEMANTIC_SEARCH_REFUSED_HEADER = "X-Semantic-Search-Refused"
 
+#: Set on a memory search whose query could not be embedded; the body then
+#: holds the text matches alone. Unlike a refusal, the search can be retried.
+SEMANTIC_SEARCH_UNAVAILABLE_HEADER = "X-Semantic-Search-Unavailable"
+
 
 @router.get("/{agent_id}/memory/search")
 async def search_agent_memory(
@@ -291,6 +295,8 @@ async def search_agent_memory(
     is refused and the text half - which reaches no provider - still answers:
     the refusal travels in the ``X-Semantic-Search-Refused`` header, so the
     keyword hits are never mistaken for a full search and never withheld.
+    When the query could not be embedded, the text half answers the same way
+    and the ``X-Semantic-Search-Unavailable`` header says so.
     """
     agent = await get_user_agent(db, user.id, agent_id, is_admin=user.is_admin)
 
@@ -302,13 +308,15 @@ async def search_agent_memory(
 
     from app.llm.provider_access import ProviderNotUsableError
     from app.services.persistent_memory import (
+        MemorySearchUnavailableError,
         format_stored_at,
         search_agent_memories,
         superseded_for_reader,
     )
 
     # 1. Semantic (embedding) search - refused when the embedding provider
-    # excludes the caller; the text search below still runs.
+    # excludes the caller, unavailable when the query could not be embedded;
+    # the text search below still runs.
     try:
         semantic_results = await search_agent_memories(
             db,
@@ -320,6 +328,9 @@ async def search_agent_memory(
     except ProviderNotUsableError as refused:
         semantic_results = []
         response.headers[SEMANTIC_SEARCH_REFUSED_HEADER] = str(refused)
+    except MemorySearchUnavailableError as failed:
+        semantic_results = []
+        response.headers[SEMANTIC_SEARCH_UNAVAILABLE_HEADER] = str(failed)
 
     # 2. Text (ILIKE) search — catches exact keywords that semantic misses
     scope_filters = [AgentMemoryEntry.agent_id == agent.id]

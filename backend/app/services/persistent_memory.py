@@ -1311,6 +1311,18 @@ async def _is_duplicate_fact(
     return result.scalar_one_or_none() is not None
 
 
+class MemorySearchUnavailableError(RuntimeError):
+    """The query of a memory search could not be embedded, so nothing was searched.
+
+    Distinct from an empty result: it says nothing about what is stored. It can
+    be retried, unlike ``ProviderNotUsableError``. The cause is in the log only,
+    this message being safe to show to an agent or an API caller.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("The search query could not be embedded, so the memory was not searched. Try again later.")
+
+
 async def search_agent_memories(
     db: AsyncSession,
     *,
@@ -1337,12 +1349,15 @@ async def search_agent_memories(
     successor was recorded). Superseded rows rank after every active one: the
     relevance floor is applied in SQL so the ordering cannot trade a relevant
     superseded row for an irrelevant active one.
+
+    An empty list means nothing matched. A query that could not be embedded
+    raises :class:`MemorySearchUnavailableError` instead.
     """
     # A search the embedding provider refuses to its person is refused, not
     # answered "nothing found": ``ProviderNotUsableError`` propagates.
     query_embedding = await embed_text(db, query, _provider_model=_provider_model, refuse_excluded=True)
     if not query_embedding:
-        return []
+        raise MemorySearchUnavailableError
 
     # When a user_id is provided, search both user-scoped and agent-level
     # entries.  When user_id is None, restrict to agent-level entries only

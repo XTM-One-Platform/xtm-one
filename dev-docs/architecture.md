@@ -334,7 +334,7 @@ Access to Long-Term Memory is a hybrid process:
 | Method | Trigger | Purpose |
 |:-------|:--------|:--------|
 | **Passive Injection** | Automatic (start of every loop) | The system loads the most relevant long-term facts that still hold into the prompt; a superseded entry never, a state entry dated |
-| **Active Search (RAG)** | Agent decision (tool call) | The agent explicitly calls `search_memory(query="...")` for older or specific facts; superseded entries are listed last, flagged |
+| **Active Search (RAG)** | Agent decision (tool call) | The agent explicitly calls `search_memory(query="...")` for older or specific facts; superseded entries are listed last, flagged. A query that cannot be embedded is answered as a failed search, never as "No relevant memories found." |
 
 ### 5.5 Context Compaction with Memory Auto-Flush
 

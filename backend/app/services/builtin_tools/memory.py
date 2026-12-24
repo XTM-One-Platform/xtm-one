@@ -594,7 +594,7 @@ def build_memory_search_tool(
     async def _search_memory(query: str, limit: int = 5) -> str:
         from app.core.database import async_session
         from app.llm.provider_access import ProviderNotUsableError
-        from app.services.persistent_memory import search_agent_memories
+        from app.services.persistent_memory import MemorySearchUnavailableError, search_agent_memories
 
         provider_model = await _resolve_provider_model()
         try:
@@ -611,6 +611,10 @@ def build_memory_search_tool(
             # The embedding provider excludes this person: say so,
             # never "No relevant memories found".
             return str(refused)
+        except MemorySearchUnavailableError as failed:
+            # Error-shaped, so the call is recorded as failed and a retry in
+            # the same run is not answered from the loop's result cache.
+            return f"Error: {failed} This does not mean that nothing is stored."
         if not results:
             return "No relevant memories found."
 
