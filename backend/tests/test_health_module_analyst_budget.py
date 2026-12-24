@@ -109,18 +109,18 @@ def test_the_engine_reads_the_exemption_before_charging_the_quota():
     assert "not _module_analyst_exempt and not _run_is_quota_exempt(agent, run)" in src
 
 
-def test_the_provisional_ceilings_of_section_12_6_are_the_defaults():
+def test_the_measured_ceilings_of_section_13_7_are_the_defaults() -> None:
     settings = HealthSettings().module_analyst
-    assert settings.cycle_tokens == 80_000
-    assert (settings.day_tokens, settings.day_cost_usd) == (500_000, Decimal("4"))
-    assert (settings.month_tokens, settings.month_cost_usd) == (10_000_000, Decimal("60"))
+    assert settings.cycle_tokens == 600_000
+    assert (settings.day_tokens, settings.day_cost_usd) == (4_000_000, Decimal("4"))
+    assert (settings.month_tokens, settings.month_cost_usd) == (60_000_000, Decimal("60"))
     assert settings.ceilings_set()
 
 
 def test_a_stored_value_written_before_s14b_still_reads_with_the_defaults():
     settings = HealthModuleAnalystSettings.model_validate({"enabled": True, "change_min_interval_minutes": 60})
     assert settings.ceilings_set()
-    assert settings.day_tokens == 500_000
+    assert settings.day_tokens == 4_000_000
 
 
 @pytest.mark.parametrize("field", ["cycle_tokens", "day_tokens", "day_cost_usd", "month_tokens", "month_cost_usd"])

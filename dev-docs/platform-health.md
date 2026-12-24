@@ -883,7 +883,9 @@ How, so the exception cannot leak:
 - **Own ceiling**, `HealthSettings.module_analyst`: tokens and dollars per day and per
   month, plus a per-cycle token cap, shown as one row "Module Analyst" in Settings >
   Platform Health > Spend limits, next to the analysis row. A cleared ceiling refuses
-  (`ceiling_not_set`), as section 6.
+  (`ceiling_not_set`), as section 6. Tokens include prompt-cache reads and writes (#6576):
+  `module_analyst_ceiling.usage_tokens` counts by the rule of the traces
+  (`usage_token_totals`), so the ceiling and the cycle digest read the same figure.
 - **Enforced by reservation before every model call** of the loop (the worst case of the
   next turn: its estimated input plus the output cap), on day and month rows of
   `health_module_analyst_spend` locked month then day, the `health_analysis_spend`
@@ -918,15 +920,9 @@ A cycle on a module with open findings reads more (the findings and the module s
 explains them) and is not measured in the lab, which had none to open; it is bounded by
 the per-cycle cap and measured at the production retest of S14 (section 12.9 (g)).
 
-Defaults, kept from the provisional estimate: per-cycle cap **80,000 tokens**,
-**500,000 tokens and 4 USD a day, 10,000,000 tokens and 60 USD a month**. Why they stay:
-the quiet case (3 modules, one daily cycle each) costs about 68,000 tokens and 0.33 USD a
-day, 10 USD a month, well under them; the bad day (3 modules, 3 cycles each, cycles with
-findings costing up to twice the quiet one, about 45,000 tokens) is 9 x 45,000 = 405,000
-tokens and about 2 USD, under the daily ceiling with headroom for a cycle that reaches its
-cap. Lowering the defaults to the quiet figure would stop the analyst on the day it is
-needed. The production retest replaces the findings estimate; if a cycle with findings
-lands over 55,000 tokens on average, the daily default moves with it.
+These lab figures no longer set a default: a full round on reachable modules uses 7
+to 16 times more tokens. The defaults, and the production rounds they come from, are in
+section 13.7.
 
 These ceilings are locked at these defaults unless `PLATFORM_HEALTH_SPEND_LIMITS_UNLOCKED`
 is true (#1202, section 6): a stored value is kept, not applied, and the reservation
@@ -1322,14 +1318,32 @@ source (13.4 scope).
   These are the floor of a round: the lab's registrations point at `.invalid` hosts, so
   every read fails fast and returns no module data. A day of the three rounds costs
   about 150,000 tokens and 0.73 USD at that floor, a 30-day month about 4,500,000 tokens
-  and 22 USD. Decision: the defaults that ship in `HealthSettings.module_analyst` stay,
-  **80,000 tokens per cycle, 500,000 tokens and 4 USD a day, 10,000,000 tokens and 60 USD
-  a month** (a round at the floor uses 54 to 67% of the cycle cap; the day and month caps
-  leave room for change cycles and the reads of reachable modules). The provisional
-  150,000 per cycle of the spec was never written to the settings and is withdrawn. The
-  figure of a round on reachable modules, and so whether 80,000 per cycle holds, is read
-  at the deploy retest on ctem.one; a round stopped at its cap there raises the default
-  in a follow-up of this section.
+  and 22 USD. The first defaults (80,000 tokens per cycle, 500,000 a day, 10,000,000 a
+  month) were kept on these figures while the ceiling left the prompt cache out of its count.
+- **Default ceiling, on reachable modules (#6576, 24 Dec 2026).** The 17 rounds that stored
+  their report on a production platform between 18 and 24 Dec 2026, read from their cycle
+  digests (tokens with the cache):
+
+  | Checker | Rounds | Min tokens | Mean tokens | Max tokens | Cost a round (USD) |
+  |---|---|---|---|---|---|
+  | OpenCTI | 5 | 251,735 | 319,466 | 368,995 | 0.40 to 0.53 |
+  | OpenAEV | 7 | 190,827 | 304,417 | 373,665 | 0.39 to 0.57 |
+  | OpenCRQ | 5 | 166,730 | 184,796 | 228,753 | 0.28 to 0.37 |
+
+  A normal day of three rounds used 825,250 tokens and 1.22 USD (22 Dec), then 722,035
+  tokens and 1.10 USD (23 Dec). The defaults are **600,000 tokens per cycle, 4,000,000
+  tokens and 4 USD a day, 60,000,000 tokens and 60 USD a month**:
+  - per cycle, the largest round (373,665) plus the reservation of its next call (under
+    80,000 on every call that passed) needs about 454,000; the rest is margin;
+  - per day and month, the token ceilings sit above what the dollar ceilings buy (about
+    3,500,000 tokens for 4 USD and 52,000,000 for 60 USD at 1.15 USD per million tokens),
+    so the dollar ceiling is reached first. The dollar ceilings are priced with the cache
+    and did not move: neither did the most that can be spent outside the quota.
+
+  The count and the defaults moved together: 80,000 would have stopped every one of these
+  rounds. Migration `h6576mccap01` replaces a stored token ceiling that equals its old
+  default, and leaves any other stored value. Ledger rows written before the change keep
+  their count without the cache (no backfill).
 - **Measurement lab (S15d-3).** `[service.lab-module-health]` is `[service.lab-live]` with
   `LAB_PLATFORM_HEALTH = "on"` (the seed turns Platform Health on through the real
   `PUT /health/settings`, `seed_platform_health`) and `LAB_WORKER = "1"`: the seed's
@@ -1391,6 +1405,6 @@ source (13.4 scope).
 | S15b-2c3 | #2997 S3: `get_openaev_data_health` reads `GET /api/tenants/{tenant}/xtm-one/health/data` (OpenAEV #10040): completeness gaps with dynamic asset groups resolved, duplicate assets by hostname and IP, the OpenCTI link's last call; an older OpenAEV answers not exposed with the cause, so those checks stay `not_run`; playbook `health-module-checks` rows updated | no |
 | S15b-2d | OpenCRQ `get_opencrq_data_health` (`riskScenarios.getRiskScenariosOverview`: scenarios by readiness status, inputs missing or outdated since the last score, never scored, oldest last score; `jobs.listAllRuns` with `limit` 1, `total` only: `crq-simulation` runs enqueued in the last 30 days vs the 30 before and the newest succeeded one, the overview carrying no scenario creation time) and `get_opencrq_platform_health` (`jobs.listAllRuns`: runs in `dlq` per day over 7 days by `finishedAt` with the daily mean, runs `running` started over 6 h ago; `connectors.listConnectors`: connectors by state, the failing ones, the OpenCTI and OpenAEV links configured and their state; no platform error log in the OpenCRQ API) in a new `providers/opencrq/health_reads.py`, allow-listed, `tool_procedures.json` and `tool_input_keys.json` regenerated, same tests | no |
 | S15c | Report store (migration), `record_module_check_report`, agentic finding open and resolve per check, digest sections, API (`GET /health/modules/{module}/checks`), tests (l), (m); shipped in two PRs: S15c-1 the store (`health_module_check_reports`, migration `h129healthcheckreports01`, one row per cycle), the tool in the `health_modules` group and `services/health/check_reports.py` (a warn opens `<module>.agentic.<check>` as a warning and a fail as a critical at once, a pass resolves it in the same cycle, not run leaves it, a live dismissal is refreshed and never reopened; `tests/test_health_check_reports.py`), the seeded checks prompt and the three playbooks telling the checker to store its verdicts; S15c-2 the cycle digest section `check_report` (counts, the checks not passed with their finding, a round that stored no report listed as skipped work `check_report`/`not_recorded`), `GET /health/modules/{module}/checks` (administrators, the latest report per registration, stored rows only so readable with AI off, 404 for a module of another mode) and test (m) (`tests/test_health_check_report_api_postgres.py`: a stubbed fault per module fails its check and opens a critical agentic finding, the next round resolves it); test (l) and the weekly digest's module part move to S15d with the round measurement | no |
-| S15d | Lab measurement and default ceiling written in 13.7, test (l), the weekly digest's module part; shipped in two PRs: S15d-1 the weekly digest's Modules part (`check_reports.weekly_module_summary`: per module, the rounds, registrations and verdict totals of the reports finished in the window and the 5 checks failed most, fail before warn, ties by id; computed by `cycles._digest_payload` into the digest's trigger payload as `modules`, `modules_unavailable` when the read fails, so the model restates figures it did not count; `tests/test_health_weekly_module_summary.py`); S15d-2 test (l) (`tests/test_health_module_round_postgres.py`: three registrations through their integrations, zero open findings, one trigger pass starts one checker cycle each with no admin action, each run's reads are its module's allow-list and its report holds every check of its playbook, a second pass the same UTC day starts none); S15d-3 the measurement lab `[service.lab-module-health]` (`LAB_PLATFORM_HEALTH`, `seed_platform_health`), then the lab measurement of the three rounds (43,147 to 53,786 tokens a round at the unreachable-module floor) and the default ceiling written in 13.7 (the shipped 80,000 per cycle kept, the provisional 150,000 withdrawn) | no |
+| S15d | Lab measurement and default ceiling written in 13.7, test (l), the weekly digest's module part; shipped in two PRs: S15d-1 the weekly digest's Modules part (`check_reports.weekly_module_summary`: per module, the rounds, registrations and verdict totals of the reports finished in the window and the 5 checks failed most, fail before warn, ties by id; computed by `cycles._digest_payload` into the digest's trigger payload as `modules`, `modules_unavailable` when the read fails, so the model restates figures it did not count; `tests/test_health_weekly_module_summary.py`); S15d-2 test (l) (`tests/test_health_module_round_postgres.py`: three registrations through their integrations, zero open findings, one trigger pass starts one checker cycle each with no admin action, each run's reads are its module's allow-list and its report holds every check of its playbook, a second pass the same UTC day starts none); S15d-3 the measurement lab `[service.lab-module-health]` (`LAB_PLATFORM_HEALTH`, `seed_platform_health`), then the lab measurement of the three rounds (43,147 to 53,786 tokens a round at the unreachable-module floor) and the default ceiling written in 13.7 (80,000 per cycle at the time; 600,000 since #6576) | no |
 | S15e | Health page: module card counts, report view, "Run checks now", Cycles title, weekly digest part, docs and i18n; shipped in parts: S15e-1 the "Agentic checks" line under the AI block of an OpenCTI, OpenAEV and OpenCRQ card (`ModuleCheckReport.tsx`, administrators: the latest report of every registration summed into passed, warnings, failed and not run counts as ICU plurals, the newest round's end, and every check with its verdict, recommendation or reason in the shared popover, failed first; `GET /health/modules/{module}/checks`, stored rows, no model call, readable with AI off; "No check round yet" before the first round; en, fr, es, ja; `ModuleCheckReport.test.tsx`); S15e-2 "Run checks now" in the card's AI actions menu, replacing "Investigate now" (`POST /health/modules/{module}/investigate`, unchanged route, the checker's round on every active registration, toast "Checks started" with the rounds started as an ICU plural, refusals worded for a check; audit summary "Asked Platform Health to run the <module> checks"; the AI block caption "Last check round" and its empty line "No check round yet", so the action and its outcome share one name, and the "Agentic checks" line under it shows only once a round reported, never a second "No check round yet"); S15e-3 the Cycles title (`GET /health/cycles` and `GET /health/cycles/{id}` answer `target_name`: a module cycle's registration `platform_title`, an agent's, flow's or assignment's name, `null` once the target is gone; `HealthCyclesList` shows it after the specialist, so a round reads "OpenCTI Health Checker" then the registration, closing advisory A1 of #1025 round 1; `HealthCyclesList.test.tsx`, `test_a_module_cycle_is_named_by_its_registration_title`); S15e-4 the weekly digest's Modules part in the Cycles tab (`digest.modules`: the weekly digest cycle's digest copies the `modules` its run's trigger carries, `unavailable` gains `modules` when the trigger carries `modules_unavailable`; `CycleDigestView` shows a "Module checks" section: per module the rounds and registrations, the verdict totals and the checks failed most, as ICU plurals in en, fr, es, ja, "No check round since the last digest" for an empty part, "Unavailable" never 0; `CycleDigestView.test.tsx`, `test_health_weekly_module_summary.py`) | yes |
 | S15f | Fleet surfaces (About, graph, Members, Data flow inputs), access matrix and link guard, UX Director journey review; shipped in parts: S15f-1 (#1306) the Data flow inputs and the About page: each checker draws a `read` edge to the integration of every active registration of its module (`module_analyst.checker_reads`, passed to `fleet_flow.assemble_fleet_flow` as `implicit_reads` for the Platform Health fleet only, configuration only, never a write and never a binding written; `test_fleet_flow.py`), and the fleet's About names the "Module checks" daily round and the module check reports (`builtin_fleet_docs.PLATFORM_HEALTH_*`, `test_health_fleet_state.py`); S15f-2 the graph and Members skills pinned by test (n) of 13.9 (`test_health_module_round_postgres.py`: the orchestrator's `delegate` handover to each checker drawn as a handover edge of the fleet graph, each checker holding its `health-<module>-checks` playbook), the access matrix row of `GET /modules/{module}/checks` (section 8.1, `test_health_role_mode_matrix_postgres.py`) and the link guard note of `ModuleCheckReport.tsx` (section 8.2); then the UX Director journey review in the lab | yes |

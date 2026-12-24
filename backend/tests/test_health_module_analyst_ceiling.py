@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -26,6 +27,13 @@ from app.services.health.settings import HealthModuleAnalystSettings
 
 T0 = datetime(2026, 11, 21, 3, 0, tzinfo=UTC)
 PRICE = SimpleNamespace(name="price")
+#: Anthropic's convention: ``input_tokens`` leaves the cache out.
+CACHED_USAGE = {
+    "input_tokens": 8,
+    "cache_read_input_tokens": 60_412,
+    "cache_creation_input_tokens": 57_259,
+    "output_tokens": 1_821,
+}
 
 
 class _Inner:
@@ -121,7 +129,7 @@ async def test_a_call_reserves_its_worst_case_then_books_the_real_usage(monkeypa
 
 async def test_the_loop_s_full_output_allowance_is_capped_so_the_first_call_fits_the_cycle(monkeypatch):
     # The loop asks for the model's whole output allowance (64,000 on the lab model):
-    # reserved as is, it alone passed the 80,000 per-cycle cap with the prompt and every
+    # reserved as is, it alone passed the 80,000 per-cycle cap of the time with the prompt and every
     # cycle was refused before its first call (lab measurement, 21 Nov 2026).
     ledger = _Ledger()
     inner = _Inner()
@@ -139,6 +147,21 @@ async def test_the_cycle_counter_is_passed_to_the_next_reservation(monkeypatch):
     await llm.chat(MESSAGES, max_tokens=1000)
     await llm.chat_stream_with_tools(MESSAGES, None, max_tokens=1000)
     assert ledger.reserved[1][2] == 120
+
+
+async def test_cache_reads_and_writes_are_booked_and_counted_on_the_cycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The shape of the run of #6576: almost all of the input is cached, and it was not counted.
+    class _Cached(_Inner):
+        async def chat(
+            self, messages: Any, model: Any = None, max_tokens: Any = 4096, tools: Any = None, **kwargs: Any
+        ) -> ChatResponse:
+            return ChatResponse(content="ok", model="m", usage=CACHED_USAGE)
+
+    ledger = _Ledger()
+    llm = _wrapped(monkeypatch, ledger, inner=_Cached())
+    await llm.chat(MESSAGES, max_tokens=1000)
+    assert ledger.booked[0]["spent_tokens"] == 119_500
+    assert llm.cycle_tokens_used == 119_500
 
 
 @pytest.mark.parametrize(
@@ -198,6 +221,44 @@ def test_the_module_analyst_leaves_the_fleet_caps():
 def test_the_estimate_counts_messages_and_tool_definitions():
     tool = SimpleNamespace(name="t", description="d" * 98, parameters={"a": 1})
     assert mac.estimate_input_tokens([ChatMessage(role="user", content="x" * 100)], [tool]) > 100
-    assert mac.usage_tokens({"total_tokens": 7}) == 7
-    assert mac.usage_tokens({"prompt_tokens": 3, "completion_tokens": 4}) == 7
-    assert mac.usage_tokens(None) == 0
+
+
+@pytest.mark.parametrize(
+    ("usage", "tokens"),
+    [
+        (CACHED_USAGE, 119_500),
+        # A total that leaves the cache out never hides it.
+        ({**CACHED_USAGE, "total_tokens": 1_829}, 119_500),
+        # OpenAI's convention: ``prompt_tokens`` holds the cached part, which is not added twice.
+        (
+            {
+                "prompt_tokens": 1_000,
+                "completion_tokens": 200,
+                "total_tokens": 1_200,
+                "prompt_tokens_details": {"cached_tokens": 900},
+                "completion_tokens_details": {"reasoning_tokens": 50},
+            },
+            1_200,
+        ),
+        ({"prompt_tokens": 3, "completion_tokens": 4}, 7),
+        ({"input_tokens": 3, "output_tokens": 4}, 7),
+        ({"total_tokens": 7}, 7),
+        ({}, 0),
+        (None, 0),
+    ],
+)
+def test_a_usage_counts_its_cached_tokens_once_in_either_convention(usage: dict[str, Any] | None, tokens: int) -> None:
+    assert mac.usage_tokens(usage) == tokens
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        CACHED_USAGE,
+        {"prompt_tokens": 1_000, "completion_tokens": 200, "prompt_tokens_details": {"cached_tokens": 900}},
+    ],
+)
+def test_the_ceiling_counts_what_the_trace_and_so_the_digest_shows(usage: dict[str, Any]) -> None:
+    from app.services.langfuse_tracing import _normalize_usage
+
+    assert mac.usage_tokens(usage) == _normalize_usage(usage)["total"]
