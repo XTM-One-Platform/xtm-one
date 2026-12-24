@@ -48,10 +48,12 @@ request that a person would have to answer for nothing.
 
 A known-exploited threat under the bar (#5297) is lifted only by the exploitation floor, that
 is by a confirmed exposure: it settles when the analyst's ``exposure_reads`` show the reads ran
-and found no candidate, an inventory read of every exploited product and a discovery read, each
-with the result ``none``. Fail-safe: no reads recorded, a read that failed or did not run, a
-candidate (a product matched by name, a version unknown, a plausible exposure), or an exploited
-product with no inventory read keeps it unsettled, and the case keeps moving.
+and found no candidate, at least one inventory read and one discovery read, each with the result
+``none``. The products are the ones the inventory reads name: the ``product`` of a discovery read is
+the surface it covers (``Internet-facing Windows hosts``), never a product owed an inventory read
+(#6587). Fail-safe: no reads recorded, a missing inventory or discovery read, a read that failed or
+did not run, or a candidate (a product matched by name, a version unknown, a plausible exposure)
+keeps it unsettled, and the case keeps moving.
 
 A correction is stated in the verdict itself (#5252): the analyst's ``reason`` was written before
 the finalize step, so when the step flips ``relevant`` or rewrites a ``below_bar_settled`` the
@@ -87,7 +89,18 @@ not proof of absence. An inventory read of a combined product (``IIS/.NET Framew
 calls searched only some of its parts is set to ``not_run`` for the parts never searched. Both are
 stated in ``reason`` as a platform correction, and neither read settles the threat. A call whose
 result the turn no longer holds, or whose result carries no row count (the inventory tools write
-``N matching``), is never read as rows.
+``N matching``, the findings tools answer their JSON), is never read as rows.
+
+The surface rows are checked whatever the label (#6587). The label of a discovery read names a surface,
+so it often ties to no call; every ``none`` discovery read is therefore also checked against the calls
+no read of the answer accounts for (:func:`surface_calls`): a call filtered on ``internet_facing``, and
+any other call whose product arguments name the product of no read of any threat, or only that of an
+inventory read of the threat the call cannot back (a findings read). Each row such a call returned
+must be named by a ``pointer`` of the threat's reads, and a page that is not the whole result never
+is: else the read is set to ``candidate``. The counts of ``aggregate_inventory`` and the groups of
+``list_asset_groups`` name no asset and are not checked. A list call whose result the run lost or that
+failed, and that was not read again, also holds the read: its rows are unknown. A read the platform
+set to ``candidate`` is a question, not evidence: it never backs ``exposure_confirmed``.
 """
 
 from __future__ import annotations
@@ -95,7 +108,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -238,6 +251,15 @@ INVENTORY_READ_TOOLS = frozenset(
 DISCOVERY_READ_TOOLS = INVENTORY_READ_TOOLS | frozenset(
     {"aggregate_inventory", "list_asset_groups", "list_exposure_findings", "get_exposure_finding"}
 )
+#: The findings reads: they answer JSON, not the inventory tools' ``N matching`` line (#6587).
+_LIST_FINDINGS = "list_exposure_findings"
+_GET_FINDING = "get_exposure_finding"
+#: The discovery tools whose rows are counts or groups, never assets a pointer can name (#6587).
+_NO_ASSET_ROWS = frozenset({"aggregate_inventory", "list_asset_groups"})
+#: The reads that answer a list of rows: one whose result is lost or failed may have returned some (#6587).
+_LIST_READS = frozenset({"search_assets", "find_assets_running", "search_software", _LIST_FINDINGS})
+#: How a result the run no longer holds (cleared from the context) or a failed read opens (#6587).
+_NO_RESULT = ("[Earlier ", "[Duplicate ", "[Pruned tool result", "Error")
 #: The ``result`` of an inventory read of a product class no connected source reads (an appliance,
 #: a hypervisor): nothing could be read; ``pointer`` names what read points at that class, if anything.
 READ_UNREADABLE = "unreadable"
@@ -256,44 +278,50 @@ def _pointer(read: dict[str, Any]) -> bool:
     return isinstance(pointer, str) and bool(pointer.strip())
 
 
-def exposure_reads_clean(threat: dict[str, Any], reading: str | None = None) -> bool:
-    """Whether *threat*'s ``exposure_reads`` prove no candidate exposure to an exploited product (#5297).
+def exposure_reads_holds(threat: dict[str, Any], reading: str | None = None) -> list[str]:
+    """What in *threat*'s ``exposure_reads`` keeps it from settling (#6587), empty when they ran clean.
 
     ``exposure_reads`` is ``[{product, source, result, pointer?}]``: ``source`` ``inventory`` (the read
-    of one exploited product) or ``discovery`` (the surface and managed devices), ``result`` ``none``
-    (ran, nothing found), ``candidate``, ``failed``, ``not_run`` or ``unreadable`` (inventory of a
-    product class no source reads). True only when the list holds an inventory read of every product
-    it names and at least one discovery read, every result is ``none``, and each ``unreadable`` read
-    is allowed by *reading* (:data:`UNREAD_CLASS_READING` when None). Anything else is False: a
-    missing or failed read is never proof of absence.
+    of one exploited product) or ``discovery`` (``product`` is the surface or population read),
+    ``result`` ``none`` (ran, nothing found), ``candidate``, ``failed``, ``not_run`` or ``unreadable``
+    (inventory of a product class no source reads). Each read that is not ``none`` is named with its
+    product, source and result, an ``unreadable`` one unless *reading* allows it
+    (:data:`UNREAD_CLASS_READING` when None), then a missing inventory or discovery read.
     """
     mode = reading or UNREAD_CLASS_READING
     reads = threat.get("exposure_reads")
     if not isinstance(reads, list) or not reads:
-        return False
-    inventory: set[str] = set()
-    products: set[str] = set()
-    discovery = False
+        return ["no exposure read is recorded"]
+    holds: list[str] = []
+    sources: set[Any] = set()
     for read in reads:
         if not isinstance(read, dict):
-            return False
+            holds.append("an exposure read is not readable")
+            continue
         product, source, result = read.get("product"), read.get("source"), read.get("result")
         if not isinstance(product, str) or not product.strip():
-            return False
-        if result == READ_UNREADABLE and source == READ_INVENTORY:
-            if mode != UNREAD_NARROW or _pointer(read):
-                return False
-        elif result != READ_CLEAN:
-            return False
-        key = product.strip().lower()
-        products.add(key)
-        if source == READ_INVENTORY:
-            inventory.add(key)
-        elif source == READ_DISCOVERY:
-            discovery = True
-        else:
-            return False
-    return discovery and bool(inventory) and products <= inventory
+            holds.append(f"an exposure read ({source}) names no product")
+            continue
+        if source not in (READ_INVENTORY, READ_DISCOVERY):
+            holds.append(f"the read {product!r} ({source}) is neither an inventory nor a discovery read")
+            continue
+        sources.add(source)
+        allowed = source == READ_INVENTORY and mode == UNREAD_NARROW and not _pointer(read)
+        if result != READ_CLEAN and not (result == READ_UNREADABLE and allowed):
+            holds.append(f"the read {product!r} ({source}) is {result}")
+    holds.extend(
+        f"the {source} read is missing" for source in (READ_INVENTORY, READ_DISCOVERY) if source not in sources
+    )
+    return holds
+
+
+def exposure_reads_clean(threat: dict[str, Any], reading: str | None = None) -> bool:
+    """Whether *threat*'s ``exposure_reads`` prove no candidate exposure to an exploited product (#5297).
+
+    True only when the list holds at least one inventory read and one discovery read and nothing in it
+    holds the settle (:func:`exposure_reads_holds`): a missing or failed read is never proof of absence.
+    """
+    return not exposure_reads_holds(threat, reading)
 
 
 def unread_kinds(threat: dict[str, Any]) -> list[str]:
@@ -355,18 +383,18 @@ def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
         return "below_bar_settled cleared: a relevant threat is never settled below the bar."
     if settled and threat.get("known_exploited") is True:
         return (
-            "below_bar_settled set to true: known exploited, but the inventory read of every exploited "
-            "product and the discovery read ran and found no candidate exposure."
+            "below_bar_settled set to true: known exploited, but every recorded inventory and discovery "
+            "read ran and found no candidate exposure."
         )
     if settled:
         return f"below_bar_settled set to true: no unread fact can lift the score to the bar {bar}."
     if threat.get("known_exploited") is True and threat.get("known_exploited_unconfirmed") is True:
         return f"below_bar_settled set to false: known_exploited is unconfirmed ({WEB_CHECK_NOT_RUN})."
     if threat.get("known_exploited") is True:
+        holds = exposure_reads_holds(threat) or ["exposure_confirmed and the exposure reads disagree"]
         return (
             "below_bar_settled set to false: a known-exploited threat settles below the bar only when its "
-            "exposure reads ran and found no candidate (an inventory read of every exploited product and a "
-            "discovery read, each with the result none); a candidate, a failed or missing read keeps it open."
+            f"inventory and discovery reads ran and found no candidate; held by: {'; '.join(holds)}."
         )
     return f"below_bar_settled set to false: a confirmed software exposure could lift the score to the bar {bar}."
 
@@ -408,19 +436,22 @@ def unbacked_reads(threat: dict[str, Any], calls: Sequence[str] | ReadBudget) ->
     return unbacked
 
 
-def exposure_contradiction(threat: dict[str, Any]) -> str | None:
+def exposure_contradiction(threat: dict[str, Any], rewritten: Collection[int] = ()) -> str | None:
     """How *threat*'s ``exposure_confirmed`` contradicts its ``exposure_reads`` (#5381), ``None`` when it does not.
 
     Checked only on a threat that records a non-empty list: ``exposure_confirmed`` true needs a
     ``confirmed`` read (or a ``candidate`` with a pointer naming the evidence), and a ``confirmed``
-    read needs ``exposure_confirmed`` true.
+    read needs ``exposure_confirmed`` true. *rewritten*: the positions of the reads the platform itself
+    set to ``candidate`` (#6587), whose pointer was written to explain a ``none`` and is no evidence.
     """
     reads = threat.get("exposure_reads")
     if not isinstance(reads, list) or not reads:
         return None
-    entries = [read for read in reads if isinstance(read, dict)]
-    confirmed = [read for read in entries if read.get("result") == READ_CONFIRMED]
-    backing = confirmed or [r for r in entries if r.get("result") == READ_CANDIDATE and _pointer(r)]
+    entries = [(index, read) for index, read in enumerate(reads) if isinstance(read, dict)]
+    confirmed = [read for _, read in entries if read.get("result") == READ_CONFIRMED]
+    backing = confirmed or [
+        r for index, r in entries if r.get("result") == READ_CANDIDATE and _pointer(r) and index not in rewritten
+    ]
     if threat.get("exposure_confirmed") is True and not backing:
         return (
             "exposure_confirmed is true but no exposure read is confirmed (nor a candidate with a pointer "
@@ -524,6 +555,40 @@ def _searched(part: str, calls: Sequence[CallRows]) -> bool:
     return any(_searches(part, call.values) or _covers(part, call.values) for call in calls)
 
 
+#: The arguments that name what a call looks for; every other one filters or pages (#6587).
+_PRODUCT_ARGUMENTS = ("query", "product", "vendor", "cpe", "software", "asset", "values")
+#: A scanner or inventory id a pointer may name by its first 8 characters.
+_LONG_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]{8,}")
+
+
+def _json_body(result: str) -> dict[str, Any] | None:
+    """The JSON object *result* carries (after its head line and quarantine markers), ``None`` when cut or absent."""
+    start = result.find("{")
+    if start < 0:
+        return None
+    try:
+        body, _end = json.JSONDecoder().raw_decode(result, start)
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _row_names(row: Any) -> tuple[str, ...]:
+    """What a pointer may call one returned row (#6587): its asset's id, id prefix or name, lower-cased.
+
+    The ``id`` of an exposure finding is the finding's: its asset is its ``asset_key`` (the scanner's own
+    id) and its ``identity_keys`` (the host names and addresses the scanner gave).
+    """
+    if not isinstance(row, Mapping):
+        return ()
+    identity = row.get("identity_keys")
+    values = [row.get(key) for key in ("id", "asset_id", "name", "asset_name", "asset_key")]
+    values += identity if isinstance(identity, list) else []
+    names = [v.strip().lower() for v in values if isinstance(v, str) and len(v.strip()) >= 3]
+    names += [n[:8] for n in names if _LONG_ID.fullmatch(n)]
+    return tuple(dict.fromkeys(names))
+
+
 @dataclass(frozen=True)
 class CallRows:
     """What one read tool call of the turn searched and returned (#6164).
@@ -538,18 +603,53 @@ class CallRows:
     names: tuple[str, ...] = ()
     #: The categories the result says no connected source inventories (#6426): a zero there is unreadable.
     uncovered: tuple[str, ...] = ()
+    #: The values of the arguments that name a product, an asset or a CVE, filters left out (#6587).
+    searched: tuple[str, ...] = ()
+    #: The call is filtered on internet-facing assets: a read of the surface, whatever else it names (#6587).
+    surface: bool = False
+    #: What a pointer may call each row shown (:func:`_row_names`), one entry a row (#6587).
+    shown: tuple[tuple[str, ...], ...] = ()
+    #: The rows shown are the whole result: no other page, nothing cut (#6587).
+    whole: bool = False
+    #: A list read whose result is lost or failed: what it returned is unknown (#6587).
+    unread: bool = False
 
     @classmethod
     def of(cls, call: FinalizeTurnCall) -> CallRows:
         result = call.result if isinstance(call.result, str) else ""
+        arguments = dict(call.arguments or {})
         head = _ROWS_HEAD.match(result.lstrip())
+        rows = int(head.group(1)) if head else None
+        body = _json_body(result) or {}
+        listed: Any = body.get("items")
+        more = False
+        names = _ROW_NAME.findall(result)
+        if call.name == _LIST_FINDINGS and '{"findings":' in result:
+            listed, total = body.get("findings"), body.get("total")
+            # A text search answers no total past its bound (#6146), a cut result neither: the rows seen count.
+            seen = len(listed) if isinstance(listed, list) else result.count('"finding_key":')
+            rows = max(seen, total) if isinstance(total, int) else seen
+            more = bool(body.get("next_cursor"))
+        elif call.name == _GET_FINDING and '"finding_key":' in result:
+            listed, rows = [body] if body else [], 1
+        shown = tuple(_row_names(row) for row in listed) if isinstance(listed, list) else ()
+        if call.name in (_LIST_FINDINGS, _GET_FINDING):
+            names += [name for row in shown for name in row]
+        facing = _argument_values(arguments.get("internet_facing"))
         return cls(
             name=call.name,
-            values=tuple(dict.fromkeys(_argument_values(dict(call.arguments or {})))),
-            rows=int(head.group(1)) if head else None,
+            values=tuple(dict.fromkeys(_argument_values(arguments))),
+            rows=rows,
             ids=tuple(dict.fromkeys(_ROW_ID.findall(result))),
-            names=tuple(dict.fromkeys(_ROW_NAME.findall(result))),
+            names=tuple(dict.fromkeys(names)),
             uncovered=tuple(dict.fromkeys(c for block in _UNCOVERED.findall(result) for c in _CATEGORY.findall(block))),
+            searched=tuple(
+                dict.fromkeys(_argument_values({k: v for k, v in arguments.items() if k in _PRODUCT_ARGUMENTS}))
+            ),
+            surface=any(value != "no" for value in facing),
+            shown=shown,
+            whole=not more and rows is not None and len(shown) >= rows,
+            unread=call.name in _LIST_READS and rows is None and (not result or result.startswith(_NO_RESULT)),
         )
 
 
@@ -565,17 +665,61 @@ def _kind_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRow
     return [call for call in calls if call.name in tools]
 
 
+def _ties(read: dict[str, Any], values: Sequence[str]) -> bool:
+    """Whether the searched *values* name the product of *read* or one of its parts."""
+    parts = _product_parts(str(read.get("product") or ""))
+    return any(_searches(part, values) for part in parts) or (bool(parts) and _covers(parts[0], values))
+
+
 def _matched_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRows]:
     """The calls behind *read*: those of its kind given a value that names its product or one of its parts.
 
-    A call no argument value ties to the read (a broad surface search) is never read as its backing:
-    its rows may all be other products, so they contradict nothing.
+    A call no argument value ties to the read (a broad surface search) is not in the list: for an
+    inventory read its rows may all be other products, so they contradict nothing. For a discovery read
+    they are the surface it covers, checked apart by :func:`unexplained_calls` (#6587).
     """
-    parts = _product_parts(str(read.get("product") or ""))
+    return [call for call in _kind_calls(read, calls) if _ties(read, call.values)]
+
+
+def _reads(threat: Any) -> list[dict[str, Any]]:
+    reads = threat.get("exposure_reads") if isinstance(threat, dict) else None
+    return [read for read in reads if isinstance(read, dict)] if isinstance(reads, list) else []
+
+
+def _accounted(call: CallRows, own: Sequence[dict[str, Any]], every: Sequence[dict[str, Any]]) -> bool:
+    """Whether a read checks the rows of *call* by its product (#6587): one of the threat's *own*, else of *every*.
+
+    An own read accounts only for the calls of its kind: a findings read on the product of an inventory
+    read is checked by no inventory rule, so its rows stay the surface's to explain.
+    """
+    if call.surface:
+        return False
+    if tied := [read for read in own if _ties(read, call.searched)]:
+        return any(_kind_calls(read, [call]) for read in tied)
+    return any(_ties(read, call.searched) for read in every)
+
+
+def surface_calls(threat: dict[str, Any], threats: Sequence[Any], calls: Sequence[CallRows]) -> list[CallRows]:
+    """The calls of the run that returned rows no read accounts for by its product, for *threat* (#6587).
+
+    *threats*: every threat of the answer, so the inventory rows of one threat's product are never held
+    against the surface read of another. A call is accounted for when its product arguments name the
+    product of a read (:func:`_accounted`); its filters do not count (``os_family`` windows is a
+    population, not the product Windows). A call filtered on internet-facing assets is never accounted
+    for: it reads the surface every threat shares. A finding read by id after the list that returned it
+    adds nothing. A list read whose result is lost or failed counts, unless the same call was also read.
+    """
+    own = _reads(threat)
+    every = [read for other in threats for read in _reads(other)]
+    listed = {i for call in calls if call.name == _LIST_FINDINGS for i in call.ids}
+    read_again = {(call.name, call.values) for call in calls if call.rows is not None}
     return [
         call
-        for call in _kind_calls(read, calls)
-        if any(_searches(part, call.values) for part in parts) or (parts and _covers(parts[0], call.values))
+        for call in calls
+        if (call.rows or (call.unread and (call.name, call.values) not in read_again))
+        and call.name not in _NO_ASSET_ROWS
+        and not (call.name == _GET_FINDING and call.ids and listed.issuperset(call.ids))
+        and not _accounted(call, own, every)
     ]
 
 
@@ -619,7 +763,8 @@ def rows_behind_clean_read(read: dict[str, Any], calls: Sequence[CallRows]) -> l
     call that found nothing beside a name search that did is the analyst's call to make). A
     discovery ``none`` is contradicted when any call behind it returned rows: a surface row of the
     product is a candidate. A call with no readable row count never counts, and a ``pointer`` that
-    names the returned rows keeps the read.
+    names the returned rows keeps the read. The calls no word ties to a discovery read are
+    :func:`unexplained_calls`'s (#6587).
     """
     if read.get("result") != READ_CLEAN or read.get("source") not in (READ_INVENTORY, READ_DISCOVERY):
         return []
@@ -630,8 +775,47 @@ def rows_behind_clean_read(read: dict[str, Any], calls: Sequence[CallRows]) -> l
     return [] if _pointer_names_rows(read, with_rows) else with_rows
 
 
+def _names_row(pointers: str, row: Sequence[str]) -> bool:
+    """Whether *pointers* names *row* by one whole word of it: ``web-1`` is not named by ``web-10``."""
+    return any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-]|\.\w)", pointers) for name in row)
+
+
+def unexplained_calls(
+    read: dict[str, Any], threat: dict[str, Any], surface: Sequence[CallRows]
+) -> list[tuple[CallRows, list[tuple[str, ...]]]]:
+    """The *surface* calls (:func:`surface_calls`) a ``none`` discovery *read* leaves unexplained (#6587).
+
+    Each with the rows no ``pointer`` of the threat's reads names: every row must be named, one of two is
+    not enough. A call that returned more rows than it shows (another page, a result cut) is always
+    unexplained: what it does not show cannot be named.
+    """
+    if read.get("result") != READ_CLEAN or read.get("source") != READ_DISCOVERY:
+        return []
+    pointers = "\n".join(str(r["pointer"]).lower() for r in _reads(threat) if _pointer(r))
+    left = [(call, [row for row in call.shown if not _names_row(pointers, row)]) for call in surface]
+    return [(call, rows) for call, rows in left if rows or not call.whole]
+
+
+def _count_rows(calls: Sequence[CallRows]) -> str:
+    return ", ".join(
+        f"{call.name} result not read" if call.unread else f"{call.name} {call.rows} row{'s' if call.rows != 1 else ''}"
+        for call in calls
+    )
+
+
+def _unexplained_why(read: dict[str, Any], left: Sequence[tuple[CallRows, list[tuple[str, ...]]]]) -> str:
+    labels = list(dict.fromkeys(row[-1] for _, rows in left for row in rows if row))
+    named = f" ({', '.join(labels[:5])}{', ...' if len(labels) > 5 else ''})" if labels else ""
+    cut = "" if all(call.whole or call.unread for call, _ in left) else ", and more rows than the run read"
+    return (
+        f"exposure read {read.get('product')!r} (discovery) set from none to candidate: the calls of the run "
+        f"returned rows ({_count_rows([call for call, _ in left])}) no pointer explains{named}{cut}, so none is "
+        "not proof of absence."
+    )
+
+
 def _rows_why(read: dict[str, Any], behind: Sequence[CallRows]) -> str:
-    calls = ", ".join(f"{call.name} {call.rows} row{'s' if call.rows != 1 else ''}" for call in behind)
+    calls = _count_rows(behind)
     ids = [i[:8] for call in behind for i in call.ids][:5]
     named = f" (asset ids {', '.join(ids)})" if ids else ""
     return (
@@ -656,11 +840,20 @@ def _uncovered_why(read: dict[str, Any], gaps: Sequence[CallRows]) -> str:
     )
 
 
-def _check_read_results(threat: dict[str, Any], calls: Sequence[CallRows], changes: dict[str, tuple[Any, Any]]) -> None:
-    """Downgrade the ``none`` reads of *threat* that what the calls returned contradicts (#6164), into *changes*."""
+def _check_read_results(
+    threat: dict[str, Any],
+    calls: Sequence[CallRows],
+    changes: dict[str, tuple[Any, Any]],
+    surface: Sequence[CallRows],
+) -> None:
+    """Downgrade the ``none`` reads of *threat* that what the calls returned contradicts (#6164), into *changes*.
+
+    *surface*: the calls no read accounts for (:func:`surface_calls`, #6587).
+    """
     reads = threat.get("exposure_reads")
     sentences: list[str] = []
-    for read in reads if isinstance(reads, list) else []:
+    rewritten: list[int] = []
+    for index, read in enumerate(reads if isinstance(reads, list) else []):
         if not isinstance(read, dict):
             continue
         missing = unsearched_parts(read, calls)
@@ -673,12 +866,18 @@ def _check_read_results(threat: dict[str, Any], calls: Sequence[CallRows], chang
             read["result"] = READ_NOT_RUN
             sentences.append(_unsearched_why(read, missing))
             continue
-        behind = rows_behind_clean_read(read, calls)
-        if behind:
-            read["result"] = READ_CANDIDATE
+        if behind := rows_behind_clean_read(read, calls):
             sentences.append(_rows_why(read, behind))
+        elif left := unexplained_calls(read, threat, surface):
+            sentences.append(_unexplained_why(read, left))
+        else:
+            continue
+        read["result"] = READ_CANDIDATE
+        rewritten.append(index)
     if sentences:
         changes["exposure_reads_results"] = (None, sentences)
+    if rewritten:
+        changes["exposure_reads_rewritten"] = (None, rewritten)
 
 
 def _not_run_why(count: int) -> str:
@@ -726,7 +925,9 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
     if "exposure_unbacked" in changes:
         old, new = changes["exposure_unbacked"]
         if new is True:
-            sentences.append(_unbacked_why(exposure_contradiction(threat) or "the exposure reads contradict it"))
+            _, rewritten = changes.get("exposure_reads_rewritten", (None, ()))
+            why = exposure_contradiction(threat, rewritten) or "the exposure reads contradict it"
+            sentences.append(_unbacked_why(why))
         elif old is True:
             sentences.append("exposure_unbacked cleared: the exposure reads back exposure_confirmed.")
     if "relevant" in changes:
@@ -751,12 +952,14 @@ def _check_exposure_reads(
     calls: ReadBudget | None,
     changes: dict[str, tuple[Any, Any]],
     results: Sequence[CallRows] | None = None,
+    threats: Sequence[Any] = (),
 ) -> None:
     """Check *threat*'s exposure reads against *calls* and its ``exposure_confirmed`` (#5381), into *changes*.
 
     *calls*: the budget the answer's threats share; ``None``: the run's tool calls are unknown and no
     read is downgraded. *results*: what the read calls searched and returned (#6164); ``None`` when
-    unknown, and no ``none`` read is checked against rows.
+    unknown, and no ``none`` read is checked against rows. *threats*: every threat of the answer, whose
+    reads account for the calls that name their product (#6587).
     """
     reads = threat.get("exposure_reads")
     if calls is not None and isinstance(reads, list):
@@ -766,8 +969,9 @@ def _check_exposure_reads(
             for index in unbacked:
                 reads[index]["result"] = READ_NOT_RUN
     if results is not None and isinstance(reads, list):
-        _check_read_results(threat, results, changes)
-    flagged = exposure_contradiction(threat) is not None
+        _check_read_results(threat, results, changes, surface_calls(threat, threats, results))
+    _, rewritten = changes.get("exposure_reads_rewritten", (None, ()))
+    flagged = exposure_contradiction(threat, rewritten) is not None
     previous = threat.get("exposure_unbacked")
     if flagged and previous is not True:
         changes["exposure_unbacked"] = (previous, True)
@@ -785,6 +989,7 @@ def _correct_threat(
     search: bool = False,
     calls: ReadBudget | None = None,
     results: Sequence[CallRows] | None = None,
+    threats: Sequence[Any] = (),
 ) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
 
@@ -792,7 +997,8 @@ def _correct_threat(
     end of ``reason`` (:func:`_state_corrections`). *search*: a search integration is bound to the
     analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344). *calls*: the
     budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
-    ``None`` when unknown. *results*: what the run's read calls searched and returned (#6164).
+    ``None`` when unknown. *results*: what the run's read calls searched and returned (#6164). *threats*:
+    every threat of the answer (#6587).
     """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
@@ -807,7 +1013,7 @@ def _correct_threat(
     ):
         changes["known_exploited_unconfirmed"] = (threat.get("known_exploited_unconfirmed"), True)
         threat["known_exploited_unconfirmed"] = True
-    _check_exposure_reads(threat, calls, changes, results)
+    _check_exposure_reads(threat, calls, changes, results, threats)
     if submitted != computed:
         changes["score"] = (submitted, computed)
         threat["score"] = computed
@@ -894,10 +1100,11 @@ def correct_relevance_answer(
     # One budget for the whole answer: a call backs one read across every threat (#5381).
     budget = None if calls is None else ReadBudget(calls)
     rows = read_calls(results)
-    for threat in payload["threats"]:
+    threats = payload["threats"]
+    for threat in threats:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar, search=search, calls=budget, results=rows)
+        changes = _correct_threat(threat, weights, bar, search=search, calls=budget, results=rows, threats=threats)
         if changes:
             corrected = True
             logger.warning(

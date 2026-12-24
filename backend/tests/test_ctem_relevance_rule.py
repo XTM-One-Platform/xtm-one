@@ -10,6 +10,7 @@ and the prompts read the same rule.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -492,13 +493,19 @@ def test_a_known_exploited_threat_under_the_bar_whose_reads_ran_clean_is_settled
         [{**_CLEAN_READS[0], "result": "not_run"}, *_CLEAN_READS[1:]],
         # No discovery read.
         _CLEAN_READS[:2],
-        # A product read only by discovery: its inventory read is missing.
-        [*_CLEAN_READS, {"product": "Veeam", "source": "discovery", "result": "none"}],
+        # No inventory read.
+        _CLEAN_READS[2:],
         [{"product": "FortiOS", "source": "web", "result": "none"}, *_CLEAN_READS],
     ],
 )
 def test_a_known_exploited_threat_with_a_candidate_or_a_missing_read_is_not_settled(reads: Any) -> None:
     assert _kev_below_bar(reads)["below_bar_settled"] is False
+
+
+def test_a_label_only_a_discovery_read_names_is_a_surface_owed_no_inventory_read() -> None:
+    """#6587, decided: ``Veeam`` cannot be told from a surface label, so only inventory reads name products."""
+    out = _kev_below_bar([*_CLEAN_READS, {"product": "Veeam", "source": "discovery", "result": "none"}])
+    assert out["below_bar_settled"] is True
 
 
 def test_the_narrow_reading_is_the_one_in_force() -> None:
@@ -1057,6 +1064,200 @@ def test_the_finalize_tool_reads_the_turn_results(monkeypatch: pytest.MonkeyPatc
     assert finalize_turn_results() is None
     assert [r["result"] for r in out["exposure_reads"]] == ["candidate", "candidate"]
     assert out["below_bar_settled"] is False
+
+
+# #6587: the discovery label names a surface, and the surface rows are checked whatever the label.
+_SURFACE = "Internet-facing Windows hosts"
+_SURFACE_ARGS = {"internet_facing": ["yes"], "os_family": ["windows"]}
+
+
+def _finding(host: str, number: int = 1) -> dict[str, Any]:
+    """The keys of ``exposure_findings.to_dict`` a pointer may name an asset by."""
+    return {
+        "id": f"{number}0000000-aaaa-4bbb-8ccc-dddddddddddd",
+        "asset_key": f"{number}1111111-aaaa-4bbb-8ccc-dddddddddddd",
+        "finding_key": "CVE-2017-11882",
+        "title": "Equation Editor memory corruption",
+        "identity_keys": [host],
+    }
+
+
+def _findings_result(rows: list[dict[str, Any]], *, total: int | None = None, cursor: str | None = None) -> str:
+    return json.dumps({"findings": rows, "next_cursor": cursor, "total": total})
+
+
+def _office_threat(label: str, pointer: str | None = None, *, confirmed: bool = False) -> dict[str, Any]:
+    threat: dict[str, Any] = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [
+        {"product": "Microsoft Equation Editor", "source": "inventory", "result": "none", "pointer": None},
+        {"product": "Microsoft Office", "source": "inventory", "result": "none", "pointer": None},
+        {"product": label, "source": "discovery", "result": "none", "pointer": pointer},
+    ]
+    threat.update(known_exploited=True, exposure_confirmed=confirmed, exposure_reads=reads, below_bar_settled=True)
+    return threat
+
+
+def _finalized(threats: list[dict[str, Any]], *specs: tuple[str, dict[str, Any], str]) -> list[dict[str, Any]]:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.tools.base import FinalizeTurnCall
+
+    results = [
+        FinalizeTurnCall("search_software", {"query": "Microsoft Equation Editor"}, _rows_result("Software", [])),
+        FinalizeTurnCall("search_software", {"query": "Microsoft Office"}, _rows_result("Software", [])),
+        *(FinalizeTurnCall(name, args, result) for name, args, result in specs),
+    ]
+    content = json.dumps({"threats": threats})
+    out = correct_relevance_answer(content, 50, calls=[r.name for r in results], results=results)
+    answered: list[dict[str, Any]] = json.loads(out)["threats"]
+    return answered
+
+
+def _surface_run(
+    rows: list[dict[str, str]], *, label: str = _SURFACE, pointer: str | None = None, confirmed: bool = False
+) -> dict[str, Any]:
+    threat = _office_threat(label, pointer, confirmed=confirmed)
+    return _finalized([threat], ("search_assets", _SURFACE_ARGS, _rows_result("Assets", rows)))[0]
+
+
+@pytest.mark.parametrize("label", [_SURFACE, "Microsoft Office"])
+def test_a_surface_read_that_returned_nothing_settles_whatever_its_label(label: str) -> None:
+    out = _surface_run([], label=label)
+    assert out["exposure_reads"][2]["result"] == "none" and out["below_bar_settled"] is True
+    assert "Platform correction" not in out["reason"]
+
+
+@pytest.mark.parametrize("label", [_SURFACE, "Microsoft Office"])
+def test_surface_rows_no_pointer_explains_make_the_read_a_candidate_whatever_its_label(label: str) -> None:
+    out = _surface_run(_WIN_ROWS, label=label)
+    assert out["exposure_reads"][2]["result"] == "candidate" and out["below_bar_settled"] is False
+    assert f"{label!r} (discovery) set from none to candidate" in out["reason"]
+    assert "search_assets 2 rows" in out["reason"]
+    assert f"held by: the read {label!r} (discovery) is candidate." in out["reason"]
+
+
+@pytest.mark.parametrize(
+    ("pointer", "settled"),
+    [
+        ("web-01 and web-02: no Office installed", True),
+        ("0a1b2c3d, 9f8e7d6c: no Office installed", True),
+        # One of the two returned hosts is left unexplained.
+        ("web-01: no Office installed", False),
+        # A longer name is another host.
+        ("web-01 and web-020: no Office installed", False),
+    ],
+)
+def test_every_surface_row_must_be_named(pointer: str, settled: bool) -> None:
+    out = _surface_run(_WIN_ROWS, pointer=pointer)
+    assert out["exposure_reads"][2]["result"] == ("none" if settled else "candidate")
+    assert out["below_bar_settled"] is settled
+
+
+def test_a_surface_page_that_is_not_the_whole_result_stays_a_candidate() -> None:
+    page = "Assets: 60 matching, rows 1-2; next offset 2.\n" + json.dumps({"items": _WIN_ROWS, "total": 60})
+    threat = _office_threat(_SURFACE, "web-01 and web-02: no Office installed")
+    out = _finalized([threat], ("search_assets", _SURFACE_ARGS, page))[0]
+    assert out["exposure_reads"][2]["result"] == "candidate" and out["below_bar_settled"] is False
+    assert "more rows than the run read" in out["reason"]
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        "[Earlier search_assets result (9,000 chars) cleared to keep the working context focused.]",
+        "Error: the inventory could not be read right now (Assets). Say so; do not guess it.",
+    ],
+)
+def test_a_surface_call_whose_result_is_unknown_holds_the_read_until_it_is_read_again(lost: str) -> None:
+    out = _finalized([_office_threat(_SURFACE)], ("search_assets", _SURFACE_ARGS, lost))[0]
+    assert out["exposure_reads"][2]["result"] == "candidate" and out["below_bar_settled"] is False
+    assert "search_assets result not read" in out["reason"]
+    again = ("search_assets", _SURFACE_ARGS, _rows_result("Assets", []))
+    out = _finalized([_office_threat(_SURFACE)], ("search_assets", _SURFACE_ARGS, lost), again)[0]
+    assert out["below_bar_settled"] is True
+
+
+@pytest.mark.parametrize("query", ["CVE-2017-11882", "Microsoft Office"])
+@pytest.mark.parametrize("total", [2, None])
+def test_exposure_findings_rows_are_read_from_their_payload(query: str, total: int | None) -> None:
+    """A findings read on the inventory product is checked too: the inventory read cannot back it."""
+    result = _findings_result([_finding("web-01"), _finding("web-02", 2)], total=total)
+    call = ("list_exposure_findings", {"query": query}, result)
+    out = _finalized([_office_threat("Exposure findings")], call)[0]
+    assert out["exposure_reads"][2]["result"] == "candidate" and out["below_bar_settled"] is False
+    assert "list_exposure_findings 2 rows" in out["reason"]
+    # The pointer names the assets, not the ids of the findings.
+    named = _office_threat("Exposure findings", "web-01 and web-02: remediated, rescan pending")
+    assert _finalized([named], call)[0]["below_bar_settled"] is True
+
+
+def test_no_exposure_finding_settles_and_an_unread_page_does_not() -> None:
+    def run(result: str) -> dict[str, Any]:
+        threat = _office_threat("Exposure findings", "web-01: remediated")
+        return _finalized([threat], ("list_exposure_findings", {"query": "CVE-2017-11882"}, result))[0]
+
+    assert run(_findings_result([], total=0))["below_bar_settled"] is True
+    assert run(_findings_result([_finding("web-01")], cursor="next"))["below_bar_settled"] is False
+    # A result cut before its end still counts the rows it shows.
+    assert run(_findings_result([_finding("web-01")])[:-40])["below_bar_settled"] is False
+
+
+def test_a_finding_read_by_id_is_a_row() -> None:
+    call = ("get_exposure_finding", {"finding_id": _finding("web-01")["id"]}, json.dumps(_finding("web-01")))
+    assert _finalized([_office_threat(_SURFACE)], call)[0]["below_bar_settled"] is False
+    named = _office_threat(_SURFACE, "web-01: remediated")
+    assert _finalized([copy.deepcopy(named)], call)[0]["below_bar_settled"] is True
+    # Cut before its end, the row it shows is still a row and nothing in it can be named.
+    assert _finalized([named], (*call[:2], call[2][:-5]))[0]["below_bar_settled"] is False
+
+
+def test_the_inventory_rows_of_one_threat_are_not_the_surface_of_another() -> None:
+    other = _office_threat("Internet-facing appliances")
+    other["exposure_reads"][:2] = [
+        {"product": "FortiOS", "source": "inventory", "result": "candidate", "pointer": "web-01"}
+    ]
+    out = _finalized(
+        [_office_threat(_SURFACE), other],
+        ("search_assets", _SURFACE_ARGS, _rows_result("Assets", [])),
+        ("find_assets_running", {"product": "FortiOS"}, _rows_result("Assets running it", _WIN_ROWS)),
+    )
+    assert out[0]["exposure_reads"][2]["result"] == "none" and out[0]["below_bar_settled"] is True
+    assert out[1]["below_bar_settled"] is False
+
+
+def test_a_read_the_platform_set_to_candidate_never_backs_a_confirmed_exposure() -> None:
+    out = _surface_run(_WIN_ROWS, pointer="nothing relevant", confirmed=True)
+    assert out["exposure_reads"][2]["result"] == "candidate"
+    assert out["exposure_unbacked"] is True and out["relevant"] is False
+    assert out["below_bar_settled"] is False
+
+
+@pytest.mark.parametrize(
+    ("reads", "held"),
+    [
+        (_CLEAN_READS[:2], "the discovery read is missing"),
+        (_CLEAN_READS[2:], "the inventory read is missing"),
+        *(
+            ([{**_CLEAN_READS[0], "result": result}, *_CLEAN_READS[1:]], f"the read 'FortiOS' (inventory) is {result}")
+            for result in ("candidate", "failed", "not_run")
+        ),
+    ],
+)
+def test_the_reason_names_the_read_that_holds_the_settle(reads: list[dict[str, Any]], held: str) -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=False, below_bar_settled=True, exposure_reads=reads)
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is False and f"held by: {held}." in out["reason"]
+
+
+def test_the_analyst_is_told_a_discovery_read_names_a_surface_and_explains_its_rows() -> None:
+    schema = json.loads((_PERSONAS.parent / "agent_output_schema" / "ctem-threat-relevance-analyst.json").read_text())
+    read = schema["properties"]["threats"]["items"]["properties"]["exposure_reads"]["items"]["properties"]
+    assert "surface or population" in read["product"]["description"]
+    assert "why it is not exposed" in read["pointer"]["description"]
+    assert "the surface or population read" in _analyst()
+    assert "lists in `pointer` each host its calls returned" in _analyst()
 
 
 def test_a_platform_written_settled_flag_alone_leaves_the_reason_as_written() -> None:
