@@ -33,15 +33,17 @@ from __future__ import annotations
 
 import base64
 import functools
+import itertools
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
     AutoRefreshClient,
+    clip_head,
     clip_text,
     format_entity_list,
     safe_request,
@@ -78,6 +80,8 @@ _POLICY_PAGE_MAX = 200
 _POLICY_PAGE_CHARS = 12000
 #: Characters of one value of a setting line (a script or a certificate can be long).
 _SETTING_VALUE_CHARS = 500
+#: Characters shown on each side of a filter match the cut value hides.
+_MATCH_CONTEXT_CHARS = 80
 
 #: Intune reports API: per-device install status and the per-app overview counts.
 #: ``mobileApps/{id}/deviceStatuses`` is not served on most app types ("Resource not
@@ -412,7 +416,20 @@ def _read_back(title: str, body: dict[str, Any], read_call: str) -> str:
     return f"{title}\n{clip_text(text, _READ_BACK_CHARS, read_call)}"
 
 
-def _setting_lines(instance: Any, depth: int = 0) -> list[str]:
+@dataclass(frozen=True)
+class _SettingValue:
+    """One value of a setting, held whole: the filter reads all of it, only the display cuts it."""
+
+    text: str
+    #: The strings of a JSON *text* that its escapes hide, for the filter.
+    decoded: tuple[str, ...] = ()
+
+
+#: One displayed line of a setting: its name first, then plain text and values.
+_SettingLine = tuple[str | _SettingValue, ...]
+
+
+def _setting_lines(instance: Any, depth: int = 0) -> list[_SettingLine]:
     """One ``settingDefinitionId = value`` line per setting instance, children indented.
 
     Every Graph instance type carries its value under a ``*SettingValue`` key (one
@@ -422,7 +439,7 @@ def _setting_lines(instance: Any, depth: int = 0) -> list[str]:
     """
     if not isinstance(instance, dict):
         return []
-    values: list[str] = []
+    values: list[_SettingValue] = []
     children: list[Any] = []
     for key, held in instance.items():
         if key.endswith("SettingCollectionValue") and isinstance(held, list):
@@ -435,15 +452,164 @@ def _setting_lines(instance: Any, depth: int = 0) -> list[str]:
             if not isinstance(entry, dict):
                 continue
             if "value" in entry:
-                values.append(clip_text(str(entry["value"]), _SETTING_VALUE_CHARS))
+                values.append(_SettingValue(str(entry["value"])))
             children.extend(entry.get("children") or [])
-    line = "  " * depth + str(instance.get("settingDefinitionId") or "unnamed setting")
-    if values:
-        line += " = " + ", ".join(values)
-    lines = [line]
+    line: list[str | _SettingValue] = ["  " * depth + str(instance.get("settingDefinitionId") or "unnamed setting")]
+    for i, value in enumerate(values):
+        line += [", " if i else " = ", value]
+    lines: list[_SettingLine] = [tuple(line)]
     for child in children:
         lines.extend(_setting_lines(child, depth + 1))
     return lines
+
+
+def _find(text: str, needle: str) -> int:
+    """Where *needle* (lower case) starts in *text* whatever its case, or -1.
+
+    A character can lower to two (``İ``), so a position in the lowered text is
+    walked back to its character in *text*.
+    """
+    lowered = text.lower()
+    at = lowered.find(needle)
+    if at < 0 or len(lowered) == len(text):
+        return at
+    ends = itertools.accumulate(len(ch.lower()) for ch in text)
+    return next(i for i, end in enumerate(ends) if end > at)
+
+
+def _line_text(line: _SettingLine) -> str:
+    return "".join(part.text if isinstance(part, _SettingValue) else part for part in line)
+
+
+def _matching(blocks: list[list[_SettingLine]], setting_filter: str) -> list[tuple[int, list[_SettingLine]]]:
+    """The settings holding *setting_filter* in their whole text, each with its position among all *blocks*."""
+    needle = setting_filter.strip().lower()
+    return [
+        (position, block)
+        for position, block in enumerate(blocks)
+        if any(
+            needle in text.lower()
+            for line in block
+            for text in (_line_text(line), *(d for p in line if isinstance(p, _SettingValue) for d in p.decoded))
+        )
+        or not needle
+    ]
+
+
+def _excerpt(label: str, text: str, at: int, length: int) -> str:
+    """The text around a match the displayed value does not show."""
+    start = max(0, at - _MATCH_CONTEXT_CHARS)
+    end = at + length + _MATCH_CONTEXT_CHARS
+    return f" [{label}: {'...' if start else ''}{text[start:end]}{'...' if end < len(text) else ''}]"
+
+
+def _shown_value(value: _SettingValue, needle: str, call: str) -> str:
+    """*value* for a setting line: cut when long, *call* reading on from the cut, with the match it hides."""
+    text = value.text
+    head = clip_head(text, _SETTING_VALUE_CHARS)
+    cut = len(head)
+    shown = head
+    if cut < len(text):
+        shown += f" ... [truncated, {len(text) - cut} more characters: read on with {call}, value_offset={cut})]"
+    if not needle:
+        return shown
+    at = _find(text, needle)
+    if at >= 0:
+        hidden = cut < len(text) and at + len(needle) > cut
+        return shown + (_excerpt(f"match at value_offset {at}", text, at, len(needle)) if hidden else "")
+    for decoded in value.decoded:
+        at = _find(decoded, needle)
+        if at >= 0:
+            return shown + _excerpt("match in the decoded value", decoded, at, len(needle))
+    return shown
+
+
+def _block_lines(position: int, block: list[_SettingLine], needle: str, call: str) -> list[str]:
+    """The displayed lines of one setting; each value is named by *position* and its rank in the setting."""
+    lines: list[str] = []
+    rank = itertools.count()
+    for line in block:
+        shown = "".join(
+            _shown_value(part, needle, f"{call}, value_id='{position}:{next(rank)}'")
+            if isinstance(part, _SettingValue)
+            else part
+            for part in line
+        )
+        if needle and needle not in shown.lower():
+            # A match across two values of the line, the first one cut.
+            text = _line_text(line)
+            at = _find(text, needle)
+            if at >= 0:
+                shown += _excerpt("match", text, at, len(needle))
+        lines.append(shown)
+    return lines
+
+
+def _settings_body(
+    matched: list[tuple[int, list[_SettingLine]]], offset: int, limit: int, setting_filter: str, call: str
+) -> list[str]:
+    """One page of the *matched* settings, by count and characters.
+
+    *call* is the tool call of this read, open (no closing parenthesis); the
+    footer names it with the next offset and the filter, or says the end is reached.
+    """
+    needle = setting_filter.strip().lower()
+    total = len(matched)
+    shown: list[str] = []
+    used = 0
+    end = offset
+    for position, block in matched[offset : offset + limit]:
+        lines = _block_lines(position, block, needle, call)
+        size = sum(len(line) + 1 for line in lines)
+        if shown and used + size > _POLICY_PAGE_CHARS:
+            break
+        shown.extend(lines)
+        used += size
+        end += 1
+    if offset >= total:
+        body = [f"No setting at offset {offset} ({total} in all)."]
+    else:
+        body = [f"Settings {offset + 1}-{end} of {total}:", *shown]
+    if end < total:
+        filt = f", setting_filter='{setting_filter.strip()}'" if needle else ""
+        body.append(f"[{total - end} more settings: {call}, offset={end}{filt})]")
+    elif offset < total:
+        body.append("[End of the settings.]")
+    return body
+
+
+def _value_page(title: str, blocks: list[list[_SettingLine]], value_id: str, value_offset: int, call: str) -> str:
+    """One value from *value_offset*, a bounded window at a time, exactly as stored.
+
+    *value_id* is ``<setting>:<value>`` (never a number to a model): the position of the setting among all
+    the settings, whatever the filter of the read that named it, and the rank of
+    the value in it.
+    """
+    parts = re.fullmatch(r"([0-9]{1,6}):([0-9]{1,6})", value_id.strip())
+    setting, rank = (int(parts[1]), int(parts[2])) if parts else (len(blocks), 0)
+    block = blocks[setting] if setting < len(blocks) else []
+    values = [(line, part.text) for line in block for part in line if isinstance(part, _SettingValue)]
+    if rank >= len(values):
+        raise _ToolError(
+            f"Error: no value {value_id!r}. Pass the value_id a truncated value names when the settings are read."
+        )
+    line, text = values[rank]
+    names = dict.fromkeys(name for name in (str(block[0][0]).strip(), str(line[0]).strip()) if name)
+    start = max(0, int(value_offset))
+    end = min(start + _POLICY_PAGE_CHARS, len(text))
+    where = f"Value {value_id.strip()} ({' / '.join(names)})"
+    if start >= len(text):
+        return f"{title}\n{where}: no character at value_offset {start} ({len(text)} in all)."
+    more = (
+        f"[{len(text) - end} more characters: {call}, value_id='{setting}:{rank}', value_offset={end})]"
+        if end < len(text)
+        else "[End of the value.]"
+    )
+    return f"{title}\n{where}, characters {start + 1}-{end} of {len(text)}:\n{text[start:end]}\n{more}"
+
+
+def _policy_blocks(policy: dict[str, Any]) -> list[list[_SettingLine]]:
+    return [_setting_lines((s or {}).get("settingInstance")) for s in policy.get("settings") or []]
 
 
 def _policy_page(policy: dict[str, Any], policy_id: str, offset: int, limit: int, setting_filter: str) -> str:
@@ -453,42 +619,18 @@ def _policy_page(policy: dict[str, Any], policy_id: str, offset: int, limit: int
     (and a character budget), so a policy of any size is read to its end; the
     footer names the call that continues, or says the end is reached.
     """
-    blocks = [_setting_lines((s or {}).get("settingInstance")) for s in policy.get("settings") or []]
-    needle = setting_filter.strip().lower()
-    if needle:
-        blocks = [b for b in blocks if any(needle in line.lower() for line in b)]
-    total = len(blocks)
+    matched = _matching(_policy_blocks(policy), setting_filter)
     assignments = policy.get("assignments") or []
     head = [
         f"Settings catalog policy {policy.get('id', policy_id)}: {policy.get('name', '')}",
         f"platforms: {policy.get('platforms', '')}, technologies: {policy.get('technologies', '')}, "
         f"settings: {len(policy.get('settings') or [])}"
-        + (f", matching '{setting_filter.strip()}': {total}" if needle else ""),
+        + (f", matching '{setting_filter.strip()}': {len(matched)}" if setting_filter.strip() else ""),
         f"Assignments ({len(assignments)}):",
         *(f"- {json.dumps(a.get('target', a), default=str)}" for a in assignments if isinstance(a, dict)),
     ]
-    shown: list[str] = []
-    used = 0
-    end = offset
-    for block in blocks[offset : offset + limit]:
-        size = sum(len(line) + 1 for line in block)
-        if shown and used + size > _POLICY_PAGE_CHARS:
-            break
-        shown.extend(block)
-        used += size
-        end += 1
-    if offset >= total:
-        body = [f"No setting at offset {offset} ({total} in all)."]
-    else:
-        body = [f"Settings {offset + 1}-{end} of {total}:", *shown]
-    if end < total:
-        filt = f", setting_filter='{setting_filter.strip()}'" if needle else ""
-        body.append(
-            f"[{total - end} more settings: intune_get_settings_catalog_policy(policy_id='{policy_id}', offset={end}{filt})]"
-        )
-    elif offset < total:
-        body.append("[End of the settings.]")
-    return "\n".join(head + body)
+    call = f"intune_get_settings_catalog_policy(policy_id='{policy_id}'"
+    return "\n".join(head + _settings_body(matched, offset, limit, setting_filter, call))
 
 
 def _fmt_named(item: dict[str, Any]) -> str:
@@ -593,7 +735,7 @@ def _fmt_assignment(a: dict[str, Any]) -> str:
     return line
 
 
-def _presentation_text(value: dict[str, Any]) -> str:
+def _presentation_line(value: dict[str, Any]) -> _SettingLine:
     """One presentation value of an Administrative Templates setting: its label and value.
 
     Boolean, text and decimal presentations carry ``value``; multi-text and list
@@ -611,11 +753,11 @@ def _presentation_text(value: dict[str, Any]) -> str:
         text = ", ".join(parts)
     else:
         text = str(value.get("value", ""))
-    text = clip_text(text, _SETTING_VALUE_CHARS)
-    return f"{label}: {text}" if label else text
+    value_part = _SettingValue(text)
+    return (f"  {label}", ": ", value_part) if label else ("  ", value_part)
 
 
-def _definition_value_lines(item: Any) -> list[str]:
+def _definition_value_lines(item: Any) -> list[_SettingLine]:
     """An Administrative Templates setting: name = Enabled / Disabled, then its options."""
     if not isinstance(item, dict):
         return []
@@ -623,13 +765,35 @@ def _definition_value_lines(item: Any) -> list[str]:
     name = definition.get("displayName") or definition.get("id") or "unnamed setting"
     where = ", ".join(str(p) for p in (definition.get("classType"), definition.get("categoryPath")) if p)
     state = "Enabled" if item.get("enabled") else "Disabled"
-    lines = [f"{name} = {state}" + (f" ({where})" if where else "")]
+    lines: list[_SettingLine] = [(str(name), f" = {state}" + (f" ({where})" if where else ""))]
     if item.get("enabled"):
-        lines.extend(f"  {_presentation_text(v)}" for v in item.get("presentationValues") or [] if isinstance(v, dict))
+        lines.extend(_presentation_line(v) for v in item.get("presentationValues") or [] if isinstance(v, dict))
     return lines
 
 
-def _intent_setting_lines(item: Any) -> list[str]:
+def _json_strings(held: Any) -> Iterator[str]:
+    """Every string of a decoded JSON value, keys included."""
+    if isinstance(held, str):
+        yield held
+    elif isinstance(held, dict):
+        for key, value in held.items():
+            yield str(key)
+            yield from _json_strings(value)
+    elif isinstance(held, list):
+        for value in held:
+            yield from _json_strings(value)
+
+
+def _json_value(raw: str) -> _SettingValue:
+    """A value shown as its JSON text *raw*, with the strings that JSON escapes (``\\"``, ``\\u003c``) kept for the filter."""
+    try:
+        held = json.loads(raw)
+    except ValueError:
+        return _SettingValue(raw)
+    return _SettingValue(raw, tuple(text for text in _json_strings(held) if text not in raw))
+
+
+def _intent_setting_lines(item: Any) -> list[_SettingLine]:
     """An endpoint security intent setting: ``definitionId = valueJson``."""
     if not isinstance(item, dict):
         return []
@@ -637,42 +801,17 @@ def _intent_setting_lines(item: Any) -> list[str]:
     raw = item.get("valueJson")
     if raw is None:
         raw = json.dumps(item.get("value"), default=str)
-    return [f"{name} = {clip_text(str(raw), _SETTING_VALUE_CHARS)}"]
+    return [(str(name), " = ", _json_value(str(raw)))]
 
 
 def _settings_page(
-    head: list[str], blocks: list[list[str]], offset: int, limit: int, setting_filter: str, more_call: str
+    head: list[str], blocks: list[list[_SettingLine]], offset: int, limit: int, setting_filter: str, call: str
 ) -> str:
-    """*head*, then one page of setting *blocks* (filtered, by count and characters).
-
-    *more_call* is the call that continues, open (no closing parenthesis), with
-    ``{offset}`` to fill; the footer names it with the filter, or says the end is reached.
-    """
-    needle = setting_filter.strip().lower()
-    if needle:
-        blocks = [b for b in blocks if any(needle in line.lower() for line in b)]
-        head = [*head, f"Settings matching '{setting_filter.strip()}': {len(blocks)}"]
-    total = len(blocks)
-    shown: list[str] = []
-    used = 0
-    end = offset
-    for block in blocks[offset : offset + limit]:
-        size = sum(len(line) + 1 for line in block)
-        if shown and used + size > _POLICY_PAGE_CHARS:
-            break
-        shown.extend(block)
-        used += size
-        end += 1
-    if offset >= total:
-        body = [f"No setting at offset {offset} ({total} in all)."]
-    else:
-        body = [f"Settings {offset + 1}-{end} of {total}:", *shown]
-    if end < total:
-        filt = f", setting_filter='{setting_filter.strip()}'" if needle else ""
-        body.append(f"[{total - end} more settings: {more_call.format(offset=end)}{filt})]")
-    elif offset < total:
-        body.append("[End of the settings.]")
-    return "\n".join(head + body)
+    """*head*, then one page of setting *blocks* (``_settings_body``)."""
+    matched = _matching(blocks, setting_filter)
+    if setting_filter.strip():
+        head = [*head, f"Settings matching '{setting_filter.strip()}': {len(matched)}"]
+    return "\n".join(head + _settings_body(matched, offset, limit, setting_filter, call))
 
 
 def _fmt_intent(item: dict[str, Any]) -> str:
@@ -883,7 +1022,12 @@ def management_tools(
 
     @_tool
     async def intune_get_settings_catalog_policy(
-        policy_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+        policy_id: str,
+        offset: int = 0,
+        limit: int = _POLICY_PAGE,
+        setting_filter: str = "",
+        value_id: str = "",
+        value_offset: int = 0,
     ) -> str:
         offset = max(0, int(offset))
         limit = min(max(1, int(limit)), _POLICY_PAGE_MAX)
@@ -891,6 +1035,10 @@ def management_tools(
             policy = await _object_with_assignments(
                 client, "settings_catalog", policy_id, "read the settings catalog policy", expand="settings"
             )
+        if value_id:
+            title = f"Settings catalog policy {policy.get('id', policy_id)}: {policy.get('name', '')}"
+            call = f"intune_get_settings_catalog_policy(policy_id='{policy_id}'"
+            return _value_page(title, _policy_blocks(policy), value_id, value_offset, call)
         return _policy_page(policy, policy_id, offset, limit, setting_filter)
 
     @_tool
@@ -1333,7 +1481,12 @@ def management_tools(
 
     @_tool
     async def intune_get_admin_template(
-        template_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+        template_id: str,
+        offset: int = 0,
+        limit: int = _POLICY_PAGE,
+        setting_filter: str = "",
+        value_id: str = "",
+        value_offset: int = 0,
     ) -> str:
         tid = _check_id(template_id, "template_id")
         offset = max(0, int(offset))
@@ -1353,8 +1506,10 @@ def management_tools(
         head = _head("Administrative Templates profile", profile, tid, "", assignments)
         head.append(f"Configured settings: {len(values)}")
         blocks = [_definition_value_lines(v) for v in values]
-        more = f"intune_get_admin_template(template_id='{tid}', offset={{offset}}"
-        return _settings_page(head, blocks, offset, limit, setting_filter, more)
+        call = f"intune_get_admin_template(template_id='{tid}'"
+        if value_id:
+            return _value_page(head[0], blocks, value_id, value_offset, call)
+        return _settings_page(head, blocks, offset, limit, setting_filter, call)
 
     @_tool
     async def intune_list_security_intents(name: str = "", top: int = 50, next_link: str = "") -> str:
@@ -1374,7 +1529,12 @@ def management_tools(
 
     @_tool
     async def intune_get_security_intent(
-        intent_id: str, offset: int = 0, limit: int = _POLICY_PAGE, setting_filter: str = ""
+        intent_id: str,
+        offset: int = 0,
+        limit: int = _POLICY_PAGE,
+        setting_filter: str = "",
+        value_id: str = "",
+        value_offset: int = 0,
     ) -> str:
         iid = _check_id(intent_id, "intent_id")
         offset = max(0, int(offset))
@@ -1391,8 +1551,10 @@ def management_tools(
         )
         head.append(f"Settings: {len(settings)}")
         blocks = [_intent_setting_lines(s) for s in settings]
-        more = f"intune_get_security_intent(intent_id='{iid}', offset={{offset}}"
-        return _settings_page(head, blocks, offset, limit, setting_filter, more)
+        call = f"intune_get_security_intent(intent_id='{iid}'"
+        if value_id:
+            return _value_page(head[0], blocks, value_id, value_offset, call)
+        return _settings_page(head, blocks, offset, limit, setting_filter, call)
 
     @_tool
     async def intune_get_policy_device_status(
@@ -1631,6 +1793,18 @@ def management_tools(
 _GROUPS = {"type": "array", "items": {"type": "string"}}
 _NEXT_LINK = {"type": "string", "description": "The next_link a previous call answered, to read the next page"}
 _TOP = {"type": "integer", "description": "Max results (1-100, default 50)", "default": 50}
+#: Reads one long setting value to its end, as the marker of the cut value names it.
+_VALUE_PARAMS: dict[str, Any] = {
+    "value_id": {
+        "type": "string",
+        "description": "Read this one value instead of the settings: the value_id a truncated value names",
+    },
+    "value_offset": {
+        "type": "integer",
+        "description": "With value_id: first character to read (default 0)",
+        "default": 0,
+    },
+}
 
 
 def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -1677,7 +1851,8 @@ def _definitions() -> list[ToolDefinition]:
             name="intune_get_settings_catalog_policy",
             description=(
                 "Get a settings catalog policy: header, assignments, then its settings one line each "
-                "(settingDefinitionId = value), paged; the footer names the call that continues."
+                "(settingDefinitionId = value), paged; the footer names the call that continues, and a long "
+                "value is cut and names the call that reads on."
             ),
             input_schema=_obj(
                 {
@@ -1685,6 +1860,7 @@ def _definitions() -> list[ToolDefinition]:
                     "offset": {"type": "integer", "description": "First setting (default 0)", "default": 0},
                     "limit": {"type": "integer", "description": "Settings per page (1-200, default 50)", "default": 50},
                     "setting_filter": {**s, "description": "Only settings whose id or value contains this text"},
+                    **_VALUE_PARAMS,
                 },
                 ["policy_id"],
             ),
@@ -1850,7 +2026,7 @@ def _definitions() -> list[ToolDefinition]:
             name="intune_get_admin_template",
             description=(
                 "Get an Administrative Templates profile: assignments, then each configured setting "
-                "(Enabled / Disabled, category, option values), paged."
+                "(Enabled / Disabled, category, option values), paged; a long value is cut and names the call that reads on."
             ),
             input_schema=_obj(
                 {
@@ -1861,6 +2037,7 @@ def _definitions() -> list[ToolDefinition]:
                         **s,
                         "description": "Only settings whose name, category or value contains this text",
                     },
+                    **_VALUE_PARAMS,
                 },
                 ["template_id"],
             ),
@@ -1874,8 +2051,8 @@ def _definitions() -> list[ToolDefinition]:
             name="intune_get_security_intent",
             description=(
                 "Get an endpoint security policy or baseline (intent): template, assignments, then its settings "
-                "with values, paged. A baseline stored as a settings catalog policy is read with "
-                "intune_get_settings_catalog_policy."
+                "with values, paged; a long value is cut and names the call that reads on. A baseline stored as "
+                "a settings catalog policy is read with intune_get_settings_catalog_policy."
             ),
             input_schema=_obj(
                 {
@@ -1883,6 +2060,7 @@ def _definitions() -> list[ToolDefinition]:
                     "offset": {"type": "integer", "description": "First setting (default 0)", "default": 0},
                     "limit": {"type": "integer", "description": "Settings per page (1-200, default 50)", "default": 50},
                     "setting_filter": {**s, "description": "Only settings whose id or value contains this text"},
+                    **_VALUE_PARAMS,
                 },
                 ["intent_id"],
             ),

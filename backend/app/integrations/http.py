@@ -1516,6 +1516,18 @@ def format_entity_list(
     return f"{header}\n{body}"
 
 
+def clip_head(text: str, limit: int) -> str:
+    """The start of *text* that ``clip_text`` shows for *limit*: its length is where the rest begins."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    if head and not (head[-1].isspace() or text[limit].isspace()):
+        words = head.rsplit(None, 1)
+        if len(words) == 2 and len(words[0]) >= limit // 2:
+            head = words[0]
+    return head.rstrip()
+
+
 def clip_text(text: str, limit: int | None, read_call: str = "") -> str:
     """*text* whole when it fits *limit* (or *limit* is ``None``), else cut and marked.
 
@@ -1528,12 +1540,7 @@ def clip_text(text: str, limit: int | None, read_call: str = "") -> str:
     """
     if limit is None or len(text) <= limit:
         return text
-    head = text[:limit]
-    if head and not (head[-1].isspace() or text[limit].isspace()):
-        words = head.rsplit(None, 1)
-        if len(words) == 2 and len(words[0]) >= limit // 2:
-            head = words[0]
-    head = head.rstrip()
+    head = clip_head(text, limit)
     where = f": read it in full with {read_call}" if read_call else ""
     return f"{head} ... [truncated, {len(text) - len(head)} more characters{where}]"
 
