@@ -37,8 +37,8 @@ def test_the_routing_version_moved_so_the_stale_bases_are_read_again() -> None:
 async def test_a_same_owner_reroute_on_another_basis_writes_one_owner_event(monkeypatch: pytest.MonkeyPatch) -> None:
     _sweep(monkeypatch, owner_of.Route(SAM, OWN), [])
     case = _case()
-    # Reads: the open cases, the case's signals, the newest system owner event's reason.
-    db = Session([case], [], [STALE])
+    # Reads: the open cases, the case's signals, the newest system owner event's reason and evidence.
+    db = Session([case], [], [(STALE, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
     events = [r for r in db.added if isinstance(r, CtemCaseEvent)]
     assert len(events) == 1
@@ -55,7 +55,7 @@ async def test_a_same_owner_reroute_on_another_basis_writes_one_owner_event(monk
 async def test_a_same_owner_reroute_for_the_same_reason_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     _sweep(monkeypatch, owner_of.Route(SAM, OWN), [])
     case = _case()
-    db = Session([case], [], [OWN])
+    db = Session([case], [], [(OWN, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
     assert db.added == [] and case.owner_routed == owner_of.ROUTED
 
@@ -72,6 +72,6 @@ async def test_a_case_with_no_system_owner_event_gets_none_for_the_same_owner(mo
 async def test_a_kept_owner_never_reads_or_records_a_basis(monkeypatch: pytest.MonkeyPatch) -> None:
     _sweep(monkeypatch, owner_of.Route(), [])
     # The third read would answer a stale reason: a kept owner must not reach it.
-    db = Session([_case()], [], [STALE])
+    db = Session([_case()], [], [(STALE, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
-    assert db.added == [] and db.reads == [[STALE]]
+    assert db.added == [] and db.reads == [[(STALE, None)]]

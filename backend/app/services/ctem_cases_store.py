@@ -269,6 +269,23 @@ async def member_ids(db: AsyncSession, *, organization_id: uuid.UUID, vertical: 
     return sorted({f"{source}:{external_id}" for source, external_id in (await db.execute(query)).all()})
 
 
+async def member_cases(db: AsyncSession, *, organization_id: uuid.UUID, vertical: str) -> dict[str, tuple[str, ...]]:
+    """The case ids of each member of :func:`member_ids` (#6596): the scope an ambiguous asset name is settled in."""
+    query = (
+        select(CtemCaseIssue.source, CtemCaseIssue.external_id, CtemCaseIssue.case_id)
+        .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.vertical == vertical,
+            CtemCase.demo.is_(False),
+        )
+    )
+    found: dict[str, list[str]] = {}
+    for source, external_id, case_id in (await db.execute(query)).all():
+        found.setdefault(f"{source}:{external_id}", []).append(str(case_id))
+    return {member: tuple(sorted(cases)) for member, cases in found.items()}
+
+
 async def apply_recompute(
     db: AsyncSession,
     *,
