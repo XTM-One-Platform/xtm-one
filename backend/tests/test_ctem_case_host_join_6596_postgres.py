@@ -26,10 +26,13 @@ from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetRecord
+from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source, ctem_cases_view
+from app.services import exposure_findings as ef
+from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
 
@@ -73,7 +76,9 @@ def _case(org: uuid.UUID, owner: uuid.UUID, title: str) -> CtemCase:
     )
 
 
-async def _join(session: Any, case: CtemCase, host: str) -> None:
+async def _join(
+    session: Any, case: CtemCase, host: str, *, is_open: bool = True, external_id: str | None = None
+) -> None:
     signal = CtemSignal(
         id=uuid.uuid4(),
         organization_id=case.organization_id,
@@ -81,6 +86,7 @@ async def _join(session: Any, case: CtemCase, host: str) -> None:
         trigger_path="new_vulnerability",
         lens="inside",
         source_provider="defender",
+        source_external_id=external_id,
         subject_kind="asset",
         subject_ref=host,
         dedupe_key=f"signal-{uuid.uuid4().hex[:8]}",
@@ -95,7 +101,7 @@ async def _join(session: Any, case: CtemCase, host: str) -> None:
         seen_count=1,
     )
     session.add(signal)
-    session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
+    session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=is_open))
 
 
 async def _inventory(session: Any, org: uuid.UUID, owner: uuid.UUID, hosts: dict[str, tuple[str, str]]) -> None:
@@ -192,3 +198,99 @@ async def test_every_surface_gives_one_count(
             listed = [view.issues[f"signal:{m}"] for m in members]
             assert rules.aggregates(listed)["asset_count"] == expected
             assert {a for i in listed for a in i.assets} == {a["name"] for a in page["asset_table"]["rows"]}
+
+
+async def test_closed_members_count_and_rows_no_member_names_are_counted_apart() -> None:
+    """An open case with a member closed at source, a joined device and a finding on a record no member names."""
+    chrome = {"ws-1": "120.0", "ws-2": "120.0", "ws-closed": "121.0", "ws-joined": "120.0", "ws-finding": "121.0"}
+    hosts = [
+        {
+            "name": name,
+            "category": "host",
+            "source": "intune",
+            "external_id": f"intune-{name}",
+            "last_seen": NOW.isoformat(),
+            "software": [{"vendor": "Google", "product": "Chrome", "version": version}],
+        }
+        for name, version in chrome.items()
+    ]
+    async with scratch_database("ctemhostscope6596", tables=ALL_TABLES, extensions=("vector",)) as db:
+        async with db.sessions() as session:
+            org = Organization(id=uuid.uuid4(), name="Fake estate", role="primary", relationship=None)
+            admin = User(
+                id=uuid.uuid4(),
+                email=f"admin-{uuid.uuid4().hex[:8]}@test.local",
+                full_name="Admin",
+                hashed_password="x",
+                role="admin",
+            )
+            session.add_all([org, admin])
+            await session.flush()
+            session.add(
+                OrganizationProfileRecord(
+                    organization_id=org.id, revision=1, profile={"assets_exposure": hosts}, source="api"
+                )
+            )
+            await session.flush()
+            assert await asset_store.ensure_built(session) == org.id
+            keys = (await session.execute(select(OrganizationAsset.canonical_key))).scalars().all()
+            session.add_all(
+                OrganizationAssetOwner(
+                    organization_id=org.id, subject_kind="asset", subject_key=k, owner_user_id=admin.id, origin="person"
+                )
+                for k in keys
+            )
+            finding = ef.FindingRow(
+                asset_key="ws-finding",
+                finding_key=f"{CVE}:chrome",
+                kind="vulnerability",
+                external_id="finding-1",
+                severity="high",
+                installed_version="120.0",
+                software_vendor="Google",
+                software_product="Chrome",
+                title=f"{CVE} in Google Chrome",
+                identity_keys=("ws-finding",),
+            )
+            done = await ef.record(
+                session,
+                organization_id=org.id,
+                provider="defender",
+                source_kind="sync",
+                integration_id="defender-1",
+                rows={"ws-finding": [finding]},
+                now=NOW,
+            )
+            assert done.errors == 0
+            case = _case(org.id, admin.id, f"Patch {CVE} on 9 devices")
+            case.fixed_versions = {"Google Chrome": "121.0"}
+            session.add(case)
+            await session.flush()
+            await _join(session, case, "ws-1")
+            await _join(session, case, "ws-2")
+            await _join(session, case, "ws-closed", is_open=False, external_id="finding-1")
+            route = owner_of.Route(admin.id, "asset owner (9 of 9 affected assets)")
+            session.add(owner_of.owner_event(case.id, route, now=datetime(2026, 12, 1, tzinfo=UTC), actor="system"))
+            await session.commit()
+            case_id, admin_id = case.id, admin.id
+        async with db.sessions() as session:
+            await owner_of.route_open_cases(session, now=NOW)
+            await session.commit()
+        async with db.sessions() as session:
+            user = await session.get(User, admin_id)
+            page: dict[str, Any] = await api.get_ctem_case(case_id, Response(), session, user)
+    table = page["asset_table"]
+    # One scope: every device the members name, the one closed at source included.
+    assert page["title"] == f"Patch {CVE} on 3 devices"
+    assert page["owner_basis"]["affected"] == 3
+    assert page["asset_count"] == table["member_count"] == 3
+    assert page["open_asset_count"] == 2
+    # The table lists two more devices, and says why.
+    assert (table["joined_count"], table["finding_only_count"], table["total"]) == (1, 1, 5)
+    assert table["count_note"] == (
+        "3 named by the issues of the case (its device count), plus 1 the inventory runs below the fix, "
+        "1 only a source's finding names, on an inventory record no issue of the case names"
+    )
+    rows = {r["name"]: r for r in table["rows"]}
+    assert rows["ws-joined"]["joined"] is True and rows["ws-finding"]["added_by"] == "finding"
+    assert {n for n, r in rows.items() if not r["joined"] and r["added_by"] is None} == {"ws-1", "ws-2", "ws-closed"}

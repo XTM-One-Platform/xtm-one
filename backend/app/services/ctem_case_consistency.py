@@ -156,7 +156,9 @@ def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str
     if not (answer.get("led_by_checks") or kind in CHECK_KINDS):
         return set()
     rows = list(answer.get("rows") or [])
-    total = int(answer.get("member_count") or 0) + int((answer.get("ids_only") or {}).get("count") or 0)
+    # Every row but the joined ones, as the fold counts the assets a check must cover.
+    total = int(answer.get("total") or 0) - int(answer.get("joined_count") or 0)
+    total += int((answer.get("ids_only") or {}).get("count") or 0)
     names = {" ".join(str(n).split()).casefold() for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
     return {
         i

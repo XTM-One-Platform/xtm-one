@@ -41,6 +41,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+#: ``added_by`` of a row no member of the case names (#6596).
+ADDED_BY_FINDING = "finding"
+ADDED_BY_VALIDATION = "validation"
 #: The most rows the table answers; the rest are counted in ``more``.
 MAX_ROWS = 500
 #: The most rows an agent's case read carries (``get_ctem_case``), under its answer budget; the rest in ``more``.
@@ -141,6 +144,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "accepted": False,
         # #6338: a device the case's signals do not name, joined from the inventory below the fix.
         "joined": False,
+        # #6596: a row no member of the case names, added for a source's finding or for a host a validation ran on.
+        "added_by": None,
         # #6414: a device the scope gate matched for the case's signals (a name match, not confirmed by an
         # owner), carried when nothing else names a device of the case: never a silent empty table.
         "inferred": False,
@@ -761,6 +766,7 @@ def fold(
     speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``.
     """
     from app.services import ctem_case_check_evidence as evidence
+    from app.services.ctem_case_assets import PROVENANCE_ISSUE
 
     product_fixes = list(products)
     product_names = [p for p, _ in product_fixes]
@@ -792,7 +798,15 @@ def fold(
             ids_only.setdefault("inventory", set()).add(name)
             continue
         key = f"id:{asset_id}" if asset_id else f"name:{_key(name)}"
+        first = key not in rows
         row = rows.setdefault(key, _new_row(name, asset_id))
+        joined_here = asset.get("joined_from") == "inventory"
+        # #6596: every row but a joined one and an attached host is a device a member of the case names.
+        attached_here = not joined_here and asset.get("provenance", PROVENANCE_ISSUE) != PROVENANCE_ISSUE
+        if not joined_here and not attached_here:
+            row["joined"], row["added_by"] = False, None
+        elif first and attached_here:
+            row["added_by"] = ADDED_BY_VALIDATION
         row["in_inventory"] = bool(asset.get("in_inventory", asset_id is not None))
         if asset_id is None and asset.get("ambiguous"):
             # #6386: carried from the named-row resolution (#4417), never dropped on the way to the table.
@@ -821,7 +835,7 @@ def fold(
             row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:
             row["last_seen"] = (asset["asset_seen"][0] or {}).get("seen_at")
-        if asset.get("joined_from") == "inventory":
+        if joined_here and first:
             # #6338: a device the case's signals do not name, joined because the inventory runs it below the fix.
             row["joined"] = True
         _merge_score(
@@ -849,6 +863,7 @@ def fold(
         key = found
         if key not in rows:
             rows[key] = _new_row(name or str(asset_id), str(asset_id) if asset_id else None)
+            rows[key]["added_by"] = ADDED_BY_FINDING
             _index(key, [name])
         _with_source(rows[key], finding, product_names)
 
@@ -973,6 +988,8 @@ def fold(
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
     joined = sum(1 for r in ordered if r.get("joined"))
+    on_findings = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_FINDING)
+    on_validations = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_VALIDATION)
     ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
     from app.services import ctem_case_versions as case_versions
 
@@ -1010,12 +1027,39 @@ def fold(
         # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
         # the fix: the table counts them, the case's running versions (its members) do not.
         "joined_count": joined,
-        "member_count": total - joined,
+        # #6596: the devices the members of the case name: its device count, as its title, its owner ratio and
+        # ``asset_count`` give it. The rows no member names are counted apart, and ``count_note`` says them.
+        "member_count": total - joined - on_findings - on_validations,
+        "finding_only_count": on_findings,
+        "validation_only_count": on_validations,
+        "count_note": count_note(
+            total - joined - on_findings - on_validations,
+            joined=joined,
+            on_findings=on_findings,
+            on_validations=on_validations,
+        ),
         # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
         "ambiguous_count": ambiguous,
         # #6414: the rows carried from the scope gate's name matches (not confirmed by an owner).
         "inferred_count": sum(1 for r in ordered if r.get("inferred")),
     }
+
+
+def count_note(members: int, *, joined: int = 0, on_findings: int = 0, on_validations: int = 0) -> str | None:
+    """Why the table lists more devices than the case counts (#6596, pure); ``None`` when it does not."""
+    parts = [
+        f"{count} {why}"
+        for count, why in (
+            (joined, "the inventory runs below the fix"),
+            (on_findings, "only a source's finding names, on an inventory record no issue of the case names"),
+            (on_validations, "only a validation ran on"),
+        )
+        if count
+    ]
+    if not parts:
+        return None
+    head = f"{members} named by the issues of the case (its device count)" if members else "no issue names a device"
+    return f"{head}, plus {', '.join(parts)}"
 
 
 async def _signals_of(db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID) -> list[tuple[str, str]]:

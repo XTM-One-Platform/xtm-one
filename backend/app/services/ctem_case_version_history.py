@@ -276,10 +276,10 @@ def inventory_asset_count(events: Iterable[Any]) -> dict[str, Any] | None:
 #: Why a case with no asset on its issues has no count.
 NO_COUNT_NOT_UPGRADE = "the visible issues name no asset and the fix names no product the inventory matches"
 NO_COUNT_NOT_READ = "the visible issues name no asset and the inventory was not read for this case yet"
-#: #4991: a closed case closed its issues with it, and the list counts the assets of open issues only.
+#: #4991: a closed case whose issues, open or closed (#6596), name no asset this reader sees.
 NO_COUNT_CLOSED = (
-    "the case is closed and its issues were closed with it: the list counts the assets of open issues only; "
-    "the case read lists the assets the case was about"
+    "the case is closed and the issues you can see name no asset; "
+    "the case read lists the assets the case was about, when any is known"
 )
 NO_COUNT_RESTRICTED = (
     "some open issues of the case are not readable with their details for this reader and the "

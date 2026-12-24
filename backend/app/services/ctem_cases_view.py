@@ -1594,6 +1594,13 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         view.issues[_member_id(r)] for r in visible if counts_for_facts(case.state, r) and _member_id(r) in view.issues
     ]
     agg = rules.aggregates(details)
+    # One device count (#6596): a member closed at source is still a device of the case, as its title, its owner
+    # ratio and its asset table count it. The devices of the open members alone are ``open_asset_count``.
+    open_assets = 0 if case.state in CLOSED_STATES else agg["asset_count"]
+    members = [view.issues[_member_id(r)] for r in visible if _member_id(r) in view.issues]
+    agg["asset_count"] = rules.aggregates(members)["asset_count"]
+    if agg["asset_count"]:
+        agg["opened_on"] = []
     # One KEV CVE is counted once, from its product member, when a signal names it too (#2041).
     agg["kev_count"] = kev_count(details)
     # Open product members this viewer has no details of (hidden by scope, or seen before from a
@@ -1656,6 +1663,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "members_facts_unread": unread,
         "facts_reason": FACTS_UNREAD_REASON if unread else None,
         "asset_count": agg["asset_count"],
+        # The devices an open member still names (#6596), 0 on a closed case, null when the details are restricted.
+        "open_asset_count": None if without_details else open_assets,
         "primary_asset_count": agg["primary_asset_count"],
         "inferred_primary_asset_count": agg["inferred_primary_asset_count"],
         "primary_asset_basis": PRIMARY_ASSET_BASIS,
