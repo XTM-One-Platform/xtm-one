@@ -79,7 +79,7 @@ LIST_POLL_SECONDS = 0.25
 DECODED_VIEWS_MAX = 16
 #: #6299: the decoded states of one viewer's view kept: the current one, and the one before for a read already
 #: started on it. Every rebuild has another digest, so one viewer filled the whole memo with old states: on
-#: ctem.one the worker held 64,425 issues, 15 copies of one view of 4,289.
+#: ctem.one one worker process held 64,425 issues, about 15 times the 4,289 of one view.
 DECODED_VIEW_STATES = 2
 #: How long a viewer's previous view is KEPT (#2232): a build after a case-opening drain outlived
 #: :data:`VIEW_TTL_SECONDS` on ctem.one, and an hour still left a 503 when rollouts killed the builds
