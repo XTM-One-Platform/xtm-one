@@ -712,29 +712,17 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
     return expired
 
 
-async def close_without_retest_answered(db: AsyncSession, case_id: uuid.UUID) -> bool:
-    """Whether a person decided to close the case without its passing re-test (#1675, #4636).
+async def close_without_retest_answered(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether a person decided to close the case without its passing re-test (#1675, #4636, #6601).
 
-    Read from the case's gate events (``ctem_case_loop.record_gate``: kind
-    ``gate``, the key in ``from_value``, the outcome in ``to_value``, the option in
-    ``evidence``): the ``ctem.close_without_retest`` decision answered, or any
-    ``ctem.`` gate answered with the option ``close_not_exposed`` (one card per
-    intent, #4636: no second close card after a person chose the close). The agent
-    read the answer and decided to close; the rule never refuses that decision.
+    The newest answer on the close decides (``ctem_close_decision.newest_close_answer``): the
+    ``ctem.close_without_retest`` card, or the option ``close_not_exposed`` on another ``ctem.`` gate (one card
+    per intent, #4636). An answer that declined the close, or words nobody read yet, is no close.
     """
-    rows = await db.scalars(
-        select(CtemCaseEvent).where(
-            CtemCaseEvent.case_id == case_id,
-            CtemCaseEvent.kind == "gate",
-            CtemCaseEvent.to_value == "answered",
-            CtemCaseEvent.from_value.like("ctem.%"),
-        )
-    )
-    return any(
-        row.to_value == "answered"
-        and (row.from_value == rules.CLOSE_WITHOUT_RETEST_GATE or rules.closes_on_word(row.evidence))
-        for row in rows
-    )
+    from app.services import ctem_close_decision as close_decision
+
+    newest = await close_decision.newest_close_answer(db, case)
+    return newest is not None and newest.verdict == close_decision.CLOSES
 
 
 def _settled_flag(records: list[dict[str, Any]], record: dict[str, Any] | None) -> bool | None:
@@ -855,6 +843,8 @@ async def update_case(
     acceptance_answered: bool = False,
     acting_agent: str | None = None,
     decided_in_words_by: str | None = None,
+    closed_by_level: str = "",
+    close_held: str = "",
     side_report: list[dict[str, Any]] | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
@@ -889,8 +879,12 @@ async def update_case(
     own words (``ctem_gate_answer.person_answered_decision``: answered, a user id, no component on their behalf)
     and the agent read a close in them: a dismissal or a close without its re-test is that person's decision, as
     the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here. On a
-    ``not_relevant`` close it is also the person who chose the close option of any decision of this case (#6506,
+    ``resolved`` close it is also the person who chose the close option of any decision of this case (#6506, #6601,
     ``ctem_gate_answer.answered_close``).
+
+    *closed_by_level* (#6601) is the level or the pin, and the fleet, the platform found lets this ``resolved``
+    close run without its re-test (``ctem_close_decision.level_close``); *close_held* why it does not, for the
+    refusal. Never set from what an agent wrote.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -950,7 +944,11 @@ async def update_case(
             )
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
-            answered = bool(decided_in_words_by) or await close_without_retest_answered(db, case.id)
+            answered = (
+                bool(decided_in_words_by)
+                or (state == "resolved" and bool(closed_by_level))
+                or await close_without_retest_answered(db, case)
+            )
         newest_scoping: dict[str, Any] | None = None
         gate_answered = False
         if state == "resolved" and resolution_kind == rules.NOT_RELEVANT and actor_kind == "agent":
@@ -977,6 +975,7 @@ async def update_case(
             acceptance_answered=acceptance_answered,
             scoping=newest_scoping,
             gate_answered=gate_answered,
+            close_held=close_held,
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
             from app.services import ctem_case_side_findings as side

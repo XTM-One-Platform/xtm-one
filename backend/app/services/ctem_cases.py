@@ -129,6 +129,33 @@ def chooses_close(option: object, label: object = None) -> bool:
     return False
 
 
+#: On the ``ctem.close_without_retest`` card alone, an approval of what the card proposes is the close (#6601):
+#: "Approve", "Confirm the close", "Accept and close", "Yes, close the case", "Close with the gaps written". An
+#: approval of something else ("Approve one more test", "Accept the risk") is not.
+_CLOSE_APPROVED = re.compile(
+    r"^(?:[a-z0-9][.):] )?(?:"
+    r"(?:approved?|accept(?:ed)?|confirm(?:ed)?|agreed?|yes|ok(?:ay)?|go ahead|proceed)"
+    r"(?:[ ,.:;!]*$|[ ,.:;]+(?:(?:and|to|with|the|this|that|case|proposed|yes|you can)[ ,.:;]+)*"
+    r"(?:clos(?:e|es|ed|ing|ure)|without (?:the |a |its )?(?:passing )?(?:re ?)?test)\b)"
+    r"|close (?:with|anyway|despite)\b)"
+)
+#: A test asked before the close puts it off (#6601): "Yes, but test the untested techniques first".
+_CLOSE_TEST_FIRST = re.compile(r"\b(?:first|before|instead)\b")
+
+
+def approves_close(option: object, label: object = None) -> bool:
+    """Whether the option chosen on the ``ctem.close_without_retest`` card approves the close (#6601). Pure.
+
+    Read on that card only, beside :func:`chooses_close`: the card asks for the close, so an approval is the
+    close. The *label* is what the person read; the key counts when the card gave none. A refusal, a put-off or a
+    test asked first is not an approval.
+    """
+    texts = [_OPTION_SEPARATORS.sub(" ", str(value or "").strip().lower()) for value in (option, label)]
+    if any(p.search(t) for t in texts for p in (_CLOSE_REFUSED, _CLOSE_PUT_OFF, _CLOSE_TEST_FIRST)):
+        return False
+    return _CLOSE_APPROVED.search(texts[1] or texts[0]) is not None
+
+
 class CaseRuleError(ValueError):
     """A transition or an edit the state rules refuse; the message says why."""
 
@@ -847,6 +874,7 @@ def check_transition(
     acceptance_answered: bool = False,
     scoping: Mapping[str, Any] | None = None,
     gate_answered: bool = False,
+    close_held: str = "",
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
 
@@ -855,10 +883,10 @@ def check_transition(
     there on a ticket or a decision without one). A case with a
     validation plan resolves, or goes to ``mitigated_watching``, only when its
     newest validation reference passed (#857): free-text evidence is not proof,
-    unless a person decided otherwise (#1675): a person's own move, or a
-    ``ctem.close_without_retest`` decision answered on the case, or any ``ctem.`` gate of the case a person
-    answered with the option ``close_not_exposed`` (#4636; *close_without_retest_answered*), lets it close
-    without the re-test.
+    unless the close was decided otherwise (#1675; *close_without_retest_answered*): a person's own move, the
+    newest answer on the case's close when it chose the close (``ctem_close_decision``, #6601: the
+    ``ctem.close_without_retest`` card, or ``close_not_exposed`` on another gate, #4636), or, for ``resolved``
+    alone, the autonomy level of the fleet that owns the case. *close_held* says why neither did.
     ``resolution_kind`` ``dismissed`` (#2252) is a person's decision: a
     person's own move, or a gate of the case a person answered with the option
     ``reject_and_close`` (*dismissal_answered*); it closes to ``resolved``
@@ -904,6 +932,7 @@ def check_transition(
         raise CaseRuleError("resolving a case needs evidence (a ticket, a change or a validation run)")
     proven = passing(latest_validation(validations))
     decided = actor_kind == "user" or close_without_retest_answered
+    held = f"; {close_held}" if close_held else ""
     scoping_close = target == "resolved" and resolution_kind == NOT_RELEVANT
     if scoping_close and actor_kind == "agent" and not gate_answered:
         refusal = not_relevant_close_refusal(scoping)
@@ -916,7 +945,7 @@ def check_transition(
         and not decided
         and not scoping_close
     ):
-        raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
+        raise CaseRuleError(f"this case has a validation plan: it closes only on a passing validation reference{held}")
     if (
         target == "resolved"
         and actor_kind == "agent"
@@ -927,7 +956,7 @@ def check_transition(
     ):
         raise CaseRuleError(
             "a control_decay case resolves only on a passing validation reference of the control (a declared "
-            "or recorded control is not proof it works): run the validation, or file ctem.close_without_retest"
+            f"or recorded control is not proof it works): run the validation, or file ctem.close_without_retest{held}"
         )
     if target == "mitigated_watching" and not proven and not decided:
         raise CaseRuleError("mitigated, watching needs a passing validation reference of the mitigation")

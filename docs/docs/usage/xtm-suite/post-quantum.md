@@ -71,6 +71,6 @@ Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values
 
 ## Closing a migration case
 
-A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A post-quantum readiness case closes when an attack surface pass reads every endpoint of its group hybrid. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open; only a person with the right to close without a retest can close it that way.
+A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A post-quantum readiness case closes when an attack surface pass reads every endpoint of its group hybrid. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open until a person decides to close it without one. A fleet whose autonomy level runs that decision alone (Low or Full autonomous) can close it too, unless a person asked to test first or the last retest failed.
 
 A FIPS-validated deployment whose validated module does not include ML-KEM keeps classical key exchange until a validated module does: it is recorded as an accepted risk with an owner and an expiry, never as fixed.

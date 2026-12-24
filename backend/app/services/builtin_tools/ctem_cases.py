@@ -1086,6 +1086,48 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     )
 
 
+def _inconclusive_why(
+    remediation_kind: str | None,
+    evidence_type: str | None,
+    *,
+    protocol_mismatch: bool = False,
+    partial_run: bool = False,
+    partial_note: str = "",
+) -> str:
+    """Why a passing result was recorded inconclusive and what would resolve the case (#6601). Pure.
+
+    The version sentences are said only of a case whose remediation is a version (``VERSION_REMEDIATIONS``).
+    """
+    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+
+    if protocol_mismatch:
+        return (
+            "recorded as inconclusive: the case stays open; only a check that read the exposed port(s) over their "
+            "own protocol (an Nmap -sU or service UDP probe for a UDP port) resolves it"
+        )
+    if (remediation_kind or "") in VERSION_REMEDIATIONS:
+        if evidence_type == "validation":
+            return (
+                "recorded as inconclusive validation evidence: a patch or upgrade case resolves only on remediation "
+                "evidence (a version inventory showing every in-scope endpoint at or above the fixed build, "
+                "evidence_type remediation)"
+            )
+        return (
+            "recorded as inconclusive: the case stays open with its remediation; only a check proving the fixed "
+            "version resolves it"
+        )
+    if partial_run:
+        named = f" ({partial_note.strip()})" if partial_note.strip() else ""
+        return (
+            f"recorded as inconclusive: the run covers only part of the threat{named}; the case stays open. A run "
+            "that plays every technique, with none left untested, is conclusive"
+        )
+    return (
+        "recorded as inconclusive: the case stays open with its remediation; only a conclusive passing check of the "
+        "exposure resolves it"
+    )
+
+
 def _written(event: Any) -> dict[str, Any]:
     """One history entry a write added, as the compact update answer names it (#2092).
 
@@ -1924,9 +1966,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
                 # #6279: a close (dismissed, or without its re-test) a person decided in their own words is applied
                 # from that answered decision, checked for provenance only; the agent read the words by meaning.
-                # #6506: the close option they chose counts the same for a resolved, not_relevant close only: it
-                # never stands for the passing re-test of a mitigated case.
+                # #6506, #6601: the close option they chose counts the same for a resolved close: it never stands
+                # for the passing re-test of a mitigated case.
+                from app.services import ctem_close_decision as close_decision
+
                 decided_in_words_by: str | None = None
+                resolving = str(state or "").strip() == "resolved"
+                owes_retest = str(resolution_kind or "").strip() not in (rules.NOT_RELEVANT, rules.DISMISSED)
                 if (
                     not accepting
                     and str(decision_item_id or "").strip()
@@ -1935,16 +1981,60 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
 
                     closer, in_words, decided = await answered_close(db, case, decision_item_id)
-                    not_relevant = (str(state or "").strip(), str(resolution_kind or "").strip()) == (
-                        "resolved",
-                        rules.NOT_RELEVANT,
-                    )
-                    if closer and (in_words or not_relevant):
+                    if closer and (in_words or resolving):
+                        # #6601: an older close never survives a newer answer that declined it.
+                        superseded = await close_decision.superseded_refusal(db, case, decided) if owes_retest else None
+                        if superseded:
+                            raise rules.CaseRuleError(superseded)
                         decided_in_words_by = closer
-                    if closer and not_relevant:
+                    if closer and resolving:
                         # The history names the person and the decision, after the agent's own evidence.
                         by = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=closer, item=decided.id)
                         evidence = f"{evidence.strip()[:1700]} ({by})" if evidence.strip() else by
+                # #6601: a close without its re-test the fleet's own level lets run. The platform computes it for
+                # the fleet that owns the case, pins included; the outcome an agent writes is never trusted, and
+                # one the conditions do not support is refused here, before anything is written.
+                level_by = close_held = ""
+                level_gate = (
+                    isinstance(gate, dict)
+                    and str(gate.get("key") or "").strip() == rules.CLOSE_WITHOUT_RETEST_GATE
+                    and str(gate.get("outcome") or "") == "passed_automatically"
+                )
+                unproven = (
+                    resolving
+                    and owes_retest
+                    and case.state != "resolved"
+                    and (
+                        bool(getattr(case, "validation_plan", False))
+                        or getattr(case, "trigger_path", None) == rules.CONTROL_DECAY_PATH
+                    )
+                    and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
+                )
+                if level_gate and state and not resolving:
+                    raise rules.CaseRuleError(
+                        f"{rules.CLOSE_WITHOUT_RETEST_GATE} passed automatically closes a case as resolved only, "
+                        f"never {state}"
+                    )
+                if level_gate or (
+                    unproven and not decided_in_words_by and not await store.close_without_retest_answered(db, case)
+                ):
+                    level = await close_decision.level_close(
+                        db,
+                        case,
+                        history=before,
+                        gate_state=lambda: _gate_state(db, case, rules.CLOSE_WITHOUT_RETEST_GATE),
+                        order_checked=level_gate,
+                    )
+                    if level_gate and level.refusal:
+                        raise rules.CaseRuleError(
+                            f"{rules.CLOSE_WITHOUT_RETEST_GATE} did not pass automatically: {level.refusal}"
+                        )
+                    if level_gate:
+                        gate = {**(gate or {}), "by": level.by}
+                    if unproven and not decided_in_words_by:
+                        level_by, close_held = level.by, level.refusal
+                        if level_by and evidence.strip():
+                            evidence = f"{evidence.strip()[:1700]} (closed without a re-test by {level_by})"
                 if findings:
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []
@@ -1984,6 +2074,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     relevance=relevance,
                     exposure_read=exposure_read,
                     decided_in_words_by=decided_in_words_by,
+                    closed_by_level=level_by,
+                    close_held=close_held,
                     events=owner_events,
                     recorded_for=str(scope) if scope else None,
                     acceptance_answered=accepting,
@@ -2029,6 +2121,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if not isinstance(attack_path, dict):
                         raise rules.CaseRuleError("attack_path must be an object with its origin")
                     case_loop.record_attack_path(db, case, attack_path, actor=agent_id)
+                if level_by and not level_gate:
+                    # #6601: the history names the level or the pin that closed the case, whatever the agent wrote.
+                    passed = {"key": rules.CLOSE_WITHOUT_RETEST_GATE, "outcome": "passed_automatically", "by": level_by}
+                    if not _same_gate(before, passed):
+                        case_loop.record_gate(
+                            db, case, key=passed["key"], outcome=passed["outcome"], by=level_by, actor=agent_id
+                        )
                 if gate is not None and not isinstance(gate, dict):
                     raise rules.CaseRuleError("gate must be an object with key and outcome")
                 if gate is not None and _same_gate(before, gate):
@@ -2499,23 +2598,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 elif hint := note_not_parsed_hint(case.remediation_kind, note):
                     answer["note_not_parsed"] = hint
                 if result in rules.PASSING_RESULTS and newest.get("conclusive") is False:
-                    answer["inconclusive"] = (
-                        "recorded as inconclusive: the case stays open with its remediation; only a check "
-                        "proving the fixed version resolves it"
+                    covered_part = (partial is not None and partial["conclusive"] is False) or bool(listed)
+                    answer["inconclusive"] = _inconclusive_why(
+                        case.remediation_kind,
+                        newest.get("evidence_type"),
+                        protocol_mismatch=bool(mismatch),
+                        partial_run=covered_part,
+                        partial_note=str((partial or {}).get("note") or ""),
                     )
-                    if mismatch:
-                        answer["inconclusive"] = (
-                            "recorded as inconclusive: the case stays open; only a check that read the exposed "
-                            "port(s) over their own protocol (an Nmap -sU or service UDP probe for a UDP port) "
-                            "resolves it"
-                        )
-                    if newest.get("evidence_type") == "validation":
-                        answer["inconclusive"] = (
-                            "recorded as inconclusive validation evidence: a patch or upgrade case resolves only on "
-                            "remediation "
-                            "evidence (a version inventory showing every in-scope endpoint at or above the fixed "
-                            "build, evidence_type remediation)"
-                        )
                 return _dump(answer)
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}. Nothing was changed."
@@ -5184,7 +5274,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="update_ctem_case",
             description=(
                 "Change a CTEM case; applied_change: gate ctem.production_change. "
-                "Needs: resolved evidence, reopen reason, dismissed a person, accepted_risk decision_item_id. "
+                "Needs: resolved evidence (no re-test: fleet level or decision_item_id), reopen reason, dismissed a person, accepted_risk decision_item_id. "
                 "Owner: a person or a team (find_ctem_case_owner). reason, evidence <=2000. Busy: retry."
             ),
             input_schema={
@@ -5268,7 +5358,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "scenario": {
                         "type": "object",
                         "description": (
-                            "Scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
+                            "scenario_id, name, url, techniques_total/_playable, playable_tests, "
                             "incompatible_/missing_/disabled_techniques (ids, or {id, reason}; safety-disabled "
                             "is never missing), incompatible_reason, unsafe_steps, completion_ran"
                         ),
@@ -5304,7 +5394,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "id": {"type": "string"},
                             "assets": {
                                 "type": "string",
-                                "description": "Host names only, separated by , ; or newline; a part with words is not read",
+                                "description": "Host names only, separated by , ; or newline",
                             },
                             "status": {"type": "string", "enum": ["open", "answered"]},
                             "reader": {"type": "string", "enum": ["person", "agent", "none"]},

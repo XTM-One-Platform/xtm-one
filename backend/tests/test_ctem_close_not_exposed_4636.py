@@ -114,12 +114,17 @@ def test_the_close_option_is_read_by_key_or_label() -> None:
 
 async def test_a_close_option_on_the_validation_gate_counts_as_the_close_decision() -> None:
     db = _Db([_gate("ctem.validation.non_readonly", "close_not_exposed")])
-    assert await store.close_without_retest_answered(cast(Any, db), uuid.uuid4()) is True
+    assert await store.close_without_retest_answered(cast(Any, db), _case()) is True
 
 
-async def test_the_close_without_retest_gate_still_counts() -> None:
-    db = _Db([_gate("ctem.close_without_retest", "")])
-    assert await store.close_without_retest_answered(cast(Any, db), uuid.uuid4()) is True
+@pytest.mark.parametrize(
+    ("option", "closes_it"),
+    [("close_not_exposed", True), ("approve", True), ("close_with_gaps", True), ("test_more", False), ("", False)],
+)
+async def test_the_close_without_retest_gate_counts_when_its_option_is_the_close(option: str, closes_it: bool) -> None:
+    # #6601: an answer that declined the close, or words nobody read, is no close.
+    db = _Db([_gate("ctem.close_without_retest", option)])
+    assert await store.close_without_retest_answered(cast(Any, db), _case()) is closes_it
 
 
 @pytest.mark.parametrize(
@@ -131,7 +136,7 @@ async def test_the_close_without_retest_gate_still_counts() -> None:
     ],
 )
 async def test_no_close_answer_is_no_close_decision(gates: list[Any]) -> None:
-    assert await store.close_without_retest_answered(cast(Any, _Db(gates)), uuid.uuid4()) is False
+    assert await store.close_without_retest_answered(cast(Any, _Db(gates)), _case()) is False
 
 
 async def test_choosing_the_close_option_resolves_not_relevant_with_the_scan(closes: list[Any]) -> None:
