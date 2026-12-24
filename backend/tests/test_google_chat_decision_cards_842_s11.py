@@ -209,7 +209,7 @@ def router(monkeypatch):
     async def _load_view(_db, row, _user, _language):
         return _view(row)
 
-    answer = AsyncMock()
+    answer = AsyncMock(return_value={"status": "open"})
     monkeypatch.setattr(cards, "_row_for", _row_for)
     monkeypatch.setattr(cards, "load_view", _load_view)
     monkeypatch.setattr("app.services.decision_router.answer_decision", answer)

@@ -437,13 +437,17 @@ async def request_recheck(
         return False
 
 
-async def flag_joined_during_run(item_id: str) -> list[str]:
+async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[str]:
     """Flag a decision just filed when signals joined its case during the run that filed it (#6580); their ids.
 
     The run read the case before those signals: the new decision does not count them, and the join could not
     flag a decision that did not exist yet. A signal the decision names is counted. The loop is asked to run
-    again unless it was asked since the last of them joined. Reads and writes in its own session; never raises.
+    again unless it was asked since the last of them joined. Reads and writes in its own session, opened only
+    for a key that names a case; never raises.
     """
+    case_id = _case_id(correlation_key)
+    if case_id is None:
+        return []
     from app.core.database import async_session
     from app.models.assignment import AssignmentRun
     from app.models.ctem_case import CtemCase
@@ -455,8 +459,7 @@ async def flag_joined_during_run(item_id: str) -> list[str]:
     try:
         async with async_session() as db:
             item = await db.get(WorkItem, uuid.UUID(str(item_id)))
-            case_id = _case_id(getattr(item, "correlation_key", None)) if item is not None else None
-            if item is None or case_id is None:
+            if item is None:
                 return []
             run = await db.get(AssignmentRun, item.origin_run_id) if item.origin_run_id else None
             started = getattr(run, "started_at", None)

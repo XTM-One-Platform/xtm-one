@@ -161,11 +161,12 @@ async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.U
 
 
 def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None) -> None:
-    """Record on *signal* that its source closed it, or (``None``) reopened it (#6580)."""
+    """Record on *signal* that its source closed it, or (``None``) reopened it (#6580).
+
+    A reopening is stored as a null, not as an absent key: absent means never recorded (:func:`open_at_source`).
+    """
     decision = dict(signal.decision) if isinstance(signal.decision, dict) else {}
-    decision.pop(CLOSED_AT_SOURCE, None)
-    if closed_at is not None:
-        decision[CLOSED_AT_SOURCE] = closed_at.isoformat()
+    decision[CLOSED_AT_SOURCE] = closed_at.isoformat() if closed_at is not None else None
     signal.decision = decision
 
 
@@ -211,7 +212,10 @@ async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | Non
 
 
 async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
-    """How many signals standing behind *member* (its own and those folded into it) their source has not closed (#6580)."""
+    """How many signals standing behind *member* (its own and those folded into it) their source has not closed (#6580).
+
+    A signal closed before the mark existed carries none: its exposure finding, fixed at source, answers for it.
+    """
     rows = list(
         (
             await db.execute(
@@ -228,12 +232,36 @@ async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
     identity = member_identity(own) if own is not None else None
     ref = f"{SIGNAL_SOURCE}:{member.external_id}"
     count = 0
+    unrecorded: list[CtemSignal] = []
     for row in rows:
         decision = row.decision if isinstance(row.decision, dict) else {}
         same = row is own or decision.get(FOLDED_INTO) == ref or (identity and member_identity(row) == identity)
-        if same and not decision.get(CLOSED_AT_SOURCE):
-            count += 1
-    return count
+        if not same or decision.get(CLOSED_AT_SOURCE):
+            continue
+        count += 1
+        if CLOSED_AT_SOURCE not in decision:
+            unrecorded.append(row)
+    return count - await _fixed_findings(db, unrecorded) if unrecorded else count
+
+
+async def _fixed_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
+    """How many of *signals* (one organization) have an exposure finding at source, none of them open."""
+    from app.models.exposure_finding import ExposureFinding
+    from app.services.exposure_findings import of_signals
+
+    pairs = [((s.source_provider or "").lower(), s.source_external_id or "") for s in signals]
+    wanted = [pair for pair in pairs if all(pair)]
+    if not wanted:
+        return 0
+    found = await db.execute(
+        select(func.lower(ExposureFinding.source_provider), ExposureFinding.external_id, ExposureFinding.state).where(
+            ExposureFinding.organization_id == signals[0].organization_id, *of_signals(wanted)
+        )
+    )
+    states: dict[tuple[str, str], set[str]] = {}
+    for provider, external_id, state in found.all():
+        states.setdefault((str(provider), str(external_id)), set()).add(str(state))
+    return sum(states.get(pair) == {"fixed"} for pair in pairs)
 
 
 def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -> None:

@@ -129,7 +129,9 @@ GHSA ids, package, installed version, repository, file and the source's own entr
 Aikido keeps one entry per scanned branch, under one repository name). An entry that differs or is not known
 folds nothing, so two branches stay two members. Any other signal naming no CVE joins as its own member.
 A member closes at source only once its own signal and every signal folded into it closed there
-(`decision.closed_at_source`, `open_at_source`); until then a case note says how many are still open. The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
+(`decision.closed_at_source`, `open_at_source`); until then a case note says how many are still open. A signal
+closed before that mark existed carries no key at all: its exposure finding, `fixed` with none of its rows open,
+counts as its close. A reopening writes a null, so a reopened signal never reads as one of those. The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
 stored duplicates into the oldest member once, removes their member history rows, writes on the
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.

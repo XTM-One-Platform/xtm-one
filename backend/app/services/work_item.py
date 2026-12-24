@@ -2921,7 +2921,7 @@ async def create_work_item(
         # A signal that joined the case while this run was filing its decision outdates it at once (#6580).
         from app.services.ctem_decision_retarget import flag_joined_during_run
 
-        await flag_joined_during_run(item_id)
+        await flag_joined_during_run(item_id, key)
     if blockers:
         # Blocked on items whose pull requests are known: it waits for their build (#11711).
         from app.services.work_item_pull_requests import carry_to_blockers_pull_requests

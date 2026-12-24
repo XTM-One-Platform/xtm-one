@@ -22,6 +22,7 @@ import app.services.work_item as wi_service
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
 from app.services import ctem_case_issue_fold as fold
@@ -313,6 +314,37 @@ async def test_a_member_closes_only_once_every_folded_signal_closed_at_source(ad
         assert reopened == 1 and case.state != "resolved"
 
 
+@pytest.mark.parametrize(("states", "closed"), [(("fixed",), 1), (("open",), 0), (("fixed", "open"), 0), ((), 0)])
+async def test_a_folded_signal_closed_before_the_mark_existed_is_read_from_its_finding(
+    states: tuple[str, ...], closed: int
+) -> None:
+    org = uuid.uuid4()
+    async with _database() as db, db.sessions() as session:
+        case = await _case(session, _signal(org, "1", ghsa=CVE), state="analyzing")
+        repeat = _signal(org, "2", ghsa=CVE)
+        session.add(repeat)
+        await session.flush()
+        assert await loop.join_case(session, repeat, case, now=NOW)
+        assert fold.CLOSED_AT_SOURCE not in (repeat.decision or {})
+        for n, state in enumerate(states):
+            session.add(
+                ExposureFinding(
+                    organization_id=org,
+                    source_provider="aikido",
+                    asset_key=f"acme/portal-{n}",
+                    finding_key=CVE,
+                    kind="vulnerability",
+                    state=state,
+                    external_id="2",
+                )
+            )
+        await session.flush()
+        assert (
+            await loop.close_signal_members(session, organization_id=org, provider="aikido", external_id="1", now=NOW)
+            == closed
+        )
+
+
 async def test_the_stall_sweep_raises_a_case_whose_only_decision_a_signal_outdated() -> None:
     org = uuid.uuid4()
     async with _database() as db, db.sessions() as session:
@@ -352,8 +384,10 @@ async def test_a_signal_that_joined_during_the_run_outdates_the_decision_it_file
             await session.commit()
             case_id, item_id = case.id, item.id
         async with _pointed_at_db(db.sessions):
-            assert await retarget.flag_joined_during_run(str(item_id)) == [during]
-            assert await retarget.flag_joined_during_run(str(item_id)) == [], "a decision naming it is left alone"
+            key = f"ctem:mobilize:{case_id}"
+            assert await retarget.flag_joined_during_run(str(item_id), "dev:other") == [], "no case, no read"
+            assert await retarget.flag_joined_during_run(str(item_id), key) == [during]
+            assert await retarget.flag_joined_during_run(str(item_id), key) == [], "a decision naming it is left alone"
         async with db.sessions() as session:
             stored = await session.get(WorkItem, item_id)
             assert stored is not None and (stored.payload or {})[retarget.JOINED_SIGNALS_KEY] == [during]
