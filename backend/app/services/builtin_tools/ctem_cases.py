@@ -2125,6 +2125,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await db.commit()
                 committed = True
                 await case_loop.publish_pending(owner_events)
+                held_answers: list[dict[str, Any]] = []
+                if relevance is not None:
+                    from app.services.ctem_held_close import apply_held_answers
+
+                    # #6580: a close held for joined signals applies once this score says nothing changed.
+                    held_answers = await apply_held_answers(case.id)
                 if applied_change is not None:
                     # #6043: a gap card filed just before this change was recorded is settled, never deployed twice.
                     from app.services.work_item_case_decision_fold import settle_gaps_after_applied_change
@@ -2196,6 +2202,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
                             **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
                             **({"warning": exposure_warning} if exposure_warning else {}),
+                            # applied: the answer is on its way to the owner's run, no card to cancel or file.
+                            **({"held_answers": held_answers} if held_answers else {}),
                             **({"side_findings": side_written} if side_written else {}),
                             **({"cves_recorded": mapped_written} if mapped_written else {}),
                             **({"fixed_versions": case.fixed_versions} if fixes_written else {}),

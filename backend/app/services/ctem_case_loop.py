@@ -5588,6 +5588,37 @@ def _rule(value: Any, record: dict[str, Any]) -> str:
     return str(value)
 
 
+#: The most signals, or branches, one relevance record names (#6580).
+RELEVANCE_COVERAGE_MAX = 200
+
+
+def _coverage(value: Any, name: str) -> list[Any]:
+    if not isinstance(value, list) or len(value) > RELEVANCE_COVERAGE_MAX:
+        raise rules.CaseRuleError(f"relevance.{name} must be a list of at most {RELEVANCE_COVERAGE_MAX} entries")
+    return value
+
+
+def _branch_name(value: Any, where: str) -> str:
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    if not text or len(text) > 200:
+        raise rules.CaseRuleError(f"relevance.{where} must be a branch name")
+    return text
+
+
+def _counted_signals(value: Any) -> list[dict[str, Any]]:
+    """The case signals a score counts (#6580): ``[{id, branch}]``, ``branch`` null when it is not known."""
+    counted: list[dict[str, Any]] = []
+    for entry in _coverage(value, "signals"):
+        given = entry if isinstance(entry, dict) else {"id": entry}
+        try:
+            signal_id = str(uuid.UUID(str(given.get("id"))))
+        except ValueError as exc:
+            raise rules.CaseRuleError("relevance.signals entries need the id of a signal of the case") from exc
+        branch = given.get("branch")
+        counted.append({"id": signal_id, "branch": _branch_name(branch, "signals.branch") if branch else None})
+    return counted
+
+
 def relevance_record(relevance: Any) -> dict[str, Any]:
     """The relevance record a scoping verdict stores (#5329, #5355), checked.
 
@@ -5599,7 +5630,9 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     the threat by a name match alone), ``mapped_cves`` (``[{cve, basis, source}]``, the CVEs the case's
     advisory id maps to, #6263), ``below_bar_settled`` (#6415: the finalize step's flag on a threat not
     relevant, true when no unread fact can lift the score to the bar; the close guard of
-    ``ctem_cases.not_relevant_close_refusal`` reads it). *relevance* is the Threat Relevance Analyst's answer for the
+    ``ctem_cases.not_relevant_close_refusal`` reads it), ``signals`` (``[{id, branch}]``, the case signals the
+    score counts) and ``branches`` (the repository branches it covers), read to settle a close held for joined
+    signals (#6580, ``ctem_held_close``). *relevance* is the Threat Relevance Analyst's answer for the
     case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``
     required, ``relevant`` a boolean when given, the PIR figures when the analyst read a PIR.
     Raises :class:`ctem_cases.CaseRuleError`.
@@ -5634,6 +5667,10 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     if relevance.get("mapped_cves"):
         # #6263: the CVEs the analyst mapped the case's advisory id to, recorded on the case as well.
         record["mapped_cves"] = cve_mappings(relevance["mapped_cves"], "relevance.mapped_cves")
+    if relevance.get("signals"):
+        record["signals"] = _counted_signals(relevance["signals"])
+    if relevance.get("branches"):
+        record["branches"] = [_branch_name(b, "branches") for b in _coverage(relevance["branches"], "branches")]
     return record
 
 

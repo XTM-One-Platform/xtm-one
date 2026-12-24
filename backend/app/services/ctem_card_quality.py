@@ -148,8 +148,10 @@ def _platform_leads() -> tuple[str, ...]:
     """How the lines the platform writes on a gate card begin (version match, proofs, assets, measurement)."""
     from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
     from app.services import ctem_version_match as vm
+    from app.services.ctem_held_close import PREVIOUS_ANSWER_LEAD
 
     return (
+        PREVIOUS_ANSWER_LEAD,
         vm.LINE_LEAD,
         vm.BLIND_LEAD,
         vm.BELOW_FIXED_LEAD,
