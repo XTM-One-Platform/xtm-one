@@ -194,54 +194,57 @@ def _window_from_anchor(anchor: datetime, now: datetime, source: str) -> PoolWin
     )
 
 
-async def resolve_pool_window(db: AsyncSession | None) -> PoolWindow:
-    """Return the pool's current renewal window.
+async def resolve_year_window(db: AsyncSession, now: datetime) -> PoolWindow:
+    """The one-year window *now* falls in: the pool's, and the yearly license ceiling's.
 
-    Anchored on the Filigran license start date when one is readable, else on this
-    platform instance's creation date. With no session at all (a caller that
-    cannot query — the degraded path in ``quota.py``) the window falls back to
-    the calendar year, so the key is still stable and still renews annually; it
-    just may not sit on the license anniversary.
+    Anchored on the start date of the validated license when one is installed (a
+    license reissued mid-contract carries the same one), else on this platform
+    instance's creation date.
+    Raises when the license or the platform row cannot be read.
+    """
+    from app.api.v1.platform_settings_helpers import (
+        get_platform_settings as _load_ps,
+    )
+
+    ps = await _load_ps(db)
+    if settings.is_xtm_one:
+        from app.enterprise.licensing import get_xtm_license_info
+        from app.enterprise.xtm_ca import XTM_CA_PEM
+
+        info = get_xtm_license_info(
+            pem_from_env=settings.enterprise_license,
+            pem_from_db=ps.enterprise_license if ps else None,
+            ca_pem=XTM_CA_PEM,
+            platform_created_at=ps.created_at if ps else None,
+        )
+        # Only a cert that actually verified may anchor the window — an
+        # unvalidated PEM's dates are attacker-controlled, and moving the
+        # anniversary is worth a forged license on its own.
+        if info.license_validated and info.license_start_date:
+            return _window_from_anchor(info.license_start_date, now, "xtm_license")
+    if ps is not None and ps.created_at:
+        return _window_from_anchor(ps.created_at, now, "platform")
+    return _window_from_anchor(datetime(now.year, 1, 1, tzinfo=UTC), now, "calendar")
+
+
+async def resolve_pool_window(db: AsyncSession | None) -> PoolWindow:
+    """Return the pool's current renewal window (:func:`resolve_year_window`).
+
+    With no session at all (a caller that cannot query — the degraded path in
+    ``quota.py``) the window falls back to the calendar year, so the key is
+    still stable and still renews annually; it just may not sit on the license
+    anniversary.
 
     Never raises: a failure to read the license or the platform row degrades to
     the calendar year rather than blocking a refund on an error path.
     """
     now = datetime.now(UTC)
-    calendar_anchor = datetime(now.year, 1, 1, tzinfo=UTC)
-    if db is None:
-        return _window_from_anchor(calendar_anchor, now, "calendar")
-    try:
-        from app.api.v1.platform_settings_helpers import (
-            get_platform_settings as _load_ps,
-        )
-
-        ps = await _load_ps(db)
-        anchor: datetime | None = None
-        source = "platform"
-        if settings.is_xtm_one:
-            from app.enterprise.licensing import get_xtm_license_info
-            from app.enterprise.xtm_ca import XTM_CA_PEM
-
-            info = get_xtm_license_info(
-                pem_from_env=settings.enterprise_license,
-                pem_from_db=ps.enterprise_license if ps else None,
-                ca_pem=XTM_CA_PEM,
-                platform_created_at=ps.created_at if ps else None,
-            )
-            # Only a cert that actually verified may anchor the window — an
-            # unvalidated PEM's dates are attacker-controlled, and moving the
-            # anniversary is worth a forged license on its own.
-            if info.license_validated and info.license_start_date:
-                anchor = info.license_start_date
-                source = "xtm_license"
-        if anchor is None and ps is not None and ps.created_at:
-            anchor = ps.created_at
-        if anchor is None:
-            anchor, source = calendar_anchor, "calendar"
-        return _window_from_anchor(anchor, now, source)
-    except Exception:
-        logger.debug("Pool window resolution failed — using the calendar year", exc_info=True)
-        return _window_from_anchor(calendar_anchor, now, "calendar")
+    if db is not None:
+        try:
+            return await resolve_year_window(db, now)
+        except Exception:
+            logger.debug("Pool window resolution failed — using the calendar year", exc_info=True)
+    return _window_from_anchor(datetime(now.year, 1, 1, tzinfo=UTC), now, "calendar")
 
 
 # ---------------------------------------------------------------------------
@@ -980,5 +983,6 @@ __all__ = [
     "get_pool_status",
     "redeem_pool_recharge_code",
     "resolve_pool_window",
+    "resolve_year_window",
     "verify_support_code",
 ]

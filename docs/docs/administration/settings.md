@@ -457,7 +457,7 @@ An assignment run that no user can be attributed to (a company-managed assignmen
 
 ### Resetting the platform-wide usage
 
-The license ceilings (or, in copilot / dev mode, the platform-wide limit) are compared with the platform-wide usage counters: every action on the platform, whoever ran it, in the current day, month and year. No administrator action resets those counters - in XTM One mode they are what the license sells, so `Reset usage` on a user's page only ever resets that user's own counters.
+The license ceilings (or, in copilot / dev mode, the platform-wide limit) are compared with the platform-wide usage counters: every action on the platform, whoever ran it, in the current day, month and year. The year of a license ceiling runs from one [license anniversary](editions-and-licensing.md#the-included-allowance) to the next. No administrator action resets those counters - in XTM One mode they are what the license sells, so `Reset usage` on a user's page only ever resets that user's own counters.
 
 When a deployment needs its allowance back before the window turns over - typically a proof of concept that used it before the evaluation ended - Filigran support can issue a **reset code**. On the license banner at the top of the page, `Enter a support code` (administrators only) takes it, and the same dialog takes an `Agent Failure Pool` recharge code as well: the code says what it grants.
 

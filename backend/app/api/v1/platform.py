@@ -5641,7 +5641,6 @@ async def send_platform_chat_message(
         QuotaExceededError,
         check_agentic_quota,
         quota_payer,
-        seconds_until_period_reset,
     )
 
     try:
@@ -5651,7 +5650,7 @@ async def send_platform_chat_message(
         raise HTTPException(
             status_code=429,
             detail=str(exc),
-            headers={"Retry-After": str(seconds_until_period_reset(exc.period))},
+            headers={"Retry-After": str(exc.retry_after_seconds())},
         ) from exc
 
     # Pass all request headers — the resolver extracts scope values

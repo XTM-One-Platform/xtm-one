@@ -29,7 +29,7 @@ import uuid
 from collections.abc import AsyncIterable, Iterable
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -41,6 +41,9 @@ from app.core.utils import format_exception_message
 from app.models.group import Group, GroupMember
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
+
+if TYPE_CHECKING:
+    from app.services.license_year import LicenseYear
 
 logger = logging.getLogger(__name__)
 
@@ -388,12 +391,16 @@ class QuotaExceededError(Exception):
         period: str,
         model: str | None = None,
         note: str | None = None,
+        resets_at: datetime | None = None,
     ):
         self.quota_type = quota_type
         self.limit = limit
         self.current = current
         self.period = period
         self.model = model
+        # Set when the window does not end with the calendar period: the yearly
+        # license ceiling, which resets on the license anniversary.
+        self.resets_at = resets_at
         detail = f"{quota_type} quota exceeded"
         if model:
             detail += f" for model {model}"
@@ -401,6 +408,12 @@ class QuotaExceededError(Exception):
         if note:
             detail += f" — {note}"
         super().__init__(detail)
+
+    def retry_after_seconds(self) -> int:
+        """Seconds until the exceeded window resets (``Retry-After``), at least 60."""
+        if self.resets_at is None:
+            return seconds_until_period_reset(self.period)
+        return max(int((self.resets_at - _utcnow()).total_seconds()), 60)
 
 
 #: What an admin reads when a quota reset or a support-code recharge could not
@@ -1710,6 +1723,51 @@ async def _get_global_count(redis: Redis, usage_type: str, period_key: str) -> i
     return int(held) if held is not None else baseline
 
 
+async def _load_license_year(db: AsyncSession, redis: Redis, now: datetime) -> LicenseYear:
+    """The contract year the yearly license ceiling is counted in at *now*."""
+    from app.services.agent_failure_pool import PoolWindow, _add_years, resolve_year_window
+    from app.services.license_year import LicenseYear, year_starts
+
+    window = await resolve_year_window(db, now)
+    if window.start > now:
+        # A renewal installed ahead of its start date: until then, the year
+        # that ends on it.
+        window = PoolWindow(start=_add_years(window.start, -1), end=window.start, source=window.source)
+    return LicenseYear(window=window, starts=await year_starts(db, redis, window, now))
+
+
+async def _license_year_count(redis: Redis, year: LicenseYear, usage_type: str, now: datetime) -> int:
+    """The platform-wide count of *usage_type* in the contract year *year*."""
+    held = [await _get_global_count(redis, usage_type, key) for key in year.calendar_keys(now)]
+    return max(sum(held) - year.starts.get(usage_type, 0), 0)
+
+
+async def _platform_wide_agentic_usage(
+    db: AsyncSession, redis: Redis, period: str, now: datetime | None = None
+) -> tuple[int, int, datetime | None]:
+    """``(agentic, sandbox, resets_at)`` of the shared pool in the current *period*.
+
+    The one reader of what a platform-wide agentic ceiling is compared with. In
+    XTM One mode the year is the license's (``services/license_year.py``) and
+    ``resets_at`` its next anniversary; ``None`` for every other window, which
+    ends with its calendar period (:func:`seconds_until_period_reset`).
+    """
+    now = now or _utcnow()
+    if period == "yearly" and settings.is_xtm_one:
+        year = await _load_license_year(db, redis, now)
+        return (
+            await _license_year_count(redis, year, "agentic", now),
+            await _license_year_count(redis, year, "sandbox", now),
+            year.window.end,
+        )
+    period_key = _current_period_key(period, now)
+    return (
+        await _get_global_count(redis, "agentic", period_key),
+        await _get_global_count(redis, "sandbox", period_key),
+        None,
+    )
+
+
 # Counts one charge in the platform-wide counters of one quota type:
 # KEYS the counters of every period it reaches, ARGV[1] their expiry, ARGV[1+i]
 # the saved mark of KEYS[i] ('' when not read back). A counter Redis lost is
@@ -1917,13 +1975,11 @@ async def check_agentic_quota(
             for xtm_period, xtm_limit in ceilings.items():
                 if xtm_limit <= 0:
                     continue
-                xtm_period_key = _current_period_key(xtm_period)
-                xtm_current = await _get_global_count(redis, "agentic", xtm_period_key)
-                sandbox_current = await _get_global_count(redis, "sandbox", xtm_period_key)
+                xtm_current, sandbox_current, resets_at = await _platform_wide_agentic_usage(db, redis, xtm_period)
                 total = xtm_current + sandbox_current
                 if total >= xtm_limit:
                     note = f"{xtm_current} agentic + {sandbox_current} sandbox" if sandbox_current else None
-                    raise QuotaExceededError("agentic", xtm_limit, total, xtm_period, note=note)
+                    raise QuotaExceededError("agentic", xtm_limit, total, xtm_period, note=note, resets_at=resets_at)
 
         if user_id is None:
             return
@@ -3123,9 +3179,8 @@ async def get_user_quota_usage(
         # is folded in here as it is per user; the admin monitoring view keeps
         # the two apart.
         if qt == "agentic" and config and config.get("global"):
-            pool_count = await _get_global_count(redis, "agentic", period_key) + await _get_global_count(
-                redis, "sandbox", period_key
-            )
+            pool_agentic, pool_sandbox, _ = await _platform_wide_agentic_usage(db, redis, period)
+            pool_count = pool_agentic + pool_sandbox
             entries.append(
                 {
                     "usage_type": qt,
@@ -3194,7 +3249,8 @@ async def get_agentic_quota_periods(
     * else a platform-wide cap in that period (the license ceiling in XTM One
       mode, ``platform_limit`` in Copilot mode, or the ``global`` config that
       stands in for the per-user one): ``used`` is the shared pool, scope
-      ``global``;
+      ``global``, and the yearly license ceiling resets on the license
+      anniversary;
     * else no limit (``limit`` ``None``): ``used`` is the user's own count in
       that period.
 
@@ -3231,9 +3287,9 @@ async def get_agentic_quota_periods(
             )
             limit, scope = own_limit, "user"
         elif period in platform_caps:
-            used = await _get_global_count(redis, "agentic", period_key) + await _get_global_count(
-                redis, "sandbox", period_key
-            )
+            pool_agentic, pool_sandbox, anniversary = await _platform_wide_agentic_usage(db, redis, period, now)
+            used = pool_agentic + pool_sandbox
+            resets = anniversary or resets
             limit, scope = platform_caps[period], "global"
         else:
             if period == resolved_period:
@@ -3249,7 +3305,7 @@ async def get_agentic_quota_periods(
                 "used": int(used),
                 "limit": limit,
                 "scope": scope,
-                "resets_at": resets.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "resets_at": resets.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
         )
     return rows
@@ -3281,11 +3337,8 @@ async def platform_agentic_usage(db: AsyncSession, now: datetime | None = None) 
     for period, limit in caps.items():
         if limit <= 0:
             continue
-        period_key = _current_period_key(period, now)
-        used = await _get_global_count(redis, "agentic", period_key) + await _get_global_count(
-            redis, "sandbox", period_key
-        )
-        rows.append({"period": period, "used": int(used), "limit": int(limit)})
+        agentic, sandbox, _ = await _platform_wide_agentic_usage(db, redis, period, now)
+        rows.append({"period": period, "used": agentic + sandbox, "limit": int(limit)})
     return rows
 
 
@@ -4358,6 +4411,11 @@ async def reset_platform_quota_usage(
     ``QuotaClearBusyError`` before anything is cleared. The counters leave
     Redis through a stash, dropped once committed and put back otherwise.
 
+    In XTM One mode the yearly window is the license's: its usage is the
+    calendar-year counters it spans less a saved mark
+    (``services/license_year.py``), so the mark moves in the same transaction
+    and the contract year reads 0 too.
+
     A refund of a run charged before the reset lowers the fresh counter by one
     (never below zero, ``_decrement``): at most one action per run in flight.
 
@@ -4373,6 +4431,18 @@ async def reset_platform_quota_usage(
         {(quota_type, period, _current_period_key(period)) for quota_type in quota_types for period in periods}
     )
     redis = await redis_client()
+    # Read before the locks: a read-back of a counter Redis lost waits on them.
+    license_year: LicenseYear | None = None
+    carried: dict[str, int] = {}
+    if settings.is_xtm_one and any(period == "yearly" for _type, period, _key in slots):
+        from app.services.license_year import LICENSE_USAGE_TYPES, restart_year
+
+        now = _utcnow()
+        license_year = await _load_license_year(db, redis, now)
+        for quota_type in LICENSE_USAGE_TYPES:
+            if any(slot[:2] == (quota_type, "yearly") for slot in slots):
+                past = license_year.calendar_keys(now)[:-1]
+                carried[quota_type] = sum([await _get_global_count(redis, quota_type, key) for key in past])
     if not await _wait_for_flush_lock(db, redis):
         raise QuotaClearBusyError(QUOTA_CLEAR_BUSY_MESSAGE)
     if not await _wait_for_global_flush_lock(db):
@@ -4400,6 +4470,8 @@ async def reset_platform_quota_usage(
         live = {row["key"]: row["count"] for row in await _read_usage_rows(redis, keys)}
         seeds = {_global_usage_key(quota_type, key): saved.get((quota_type, key), 0) for quota_type, _p, key in slots}
         keys_cleared = await _stash_counters(redis, stash, keys, seeds)
+        if license_year is not None:
+            await restart_year(db, license_year, carried)
         await db.commit()
     except Exception:
         await _abandon_clear(db, redis)
@@ -4408,15 +4480,18 @@ async def reset_platform_quota_usage(
 
     counters: list[dict] = []
     for quota_type, period, period_key in slots:
+        previous = max(
+            live.get(_global_usage_key(quota_type, period_key), 0),
+            saved.get((quota_type, period_key), 0),
+        )
+        if license_year is not None and period == "yearly" and quota_type in carried:
+            previous = max(previous + carried[quota_type] - license_year.starts.get(quota_type, 0), 0)
         counters.append(
             {
                 "quota_type": quota_type,
                 "period": period,
                 "period_key": period_key,
-                "previous_count": max(
-                    live.get(_global_usage_key(quota_type, period_key), 0),
-                    saved.get((quota_type, period_key), 0),
-                ),
+                "previous_count": previous,
             }
         )
     logger.info(
@@ -4666,7 +4741,11 @@ async def get_platform_quota_monitoring(
             )
 
         current_total = sum(merged.values())
-        if is_global and limit_val is not None:
+        if is_global and limit_val is not None and qt == "agentic" and period == "yearly" and settings.is_xtm_one:
+            # Counted from the license anniversary: the users' rows above are
+            # calendar years, so they are no floor for it.
+            current_total, _sandbox, _resets_at = await _platform_wide_agentic_usage(db, redis, period)
+        elif is_global and limit_val is not None:
             # A platform-wide ceiling is enforced against the global counter,
             # which every charged run reaches - a run with no account behind
             # it included, which has no user row above, read the way

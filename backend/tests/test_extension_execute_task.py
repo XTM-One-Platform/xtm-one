@@ -135,7 +135,7 @@ def test_quota_exceeded_returns_429_with_retry_after():
     with (
         patch.object(extension_mod, "get_user_group_ids", new_callable=AsyncMock, return_value=[]),
         patch.object(extension_mod, "check_agentic_quota", new_callable=AsyncMock, side_effect=exc),
-        patch.object(extension_mod, "seconds_until_period_reset", return_value=3600),
+        patch.object(QuotaExceededError, "retry_after_seconds", return_value=3600),
         _client() as c,
     ):
         resp = c.post("/api/v1/extension/execute-task", json=_VALID_BODY)
