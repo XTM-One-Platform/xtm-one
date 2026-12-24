@@ -14942,6 +14942,8 @@
   "Unlink {name}": "{name} のリンクを解除",
   "Messages from agents": "エージェントからのメッセージ",
   "Your answer": "あなたの回答",
+  "Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.": "回答は記録されましたが、まだ適用されていません。これ以上の送信は不要です。「再確認」は {agent} に送信されます。",
+  "Your answer is already recorded. To send another one, use Change the answer on the card.": "回答はすでに記録されています。別の回答を送信するには、カードで回答を変更してください。",
   "Open your day, your notifications and your assistant from your home screen, full screen, like an app.": "ホーム画面から今日の予定、通知、アシスタントを全画面で、アプリのように開けます。",
   "Not notified yet": "まだ通知はありません",
   "QR code of {url}": "{url} の QR コード",
