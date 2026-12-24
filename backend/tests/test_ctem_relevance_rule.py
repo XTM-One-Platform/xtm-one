@@ -10,6 +10,7 @@ and the prompts read the same rule.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -1159,6 +1160,22 @@ def test_a_surface_page_that_is_not_the_whole_result_stays_a_candidate() -> None
     assert "more rows than the run read" in out["reason"]
 
 
+@pytest.mark.parametrize(
+    "lost",
+    [
+        "[Earlier search_assets result (9,000 chars) cleared to keep the working context focused.]",
+        "Error: the inventory could not be read right now (Assets). Say so; do not guess it.",
+    ],
+)
+def test_a_surface_call_whose_result_is_unknown_holds_the_read_until_it_is_read_again(lost: str) -> None:
+    out = _finalized([_office_threat(_SURFACE)], ("search_assets", _SURFACE_ARGS, lost))[0]
+    assert out["exposure_reads"][2]["result"] == "candidate" and out["below_bar_settled"] is False
+    assert "search_assets result not read" in out["reason"]
+    again = ("search_assets", _SURFACE_ARGS, _rows_result("Assets", []))
+    out = _finalized([_office_threat(_SURFACE)], ("search_assets", _SURFACE_ARGS, lost), again)[0]
+    assert out["below_bar_settled"] is True
+
+
 @pytest.mark.parametrize("query", ["CVE-2017-11882", "Microsoft Office"])
 @pytest.mark.parametrize("total", [2, None])
 def test_exposure_findings_rows_are_read_from_their_payload(query: str, total: int | None) -> None:
@@ -1187,7 +1204,10 @@ def test_no_exposure_finding_settles_and_an_unread_page_does_not() -> None:
 def test_a_finding_read_by_id_is_a_row() -> None:
     call = ("get_exposure_finding", {"finding_id": _finding("web-01")["id"]}, json.dumps(_finding("web-01")))
     assert _finalized([_office_threat(_SURFACE)], call)[0]["below_bar_settled"] is False
-    assert _finalized([_office_threat(_SURFACE, "web-01: remediated")], call)[0]["below_bar_settled"] is True
+    named = _office_threat(_SURFACE, "web-01: remediated")
+    assert _finalized([copy.deepcopy(named)], call)[0]["below_bar_settled"] is True
+    # Cut before its end, the row it shows is still a row and nothing in it can be named.
+    assert _finalized([named], (*call[:2], call[2][:-5]))[0]["below_bar_settled"] is False
 
 
 def test_the_inventory_rows_of_one_threat_are_not_the_surface_of_another() -> None:

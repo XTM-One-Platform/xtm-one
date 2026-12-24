@@ -98,8 +98,9 @@ any other call whose product arguments name the product of no read of any threat
 inventory read of the threat the call cannot back (a findings read). Each row such a call returned
 must be named by a ``pointer`` of the threat's reads, and a page that is not the whole result never
 is: else the read is set to ``candidate``. The counts of ``aggregate_inventory`` and the groups of
-``list_asset_groups`` name no asset and are not checked. A read the platform set to ``candidate`` is a
-question, not evidence: it never backs ``exposure_confirmed``.
+``list_asset_groups`` name no asset and are not checked. A list call whose result the run lost or that
+failed, and that was not read again, also holds the read: its rows are unknown. A read the platform
+set to ``candidate`` is a question, not evidence: it never backs ``exposure_confirmed``.
 """
 
 from __future__ import annotations
@@ -255,6 +256,10 @@ _LIST_FINDINGS = "list_exposure_findings"
 _GET_FINDING = "get_exposure_finding"
 #: The discovery tools whose rows are counts or groups, never assets a pointer can name (#6587).
 _NO_ASSET_ROWS = frozenset({"aggregate_inventory", "list_asset_groups"})
+#: The reads that answer a list of rows: one whose result is lost or failed may have returned some (#6587).
+_LIST_READS = frozenset({"search_assets", "find_assets_running", "search_software", _LIST_FINDINGS})
+#: How a result the run no longer holds (cleared from the context) or a failed read opens (#6587).
+_NO_RESULT = ("[Earlier ", "[Duplicate ", "[Pruned tool result", "Error")
 #: The ``result`` of an inventory read of a product class no connected source reads (an appliance,
 #: a hypervisor): nothing could be read; ``pointer`` names what read points at that class, if anything.
 READ_UNREADABLE = "unreadable"
@@ -606,6 +611,8 @@ class CallRows:
     shown: tuple[tuple[str, ...], ...] = ()
     #: The rows shown are the whole result: no other page, nothing cut (#6587).
     whole: bool = False
+    #: A list read whose result is lost or failed: what it returned is unknown (#6587).
+    unread: bool = False
 
     @classmethod
     def of(cls, call: FinalizeTurnCall) -> CallRows:
@@ -617,14 +624,14 @@ class CallRows:
         listed: Any = body.get("items")
         more = False
         names = _ROW_NAME.findall(result)
-        if call.name == _LIST_FINDINGS and result.lstrip().startswith('{"findings"'):
+        if call.name == _LIST_FINDINGS and '{"findings":' in result:
             listed, total = body.get("findings"), body.get("total")
             # A text search answers no total past its bound (#6146), a cut result neither: the rows seen count.
             seen = len(listed) if isinstance(listed, list) else result.count('"finding_key":')
             rows = max(seen, total) if isinstance(total, int) else seen
             more = bool(body.get("next_cursor"))
-        elif call.name == _GET_FINDING and "finding_key" in body:
-            listed, rows = [body], 1
+        elif call.name == _GET_FINDING and '"finding_key":' in result:
+            listed, rows = [body] if body else [], 1
         shown = tuple(_row_names(row) for row in listed) if isinstance(listed, list) else ()
         if call.name in (_LIST_FINDINGS, _GET_FINDING):
             names += [name for row in shown for name in row]
@@ -642,6 +649,7 @@ class CallRows:
             surface=any(value != "no" for value in facing),
             shown=shown,
             whole=not more and rows is not None and len(shown) >= rows,
+            unread=call.name in _LIST_READS and rows is None and (not result or result.startswith(_NO_RESULT)),
         )
 
 
@@ -699,15 +707,16 @@ def surface_calls(threat: dict[str, Any], threats: Sequence[Any], calls: Sequenc
     product of a read (:func:`_accounted`); its filters do not count (``os_family`` windows is a
     population, not the product Windows). A call filtered on internet-facing assets is never accounted
     for: it reads the surface every threat shares. A finding read by id after the list that returned it
-    adds nothing.
+    adds nothing. A list read whose result is lost or failed counts, unless the same call was also read.
     """
     own = _reads(threat)
     every = [read for other in threats for read in _reads(other)]
     listed = {i for call in calls if call.name == _LIST_FINDINGS for i in call.ids}
+    read_again = {(call.name, call.values) for call in calls if call.rows is not None}
     return [
         call
         for call in calls
-        if call.rows
+        if (call.rows or (call.unread and (call.name, call.values) not in read_again))
         and call.name not in _NO_ASSET_ROWS
         and not (call.name == _GET_FINDING and call.ids and listed.issuperset(call.ids))
         and not _accounted(call, own, every)
@@ -788,13 +797,16 @@ def unexplained_calls(
 
 
 def _count_rows(calls: Sequence[CallRows]) -> str:
-    return ", ".join(f"{call.name} {call.rows} row{'s' if call.rows != 1 else ''}" for call in calls)
+    return ", ".join(
+        f"{call.name} result not read" if call.unread else f"{call.name} {call.rows} row{'s' if call.rows != 1 else ''}"
+        for call in calls
+    )
 
 
 def _unexplained_why(read: dict[str, Any], left: Sequence[tuple[CallRows, list[tuple[str, ...]]]]) -> str:
     labels = list(dict.fromkeys(row[-1] for _, rows in left for row in rows if row))
     named = f" ({', '.join(labels[:5])}{', ...' if len(labels) > 5 else ''})" if labels else ""
-    cut = "" if all(call.whole for call, _ in left) else ", and more rows than the run read"
+    cut = "" if all(call.whole or call.unread for call, _ in left) else ", and more rows than the run read"
     return (
         f"exposure read {read.get('product')!r} (discovery) set from none to candidate: the calls of the run "
         f"returned rows ({_count_rows([call for call, _ in left])}) no pointer explains{named}{cut}, so none is "
