@@ -1349,6 +1349,10 @@ _INCIDENTS_RETRY_DELAY = 1.0
 # get_defender_incident lists an incident's alerts by pages of this size; a
 # closing line names the alert_offset of the next page (#5100).
 _INCIDENT_ALERTS_PAGE = 25
+# Its comments are paged the same way with comment_offset, newest first, each
+# cut at this many characters unless full_comments is set (#6566).
+_INCIDENT_COMMENTS_PAGE = 5
+_INCIDENT_COMMENT_CHARS = 200
 _INCIDENTS_LIGHT_PAGE_SIZE = 10
 # One call stops following pages past this many seconds and answers what it
 # read with a page token, so a long export comes back in resumable chunks.
@@ -1422,6 +1426,56 @@ def _odata_datetime(value: str) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _comment_instant(comment: dict[str, Any]) -> datetime:
+    """When a comment was written, for sorting; one without a readable date sorts as the oldest.
+
+    Parsed, not compared as text: Graph writes a varying number of decimals.
+    """
+    oldest = datetime.min.replace(tzinfo=UTC)
+    try:
+        parsed = datetime.fromisoformat(str(comment.get("createdDateTime") or ""))
+    except ValueError:
+        return oldest
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _incident_comment_lines(comments: list[dict[str, Any]], offset: int, full: bool) -> list[str]:
+    """One page of an incident's comments, newest first, saying what is left out or cut and how to read it."""
+    if not comments:
+        return []
+    total = len(comments)
+    start = min(max(offset, 0), total)
+    # Graph's order is not documented, so the comments are sorted here.
+    page = sorted(comments, key=_comment_instant, reverse=True)[start : start + _INCIDENT_COMMENTS_PAGE]
+    lines = [f"\nComments ({total}), newest first:"]
+    if not page:
+        lines.append(f"  comment_offset={offset} is past the last comment ({total}).")
+        return lines
+    if start:
+        lines.append(f"  (from comment {start + 1})")
+    cut = False
+    for c in page:
+        text = str(c.get("comment") or "")
+        if not full and len(text) > _INCIDENT_COMMENT_CHARS:
+            text = _trunc(text, _INCIDENT_COMMENT_CHARS)
+            cut = True
+        lines.append(f"  - [{_dt(c.get('createdDateTime'))}] {c.get('createdByDisplayName', '?')}: {text}")
+    if cut:
+        again = f"comment_offset={start} and full_comments=true" if start else "full_comments=true"
+        lines.append(
+            f"  Comments ending in … are cut at {_INCIDENT_COMMENT_CHARS} characters. "
+            f"For the whole text, call get_defender_incident again with {again}."
+        )
+    end = start + len(page)
+    if end < total:
+        again = f"comment_offset={end}" + (" and full_comments=true" if full else "")
+        lines.append(
+            f"  Listed comments {start + 1} to {end} of {total}. "
+            f"For the rest, call get_defender_incident again with {again}."
+        )
+    return lines
 
 
 def _incidents_query(url: str) -> tuple[dict[str, Any], int | None]:
@@ -2140,12 +2194,19 @@ def build_tools(
             text += f"\n{_INCIDENTS_FAILURE_HINT}"
         return text
 
-    async def get_defender_incident(incident_id: str, include_alerts: bool = True, alert_offset: int = 0) -> str:
+    async def get_defender_incident(
+        incident_id: str,
+        include_alerts: bool = True,
+        alert_offset: int = 0,
+        comment_offset: int = 0,
+        full_comments: bool = False,
+    ) -> str:
         """Get full details of a Defender XDR incident, optionally with alerts.
 
         The alerts are listed by pages of ``_INCIDENT_ALERTS_PAGE`` from
         ``alert_offset``; when more remain, a closing line names the offset of
-        the next page, so no alert is dropped silently (#5100).
+        the next page, so no alert is dropped silently (#5100). The comments
+        follow the same rule from ``comment_offset``, newest first (#6566).
         """
         access_token = await _graph_token()
         if not access_token:
@@ -2186,15 +2247,7 @@ def build_tools(
             if inc.get("description"):
                 lines.append(f"\nDescription:\n{_trunc(inc.get('description'), 600)}")
 
-            comments = inc.get("comments", []) or []
-            if comments:
-                lines.append(f"\nComments ({len(comments)}):")
-                for c in comments[-5:]:
-                    lines.append(
-                        f"  - [{_dt(c.get('createdDateTime'))}] "
-                        f"{c.get('createdByDisplayName', '?')}: "
-                        f"{_trunc(c.get('comment'), 200)}"
-                    )
+            lines.extend(_incident_comment_lines(inc.get("comments") or [], comment_offset, full_comments))
 
             alerts = (inc.get("alerts", []) or []) if include_alerts else []
             if alerts:
@@ -4875,7 +4928,7 @@ def build_tools(
             description=(
                 "Get full details of a Defender XDR incident including severity, "
                 "status, classification, determination, owner, created, updated and "
-                "resolved times, summary, comments, and (optionally) the correlated alerts."
+                "resolved times, summary, comments (newest first), and (optionally) the correlated alerts."
             ),
             input_schema={
                 "type": "object",
@@ -4886,6 +4939,16 @@ def build_tools(
                         "type": "integer",
                         "default": 0,
                         "description": "First alert listed (25 per call); the answer names the next offset.",
+                    },
+                    "comment_offset": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "First comment listed (5 per call); the answer names the next offset.",
+                    },
+                    "full_comments": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Whole comment texts instead of their first 200 characters",
                     },
                 },
                 "required": ["incident_id"],
