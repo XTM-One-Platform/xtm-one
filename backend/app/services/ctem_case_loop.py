@@ -6031,10 +6031,15 @@ async def sweep(
         if await _writer() and await case_opening.may_open_waiting(db, vertical):
             await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
 
+    # #6596: whether the owners step stopped at its deadline, with cases possibly left to route.
+    owners_cut = [False]
+
     async def _owners() -> None:
         # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
         # to the asset group owner once (capped batch, no platform event).
-        counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR)
+        # #6596: bounded by the step's deadline, each case committed as it is routed.
+        counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR, deadline=step_deadline[0])
+        owners_cut[0] = _past_deadline(step_deadline[0])
 
     async def _retired() -> None:
         # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
@@ -6185,6 +6190,14 @@ async def sweep(
         await steps[SWEEP_STEPS[index]]()
         await db.commit()
         await publish_pending(events)
+    owners = SWEEP_STEPS.index("owners")
+    if owners_cut[0] and order[-1] == owners:
+        # #6596: run last and out of time, the step has cases left: the sweep is not complete, so the next
+        # cycle goes on with them instead of one cadence later.
+        await _write_sweep_step(owners, "next", vertical)
+        counts["stopped_at_step"] = owners
+        counts["steps_done"] = len(order)
+        return counts
     await _clear_sweep_step(vertical)
     # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
     counts["steps_done"] = len(order)

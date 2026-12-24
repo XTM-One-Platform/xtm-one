@@ -1408,6 +1408,13 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`). Routing version 9 re-routes and re-titles the open cases once.
+- **The owners step keeps what it did (#6596)**: under the sweep's deadline `route_open_cases` commits each case as
+  it is routed and stops before the next one past the deadline, one case at least, so a stop or a cancellation
+  loses the case in hand alone. Each case is read again under its row lock (`SKIP LOCKED`): one another writer
+  holds, a person took or somebody closed since the batch was read is left alone. When the step runs last and out
+  of time, the sweep answers `stopped_at_step` and gives its slot back, so the next cycle goes on with the cases
+  left instead of one cadence later. The reads that scan every group of the organization (group sizes, the
+  categories each group holds) and the default owner are made once per pass (`asset_owners.OwnerReads`).
 - **Response tab and decision routing (#5151)**: CTEM > Cases > Configuration has three tabs: Exposure policy,
   Validation & Risk (`/ctem/cases/configuration/validation-risk` since #5511: the validation sample groups first,
   moved from CTEM > Inventory > Sources, then risk appetite and costs, whose card header holds the profile form's Edit,

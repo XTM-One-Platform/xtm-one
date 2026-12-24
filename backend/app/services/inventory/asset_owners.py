@@ -478,17 +478,34 @@ async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None)
     return match_text(text, users, groups)
 
 
+@dataclass
+class OwnerReads:
+    """The reads every case of one owner pass shares, by organization, each filled by its first reader (#6596).
+
+    They scan every group of the organization: read again for each case, they took most of the pass.
+    """
+
+    #: The distinct assets of each group (``asset_records.group_member_counts``).
+    sizes: dict[uuid.UUID, dict[uuid.UUID, int]] = field(default_factory=dict)
+    #: How many records of each category each group holds.
+    categories: dict[uuid.UUID, dict[uuid.UUID, dict[str, int]]] = field(default_factory=dict)
+    #: The instance default owner (:func:`default_owner_ref`).
+    defaults: dict[uuid.UUID, OwnerRef | None] = field(default_factory=dict)
+
+
 async def effective_owners(
     db: AsyncSession,
     organization_id: uuid.UUID,
     asset_ids: Sequence[uuid.UUID],
     *,
     exclude: Mapping[uuid.UUID, Iterable[uuid.UUID]] | None = None,
+    reads: OwnerReads | None = None,
 ) -> dict[uuid.UUID, EffectiveOwner]:
     """The effective owner of each canonical asset of *asset_ids* (asset > smallest owned group > default).
 
     *exclude* names, per asset, the groups it never inherits an owner from (the case routing's
     #5114 rule: a web application in a dynamic endpoints group is not the hosts' owner's).
+    *reads* are the organization's reads a pass over many cases shares; ``None`` reads them for this call.
     """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import (
@@ -539,8 +556,13 @@ async def effective_owners(
             owners[(row.subject_kind, row.subject_key)] = _ref(row)
         users_ok, groups_ok = await _resolvable(db, owners.values())
         owners = live_refs(owners, users_ok, groups_ok)
-    sizes = await group_member_counts(db, organization_id) if group_names else {}
-    default = await default_owner_ref(db, organization_id)
+    shared = reads if reads is not None else OwnerReads()
+    if group_names and organization_id not in shared.sizes:
+        shared.sizes[organization_id] = await group_member_counts(db, organization_id)
+    sizes = shared.sizes.get(organization_id, {})
+    if organization_id not in shared.defaults:
+        shared.defaults[organization_id] = await default_owner_ref(db, organization_id)
+    default = shared.defaults[organization_id]
     out: dict[uuid.UUID, EffectiveOwner] = {}
     skipped = {a: set(gs) for a, gs in (exclude or {}).items()}
     for asset_id in ids:
