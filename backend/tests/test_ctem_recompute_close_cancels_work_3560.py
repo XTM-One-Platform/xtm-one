@@ -89,7 +89,7 @@ def _scope(monkeypatch: pytest.MonkeyPatch, case: CtemCase, members: list[CtemCa
 
     monkeypatch.setattr(store, "_scope_cases", _cases)
     monkeypatch.setattr(store, "_members", _members)
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(store, "_recompute_history", _events)
     monkeypatch.setattr(ctem_case_versions, "for_case", _none)
     monkeypatch.setattr(version_history, "record", _none)
 

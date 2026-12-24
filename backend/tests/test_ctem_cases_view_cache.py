@@ -437,6 +437,33 @@ def test_the_decoded_views_stay_bounded() -> None:
     assert len(view_of._decoded) == view_of.DECODED_VIEWS_MAX
 
 
+def test_a_viewer_keeps_its_current_view_and_the_one_before() -> None:
+    """#6299: every rebuild has another digest; one viewer's old states filled the memo of the worker."""
+    view_of._decoded.clear()
+    view_of._decoded_viewer.clear()
+    stored = [view_of.ViewerView(missing=[f"p{n}"]).to_json() for n in range(10)]
+    view_of._decode_view(view_of.ViewerView(missing=["other"]).to_json(), "viewer-2")
+    for raw in stored:
+        view_of._decode_view(raw, "viewer-1")
+    kept = sorted(view.missing[0] for view in view_of._decoded.values())
+    assert kept == ["other", "p8", "p9"]
+    assert set(view_of._decoded_viewer) == set(view_of._decoded)
+    # A state read again is served from the memo, and stays one entry.
+    view_of._decode_view(stored[-1], "viewer-1")
+    assert len(view_of._decoded) == 3
+
+
+@pytest.mark.asyncio
+async def test_rebuilt_views_of_one_viewer_do_not_pile_up(redis: Any, judged: list[str]) -> None:
+    """#6299: through the real build and read paths, the memo holds two states of a viewer at most."""
+    view_of._decoded.clear()
+    view_of._decoded_viewer.clear()
+    for _ in range(6):
+        await view_of.viewer_view(None, "u-1", "cyber", fresh=True)
+        await view_of.viewer_view(None, "u-1", "cyber")
+    assert len(judged) == 6 and 1 <= len(view_of._decoded) <= view_of.DECODED_VIEW_STATES
+
+
 @pytest.mark.asyncio
 async def test_a_list_read_answers_the_previous_view_after_its_generation_key_expired(
     redis: Any, judged: list[str], revalidations: list[Any]

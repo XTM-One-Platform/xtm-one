@@ -953,7 +953,8 @@ class Settings(BaseSettings):
     # memory limit; 0 = under memory pressure only. The SAQ worker reads
     # GC_WORKER_THAW_INTERVAL_SECONDS instead, 0 by default: its interval
     # collections stopped the loop 5 to 15 s each, so it collects the whole
-    # heap under memory pressure only (#6163). GC_YOUNG_THRESHOLD is the
+    # heap under memory pressure (#6163) or once the frozen heap has grown
+    # by half (#6299), never on a clock. GC_YOUNG_THRESHOLD is the
     # collector's first threshold (Python's is 2,000; 0 keeps it). Clamped at
     # load time.
     gc_policy_enabled: bool = True

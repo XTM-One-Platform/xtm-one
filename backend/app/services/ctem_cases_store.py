@@ -314,7 +314,7 @@ async def apply_recompute(
     # An upgrade case the asset inventory shows fixed on every asset leaves the case scope (#1252): an open
     # one resolves, a resolved one is not reopened by issues still open at source on a version nobody runs.
     # One inventory read per upgrade case: it decides #1252 and records the per-device history (#1694).
-    history = await events_of(db, [c.id for c in cases])
+    history = await _recompute_history(db, cases)
     fixed_in_inventory: set[uuid.UUID] = set()
     # #2047: every version each upgrade case's product runs, so an issue fixed below all of them leaves the case.
     running_of: dict[uuid.UUID, tuple[str, ...] | None] = {}
@@ -2211,7 +2211,7 @@ async def list_cases(
 _RECOMPUTE_EVIDENCE = (rules.CLOSED_AT_SOURCE, rules.FIXED_IN_INVENTORY)
 
 
-def _decided_closures(history: dict[uuid.UUID, list[CtemCaseEvent]]) -> dict[uuid.UUID, str]:
+def _decided_closures(history: dict[uuid.UUID, list[Any]]) -> dict[uuid.UUID, str]:
     """Per resolved case, the evidence of the decision that resolved it (#1646); absent when recompute did.
 
     *history* is oldest first: the newest transition to ``resolved`` is the closure in force. A
@@ -2224,6 +2224,28 @@ def _decided_closures(history: dict[uuid.UUID, list[CtemCaseEvent]]) -> dict[uui
         if closure is None or (closure.evidence or "") in _RECOMPUTE_EVIDENCE:
             continue
         out[case_id] = (closure.evidence or closure.reason or "resolved by a decision").strip()[:200]
+    return out
+
+
+async def _recompute_history(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, list[Any]]:
+    """What :func:`apply_recompute` reads of its cases' history (#6299): the newest ``versions`` record of each
+    case, then the transitions to ``resolved`` of the resolved ones, oldest first, as rows.
+
+    It read every event of every case as whole ORM rows (:func:`events_of`) and held them for the pass, 5 to
+    9 minutes on ctem.one: 35,206 events, their notes and device snapshots, in the worker's memory.
+    """
+    out = await latest_versions_of(db, [c.id for c in cases])
+    resolved = [c.id for c in cases if c.state == "resolved"]
+    if not resolved:
+        return out
+    event = CtemCaseEvent
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.to_value, event.evidence, event.reason, event.at)
+        .where(event.case_id.in_(resolved), event.kind == "state", event.to_value == "resolved")
+        .order_by(event.at.asc())
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
     return out
 
 

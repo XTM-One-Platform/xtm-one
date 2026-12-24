@@ -77,6 +77,10 @@ LIST_RETRY_AFTER_SECONDS = 30
 LIST_POLL_SECONDS = 0.25
 #: Decoded views kept per worker, by the digest of their stored JSON (#2232).
 DECODED_VIEWS_MAX = 16
+#: #6299: the decoded states of one viewer's view kept: the current one, and the one before for a read already
+#: started on it. Every rebuild has another digest, so one viewer filled the whole memo with old states: on
+#: ctem.one the worker held 64,425 issues, 15 copies of one view of 4,289.
+DECODED_VIEW_STATES = 2
 #: How long a viewer's previous view is KEPT (#2232): a build after a case-opening drain outlived
 #: :data:`VIEW_TTL_SECONDS` on ctem.one, and an hour still left a 503 when rollouts killed the builds
 #: in flight. Kept is not served: a list read serves it only up to :data:`STALE_VIEW_SERVE_SECONDS`.
@@ -701,6 +705,8 @@ async def _singleflight(key: str) -> AsyncIterator[None]:
 #: Decoded views by the digest of their stored JSON (#2232): a view of ~2.5k issues is decoded once
 #: per worker, not on every list read; a rebuilt view has another digest and is decoded again.
 _decoded: dict[bytes, ViewerView] = {}
+#: #6299: the viewer (:func:`_previous_key`) each decoded view belongs to, by the same digest.
+_decoded_viewer: dict[bytes, str] = {}
 
 
 def _copy_view(view: ViewerView) -> ViewerView:
@@ -716,7 +722,7 @@ def _copy_view(view: ViewerView) -> ViewerView:
     )
 
 
-def _decode_view(raw: str | bytes) -> ViewerView:
+def _decode_view(raw: str | bytes, viewer: str = "") -> ViewerView:
     """The view stored as *raw*, decoded once per worker (#2232); phase ``decode``, or ``decode-memo``."""
     data = raw.encode() if isinstance(raw, str) else raw
     digest = hashlib.blake2b(data, digest_size=16).digest()
@@ -724,7 +730,7 @@ def _decode_view(raw: str | bytes) -> ViewerView:
     if found is None:
         with timed_sync("decode"):
             found = ViewerView.from_json(data)
-        _remember_decoded(digest, found)
+        _remember_decoded(digest, found, viewer)
     else:
         mark("decode", "memo")
     with timed_sync("copy"):
@@ -735,7 +741,7 @@ def _decode_view(raw: str | bytes) -> ViewerView:
 OFF_LOOP_DECODE_BYTES = 64 * 1024
 
 
-async def _decode_view_off_loop(raw: str | bytes) -> ViewerView:
+async def _decode_view_off_loop(raw: str | bytes, viewer: str = "") -> ViewerView:
     """:func:`_decode_view`, with the JSON decode of a large view run off the web event loop (#2570).
 
     The memo is read on the loop (cheap); only a miss of a view past
@@ -743,19 +749,32 @@ async def _decode_view_off_loop(raw: str | bytes) -> ViewerView:
     """
     data = raw.encode() if isinstance(raw, str) else raw
     if len(data) < OFF_LOOP_DECODE_BYTES or hashlib.blake2b(data, digest_size=16).digest() in _decoded:
-        return _decode_view(data)
+        return _decode_view(data, viewer)
     with timed_sync("decode"):
         found = await asyncio.to_thread(ViewerView.from_json, data)
-    _remember_decoded(hashlib.blake2b(data, digest_size=16).digest(), found)
+    _remember_decoded(hashlib.blake2b(data, digest_size=16).digest(), found, viewer)
     with timed_sync("copy"):
         return _copy_view(found)
 
 
-def _remember_decoded(digest: bytes, view: ViewerView) -> None:
-    """Keep *view* as the decoded form of the stored JSON of *digest*, at most :data:`DECODED_VIEWS_MAX`."""
+def _remember_decoded(digest: bytes, view: ViewerView, viewer: str = "") -> None:
+    """Keep *view* as the decoded form of the stored JSON of *digest*, at most :data:`DECODED_VIEWS_MAX`,
+    and at most :data:`DECODED_VIEW_STATES` of one *viewer* (#6299)."""
+    _forget_decoded(digest)
+    if viewer:
+        states = [held for held in _decoded if _decoded_viewer.get(held) == viewer]
+        for old in states[: max(0, len(states) - DECODED_VIEW_STATES + 1)]:
+            _forget_decoded(old)
     while len(_decoded) >= DECODED_VIEWS_MAX:
-        _decoded.pop(next(iter(_decoded)))
+        _forget_decoded(next(iter(_decoded)))
     _decoded[digest] = view
+    if viewer:
+        _decoded_viewer[digest] = viewer
+
+
+def _forget_decoded(digest: bytes) -> None:
+    _decoded.pop(digest, None)
+    _decoded_viewer.pop(digest, None)
 
 
 def _encode_and_decode(view: ViewerView) -> tuple[str, ViewerView]:
@@ -769,7 +788,7 @@ async def _cached_view(client: Any, user_id: str, vertical: str, generation: str
         async with timed("redis"):
             cached = await client.get(_view_key(user_id, vertical, generation))
         if cached:
-            return await _decode_view_off_loop(cached)
+            return await _decode_view_off_loop(cached, _previous_key(user_id, vertical))
     except Exception:
         logger.info("CTEM cases: view cache unreadable for %s", user_id, exc_info=True)
     return None
@@ -852,7 +871,7 @@ async def _older_view(
         previous = None
     if previous:
         try:
-            return await _decode_view_off_loop(previous)
+            return await _decode_view_off_loop(previous, _previous_key(user_id, vertical))
         except Exception:
             logger.info("CTEM cases: previous view unreadable for %s", user_id, exc_info=True)
     # A pointer written before #2232: its view sits under the generation's own key.
@@ -1148,7 +1167,8 @@ async def _build_view(db: Any, client: Any, user_id: str, vertical: str, generat
             # worker decodes it there too and seeds the memo, so its next list read is a memo hit
             # (the first read of a new view was a decode of ~950 ms on ctem.one, 1,685 members).
             raw, decoded = await asyncio.to_thread(_encode_and_decode, view)
-            _remember_decoded(hashlib.blake2b(raw.encode(), digest_size=16).digest(), decoded)
+            digest = hashlib.blake2b(raw.encode(), digest_size=16).digest()
+            _remember_decoded(digest, decoded, _previous_key(user_id, vertical))
             await client.set(_view_key(user_id, vertical, generation), raw, ex=VIEW_TTL_SECONDS)
             # The previous view the list answers from while the next generation builds (#2232).
             await client.set(_previous_key(user_id, vertical), raw, ex=STALE_VIEW_TTL_SECONDS)
