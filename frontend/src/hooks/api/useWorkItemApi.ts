@@ -16,6 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /** Work-item queue API hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { HeldAnswerReason } from "@/components/decisions/held-answer";
 import { api, isForbiddenError, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
 import type { Visibility } from "@/lib/visibility";
@@ -236,11 +237,13 @@ export function useCompleteWorkItem() {
 /**
  * The answered item; `answer_warning` names why the answer is not applied yet (#3127, #5996): the owner
  * agent is disabled, its account deactivated, or it may not use the item's tools (#6475),
- * `answer_warning_agent` naming it. Absent: the platform applies it.
+ * `answer_warning_agent` naming it; or the platform holds the answer since the case changed after the card was
+ * filed (#6580), `answer_warning_count` the signals that joined it. Absent: the platform applies it.
  */
 export type AnsweredWorkItem = WorkItem & {
-  answer_warning?: "owner_disabled" | "owner_deactivated" | "owner_tools_denied" | "owner_read_only";
+  answer_warning?: "owner_disabled" | "owner_deactivated" | "owner_tools_denied" | "owner_read_only" | HeldAnswerReason;
   answer_warning_agent?: string;
+  answer_warning_count?: number;
 };
 
 /**

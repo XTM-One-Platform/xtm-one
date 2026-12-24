@@ -360,6 +360,13 @@ describe("the gate cards read the record first", () => {
     expect(screen.getByText("Answer the decision to let the case go on.")).toBeTruthy();
   });
 
+  it("a gate whose answer is held asks for no answer (#6580)", () => {
+    const waiting = { status: "waiting" as const, answered_at: null, answered_by: null, option: null, comment: null, surface: null, next: null };
+    render(<GateDecisionRecord record={rec(waiting)} held />);
+    expect(screen.queryByText("Answer the decision to let the case go on.")).toBeNull();
+    expect(screen.queryByText("The case waits for this decision before the step runs.")).toBeNull();
+  });
+
   it("an older API without records keeps the event line", () => {
     render(<CaseValidation caseId="c1" validations={[]} history={[ev({ to: "answered", reason: USER, evidence: "A" })]} />);
     expect(screen.getByTestId("ctem-case-validation-gate")).toBeTruthy();

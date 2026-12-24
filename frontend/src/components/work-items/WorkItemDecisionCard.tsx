@@ -63,6 +63,7 @@ import {
   type DecisionOption,
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
+import { heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
 import { WorkItemAskAgent, unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { WorkItemCaseLink, itemCases, linksWithoutCase, noCasePirLink } from "@/components/work-items/WorkItemCaseLink";
@@ -149,13 +150,24 @@ export function keepsWaitingOption(item: Pick<WorkItem, "ask">, key: string | nu
 
 /**
  * The answer a keep-waiting option recorded on an item still waiting (#2500); null when none.
- * Read from `payload.answer` (option, label, answered_by, answered_at) as `answer_work_item` stores it. Pure.
+ * Read from `payload.answer` (option, label, answered_by, answered_at) as `answer_work_item` stores it. An answer the
+ * platform holds (`not_applied`, #6580) reads the same way, with why it is not applied. Pure.
  */
 export function keptAnswer(item: WorkItem, t_i18n: Translate): DecisionAnswered | null {
   if (!item.needs_human) return null;
   const answer = (item.payload as { answer?: unknown } | null)?.answer;
   if (!answer || typeof answer !== "object") return null;
-  const { option, label, answered_by: by, answered_at: at } = answer as Record<string, unknown>;
+  const { option, label, answered_by: by, answered_at: at, not_applied: reason, text } = answer as Record<string, unknown>;
+  if (typeof reason === "string" && isHeldAnswer(reason) && typeof at === "string" && at) {
+    const joined = (item.payload as { joined_signals?: unknown } | null)?.joined_signals;
+    return heldAnswered(t_i18n, {
+      reason,
+      label: [label, text].find((v): v is string => typeof v === "string" && !!v) ?? null,
+      answered_by: typeof by === "string" && by ? by : null,
+      answered_at: at,
+      joined: Array.isArray(joined) ? joined.length : 0,
+    });
+  }
   const kept = typeof option === "string" ? keepsWaitingOption(item, option) : null;
   if (!kept || typeof at !== "string" || !at) return null;
   const blockers =
@@ -264,6 +276,8 @@ export function WorkItemDecisionCard({
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
+      // An answer the platform holds (#6580) hands nothing back either: the card stays, with the answer and why.
+      const held = isHeldAnswer(answered?.answer_warning);
       // Only an owner agent that cannot run leaves the answer waiting, named (#3127, #5996); any other
       // answer is applied by the platform, a run of the owner when nothing else takes it: "sent".
       const unapplied = keeps ? null : unappliedAnswerToast(t_i18n, answered);
@@ -278,8 +292,8 @@ export function WorkItemDecisionCard({
               variant: "success",
             },
       );
-      // The card stays on a kept answer, so the person sees it recorded.
-      if (keeps) {
+      // The card stays on a kept or held answer, so the person sees it recorded.
+      if (keeps || held) {
         setSending(null);
       } else {
         onAnswerSent?.({ option: option ?? null, label });

@@ -803,6 +803,33 @@ NOTICES: dict[str, dict[str, str]] = {
         "fr": "Votre réponse a été envoyée.",
         "ja": "回答を送信しました。",
     },
+    # A recorded answer the platform holds (#6580), by the reason it is not applied for.
+    "card_answer_held_stale_evidence": {
+        "en": "Your answer is recorded, not applied: new signals joined the case after this card was filed. "
+        "The case is being checked again.",
+        "es": "Su respuesta queda registrada, no aplicada: nuevas señales se unieron al caso después de crear "
+        "esta tarjeta. El caso se está comprobando de nuevo.",
+        "fr": "Votre réponse est enregistrée, pas appliquée : de nouveaux signaux ont rejoint le cas après la "
+        "création de cette carte. Le cas est vérifié à nouveau.",
+        "ja": "回答は記録されましたが、適用されていません。このカードの作成後に新しいシグナルがケースに加わりました。"
+        "ケースを再確認しています。",
+    },
+    "card_answer_held_rescope_requested": {
+        "en": "Your answer is recorded, not applied: your words ask for another scope. "
+        "Pick the new scope, or send the same answer again to confirm it.",
+        "es": "Su respuesta queda registrada, no aplicada: su texto pide otro alcance. "
+        "Elija el nuevo alcance o envíe de nuevo la misma respuesta para confirmarla.",
+        "fr": "Votre réponse est enregistrée, pas appliquée : votre texte demande un autre périmètre. "
+        "Choisissez le nouveau périmètre, ou renvoyez la même réponse pour la confirmer.",
+        "ja": "回答は記録されましたが、適用されていません。入力内容は別の範囲を求めています。"
+        "新しい範囲を選択するか、同じ回答をもう一度送信して確定してください。",
+    },
+    "card_answer_held": {
+        "en": "Your answer is recorded, not applied: the case changed after this card was filed.",
+        "es": "Su respuesta queda registrada, no aplicada: el caso cambió después de crear esta tarjeta.",
+        "fr": "Votre réponse est enregistrée, pas appliquée : le cas a changé après la création de cette carte.",
+        "ja": "回答は記録されましたが、適用されていません。このカードの作成後にケースが変更されました。",
+    },
     # --- The decision card of any human gate (#842, S9) -------------
     "card_header_decision": {
         "en": "XTM One · Decision",

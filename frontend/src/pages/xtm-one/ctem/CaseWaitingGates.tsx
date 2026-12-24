@@ -13,11 +13,14 @@
  * owns (`ctem.accept_risk`, `ctem.close_without_retest`, any gate added later)
  * gets its decision card here; a gate a section owns is answered in it. A
  * decision keyed outside the gate catalog (`other_decisions`, #2782, e.g.
- * `ctem:evidence:<case>`) is named by its title and answered here too.
+ * `ctem:evidence:<case>`) is named by its title and answered here too. A gate
+ * whose answer the platform holds (#6580) waits for nobody: its line reads
+ * "Decision recorded", and so does the title once no other gate waits.
  */
 import { useRef } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { Button } from "@/components/ui/button";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -87,7 +90,7 @@ function WaitingGateLine({ record, recipient }: { record: CtemCaseGateRecord; re
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="ctem-case-waiting-gate" data-gate={record.key}>
       <span>
-        {answer
+        {answer || holdsAnswer(item)
           ? t_i18n("Decision recorded: {gate}", { gate })
           : t_i18n("Waits for {name}: {gate}", { name: recipient, gate })}
       </span>
@@ -157,6 +160,8 @@ export function CaseWaitingGates({
         <p className="font-medium">
           {answeredPhase === "failed" ? (
             <CaseCardTitleText icon="circle-alert">{t_i18n("Decision not applied")}</CaseCardTitleText>
+          ) : answeredPhase === "held" ? (
+            <CaseCardTitleText icon="triangle-alert">{t_i18n("Answer recorded, not applied yet")}</CaseCardTitleText>
           ) : answeredPhase === "applying" ? (
             <CaseCardTitleText icon="loader-circle">{t_i18n("Decision being applied")}</CaseCardTitleText>
           ) : (

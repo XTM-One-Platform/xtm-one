@@ -37,6 +37,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
@@ -62,7 +63,7 @@ const SOURCE_ICONS: Record<WaitingDecision["kind"], IconName> = {
 };
 
 /** A row as the shared card reads it. Pure: tests read it. */
-export function waitingDecisionView(row: WaitingDecision): DecisionView {
+export function waitingDecisionView(row: WaitingDecision, t_i18n: Translate): DecisionView {
   const ask = row.ask ?? {};
   return {
     question: ask.question?.trim() || row.question,
@@ -76,6 +77,8 @@ export function waitingDecisionView(row: WaitingDecision): DecisionView {
     deadline: row.deadline ?? ask.deadline ?? null,
     links: ask.links ?? [],
     asker: row.agent,
+    // An answer the platform holds is shown with why, never the options again (#6580).
+    answered: heldAnswered(t_i18n, row.held_answer),
   };
 }
 
@@ -113,8 +116,14 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
   const send = async ({ option, text }: DecisionAnswer) => {
     if (aiOff || (!option && !text)) return;
     try {
-      await answer.mutateAsync({ id: row.id, option, text });
-      toast({ title: t_i18n("Answer sent"), description: t_i18n("The agent has your answer and goes on."), variant: "success" });
+      const outcome = await answer.mutateAsync({ id: row.id, option, text });
+      toast(
+        heldAnswerToast(t_i18n, outcome) ?? {
+          title: t_i18n("Answer sent"),
+          description: t_i18n("The agent has your answer and goes on."),
+          variant: "success",
+        },
+      );
       onClose();
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
@@ -136,7 +145,7 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
         </DialogHeader>
         <DialogBody className="space-y-3" data-testid="waiting-for-you-panel">
           <DecisionCard
-            view={waitingDecisionView(row)}
+            view={waitingDecisionView(row, t_i18n)}
             canAnswer={!aiOff}
             readOnlyNote={aiReason ?? undefined}
             pending={answer.isPending}

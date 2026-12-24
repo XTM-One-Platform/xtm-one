@@ -22,6 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
 
+import type { AnswerOutcome, HeldAnswer } from "@/components/decisions/held-answer";
 import { api } from "@/lib/api";
 import type { DecisionArtifact, WorkItemAskOption } from "@/types";
 
@@ -37,7 +38,7 @@ interface DecisionLinkDecided {
 }
 
 /** What an answer link opens. `option` is `text` for the "Answer with text" link. */
-export interface DecisionLinkView {
+export interface DecisionLinkView extends AnswerOutcome {
   decision_id: string;
   status: string;
   option: string;
@@ -59,6 +60,8 @@ export interface DecisionLinkView {
   decided: DecisionLinkDecided | null;
   /** The drafted rules an open work item decision approves, shown as artifacts on the card (#5742). */
   artifacts?: DecisionArtifact[] | null;
+  /** The answer the platform recorded and holds, shown instead of the options (#6580). */
+  held_answer?: HeldAnswer | null;
   /**
    * On an answer: true when this click recorded it (a keep-waiting option leaves the decision open, #5653), false when
    * it was already closed.

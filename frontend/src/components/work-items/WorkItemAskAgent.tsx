@@ -31,6 +31,7 @@ import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCheck, CircleHelp, RefreshCw, Send, Wand2 } from "lucide-react";
 
+import { heldAnswerToast, holdsAnswer } from "@/components/decisions/held-answer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -75,7 +76,7 @@ export function askPending(item: Pick<WorkItem, "payload" | "last_activity_at">,
 type AskAgentAction = "explain" | "recheck" | "solved" | "do";
 export type SentAskAction = Exclude<AskAgentAction, "explain">;
 
-type Translate = (text: string, values?: Record<string, string>) => string;
+type Translate = (text: string, values?: Record<string, string | number>) => string;
 
 /**
  * The Explain message the chat sends on arrival, as the person: the item by
@@ -144,12 +145,15 @@ const UNAPPLIED_ANSWER_REASONS = {
  * option (#4111): named in the title, and never "applies it" when the owner
  * agent cannot run (#3127, #5996, #6475: `UNAPPLIED_ANSWER_REASONS`, by
  * name, the decision card's own warning). `unappliedAnswerToast` is that
- * warning, or null when the platform applies the answer.
+ * warning, or null when the platform applies the answer; an answer the
+ * platform holds since the case changed (#6580) says why instead.
  */
 export function unappliedAnswerToast(
   t_i18n: Translate,
-  item: { answer_warning?: string; answer_warning_agent?: string } | null | undefined,
+  item: { answer_warning?: string; answer_warning_agent?: string; answer_warning_count?: number } | null | undefined,
 ): AskToast | null {
+  const held = heldAnswerToast(t_i18n, item);
+  if (held) return held;
   // Only an owner that cannot run leaves an answer waiting (#5996): any other answer is applied by the platform.
   const warning = item?.answer_warning;
   if (!warning || !(warning in UNAPPLIED_ANSWER_REASONS)) return null;
@@ -163,7 +167,7 @@ export function unappliedAnswerToast(
 
 export function sentToast(
   t_i18n: Translate,
-  sent: { via: string; agent: { name: string }; item?: { answer_warning?: string; answer_warning_agent?: string } | null },
+  sent: { via: string; agent: { name: string }; item?: Parameters<typeof unappliedAnswerToast>[1] },
   option: string | null,
 ): AskToast {
   if (sent.via !== "answer") {
@@ -267,8 +271,12 @@ export function WorkItemAskAgent({
   // server always refuses is disabled with a tip that says why.
   const deciding = waitsForDecision(item);
   const recommended = recommendedOption(item);
-  const pickOnCard = t_i18n("This work item waits for your decision: choose one of its options on the decision card.");
-  const refusedHere: Partial<Record<SentAskAction, boolean>> = deciding ? { solved: true, do: !recommended } : {};
+  // An answer the platform holds (#6580): Do it would only send the recommended option on top of it.
+  const held = deciding && holdsAnswer(item);
+  const pickOnCard = held
+    ? t_i18n("Your answer is already recorded. To send another one, use Change the answer on the card.")
+    : t_i18n("This work item waits for your decision: choose one of its options on the decision card.");
+  const refusedHere: Partial<Record<SentAskAction, boolean>> = deciding ? { solved: true, do: held || !recommended } : {};
 
   const sent: { key: SentAskAction; icon: typeof RefreshCw; label: string; tip: string }[] = [
     {
@@ -379,7 +387,9 @@ export function WorkItemAskAgent({
           <p className="content-compact text-default-secondary" data-testid="work-item-ask-effect">
             {pending
               ? t_i18n("Already sent, waiting for {agent}.", { agent: agentName })
-              : deciding
+              : held
+                ? t_i18n("Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.", { agent: agentName })
+                : deciding
                 ? recommended
                   ? t_i18n(
                       "This work item waits for your decision: pick an option on the card, or Do it to take the recommended one. Re-check is sent to {agent}.",

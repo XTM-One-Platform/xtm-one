@@ -2917,6 +2917,11 @@ async def create_work_item(
             events = [*created_events(grouped[0], writer=creation_writer), *events]
 
     await _publish(events)
+    if key and item.origin_run_id is not None:
+        # A signal that joined the case while this run was filing its decision outdates it at once (#6580).
+        from app.services.ctem_decision_retarget import flag_joined_during_run
+
+        await flag_joined_during_run(item_id, key)
     if blockers:
         # Blocked on items whose pull requests are known: it waits for their build (#11711).
         from app.services.work_item_pull_requests import carry_to_blockers_pull_requests
@@ -6118,6 +6123,26 @@ def _repeats_kept_answer(payload: object, key: str | None, words: str) -> bool:
     return same_option and (stored.get("text") or "") == words
 
 
+def _repeats_held_answer(payload: object, reason: str, key: str | None, words: str) -> bool:
+    """Whether an answer repeats the one already held on the item for *reason* (#6580). Pure.
+
+    A held answer (``not_applied``) leaves the card open: the same option with the same words, sent again,
+    adds no note, no history row and no loop request.
+    """
+    stored = payload.get("answer") if isinstance(payload, dict) else None
+    if not isinstance(stored, dict) or stored.get("not_applied") != reason:
+        return False
+    same_option = str(stored.get("option") or "").casefold() == (key or "").casefold()
+    return same_option and (stored.get("text") or "") == (words or "")
+
+
+def _with_held_warning(view: dict[str, Any] | None, reason: str, joined: int = 0) -> dict[str, Any] | None:
+    """The answered item's view saying its answer is recorded, not applied (#6580): why, and how many signals joined."""
+    if view is None:
+        return None
+    return {**view, "answer_warning": reason, **({"answer_warning_count": joined} if joined else {})}
+
+
 async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
     from app.models.user import User
 
@@ -6371,8 +6396,14 @@ async def answer_work_item(
                     db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
                 )
             await db.commit()
-            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+            held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+            return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
+        if joined is not None and _repeats_held_answer(item.payload, NOT_APPLIED_EVIDENCE, key, words):
+            # The same close is already held (#6580): nothing new to record, the case is already asked to run.
+            await db.rollback()
+            held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+            return _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
         if joined is not None:
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
             # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.
@@ -6396,7 +6427,8 @@ async def answer_work_item(
                 from app.services.ctem_case_loop import publish_pending
 
                 await publish_pending(rerun)
-            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+            held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+            return _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
         stale = None if grouped else await stale_retarget(db, item)
         if stale is not None:
             # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
@@ -6414,7 +6446,8 @@ async def answer_work_item(
                     db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
                 )
             await db.commit()
-            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+            held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+            return _with_held_warning(held_view, NOT_APPLIED_STALE)
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
             # The card already shows this answer (#2500): nothing new to record.
             await db.rollback()
@@ -6547,18 +6580,25 @@ async def answer_work_item(
             await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
+        from app.services import ctem_case_loop
+
+        # The re-runs of the grouped cases whose close a joined signal holds (#6580), published after the commit.
+        reruns: list[Any] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).
-            fanned, still_waiting = await ctem_decision_groups.fan_out(db, item, option=key, answer=answer, note=note)
+            fanned, still_waiting = await ctem_decision_groups.fan_out(
+                db, item, option=key, answer=answer, note=note, reruns=reruns
+            )
             if still_waiting:
                 item.last_activity_at = now
                 await db.commit()
+                for held in reruns:
+                    await ctem_case_loop.publish_pending(held)
                 for fanned_id in fanned:
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.models.decision_hooks import answer_actor
-        from app.services import ctem_case_loop
 
         # The case events an accept on the card queues (#5174), published after the commit.
         case_events: ctem_case_loop.PendingEvents | None = None
@@ -6655,6 +6695,8 @@ async def answer_work_item(
             answer_actor.reset(token)
     if case_events is not None:
         await ctem_case_loop.publish_pending(case_events)
+    for held in reruns:
+        await ctem_case_loop.publish_pending(held)
     if repaired_fault is not None:
         from app.services.ctem_execution_failure_link import publish_waiting
 

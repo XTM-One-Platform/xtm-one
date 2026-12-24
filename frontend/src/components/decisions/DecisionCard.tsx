@@ -131,6 +131,8 @@ export interface DecisionAnswered {
   by?: string | null;
   /** ISO-8601: shown in the reader's time zone. */
   at: string;
+  /** The platform holds the answer (#6580): recorded, not applied; `waiting` says why. */
+  held?: boolean;
   /** What the decision still waits for, one sentence. */
   waiting: string;
 }
@@ -559,7 +561,9 @@ export function DecisionCard({
 
   // A card shown read only never says "your decision" (UX r1 B2 of #1497); an answered card waits on, not for you (#2500).
   const header = view.answered
-    ? t_i18n("Answer recorded")
+    ? view.answered.held
+      ? t_i18n("Answer recorded, not applied yet")
+      : t_i18n("Answer recorded")
     : canAnswer
       ? t_i18n("Waiting for your decision")
       : t_i18n("Waiting for a decision");
@@ -637,7 +641,11 @@ export function DecisionCard({
       {view.answered && (
         <div className="space-y-1 rounded-sm border border-elevation-subtle bg-elevation-default p-3" data-testid={`${testId}-answered`}>
           <p className="flex items-start gap-1.5 content-compact font-medium text-default-primary">
-            <Icon name="circle-check" size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden />
+            {view.answered.held ? (
+              <Icon name="triangle-alert" size={16} className="mt-0.5 shrink-0 text-feedback-warning-primary" aria-hidden />
+            ) : (
+              <Icon name="circle-check" size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden />
+            )}
             <span className="min-w-0 break-words" data-testid={`${testId}-answered-line`}>
               {view.answered.by
                 ? t_i18n("Answered: {option} by {person}, {date}.", {

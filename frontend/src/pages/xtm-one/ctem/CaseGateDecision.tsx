@@ -15,6 +15,7 @@
  * instead of a link away (one way to answer a decision).
  */
 import { useEffect, useRef, type ReactNode } from "react";
+import { holdsAnswer } from "@/components/decisions/held-answer";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
 import { useWorkItem, useWorkItems } from "@/hooks/api/useWorkItemApi";
@@ -26,7 +27,7 @@ import type { WorkItem } from "@/types";
 import { GATE_LABEL, GATE_SHORT_LABEL } from "./case-gates";
 import { CollapseFrame, GateApplyingNotice, useCollapseOut, useGateApplyingState } from "./GateApplyingNotice";
 import { GateDecisionRecord, gateAnswererName } from "./GateDecisionRecord";
-import { clearGateAnswer, itemAnswer, recordGateAnswer, recordGatePhase, useGateAnswer, type GateAnswer, type GateApplying } from "./gate-applying";
+import { clearGateAnswer, itemAnswer, recordGateAnswer, recordGateHeld, recordGatePhase, useGateAnswer, type GateAnswer, type GateApplying } from "./gate-applying";
 
 /**
  * The answer a waiting gate already has (#2746): the one this page sent, else
@@ -36,7 +37,9 @@ import { clearGateAnswer, itemAnswer, recordGateAnswer, recordGatePhase, useGate
  * the gate (its line, the Worked-by row, the card) sees it. Null otherwise; a
  * gate that no longer waits forgets it, and a kept answer older than the gate's
  * current ask (an answer to an earlier ask of the same item, #2779) is dropped,
- * as `itemAnswer` drops one the item carries.
+ * as `itemAnswer` drops one the item carries. An answer the platform holds
+ * (#6580) is not one being applied: null here, and the gate is kept as held for
+ * the same readers.
  */
 export function useGateAnswerState(
   record: (Pick<CtemCaseGateRecord, "work_item_id"> & Partial<Pick<CtemCaseGateRecord, "asked_at">>) | null,
@@ -57,6 +60,10 @@ export function useGateAnswerState(
     // A newer answer the item carries replaces a stale one above; a stale one with nothing newer is cleared.
     if (!waiting || (stale && !answeredAgain)) clearGateAnswer(id);
   }, [id, waiting, stale, answeredAgain]);
+  const holds = waiting && !kept && !done && holdsAnswer(raw.data);
+  useEffect(() => {
+    recordGateHeld(id, holds);
+  }, [id, holds]);
   return waiting ? (kept ?? done) : null;
 }
 
@@ -189,6 +196,7 @@ export function CaseGateDecision({
         title={titled ? (record.title || t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")) : undefined}
         byLabel={gateAnswererName(record, history, personName)}
         applying={gateApplying.phase}
+        held={holdsAnswer(item)}
         testId={`${testId}-record`}
       />
       <CaseGateApplyingNotice workItemId={record.work_item_id} applying={gateApplying} testId={testId} />

@@ -64,6 +64,8 @@ class SourceNames:
     flow_id: uuid.UUID | None = None
     #: The drafted artefacts a work item decision shows as artifacts (#5742).
     artifacts: tuple[dict[str, Any], ...] = ()
+    #: The answer a work item decision holds without applying it (#6580).
+    held_answer: dict[str, Any] | None = None
 
 
 async def inbox_switch(db: AsyncSession, *, now: float | None = None) -> dict[str, Any]:
@@ -102,6 +104,7 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
     from app.models.flow import Flow
     from app.models.flow_run import FlowRun
     from app.models.work_item import WorkItem
+    from app.services.ctem_decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
 
     by_type: dict[str, list[uuid.UUID]] = {}
@@ -134,6 +137,7 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
                 origin=title,
                 agent=agent_name,
                 artifacts=tuple(decision_artifacts(payload, title=title or "", description=description)),
+                held_answer=held_answer(payload),
             )
     return names
 
@@ -216,6 +220,8 @@ def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> di
         "can_answer": can_answer,
         # The drafted rules the decision approves, shown as artifacts on the card (#5742).
         "artifacts": list(names.artifacts),
+        # Recorded, not applied: the card shows it and why, instead of the options (#6580).
+        "held_answer": names.held_answer,
     }
 
 
@@ -348,6 +354,7 @@ async def past_due_rows(
                 # Nothing to answer: the row opens the item.
                 "can_answer": False,
                 "artifacts": [],
+                "held_answer": None,
             }
         )
     return rows

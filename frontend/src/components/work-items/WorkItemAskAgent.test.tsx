@@ -12,8 +12,8 @@ import {
 } from "@/components/work-items/WorkItemAskAgent";
 import { CLOSE_EFFECTS, REQUEUE_EFFECT, STALE_REASON_LABELS, staleBadgeText, staleReasonText } from "@/lib/work-item-effects";
 
-const identity = (text: string, values?: Record<string, string>) =>
-  text.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? `{${key}}`);
+const identity = (text: string, values?: Record<string, string | number>) =>
+  text.replace(/\{(\w+)\}/g, (_, key: string) => String(values?.[key] ?? `{${key}}`));
 
 const blocked = { id: "item-1", title: "Waits on PR 12", needs_human: false, status: "blocked" as const };
 

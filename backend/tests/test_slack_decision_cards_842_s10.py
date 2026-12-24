@@ -256,7 +256,7 @@ async def test_a_click_answers_through_the_router_as_the_clicker(monkeypatch):
 
     decided = _row(status="answered", answer={"option": "A"}, answered_at=datetime(2026, 11, 22, tzinfo=UTC))
     _patch_rows(monkeypatch, _row(), decided)
-    answer = AsyncMock()
+    answer = AsyncMock(return_value={"status": "open"})
     monkeypatch.setattr(decision_router, "answer_decision", answer)
     db = _Db()
 

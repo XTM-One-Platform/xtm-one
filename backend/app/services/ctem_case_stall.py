@@ -335,10 +335,11 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
-    from app.services.ctem_decision_retarget import STALE_KEY
+    from app.services.ctem_decision_retarget import STALE_EVIDENCE_KEY, STALE_KEY
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
 
     stale = WorkItem.payload[STALE_KEY].as_string()
+    outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
     gated = exists().where(
         # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
         # parked behind the injector fault the person answers first (#4334).
@@ -350,6 +351,8 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
         # A decision flagged stale by a retarget is never applied (#3496): nobody waits on it (#3882).
         or_(stale.is_(None), stale != "true"),
+        # Nor on one a joined signal outdated (#6580): a close on it is held, so the loop has to run.
+        or_(outdated.is_(None), outdated != "true"),
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )

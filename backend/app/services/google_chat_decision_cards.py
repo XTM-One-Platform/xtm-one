@@ -405,14 +405,14 @@ async def answer(
         return None, notice("card_choose_approval", language)
     if option is None and text is None:
         return None, notice("card_answer_empty", language)
-    from app.services.decision_cards import missing_typed_value
+    from app.services.decision_cards import held_answer_key, missing_typed_value
 
     if missing_typed_value(row.ask if isinstance(row.ask, dict) else {}, option, text):
         # The option's answer is the typed value (#4794): nothing is sent.
         return None, notice("card_needs_text", language)
     public = row.public_id
     try:
-        await answer_decision(db, public, user, option=option, text=text, surface=SURFACE)
+        result = await answer_decision(db, public, user, option=option, text=text, surface=SURFACE)
     except HTTPException as exc:
         logger.info("Google Chat decision card answer on %s refused: %s", public, exc.status_code)
         await db.rollback()
@@ -425,7 +425,8 @@ async def answer(
     # session holds is the one read before the answer, so it is read again.
     await db.refresh(row)
     view = await load_view(db, row, user, language)
-    return render_google_chat_decision(view, language), None
+    held = held_answer_key(result)
+    return render_google_chat_decision(view, language), notice(held, language) if held else None
 
 
 def click_response(message: dict[str, Any] | None, private: str | None, clicker: str) -> dict[str, Any]:

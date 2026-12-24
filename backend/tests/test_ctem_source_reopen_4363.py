@@ -52,7 +52,7 @@ def _case(state: str = "new", **kw: Any) -> CtemCase:
 
 
 class ReopenSession(FakeSession):
-    """The reads of ``reopen_signal_members`` in order: the signals, then per signal its closed member
+    """The reads of ``reopen_signal_members`` in order: the signals, then per signal its member
     and, on a resolved case, its newest state event."""
 
     def __init__(self, signals: list, reads: list, case: CtemCase):
@@ -124,7 +124,7 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
 async def test_a_reopened_alert_whose_member_is_open_writes_nothing() -> None:
     case = _case(state="analyzing")
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
-    db = ReopenSession([signal], [None], case)  # the member read filters open=False: none
+    db = ReopenSession([signal], [_member(case, signal, open_=True)], case)
     events = loop.PendingEvents()
     assert (
         await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)

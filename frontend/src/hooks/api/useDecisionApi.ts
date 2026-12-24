@@ -20,6 +20,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AnswerOutcome, HeldAnswer } from "@/components/decisions/held-answer";
 import { api } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
 import type { DecisionArtifact } from "@/types";
@@ -57,6 +58,8 @@ export interface WaitingDecision {
   can_answer?: boolean;
   /** The drafted rules a work item decision approves, shown as artifacts on its card (#5742). */
   artifacts?: DecisionArtifact[];
+  /** The answer the platform recorded and holds, shown instead of the options (#6580). */
+  held_answer?: HeldAnswer | null;
 }
 
 export interface WaitingDecisions {
@@ -91,7 +94,7 @@ export function useWaitingDecisions(enabled = true, fleetId?: string) {
  */
 export function useAnswerDecision() {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { id: string; option?: string; text?: string }>({
+  return useMutation<AnswerOutcome, Error, { id: string; option?: string; text?: string }>({
     mutationFn: ({ id, ...body }) => api.post(`/decisions/${encodeURIComponent(id)}/answer`, { ...body, surface: "inbox" }),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: async () => {
