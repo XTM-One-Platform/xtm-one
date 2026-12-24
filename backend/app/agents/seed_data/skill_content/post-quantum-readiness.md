@@ -32,7 +32,7 @@ The standing requirement this loop answers, reviewed monthly. It is guidance for
 
 ## Closing a migration case
 - A `migrate_cryptography` case closes only on a **passing retest**: an OpenAEV run or a new reading of the endpoint showing the post-quantum key exchange negotiated or the certificate replaced, recorded with `record_ctem_case_validation`. A ticket marked done, a change request or a person's statement is not proof.
-- When no retest can run (the injector is absent), the case stays open and the gap is the blind spot of the first section; only a person closes it without a retest, through `ctem.close_without_retest`.
+- When no retest can run (the injector is absent), the case stays open and the gap is the blind spot of the first section; it closes without a retest only through `ctem.close_without_retest`: a person's decision, or the fleet's autonomy level when that gate does not wait. A person who asked to test first, or a newest retest that failed, keeps it open at every level.
 - A FIPS-validated deployment whose validated module has no ML-KEM keeps classical key exchange until a validated module includes it: record it as accepted risk with an owner and an expiry, never as fixed.
 
 ## How to report

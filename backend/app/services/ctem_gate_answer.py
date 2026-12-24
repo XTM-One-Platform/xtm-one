@@ -103,7 +103,7 @@ _RISK_WORD = re.compile(r"\brisks?\b")
 #: The reason an accept recorded with no words of the person and no reason on the card carries (#6001): never
 #: the option's label nor its effect (#5939).
 ANSWERED_ACCEPT_REASON = "Risk accepted by the person's answer to the {gate} decision (no reason given)"
-#: The history evidence of an accept (#6001) or a not-relevant close (#6506) applied from a person's answered decision.
+#: The history evidence of an accept (#6001) or a close (#6506, #6601) applied from a person's answered decision.
 ANSWERED_ACCEPT_EVIDENCE = "set by {agent} on behalf of {person}, decision {item}"
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept to apply (#6001). It opens on
 #: ``ctem_cases.ONLY_A_PERSON_ACCEPTS``: the rule is unchanged, the decision it may apply is named.
@@ -764,18 +764,20 @@ async def answered_close(db: AsyncSession, case: Any, decision_item_id: object) 
     """``(person, in_words, item)`` of the decision of *case* an agent applies a close from (#6279, #6506).
 
     *person* is the id of the person who decided the close: in their own words (the agent read them by meaning),
-    *in_words*, or by choosing the close option of the card (``ctem_cases.chooses_close``). ``None`` when they
+    *in_words*, or by choosing the close option of the card (``ctem_cases.chooses_close``; on the
+    ``ctem.close_without_retest`` card an approval is the close, ``approves_close``, #6601). ``None`` when they
     chose another option on a card the platform reads by itself (:func:`accept_card_key`): the decision then
     supports nothing and the close stands on its own evidence, as before. On any other card, an option that is
     not the close refuses it, naming the option. Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_CLOSE`). Reads only.
     """
     from app.services import ctem_cases as rules
 
-    person, item, _decision, _gate, option, label, _words = await person_answered_decision(
+    person, item, _decision, gate, option, label, _words = await person_answered_decision(
         db, case, decision_item_id, template=NO_ANSWERED_CLOSE
     )
     in_words = not option.strip()
-    if in_words or rules.chooses_close(option, label):
+    approved = gate == rules.CLOSE_WITHOUT_RETEST_GATE and rules.approves_close(option, label)
+    if in_words or approved or rules.chooses_close(option, label):
         return str(person), in_words, item
     if accept_card_key(item.correlation_key) is None:
         chosen = str(label or option).strip()

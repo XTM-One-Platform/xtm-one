@@ -1857,6 +1857,14 @@ Medium, Low and Full autonomous; its decision is keyed
 boot (the catalog is rewritten from code, pins of the other rows kept); a
 decision already waiting under `ctem:close-without-retest:` keeps working.
 
+The end-of-loop close (#6601) runs alone at Low and Full autonomous, or on a
+`run` pin, and only to `resolved`. The platform computes it for the fleet that
+owns the case (`ctem_close_decision.level_close`) and writes the level or the
+pin on the history; the outcome an agent writes is never trusted. It still waits
+for a person when their newest answer declined the close, when a close card is
+open, when the newest validation failed, or when no fleet owns the case
+(`ctem-cases.md`, "Proof").
+
 Mobilize is not only a ticket (#2061, Sam, 25 Nov 2026): each action of the
 Remediation Coordinator declares its `mode`, `ticket`, `applied_change` or
 `both`. An applied change runs through an integration bound to the Mobilization
