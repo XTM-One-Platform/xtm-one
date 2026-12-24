@@ -116,14 +116,22 @@ def estimate_input_tokens(messages: list[Any], tools: list[Any] | None) -> int:
 
 
 def usage_tokens(usage: dict[str, Any] | None) -> int:
-    """Tokens a usage dict reports (either convention), 0 when it reports none."""
+    """Tokens a usage dict reports, prompt-cache reads and writes included, 0 when it reports none.
+
+    The rule of the traces (``usage_token_totals``), so the ceilings count what the cycle
+    digest shows: Anthropic's ``input_tokens`` leaves the cache out and it is added back,
+    OpenAI's ``prompt_tokens`` already holds it. A provider's own ``total_tokens`` is read
+    only when the usage has no input or output count.
+    """
     if not usage:
         return 0
+    from app.services.langfuse_tracing import usage_token_totals
+
+    counted = sum(usage_token_totals(usage))
+    if counted > 0:
+        return counted
     total = usage.get("total_tokens")
-    if isinstance(total, int) and total > 0:
-        return total
-    parts = [usage.get(k) for k in ("input_tokens", "output_tokens", "prompt_tokens", "completion_tokens")]
-    return sum(p for p in parts if isinstance(p, int) and p > 0)
+    return total if isinstance(total, int) and total > 0 else 0
 
 
 class ModuleAnalystCeilingLLM:

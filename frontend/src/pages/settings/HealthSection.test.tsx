@@ -71,10 +71,10 @@ const settings = {
     enabled: true,
     change_min_interval_minutes: 120,
     excluded_registration_ids: [],
-    cycle_tokens: 80000,
-    day_tokens: 500000,
+    cycle_tokens: 600000,
+    day_tokens: 4000000,
     day_cost_usd: "4",
-    month_tokens: 10000000,
+    month_tokens: 60000000,
     month_cost_usd: "60",
   },
 };

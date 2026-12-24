@@ -25,10 +25,10 @@ const analyst = {
   enabled: true,
   change_min_interval_minutes: 120,
   excluded_registration_ids: [],
-  cycle_tokens: 80000,
-  day_tokens: 500000,
+  cycle_tokens: 600000,
+  day_tokens: 4000000,
   day_cost_usd: "4",
-  month_tokens: 10000000,
+  month_tokens: 60000000,
   month_cost_usd: "60",
 };
 const draft = { module_analyst: analyst } as unknown as HealthSettings;
@@ -57,7 +57,7 @@ beforeEach(() => {
           module_analyst: {
             enabled: true,
             ceilings_set: true,
-            ceilings: { cycle_tokens: 80000, day_tokens: 500000, day_cost_usd: "4", month_tokens: 10000000, month_cost_usd: "60" },
+            ceilings: { cycle_tokens: 600000, day_tokens: 4000000, day_cost_usd: "4", month_tokens: 60000000, month_cost_usd: "60" },
             day: { tokens: 68000, cost_usd: "0.32", reserved_tokens: 0 },
             month: { tokens: 136000, cost_usd: "0.64", reserved_tokens: 0 },
           },
@@ -76,9 +76,9 @@ describe("ModuleAnalystBlock", () => {
     renderWithProviders(<ModuleAnalystBlock draft={draft} editing={false} onChange={() => {}} />);
     const block = screen.getByTestId("health.module-analyst");
     expect(block).toHaveTextContent("Module Analyst");
-    expect(block).toHaveTextContent("80K");
-    expect(block).toHaveTextContent("500K");
-    expect(block).toHaveTextContent("10M");
+    expect(block).toHaveTextContent("600K");
+    expect(block).toHaveTextContent("4M");
+    expect(block).toHaveTextContent("60M");
     expect(block).toHaveTextContent("$4.00");
     expect(block).toHaveTextContent("$60");
     expect(screen.queryByRole("spinbutton")).toBeNull();
@@ -103,8 +103,8 @@ describe("ModuleAnalystBlock", () => {
     renderWithProviders(<ModuleAnalystBlock draft={draft} editing={false} onChange={() => {}} />);
     const spend = await screen.findByTestId("health.module-analyst-spend");
     expect(screen.getByTestId("health.module-analyst")).toContainElement(spend);
-    expect(spend).toHaveTextContent("Tokens: 68K of 500K");
-    expect(spend).toHaveTextContent("Tokens: 136K of 10M");
+    expect(spend).toHaveTextContent("Tokens: 68K of 4M");
+    expect(spend).toHaveTextContent("Tokens: 136K of 60M");
   });
 
   it("writes an edited ceiling into the draft, the other fields kept", async () => {
@@ -112,7 +112,7 @@ describe("ModuleAnalystBlock", () => {
     renderWithProviders(<ModuleAnalystBlock draft={draft} editing onChange={onChange} />);
     fireEvent.change(await screen.findByRole("spinbutton", { name: "Tokens per cycle" }), { target: { value: "60000" } });
     expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ module_analyst: expect.objectContaining({ cycle_tokens: 60000, day_tokens: 500000, enabled: true }) }),
+      expect.objectContaining({ module_analyst: expect.objectContaining({ cycle_tokens: 60000, day_tokens: 4000000, enabled: true }) }),
     );
   });
 

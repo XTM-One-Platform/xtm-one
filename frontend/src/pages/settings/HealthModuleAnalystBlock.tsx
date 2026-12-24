@@ -49,10 +49,10 @@ const ANALYST_CEILING_LABELS = {
 
 /** What each Module Analyst ceiling counts and what reaching it does. @i18n-keys */
 const ANALYST_CEILING_INFO = {
-  cycle_tokens: "The most tokens one Module Analyst cycle may spend on one module, e.g. 80000. A cycle that reaches it stops with what it has written.",
-  day_tokens: "The most tokens the Module Analyst may spend in a UTC day, every module included, e.g. 500000. A model call that would cross it is refused.",
+  cycle_tokens: "The most tokens one Module Analyst cycle may spend on one module, e.g. 600000. A cycle that reaches it stops with what it has written.",
+  day_tokens: "The most tokens the Module Analyst may spend in a UTC day, every module included, e.g. 4000000. A model call that would cross it is refused.",
   day_cost_usd: "The most the Module Analyst may cost in a UTC day, in US dollars, e.g. 4. A model call that would cross it is refused.",
-  month_tokens: "The most tokens the Module Analyst may spend in a calendar month, e.g. 10000000. A model call that would cross it is refused.",
+  month_tokens: "The most tokens the Module Analyst may spend in a calendar month, e.g. 60000000. A model call that would cross it is refused.",
   month_cost_usd: "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.",
 } as const;
 

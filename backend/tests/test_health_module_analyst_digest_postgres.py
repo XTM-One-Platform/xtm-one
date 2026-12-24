@@ -126,7 +126,7 @@ async def test_a_module_cycle_digest_counts_its_recommendations_and_agentic_find
     assert "recommendations" not in digest.unavailable and "agentic_findings" not in digest.unavailable
     # Its spend is on its own ledger: the digest reads it against its own per-cycle cap.
     assert digest.budget["ledger"] == "module_analyst"
-    assert (digest.budget["spent_tokens"], digest.budget["cap_tokens"]) == (0, 80_000)
+    assert (digest.budget["spent_tokens"], digest.budget["cap_tokens"]) == (0, 600_000)
 
 
 @pytest.mark.asyncio
@@ -188,8 +188,8 @@ async def test_spend_limits_carry_the_module_analyst_row_with_its_spend(monkeypa
 
     row = body["module_analyst"]
     assert (row["enabled"], row["ceilings_set"]) == (True, True)
-    assert row["ceilings"]["cycle_tokens"] == 80_000
-    assert (row["ceilings"]["day_tokens"], row["ceilings"]["month_tokens"]) == (500_000, 10_000_000)
+    assert row["ceilings"]["cycle_tokens"] == 600_000
+    assert (row["ceilings"]["day_tokens"], row["ceilings"]["month_tokens"]) == (4_000_000, 60_000_000)
     assert Decimal(row["ceilings"]["day_cost_usd"]) == Decimal(4)
     assert (row["day"]["tokens"], Decimal(row["day"]["cost_usd"])) == (22_600, Decimal("0.108"))
     assert row["month"]["tokens"] == 22_600
