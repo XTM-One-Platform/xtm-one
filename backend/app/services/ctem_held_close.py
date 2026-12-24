@@ -181,12 +181,15 @@ def covered_branches(record: object) -> set[str]:
     return {b for b in (*listed, *counted_signals(record).values()) if b}
 
 
-def _history_changes(history: Iterable[Any], *, since: datetime, recheck_at: datetime | None) -> list[str]:
-    """What was recorded on the case since the first join that weighs on its relevance (pure)."""
+def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
+    """What was recorded on the case since the first join that weighs on its relevance (pure).
+
+    The newest scoping verdict counts, whether or not a score came with it.
+    """
     from app.services import ctem_case_loop as loop
 
     changes: list[str] = []
-    affected_before = False
+    affected_before = affected_now = False
     for event in sorted(history, key=lambda e: _utc(e.at)):
         at = _utc(event.at)
         if event.kind == "exploitation" and at >= since:
@@ -195,10 +198,10 @@ def _history_changes(history: Iterable[Any], *, since: datetime, recheck_at: dat
             changes.append("a new CVE on the case")
         elif event.kind == "note" and loop.scoping_verdict(event.reason) is not None:
             affected = loop.scoping_verdict(event.reason) == loop.SCOPING_AFFECTED
-            if at < since:
-                affected_before = affected
-            elif at == recheck_at and affected and not affected_before:
-                changes.append("the exposure is now proven")
+            affected_before = affected if at < since else affected_before
+            affected_now = affected
+    if affected_now and not affected_before:
+        changes.append("the exposure is now proven")
     return list(dict.fromkeys(changes))
 
 
@@ -256,7 +259,7 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     counted = counted_signals(recheck)
     uncounted = tuple(sid for sid in joined if sid not in counted)
     changes = [c for sid in joined for c in signal_changes(signals[sid], earlier)]
-    changes += _history_changes(history, since=first, recheck_at=recheck_at)
+    changes += _history_changes(history, since=first)
     unplaced = [sid for sid in joined if _entry(signals[sid]) not in entries]
     open_question = bool(uncounted) and not changes and (not unplaced or bool(covered))
     if not uncounted:
