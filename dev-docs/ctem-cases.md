@@ -482,7 +482,8 @@ column existed carry no path, so the copy reads unread until the next sync.
   `entered this case's scope`. The `versions` events stay out of the
   served `history` of the case and out of its phase; this field serves them.
   No version-range engine.
-- the Cases list `asset_count` (#1694): the assets the visible issues name;
+- the Cases list `asset_count` (#1694): the assets the visible issues name, open or closed
+  at source (#6596, `open_asset_count` for the open ones alone);
   when they name none (an OpenCTI-only case), the device count of the case's
   latest `versions` snapshot, with `asset_count_source` `issues`, `inventory`
   (and `asset_count_as_of`) or `unknown`: then `asset_count` is `null` with
@@ -1397,8 +1398,15 @@ then the existing AI assessment and facts grid unchanged.
   (`decision_assets`: a Defender signal names its host only there), over every signal of the case, as the title reads
   them (#6596); the assets running the product (`running_asset_names`) only when the signals name no asset at all
   (#5114).
-- **One device count (#5924, #6596)**: a patch title (`on N devices`), the owner ratio, `asset_count` and
-  `asset_table.total` count the same hosts. One lookup says which inventory assets a name matches
+- **One device count (#5924, #6596)**: the devices of a case are those its members name, open or closed at source. A
+  patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`) and
+  `asset_table.member_count` count them; `open_asset_count` is the devices an open member still names (0 on a closed
+  case, null when `aggregates_restricted`). `asset_table.total` counts every row, so it can be higher: the rows no
+  member names are counted apart, in `joined_count` (the inventory runs them below the fix), `finding_only_count`
+  (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no member names, another
+  device or another record of the same one, never merged on a guess) and `validation_only_count` (`added_by`
+  `validation`); `count_note` says it in words, null when every row is a member. `asset_count` reads what the viewer
+  sees; the title and the owner ratio read every signal. One lookup says which inventory assets a name matches
   (`ctem_case_assets.name_candidates`: the inventory matcher, else the source records of that name, else the name
   without apostrophes, hyphens and spaces), whatever the number of names, and one rule joins names
   (`settle_ambiguous`, used by `ctem_case_owner.affected_hosts` and by the fold `fold_issues`): two names are one host

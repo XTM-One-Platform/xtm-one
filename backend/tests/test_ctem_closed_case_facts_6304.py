@@ -106,9 +106,18 @@ def test_the_same_case_open_reads_the_same_facts() -> None:
 
 def test_an_open_case_still_leaves_out_a_member_closed_at_source() -> None:
     case = _case("analyzing")
-    kept = rules.SourceIssue(source="opencti", external_id="open-1", name="a", cve="CVE-2026-0001", cvss=5.0, epss=0.1)
+    kept = rules.SourceIssue(
+        source="opencti", external_id="open-1", name="a", cve="CVE-2026-0001", cvss=5.0, epss=0.1, assets=("h-1",)
+    )
     gone = rules.SourceIssue(
-        source="opencti", external_id="gone-1", name="b", cve="CVE-2026-0002", cvss=9.8, epss=0.9, kev=True
+        source="opencti",
+        external_id="gone-1",
+        name="b",
+        cve="CVE-2026-0002",
+        cvss=9.8,
+        epss=0.9,
+        kev=True,
+        assets=("h-2",),
     )
     rows = [
         CtemCaseIssue(case_id=case.id, source="opencti", external_id="open-1", open=True),
@@ -118,6 +127,8 @@ def test_an_open_case_still_leaves_out_a_member_closed_at_source() -> None:
     row = view_of.summary(case, rows, view)
     assert row is not None
     assert (row["kev_count"], row["max_cvss"], row["max_epss"]) == (0, 5.0, 0.1)
+    # #6596: the closed member's device is still a device of the case; the open ones have their own count.
+    assert (row["asset_count"], row["open_asset_count"]) == (2, 1)
     rendered = view_of.hydrate(case, rows, [], view)
     assert rendered is not None
     assert _cve_rollups(rendered, rendered["issues"])["cve_ids"] == ["CVE-2026-0001"]

@@ -397,6 +397,26 @@ def test_joined_devices_are_counted_apart_from_the_members() -> None:
     assert _row(out, "joined")["joined"] is True
 
 
+def test_the_member_count_leaves_out_the_rows_no_member_names() -> None:
+    """#6596: a finding on another inventory record and a host only a validation ran on are counted apart."""
+    out = table.fold(
+        affected={
+            "assets": [
+                _asset("member"),
+                _asset("attached", provenance="decision"),
+                # The inventory joined the record a member already names: it stays a member.
+                {**_asset("other-name", joined_from="inventory"), "asset_id": _asset("member")["asset_id"]},
+            ]
+        },
+        findings=[_finding("elsewhere", asset_id=None)],
+        now=NOW,
+    )
+    assert (out["total"], out["member_count"], out["joined_count"]) == (3, 1, 0)
+    assert (out["finding_only_count"], out["validation_only_count"]) == (1, 1)
+    assert out["count_note"].startswith("1 named by the issues of the case (its device count), plus 1 only a source's")
+    assert table.fold(affected={"assets": [_asset("member")]}, findings=[], now=NOW)["count_note"] is None
+
+
 def test_every_row_has_one_of_the_documented_states() -> None:
     out = table.fold(
         affected={"assets": [_asset("x"), {"name": "y", "asset_id": None, "in_inventory": False}]},
