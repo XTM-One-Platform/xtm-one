@@ -330,7 +330,10 @@ by themselves beside the `(lower(provider), id)` pairs, so `ix_exposure_findings
 answers. On the pairs alone every open read each finding of the organization (3.5 to 14 s on
 ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timing` phases,
 `inventory-names`, `inventory-versions`, `inventory-affected` and `inventory-table` inside
-`details-inventory`), so a slow open names its phase in the logs.
+`details-inventory`; `source-products`, `source-signals`, `source-access` and `source-fold` inside
+`source`), so a slow open names its phase in the logs. The decision cards, the decision route and
+what the loop waits on are read beside the other details, never after them (#6303): a new read of
+the page joins that gather, or an existing one's session, and never adds a step after it.
 
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name (`inventory_scope` `case`), the other assets running the product
@@ -1612,7 +1615,15 @@ the list. The signal members of a view build (`_signal_members`, their OpenCTI C
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
 cancelled with the index when the product read fails. So is the inventory's identifier index
 the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
-unreadable one leaves the fold to read it itself. The organization's matcher stack is shared
+unreadable one leaves the fold to read it itself. A read of one case (`read_case_view`,
+`signal_member_issues`) folds from the index the worker holds (`held_identifier_index`, #6303):
+warmed at the start after the primary asset index, read again in the background past 60 s, served
+up to 900 s, one read in flight per organization. Looking a few names up as asked
+(`match_assets_by_identifier`) reads every source record of the organization, about 3 s on
+ctem.one, so no request of a case page does it while an index is held; the reference forms the
+index leaves aside are looked up on their own index (`assets_by_reference`). Two requests that
+ask the same scoped view at once (the page and its chat) share one read of it.
+The organization's matcher stack is shared
 through Redis (`ctem:cases:matcher-stack:v3:<org>:<software store generation>`, #6276: keyed on
 what it is built from, the software store and the device inventory, never on the organization
 profile; `software_store.store_generation` moves at every committed store write, the inventory

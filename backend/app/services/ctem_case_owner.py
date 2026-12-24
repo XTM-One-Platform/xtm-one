@@ -809,19 +809,21 @@ async def _case_assets(
 
 
 async def _identifier_assets(
-    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], *, index: Any = None
 ) -> dict[str, tuple[str, str]]:
     """Per name, ``(inventory id, inventory name)`` of the one asset the identifier matcher answers (#5924).
 
     ``host-a.corp.example`` names the asset of ``host-a``; an ambiguous or unknown name is left out.
+    *index*: the inventory's identifier index the caller already holds (#6303).
     """
     from app.services.ctem_case_assets import inventory_names
 
-    return await inventory_names(db, organization_id, names) if names else {}
+    held = {} if index is None else {"index": index}
+    return await inventory_names(db, organization_id, names, **held) if names else {}
 
 
 async def _affected_hosts(
-    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], by_name: AssetsByName
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], by_name: AssetsByName, *, index: Any = None
 ) -> tuple[AffectedHosts, dict[str, set[Any]]]:
     """The distinct hosts of *names* (:func:`affected_hosts`) and the canonical assets of each name.
 
@@ -829,7 +831,7 @@ async def _affected_hosts(
     reached under two names counts once (#5924).
     """
     unnamed = [n for n in names if not by_name.get(n)]
-    found = await _identifier_assets(db, organization_id, unnamed)
+    found = await _identifier_assets(db, organization_id, unnamed, **({} if index is None else {"index": index}))
     assets: dict[str, set[Any]] = {n: set(by_name.get(n) or ()) for n in names}
     for name, (asset_id, _label) in found.items():
         try:
@@ -866,7 +868,7 @@ async def case_hosts(db: AsyncSession, organization_id: uuid.UUID | None, names:
 
 
 async def host_assets(
-    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], *, index: Any = None
 ) -> tuple[AffectedHosts, dict[str, set[Any]]] | None:
     """The distinct hosts of *names* and the canonical assets of each name (#5924); ``None`` when unreadable.
 
@@ -875,7 +877,8 @@ async def host_assets(
     try:
         async with db.begin_nested():
             _assets, _rank, _exclude, by_name = await _case_assets(db, organization_id, names)
-        return await _affected_hosts(db, organization_id, names, by_name)
+        held = {} if index is None else {"index": index}
+        return await _affected_hosts(db, organization_id, names, by_name, **held)
     except Exception:  # the inventory never breaks a read
         logger.info("CTEM case hosts unavailable", exc_info=True)
         return None

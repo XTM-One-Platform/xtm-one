@@ -1522,13 +1522,18 @@ async def get_ctem_case(
         raise HTTPException(status_code=404, detail="Case not found")
     (case, _, events), rendered = shown
     async with view_of.timed("details"):
-        trail, inventory, settings_of, scopes = await asyncio.gather(
+        # #6303: the decision cards and the decision route need none of the details: read beside them, never
+        # after them, one statement after the other (1.3 to 2.0 s of a cached open on ctem.one, where a
+        # statement costs a pod about 20 ms).
+        trail, inventory, settings_of, scopes, decisions, route = await asyncio.gather(
             _trail_of(db, case, rendered, user.id),
             _inventory_of(case, rendered, events),
             _settings_of(case),
             _scopes_of(case, rendered),
+            _decisions_of(case, user.id),
+            _decision_route_of(case, events),
         )
-    body = {**rendered, **trail, **inventory, **settings_of}
+    body = {**rendered, **trail, **inventory, **settings_of, **route}
     # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
     # so "open at source" says one number on the page; the member issues' own count stays served apart.
     from app.services.ctem_case_asset_table import with_head_counts
@@ -1551,28 +1556,10 @@ async def get_ctem_case(
     # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
     # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
     # With no gate waited, ``waiting_on`` names the cards still waiting for a person.
-    async with view_of.timed("decisions"):
-        from app.services import ctem_gate_order
+    from app.services import ctem_gate_order
 
-        decisions = await ctem_gate_order.case_decisions(
-            str(case.id), user_id=str(user.id), state=case.state, fixed_version=getattr(case, "fixed_version", None)
-        )
-        body["case_decisions"] = decisions
-        body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
-    # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
-    async with view_of.timed("catch-up"):
-        await case_routing.with_catch_up(db, [body])
-    # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
-    async with view_of.timed("next-check"):
-        await case_stall.with_next_check(db, [body])
-    # #5151: who the case's decision cards go to, and whether its owner cannot decide (the case flag).
-    async with view_of.timed("decision-route"):
-        from app.services import ctem_decision_routing as decision_routing
-
-        route = await decision_routing.route_decision(db, case)
-        body["decision_route"] = {"via": route.via, "recipient": route.recipient}
-        body[decision_routing.OWNER_CANNOT_DECIDE] = route.owner_cannot_decide
-        body["owner_pinned"] = decision_routing.owner_pinned(events)
+    body["case_decisions"] = decisions
+    body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     timing = view_of.server_timing(phases)
     response.headers["Server-Timing"] = timing
     # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase.
@@ -1670,8 +1657,43 @@ async def start_ctem_case_chat(
 detail_session = async_session
 
 
+async def _decisions_of(case: Any, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The case's open decision cards the viewer reads (#5740); each reader opens its own session."""
+    from app.services import ctem_gate_order
+
+    async with view_of.timed("decisions"):
+        return await ctem_gate_order.case_decisions(
+            str(case.id), user_id=str(viewer_id), state=case.state, fixed_version=getattr(case, "fixed_version", None)
+        )
+
+
+async def _decision_route_of(case: Any, events: list[Any]) -> dict[str, Any]:
+    """Who the case's decision cards go to, and whether its owner cannot decide (#5151), on a session of its own."""
+    from app.services import ctem_decision_routing as decision_routing
+
+    async with view_of.timed("decision-route"), detail_session() as db:
+        route = await decision_routing.route_decision(db, case)
+    return {
+        "decision_route": {"via": route.via, "recipient": route.recipient},
+        decision_routing.OWNER_CANNOT_DECIDE: route.owner_cannot_decide,
+        "owner_pinned": decision_routing.owner_pinned(events),
+    }
+
+
+async def _waits_of(db: AsyncSession, rendered: dict[str, Any]) -> dict[str, Any]:
+    """What the loop waits on: the case's catch-up place or spent asks (#2811), its armed reminder (#4309)."""
+    asked = {key: rendered.get(key) for key in ("id", "state", "sla_due_at")}
+    row = dict(asked)
+    async with view_of.timed("catch-up"):
+        await case_routing.with_catch_up(db, [row])
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, [row])
+    return {key: value for key, value in row.items() if key not in asked}
+
+
 async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewer_id: uuid.UUID) -> dict[str, Any]:
-    """The audit trail and the gate records, on the request's session (the records extend the trail)."""
+    """The audit trail and the gate records, on the request's session (the records extend the trail), then what
+    the loop waits on (#6303: on the same connection, so a page open takes two more connections, not three)."""
     async with view_of.timed("details-trail"):
         # The audit trail (#1490): each event with its CTEM phase, autonomy class and actor, and the phases.
         audit = await case_audit_view.audit_trail(db, rendered.get("history") or [], viewer_id=viewer_id)
@@ -1686,7 +1708,7 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         )
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
         others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
-    return {**audit, "gates": gate_records, "other_decisions": others}
+    return {**audit, "gates": gate_records, "other_decisions": others, **await _waits_of(db, rendered)}
 
 
 async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) -> dict[str, Any]:

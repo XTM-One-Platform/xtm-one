@@ -41,7 +41,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, insert, or_, select
+from sqlalchemy import String, and_, cast, func, insert, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -1846,11 +1846,14 @@ def owner_value(fields: Any) -> Any:
 
 
 async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
-    """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233)."""
-    out = IdentifierIndex()
-    sources: dict[uuid.UUID, str] = {}
-    refs: dict[uuid.UUID, set[tuple[str, str]]] = {}
-    for asset_id, source, external_id, identifiers in (
+    """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233).
+
+    #6303: three reads, then the build in the bulk CPU lane, never on the event loop: every source's
+    identifiers are normalised, as :func:`match_assets_by_identifier` does (#5235).
+    """
+    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+
+    held = (
         await db.execute(
             select(
                 OrganizationAssetSource.asset_id,
@@ -1859,7 +1862,34 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
                 OrganizationAssetSource.identifiers,
             ).where(OrganizationAssetSource.organization_id == organization_id)
         )
-    ).all():
+    ).all()
+    # #5144: when each source record was first written, three columns per record.
+    written = (
+        await db.execute(
+            select(
+                OrganizationAssetRecord.source, OrganizationAssetRecord.external_id, OrganizationAssetRecord.created_at
+            ).where(OrganizationAssetRecord.organization_id == organization_id)
+        )
+    ).all()
+    asset = OrganizationAsset
+    # The owner alone is read out of ``fields`` (#4152): the whole JSONB of every asset was decoded on the
+    # event loop for one value, a 2.5 to 3.3 s web loop stall beside the product reads on ctem.one.
+    assets = (
+        await db.execute(
+            select(asset.id, asset.name, asset.name_key, owner_value(asset.fields)).where(
+                asset.organization_id == organization_id
+            )
+        )
+    ).all()
+    return await run_in_cpu_lane(partial(_build_identifier_index, held, written, assets), lane="bulk")
+
+
+def _build_identifier_index(held: Sequence[Any], written: Sequence[Any], assets: Sequence[Any]) -> IdentifierIndex:
+    """The :class:`IdentifierIndex` of the rows :func:`identifier_index` read. Pure."""
+    out = IdentifierIndex()
+    sources: dict[uuid.UUID, str] = {}
+    refs: dict[uuid.UUID, set[tuple[str, str]]] = {}
+    for asset_id, source, external_id, identifiers in held:
         sources.setdefault(asset_id, str(source or ""))
         refs.setdefault(asset_id, set()).add((str(source or ""), str(external_id or "")))
         record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
@@ -1870,27 +1900,11 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
             out.held.setdefault(("fqdn", key), set()).add(asset_id)
         for pair in _exact_identifiers(external_id, identifiers):
             out.held.setdefault(pair, set()).add(asset_id)
-    # #5144: when each source record was first written, three columns per record.
     since: dict[tuple[str, str], datetime] = {}
-    for source, external_id, created_at in (
-        await db.execute(
-            select(
-                OrganizationAssetRecord.source, OrganizationAssetRecord.external_id, OrganizationAssetRecord.created_at
-            ).where(OrganizationAssetRecord.organization_id == organization_id)
-        )
-    ).all():
+    for source, external_id, created_at in written:
         if created_at is not None:
             since[(str(source or ""), str(external_id or ""))] = created_at
-    asset = OrganizationAsset
-    # The owner alone is read out of ``fields`` (#4152): the whole JSONB of every asset was decoded on the
-    # event loop for one value, a 2.5 to 3.3 s web loop stall beside the product reads on ctem.one.
-    for asset_id, name, name_key, owner in (
-        await db.execute(
-            select(asset.id, asset.name, asset.name_key, owner_value(asset.fields)).where(
-                asset.organization_id == organization_id
-            )
-        )
-    ).all():
+    for asset_id, name, name_key, owner in assets:
         out.by_name.setdefault(name_key, set()).add(asset_id)
         out.assets[asset_id] = InventoryIdentity(
             id=asset_id,
@@ -1900,6 +1914,38 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
             refs=refs.get(asset_id, set()),
             ref_since={ref: since[ref] for ref in refs.get(asset_id, set()) if ref in since},
         )
+    return out
+
+
+async def assets_by_reference(
+    db: AsyncSession, organization_id: uuid.UUID, values: Sequence[str]
+) -> dict[str, set[uuid.UUID]]:
+    """The assets each of *values* names as a source record id or ``<source>:<external id>`` (#6303).
+
+    The first tier of :func:`match_assets_by_identifier`, which :class:`IdentifierIndex` leaves aside:
+    two reads on their own index (the record's key, the source's unique reference), none when no value
+    reads as a reference.
+    """
+    records = {v: rid for v in values if (rid := record_reference(v)) is not None}
+    references = {v: ref for v in values if v not in records and (ref := _source_reference(v)) is not None}
+    out: dict[str, set[uuid.UUID]] = {}
+    of_records = await assets_of_records(db, organization_id, set(records.values()))
+    for value, record_id in records.items():
+        if (asset_id := of_records.get(record_id)) is not None:
+            out[value] = {asset_id}
+    if references:
+        src = OrganizationAssetSource
+        by_ref: dict[tuple[str, str], set[uuid.UUID]] = {}
+        for asset_id, source, external_id in (
+            await db.execute(
+                select(src.asset_id, src.source, src.external_id).where(
+                    src.organization_id == organization_id,
+                    tuple_(src.source, src.external_id).in_(list(set(references.values()))),
+                )
+            )
+        ).all():
+            by_ref.setdefault((source, external_id), set()).add(asset_id)
+        out.update({value: by_ref[ref] for value, ref in references.items() if ref in by_ref})
     return out
 
 

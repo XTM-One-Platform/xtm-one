@@ -688,7 +688,10 @@ async def inventory_names(
     serial and bare source id, #5614): a name it answers ambiguous
     or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
     more read the inventory's identifier index once, or use *index* when the caller already read it
-    (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
+    (#4152: a view build reads it beside its product reads). #6303: *index* also answers fewer names:
+    the lookup as asked reads every source record of the organization, about 3 s on ctem.one for the
+    handful of names of one case. The index holds no reference, so those values are looked up on their
+    own index (``assets_by_reference``) and answer first. ``{}`` when the store cannot be read.
     #6306: when *ambiguous* is given, each name the matcher answers ambiguous is written there with the
     ``(id, name)`` of its candidates, for :func:`settle_ambiguous`; it is still left out of the answer.
     """
@@ -700,7 +703,7 @@ async def inventory_names(
     out: dict[str, tuple[str, str]] = {}
     try:
         async with db.begin_nested():
-            if len(wanted) <= store.MAX_LOOKUP_KEYS:
+            if len(wanted) <= store.MAX_LOOKUP_KEYS and index is None:
                 looked = await store.match_assets_by_identifier(db, organization_id, wanted)
                 for value, hit in looked.found.items():
                     if hit.get("id") and not hit.get("ambiguous"):
@@ -708,10 +711,15 @@ async def inventory_names(
                 if ambiguous is not None:
                     ambiguous.update({v: list(c) for v, c in looked.candidates.items() if v not in out})
             else:
+                referenced: dict[str, set[uuid.UUID]] = {}
                 if index is None:
                     index = await store.identifier_index(db, organization_id)
+                elif len(wanted) <= store.MAX_LOOKUP_KEYS:
+                    referenced = await store.assets_by_reference(db, organization_id, wanted)
                 for value in wanted:
-                    _kind, assets = index.match(value, exact_ids=True)
+                    assets = [index.assets[i] for i in referenced.get(value, ()) if i in index.assets]
+                    if not assets:
+                        _kind, assets = index.match(value, exact_ids=True)
                     if len(assets) == 1:
                         out[value] = (str(assets[0].id), assets[0].name or value)
                     elif len(assets) > 1 and ambiguous is not None:
@@ -835,7 +843,8 @@ async def fold_issues(
     ambiguous: dict[str, list[tuple[str, str]]] = {}
     extra: dict[str, Any] = {"ambiguous": ambiguous} if index is None else {"index": index, "ambiguous": ambiguous}
     resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
-    resolved = {**resolved, **await host_identities(db, organization_id, names, resolved)}
+    held = {} if index is None else {"index": index}
+    resolved = {**resolved, **await host_identities(db, organization_id, names, resolved, **held)}
     ambiguous = {n: c for n, c in ambiguous.items() if n not in resolved}
     changed = 0
     for member_id, issue in list(issues.items()):
@@ -851,7 +860,12 @@ HOST_JOIN_MAX = 1000
 
 
 async def host_identities(
-    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    names: Iterable[str],
+    resolved: Mapping[str, tuple[str, str]],
+    *,
+    index: Any = None,
 ) -> dict[str, tuple[str, str]]:
     """Per name of a host several names or canonical assets carry, the one identity the fold counts (#5924).
 
@@ -860,13 +874,14 @@ async def host_identities(
     share a canonical asset (:func:`ctem_case_owner.affected_hosts`) get one ``(id, name)``: the
     first matcher answer of the host, else its first asset and first name. Merging the records
     stays an inventory matter. ``{}`` when nothing joins or the inventory cannot be read.
+    *index*: the inventory's identifier index the caller already holds (#6303).
     """
     from app.services.ctem_case_owner import host_assets
 
     listed = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
     if organization_id is None or not 1 < len(listed) <= HOST_JOIN_MAX:
         return {}
-    found = await host_assets(db, organization_id, listed)
+    found = await host_assets(db, organization_id, listed, **({} if index is None else {"index": index}))
     if found is None:
         return {}
     hosts, assets = found

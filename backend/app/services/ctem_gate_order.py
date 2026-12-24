@@ -37,6 +37,7 @@ whatever its key, exists.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -531,10 +532,20 @@ async def case_decisions(
 
     if state in CLOSED_STATES:
         return []
-    found = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-    found += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-    found += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-    found += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+
+    async def faults_then_pir() -> list[dict[str, Any]]:
+        rows = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+        rows += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+        return rows
+
+    async def gaps_then_rules() -> list[dict[str, Any]]:
+        rows = await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+        rows += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
+        return rows
+
+    # #6303: each reader opens its own session; two at a time, so a page open holds one more connection, not three.
+    first, second = await asyncio.gather(faults_then_pir(), gaps_then_rules())
+    found = [*first, *second]
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for row in sorted(found, key=lambda r: str(r.get("_at") or "")):

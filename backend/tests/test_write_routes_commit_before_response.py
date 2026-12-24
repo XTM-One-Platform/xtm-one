@@ -159,6 +159,7 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
     r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
+    r"|assets_by_reference"
     r"|_identifier_assets|_case_assets"
     r"|_affected_hosts|host_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
