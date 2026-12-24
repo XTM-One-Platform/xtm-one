@@ -30,7 +30,9 @@ of the delivery path, the *dedup key*:
 - ``microsoft`` / ``calendar_event_changed``: the ``iCalUId`` of the event and
   the digest of its time, cancellation, subject, location and attendees (one key
   per change an agent acts on, #2216; without a digest, its
-  ``lastModifiedDateTime``); without an ``iCalUId``, the event id;
+  ``lastModifiedDateTime``); without an ``iCalUId``, the event id. Deleting a
+  live event is a change of its own; deleting a cancelled one shares the key of
+  its cancellation (#6569);
 - any other integration event: none (its per-assignment seen set stands, two
   assignments of one agent on one Teams channel or Slack channel each run);
 - a delegated or work-item run: the Message-ID named in its task text or the

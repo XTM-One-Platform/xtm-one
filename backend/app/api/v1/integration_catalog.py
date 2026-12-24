@@ -1376,8 +1376,9 @@ PROVIDER_CATALOG = {
                 "description": (
                     "Triggers when an event of the mailbox's calendar is created, moved or otherwise "
                     "updated, or cancelled. Carries event_id and change_kind (created / updated / "
-                    "cancelled). Delivered by a Graph subscription, else polled every 5 min (a poll "
-                    "cannot see an event deleted outright)."
+                    "cancelled). An event deleted outright is cancelled with is_deleted true and the "
+                    "details last read (details_known false when it was never read). Delivered by a "
+                    "Graph subscription, else polled every 5 min (a poll cannot see a deletion)."
                 ),
                 "mechanism": "hybrid",
                 "filter_keys": {"change_kinds": "Only these change kinds: created, updated, cancelled"},

@@ -594,6 +594,128 @@ async def test_a_cancelled_calendar_event_triggers_with_its_id_and_change_kind()
         graph,
     )
     assert (deleted["event_id"], deleted["change_kind"]) == ("ev-2", "cancelled")
+    # Never read before its deletion: told as such, never dropped.
+    assert (deleted["is_deleted"], deleted["details_known"], deleted["subject"]) == (True, False, "")
+    assert (payload["is_deleted"], payload["details_known"]) == (False, True), "the organizer's cancellation"
+
+
+def _calendar_event(**changes) -> dict:
+    return {
+        "id": "ev-1",
+        "iCalUId": "UID-1",
+        "subject": "Board meeting",
+        "createdDateTime": "2026-10-01T08:00:00Z",
+        "lastModifiedDateTime": "2026-10-29T08:03:00Z",
+        "start": {"dateTime": "2026-11-05T09:00:00", "timeZone": "UTC"},
+        "end": {"dateTime": "2026-11-05T10:00:00", "timeZone": "UTC"},
+        "location": {"displayName": "Room 1"},
+        "organizer": {"emailAddress": {"address": "ceo@acme.example", "name": "CEO"}},
+        "attendees": [{"emailAddress": {"address": "B@acme.example", "name": "B"}, "type": "required"}],
+        "seriesMasterId": "series-1",
+        **changes,
+    }
+
+
+async def _calendar_notified(change_type, *, wf, redis, event=None):
+    graph = _Graph(resources={"Users/u/Events/ev-1": event} if event else {})
+    notification = {"resource": "Users/u/Events/ev-1", "changeType": change_type, "resourceData": {"id": "ev-1"}}
+    payload, _ = await _notified("calendar_event_changed", notification, graph, wf=wf, redis=redis)
+    return payload
+
+
+_DETAILS = (
+    "subject",
+    "start",
+    "end",
+    "time_zone",
+    "location",
+    "organizer",
+    "organizer_name",
+    "ical_uid",
+    "series_master_id",
+)
+
+
+async def test_a_deleted_calendar_event_carries_the_details_last_read():
+    """#6569: Graph sends the id alone, the details come from the update before
+    it, which the trigger's own filter had dropped."""
+    from app.services.event_run_dedup import calendar_dedup_key
+    from app.services.integration_event_filters import event_filter_reason
+
+    redis = _Redis()
+    only_cancelled = {"change_kinds": ["cancelled"]}
+    wf = _assignment("calendar_event_changed", only_cancelled)
+    updated = await _calendar_notified("updated", wf=wf, redis=redis, event=_calendar_event())
+    assert event_filter_reason("calendar_event_changed", updated, only_cancelled)
+
+    deleted = await _calendar_notified("deleted", wf=wf, redis=redis)
+
+    assert all(updated[field] for field in _DETAILS)
+    assert {f: deleted[f] for f in _DETAILS} == {f: updated[f] for f in _DETAILS}
+    assert (deleted["change_kind"], deleted["is_cancelled"]) == ("cancelled", True)
+    assert (deleted["is_deleted"], deleted["details_known"]) == (True, True)
+    assert event_filter_reason("calendar_event_changed", deleted, only_cancelled) is None
+    # A change of its own: neither the seen set nor the dedup window drops it.
+    assert deleted["message_id"] != updated["message_id"]
+    assert deleted["last_modified_at"] > updated["last_modified_at"]
+    assert calendar_dedup_key(deleted) != calendar_dedup_key(updated)
+    # Another assignment never read it.
+    other = await _calendar_notified("deleted", wf=_assignment("calendar_event_changed"), redis=redis)
+    assert (other["details_known"], other["subject"]) == (False, "")
+
+
+async def test_one_calendar_deletion_notified_twice_is_one_change():
+    redis, wf = _Redis(), _assignment("calendar_event_changed")
+    await _calendar_notified("updated", wf=wf, redis=redis, event=_calendar_event())
+    first = await _calendar_notified("deleted", wf=wf, redis=redis)
+    assert await _calendar_notified("deleted", wf=wf, redis=redis) == first, "same message_id, same details"
+    # Read again since (restored): its next deletion is a new one.
+    await _calendar_notified("updated", wf=wf, redis=redis, event=_calendar_event())
+    again = await _calendar_notified("deleted", wf=wf, redis=redis)
+    assert again["message_id"] != first["message_id"]
+    # An event never read has one instant too.
+    unread = _assignment("calendar_event_changed")
+    blank = await _calendar_notified("deleted", wf=unread, redis=redis)
+    assert await _calendar_notified("deleted", wf=unread, redis=redis) == blank
+
+
+async def test_deleting_a_cancelled_meeting_shares_the_key_of_its_cancellation():
+    """The agent was told the meeting is cancelled: removing it says nothing new."""
+    from app.services.event_run_dedup import calendar_dedup_key
+
+    redis, wf = _Redis(), _assignment("calendar_event_changed")
+    event = _calendar_event(subject="Canceled: Board meeting", isCancelled=True)
+    cancelled = await _calendar_notified("updated", wf=wf, redis=redis, event=event)
+    deleted = await _calendar_notified("deleted", wf=wf, redis=redis)
+    assert (cancelled["is_deleted"], deleted["is_deleted"]) == (False, True)
+    assert calendar_dedup_key(deleted) == calendar_dedup_key(cancelled)
+    # A live event removed from one calendar is not its organizer's cancellation.
+    live = _assignment("calendar_event_changed")
+    await _calendar_notified("updated", wf=live, redis=redis, event=_calendar_event(subject=event["subject"]))
+    removed = await _calendar_notified("deleted", wf=live, redis=redis)
+    assert calendar_dedup_key(removed) != calendar_dedup_key(cancelled)
+
+
+async def test_each_kept_calendar_event_expires_on_its_own():
+    redis, wf = _Redis(), _assignment("calendar_event_changed")
+    await _calendar_notified("updated", wf=wf, redis=redis, event=_calendar_event())
+    assert redis.ttls == {f"event_calendar_state:{wf.id}:ev-1": 30 * 86400}
+
+
+async def test_a_redis_failure_never_stops_a_calendar_delivery():
+    class _Down(_Redis):
+        async def get(self, key):
+            raise ConnectionError("redis is down")
+
+        async def set(self, key, value, ex=None, nx=False, **_k):
+            raise ConnectionError("redis is down")
+
+    wf = _assignment("calendar_event_changed")
+    updated = await _calendar_notified("updated", wf=wf, redis=_Down(), event=_calendar_event())
+    assert updated["subject"] == "Board meeting"
+    deleted = await _calendar_notified("deleted", wf=wf, redis=_Down())
+    assert (deleted["event_id"], deleted["is_deleted"], deleted["details_known"]) == ("ev-1", True, False)
+    assert deleted["message_id"]
 
 
 async def test_a_notified_mail_a_rule_filed_outside_the_inbox_triggers():

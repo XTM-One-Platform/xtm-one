@@ -206,6 +206,21 @@ async def test_calendar_changes_carry_the_event_id_and_the_change_kind():
     assert http.requests[0][1]["$orderby"] == "lastModifiedDateTime asc"
 
 
+async def test_a_polled_calendar_event_is_kept_for_its_deletion():
+    """#6569: a subscription notifies the deletion of an event a poll had read."""
+    wf = _wf("calendar_event_changed", {"change_kinds": ["cancelled"]})
+    redis = _Redis(CURSOR, wf.id)
+    event = {"id": "ev-1", "subject": "Board", "iCalUId": "U", "lastModifiedDateTime": "2026-10-29T08:02:00Z"}
+    http = _Http({"/me/events": {"value": [event]}})
+
+    await event_poller._poll_microsoft_calendar_changes("tok", wf, redis, http)
+    gone, known = await event_poller.deleted_calendar_event(redis, wf.id, "ev-1")
+
+    assert known
+    assert (gone["id"], gone["subject"], gone["iCalUId"]) == ("ev-1", "Board", "U")
+    assert gone["lastModifiedDateTime"] != event["lastModifiedDateTime"]
+
+
 async def test_flag_changes_are_told_apart_from_other_mail_updates():
     wf = _wf("email_flag_changed")
     redis = _Redis(CURSOR, wf.id)
