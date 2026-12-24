@@ -804,11 +804,13 @@ async def notified_event(
     if event == "calendar_event_changed":
         if change_type == "deleted":
             event_id = str((notification.get("resourceData") or {}).get("id") or resource.rsplit("/", 1)[-1])
-            stub = {"id": event_id, "lastModifiedDateTime": datetime.now(UTC).isoformat()}
-            return poller.calendar_event_payload(stub, change_type="deleted"), ""
+            gone, known = await poller.deleted_calendar_event(redis, wf.id, event_id)
+            return poller.calendar_event_payload(gone, change_type="deleted", details_known=known), ""
         changed = await _get(http, token, resource, {"$select": poller._CALENDAR_SELECT})
         if changed is None:
             return await _unreadable(redis, wf)
+        # Before the filter and the gate: a deletion of an event they refused is told too.
+        await poller.keep_calendar_events(redis, wf.id, [changed])
         return poller.calendar_event_payload(changed, change_type=change_type), str(
             changed.get("lastModifiedDateTime") or ""
         )

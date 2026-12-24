@@ -176,6 +176,22 @@ _TODO_MAX_LISTS = 50
 _TODO_SELECT = "id,title,body,status,importance,dueDateTime,createdDateTime,lastModifiedDateTime,completedDateTime"
 _FLAG_STATE_TTL_SECONDS = 86400 * 30
 _MAILBOX_TTL_SECONDS = 86400
+# What a deletion is told with, kept per event and per assignment: Graph sends
+# only the id of a deleted event and answers "not found" when it is read back.
+_CALENDAR_STATE_FIELDS = (
+    "subject",
+    "start",
+    "end",
+    "location",
+    "organizer",
+    "isCancelled",
+    "seriesMasterId",
+    "iCalUId",
+)
+_CALENDAR_STATE_TTL_SECONDS = 86400 * 30
+# How long a deletion keeps its instant: past the hours Graph retries a
+# notification for, so a redelivery carries the ``message_id`` of the first.
+_CALENDAR_DELETION_TTL_SECONDS = 86400
 
 # What one poll dispatches after the cursor: the oldest events, the rest left at
 # the provider for the next poll. A first poll (no cursor) reads the
@@ -2029,11 +2045,77 @@ def calendar_change_kind(event: dict, change_type: str = "") -> str:
     return "updated"
 
 
-def calendar_event_payload(event: dict, *, change_type: str = "") -> dict:
+def _calendar_state_key(assignment_id: object, event_id: str) -> str:
+    return f"event_calendar_state:{assignment_id}:{event_id}"
+
+
+def _calendar_deletion_key(assignment_id: object, event_id: str) -> str:
+    return f"event_calendar_deleted:{assignment_id}:{event_id}"
+
+
+async def keep_calendar_events(redis: Redis, assignment_id: object, events: list[dict[str, Any]]) -> None:
+    """Keep what this assignment last read of each event, for the deletion that
+    may follow (``deleted_calendar_event``).
+
+    One key per event, expiring on its own: a busy calendar never keeps an old
+    event alive. Redis failing never stops the delivery.
+    """
+    try:
+        for event in events:
+            event_id = event.get("id", "")
+            if not event_id:
+                continue
+            state = {field: event[field] for field in _CALENDAR_STATE_FIELDS if event.get(field)}
+            # The addresses alone: what the content digest reads of an attendee.
+            state["attendees"] = [
+                {"emailAddress": {"address": ((a.get("emailAddress") or {}).get("address") or "")}}
+                for a in (event.get("attendees") or [])
+                if isinstance(a, dict)
+            ]
+            await redis.set(
+                _calendar_state_key(assignment_id, event_id),
+                json.dumps(state, separators=(",", ":")),
+                ex=_CALENDAR_STATE_TTL_SECONDS,
+            )
+            # Read back, so it exists: a later deletion is a new one.
+            await redis.delete(_calendar_deletion_key(assignment_id, event_id))
+    except Exception as exc:
+        logger.warning("Could not keep the calendar events of assignment %s: %r", assignment_id, exc)
+
+
+async def deleted_calendar_event(redis: Redis, assignment_id: object, event_id: str) -> tuple[dict[str, Any], bool]:
+    """A deleted event as this assignment last read it, and whether it had read it.
+
+    ``lastModifiedDateTime`` is the instant the deletion was first notified,
+    never the kept event's: the deletion is a change of its own, and Graph
+    notifying it twice names the same one. The kept event is left to expire, so
+    the second notification reads it too.
+    """
+    known: dict[str, Any] | None = None
+    deleted_at = datetime.now(UTC).isoformat()
+    try:
+        raw = await redis.get(_calendar_state_key(assignment_id, event_id))
+        if raw:
+            known = json.loads(raw)
+        key = _calendar_deletion_key(assignment_id, event_id)
+        if not await redis.set(key, deleted_at, nx=True, ex=_CALENDAR_DELETION_TTL_SECONDS):
+            first = await redis.get(key)
+            deleted_at = (first.decode() if isinstance(first, bytes) else first) or deleted_at
+    except Exception as exc:
+        logger.warning("Could not read the calendar events of assignment %s: %r", assignment_id, exc)
+    return {**(known or {}), "id": event_id, "lastModifiedDateTime": deleted_at}, known is not None
+
+
+def calendar_event_payload(
+    event: dict[str, Any], *, change_type: str = "", details_known: bool = True
+) -> dict[str, Any]:
     """The trigger payload of a changed calendar event, polled or notified.
 
     ``message_id`` names this change (the event and when it changed), so each
     change of one event runs once; ``event_id`` names the event itself.
+    ``is_deleted`` tells an event removed from the calendar from a meeting its
+    organizer cancelled (both ``cancelled``); ``details_known`` is false for a
+    deleted event the assignment had never read, its other fields empty.
     """
     start = event.get("start") or {}
     end = event.get("end") or {}
@@ -2041,6 +2123,7 @@ def calendar_event_payload(event: dict, *, change_type: str = "") -> dict:
     event_id = event.get("id", "")
     modified = event.get("lastModifiedDateTime", "") or datetime.now(UTC).isoformat()
     kind = calendar_change_kind(event, change_type)
+    deleted = change_type == "deleted"
     attendees = sorted(
         str(((a or {}).get("emailAddress") or {}).get("address") or "").lower()
         for a in (event.get("attendees") or [])
@@ -2053,8 +2136,10 @@ def calendar_event_payload(event: dict, *, change_type: str = "") -> dict:
             start.get("dateTime", ""),
             end.get("dateTime", ""),
             start.get("timeZone", ""),
-            kind in ("cancelled", "deleted"),
-            kind == "deleted",
+            kind == "cancelled",
+            # A cancelled meeting then removed from the calendar tells the agent
+            # nothing new; a live one removed is not a cancellation (#6569).
+            deleted and not event.get("isCancelled"),
             event.get("subject", ""),
             (event.get("location") or {}).get("displayName", ""),
             attendees,
@@ -2072,6 +2157,8 @@ def calendar_event_payload(event: dict, *, change_type: str = "") -> dict:
         "organizer": organizer.get("address", ""),
         "organizer_name": organizer.get("name", ""),
         "is_cancelled": kind == "cancelled",
+        "is_deleted": deleted,
+        "details_known": details_known,
         "series_master_id": event.get("seriesMasterId", "") or "",
         # The event across calendars (an attendee's copy and the organizer's
         # share it): with ``last_modified_at``, the run's dedup key.
@@ -2129,6 +2216,7 @@ async def _poll_microsoft_calendar_changes(
     await _note_backlog(redis, wf, "Microsoft calendar", page.more)
     if page.cursor is not None:
         await redis.set(cursor_key, page.cursor.get("lastModifiedDateTime", ""), ex=_CURSOR_TTL_SECONDS)
+    await keep_calendar_events(redis, wf.id, page.items)
     return [calendar_event_payload(event) for event in page.items]
 
 
