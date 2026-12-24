@@ -926,3 +926,52 @@ async def test_the_schema_refuses_an_incomplete_accepted_risk():
         )
         with pytest.raises(IntegrityError):
             await session.flush()
+
+
+async def test_recompute_reads_of_the_history_what_the_whole_history_says() -> None:
+    """#6299: the newest ``versions`` record and the closure in force, without every event of every case."""
+    from app.services import ctem_case_version_history as version_history
+
+    async with _database() as sessions, sessions() as session:
+        org_id, _ = await _seed(session)
+        await store.apply_recompute(
+            session,
+            organization_id=org_id,
+            vertical="cyber",
+            issues=[_issue("v1", "CVE-1"), replace(_issue("v2", "CVE-2"), product="Struts", fixed_version="6.4.0")],
+            now=NOW,
+        )
+        cases = list((await session.execute(select(CtemCase).order_by(CtemCase.title))).scalars())
+        assert len(cases) == 2
+        closed, live = cases
+        closed.state, closed.resolution_kind = "resolved", "fixed"
+
+        def event(case: CtemCase, kind: str, minutes: int, **fields: Any) -> CtemCaseEvent:
+            return CtemCaseEvent(
+                case_id=case.id, actor="system", kind=kind, at=NOW + timedelta(minutes=minutes), **fields
+            )
+
+        for case in cases:
+            session.add_all(
+                [
+                    event(case, "versions", 1, to_value="old", evidence='{"devices": {"a": {}}}'),
+                    event(case, "versions", 9, to_value="new", evidence='{"devices": {"b": {}}}'),
+                    event(case, "note", 10, reason="a long note"),
+                    event(case, "state", 2, to_value="resolved", evidence="ticket SEC-1"),
+                    event(case, "state", 3, to_value="new"),
+                    event(case, "state", 4, to_value="resolved", evidence="ticket SEC-2"),
+                ]
+            )
+        await session.flush()
+
+        whole = await store.events_of(session, [c.id for c in cases])
+        read = await store._recompute_history(session, cases)
+        for case in cases:
+            newest, expected = version_history.latest(read[case.id]), version_history.latest(whole[case.id])
+            assert newest is not None and expected is not None and newest.evidence == expected.evidence
+        assert store._decided_closures({closed.id: read[closed.id]}) == {closed.id: "ticket SEC-2"}
+        assert store._decided_closures({closed.id: whole[closed.id]}) == {closed.id: "ticket SEC-2"}
+        # One record and the closures of a resolved case, the record alone of another: never a note, never an ORM row.
+        assert [r.kind for r in read[closed.id]] == ["versions", "state", "state"]
+        assert [r.kind for r in read[live.id]] == ["versions"]
+        assert not any(isinstance(r, CtemCaseEvent) for rows in read.values() for r in rows)

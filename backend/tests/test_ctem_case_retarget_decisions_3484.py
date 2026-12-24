@@ -233,7 +233,7 @@ async def _apply_add_keys(monkeypatch: pytest.MonkeyPatch, case: CtemCase, plan:
 
     monkeypatch.setattr(store, "_scope_cases", _cases)
     monkeypatch.setattr(store, "_members", _members)
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(store, "_recompute_history", _events)
     monkeypatch.setattr(store.ctem_case_versions, "for_case", _none)
     monkeypatch.setattr(store.version_history, "record", _none)
     monkeypatch.setattr(rules, "plan_recompute", _plans)
