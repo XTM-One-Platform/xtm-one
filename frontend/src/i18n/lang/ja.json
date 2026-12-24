@@ -25208,8 +25208,8 @@
   "an active check proved our exposure (why now)": "アクティブな確認で露出が証明された",
   "{count, plural, one {The case is closed, but no check proves it fixed on # device.} other {The case is closed, but no check proves it fixed on # devices.}}": "{count, plural, other {ケースは閉じていますが、# 台のデバイスで修正を証明する確認がありません。}}",
   "{count, plural, one {a check clears # device still to check} other {a check clears # devices still to check}}": "{count, plural, other {未確認の # 台のデバイスに問題がないと確認}}",
-  "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}": "{count, plural, other {新しい確認で # 台のデバイスに問題がないと判明（前回は露出している資産を特定せずに不合格）}}",
-  "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}": "{count, plural, other {新しい確認で # 台のデバイスの露出が検出されなくなる}}",
+  "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}": "{count, plural, other {前回は露出している資産を特定せずに不合格だった # 台のデバイスに問題がないと新しい確認で確認}}",
+  "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}": "{count, plural, other {新しい確認で # 台のデバイスの露出の解消を確認}}",
   "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}": "{count, plural, other {新しいテストが # 台のデバイスで合格}}",
-  "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}": "{count, plural, other {現在は緩和のみの # 台のデバイスで恒久的な修正が証明される}}"
+  "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}": "{count, plural, other {現在は緩和のみの # 台のデバイスで恒久的な修正を証明}}"
 }

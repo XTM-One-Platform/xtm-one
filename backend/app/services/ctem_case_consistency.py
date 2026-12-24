@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.ctem_case import REMEDIATION_KINDS
 from app.services.ctem_case_check_evidence import CHECK_KINDS
 
 logger = logging.getLogger(__name__)
@@ -64,9 +65,8 @@ DEFAULT_LIMIT = 500
 EXAMPLES = 5
 #: The remediation kinds a version closes: their rows come from the findings the case's signals name.
 VERSION_KINDS = ("patch", "upgrade")
-#: The remediation kinds of the cases a report reads: the vulnerability cases (a manual CVE case included) and,
-#: since #6581, the cases their checks close.
-CASE_KINDS = (*VERSION_KINDS, "manual", "config", *sorted(CHECK_KINDS))
+#: The remediation kinds of the cases a report reads: every one since #6581, the cases their checks close included.
+CASE_KINDS = REMEDIATION_KINDS
 
 
 def _open(sources: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

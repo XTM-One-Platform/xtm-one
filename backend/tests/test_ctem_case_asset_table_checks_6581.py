@@ -272,6 +272,6 @@ def test_the_report_flags_a_row_that_contradicts_the_newest_check() -> None:
 def test_every_kind_a_check_closes_is_read_by_the_report() -> None:
     from app.services.ctem_case_loop import VERSION_REMEDIATIONS
 
-    assert set(consistency.CASE_KINDS) >= evidence.CHECK_KINDS | {"manual", "config"}
+    assert set(consistency.CASE_KINDS) >= evidence.CHECK_KINDS | {"manual", "config", "course_of_action"}
     assert not evidence.CHECK_KINDS & set(VERSION_REMEDIATIONS)
     assert set(table.STATES) >= set(consistency._STATE_OF_CHECK.values())

@@ -1847,7 +1847,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   remediation kinds of `CHECK_KINDS` (`close_exposure`, `restore_control`,
   `restore_coverage`, `migrate_cryptography`, `rotate_credential`,
   `decommission`, `supplier_action`), whatever product label the case carries,
-  and on `manual` or `config` with no fix, version or finding on any asset,
+  and on `manual`, `config` or `course_of_action` with no fix, version or
+  finding on any asset,
   each row is read from the checks recorded on the case (`validations`); the
   table says so in `led_by_checks`. `patch`, `upgrade` and a case of unknown
   kind keep the rules above. The row carries `check` (`result`, `provider`,
@@ -1883,9 +1884,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `open_count_mismatch`, `state_counts_mismatch`,
   `closing_says_fixed_over_open` and `resolved_over_open` (a resolved case a
   source still reports open). `GET /ctem/cases/consistency` (administrators,
-  read only, `limit` up to 2000 newest cases of `CASE_KINDS`: the vulnerability
-  cases and, since #6581, the ones their checks close, read with the assets
-  their signals name) answers the counts
+  read only, `limit` up to 2000 newest cases, of every remediation kind since
+  #6581; a case that is not `patch` or `upgrade` is read with the assets its
+  signals name) answers the counts
   per contradiction, the resolved-over-open breakdown by `resolution_kind` and
   up to 5 case ids each; a case whose read fails is counted `cases_unread`.
   Run it before and after a deploy. The end-to-end scenarios of
