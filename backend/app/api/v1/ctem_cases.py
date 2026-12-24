@@ -1693,7 +1693,7 @@ async def _waits_of(db: AsyncSession, rendered: dict[str, Any]) -> dict[str, Any
 
 async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewer_id: uuid.UUID) -> dict[str, Any]:
     """The audit trail and the gate records, on the request's session (the records extend the trail), then what
-    the loop waits on (#6303: on the same connection, so a page open takes two more connections, not three)."""
+    the loop waits on (#6303: on the same connection, never one more for it)."""
     async with view_of.timed("details-trail"):
         # The audit trail (#1490): each event with its CTEM phase, autonomy class and actor, and the phases.
         audit = await case_audit_view.audit_trail(db, rendered.get("history") or [], viewer_id=viewer_id)
