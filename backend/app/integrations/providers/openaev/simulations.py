@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
@@ -164,6 +166,25 @@ def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, 
 _MAX_STAGGER_SECONDS = 86400
 #: #5431: the refusal of a case launch naming an inject its validation gate did not approve; #5684 reads it.
 _OUTSIDE_APPROVED = "outside the injects the validation gate approved"
+
+
+@dataclass
+class _CaseLaunchGuard:
+    """#6600: what one case launch must neither undo nor let in when ``replace`` runs at the same time."""
+
+    #: The injects the launch runs.
+    runs: list[str] = field(default_factory=list)
+    #: The injects enabled before the launch (one enabled out of band since the gate left out).
+    was_on: set[str] = field(default_factory=set)
+    #: The injects found retired by ``replace``, with their successor in words: never enabled.
+    replaced: dict[str, str] = field(default_factory=dict)
+    #: The scenario's injects as read back after the launch, None while not read.
+    rows: list[dict[str, Any]] | None = None
+
+
+def _replaced_text(found: tuple[str, str]) -> str:
+    """The successor :func:`superseded_by` found, in words."""
+    return f"replaced by {found[0]} on {found[1]}"
 
 
 def staggered_delays(rows: list[dict[str, Any]], stagger_seconds: int) -> dict[str, int]:
@@ -670,6 +691,8 @@ def register(
         approved: list[str] | None = None,
         filed: dict[str, bool] | None = None,
         safety: dict[str, dict[str, Any]] | None = None,
+        *,
+        guard: _CaseLaunchGuard,
     ) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
         """#4584: complete a case's own scenario in place before it is launched.
 
@@ -702,6 +725,9 @@ def register(
         an inject is never enabled for the launch while it runs that payload (same contract and content): a
         cleanup command added alone does not make it safe. The launch is refused, names it with its reason
         and changes nothing; once its payload is rebuilt (a new contract) it runs as any approved inject.
+
+        #6600: *guard* receives what the launch runs and every inject found retired by ``replace``. A scenario
+        that changed since it was planned (an inject retired or added) stops the launch before it starts.
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids, approved)
         if refusal:
@@ -737,14 +763,14 @@ def register(
                     {},
                 )
             stored_of[iid] = stored
-        # #5478: an approved inject retired by 'replace' is never enabled for a launch; only one
-        # built disabled for safety is. The refusal names the successor to approve instead.
-        retired = [(i, superseded_by(stored_of[i])) for i in sorted(built_off)]
+        # #5478: an approved inject retired by 'replace' is never run by a launch, found disabled or (#6600)
+        # still enabled; only one built disabled for safety is enabled. The refusal names the successor.
+        retired = {i: found for i, stored in stored_of.items() if (found := superseded_by(stored))}
         retired_lines = [
             f"inject {i} ({stored_of[i].get('inject_title') or 'untitled'}) was replaced by {found[0]} on "
             f"{found[1]}: approve {found[0]}"
-            for i, found in retired
-            if found
+            for i, found in sorted(retired.items())
+            if approved is not None and i in kept_ids
         ]
         if retired_lines:
             return (
@@ -767,7 +793,7 @@ def register(
             f"inject {i} ({stored_of[i].get('inject_title') or 'untitled'}) still runs the payload it was "
             "disabled for safety with" + (f" ({recorded[i]['reason']})" if recorded[i].get("reason") else "")
             for i in sorted(built_off)
-            if i in recorded and same_payload(recorded[i], stored_of[i])
+            if i in recorded and i not in retired and same_payload(recorded[i], stored_of[i])
         ]
         if unsafe_lines:
             return (
@@ -784,7 +810,11 @@ def register(
                 [],
                 {},
             )
-        runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
+        # #6600: any other retired inject found enabled does not run and is left disabled, never restored.
+        guard.replaced = {i: _replaced_text(found) for i, found in retired.items()}
+        guard.was_on = {i for i, on in expected.items() if on}
+        runs = [i for i in stored_of if i in kept_ids and i not in retired and inject_decides(stored_of[i])]
+        guard.runs = runs
         left_off = [
             f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): approved, left disabled, "
             "no expectation, cannot decide the case"
@@ -798,7 +828,9 @@ def register(
                     "Case validation refused: no "
                     + ("approved" if approved is not None else "enabled")
                     + " inject of the case scenario can decide the case "
-                    "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+                    "(each one lacks an expectation, was replaced or does not run on the case assets). "
+                    + "".join(f"Inject {i} was {why}. " for i, why in guard.replaced.items())
+                    + "Nothing was changed or launched."
                 ),
                 [],
                 {},
@@ -816,6 +848,8 @@ def register(
         off: list[str] = []
         restore: list[str] = []
         redisable: list[str] = []
+        targeted: list[str] = []
+        kept_off: list[str] = []
         for iid, stored in stored_of.items():
             if iid in runs or (iid in built_off and iid not in out_of_band):
                 continue
@@ -836,7 +870,9 @@ def register(
                     redisable,
                     expected,
                 )
-            if iid in out_of_band:
+            if iid in guard.replaced:
+                why = f"{guard.replaced[iid]}, retired on purpose, left disabled"
+            elif iid in out_of_band:
                 why = "it was disabled when the validation gate was filed and enabled since out of band, left disabled"
             elif approved is not None and iid not in approved:
                 why = "not approved by the validation gate, re-enabled once the simulation is created"
@@ -851,12 +887,41 @@ def register(
             if iid not in restore:
                 # #5482: a disable this launch keeps (#4584) is the state the read-back expects.
                 expected[iid] = False
+                kept_off.append(iid)
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
+
+        def _stopped(what: str) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
+            """#6600: the scenario is no longer the one planned: nothing is launched, the caller puts it back."""
+            stays = ""
+            if targeted:
+                stays += f" The case assets stay the targets of {', '.join(targeted)}; the next launch sets them again."
+            if kept_off:
+                stays += f" Left disabled, a case launch does not run them: {', '.join(kept_off)}."
+            return (
+                False,
+                f"Case validation stopped: {what}. Nothing was "
+                f"launched; the activations and delays this launch changed are put back.{stays} Launch again, or, to "
+                "run a successor, file the validation gate again with it in approved_inject_ids.",
+                restore,
+                delays,
+                redisable,
+                expected,
+            )
+
         for iid in [i for i in runs if asset_ids or i in moved]:
-            change = sample_targets_change(stored_of[iid], asset_ids) if asset_ids else {}
+            # #6600: the PUT replaces every field, so its body is built from a read made right before it: a
+            # stale one would erase the line 'replace' wrote since and enable the retired inject again.
+            fresh, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject to update")
+            if err or not isinstance(fresh, dict):
+                return _stopped(f"inject {iid} could not be read again before its update ({err or 'no body'})")
+            found = superseded_by(fresh)
+            if found:
+                guard.replaced[iid] = _replaced_text(found)
+                return _stopped(f"since the launch was planned, inject {iid} was {guard.replaced[iid]}")
+            change = sample_targets_change(fresh, asset_ids) if asset_ids else {}
             if iid in moved:
                 change["inject_depends_duration"] = moved[iid]
-            body, bad = stored_inject_input(stored_of[iid], change)
+            body, bad = stored_inject_input(fresh, change)
             if bad:
                 return (
                     False,
@@ -883,19 +948,19 @@ def register(
                     redisable,
                     expected,
                 )
+            if asset_ids:
+                targeted.append(iid)
             if iid in moved:
-                delays[iid] = original_delay[iid]
+                delays[iid] = _inject_delay(fresh)
         # #5431: the approved injects built disabled for safety run for this launch only (after the
         # retarget, whose full PUT carries the stored activation), and are disabled again after it.
         for iid in [i for i in runs if i in built_off]:
-            _, err = await _api(
-                base_url,
-                headers,
-                "put",
-                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
-                "enable approved case inject for this launch",
-                json={"inject_enabled": True},
+            replaced, err = await _enable_unless_replaced(
+                scenario_id, iid, "enable approved case inject for this launch"
             )
+            if replaced:
+                guard.replaced[iid] = replaced
+                return _stopped(f"since the launch was planned, inject {iid} was {replaced}")
             if err:
                 return (
                     False,
@@ -923,10 +988,7 @@ def register(
             *left_off,
         ]
         if approved is not None:
-            lines.append(
-                f"Approved by the validation gate: {len(approved)} inject(s); {len(runs)} run. Nothing outside "
-                "the approved set runs."
-            )
+            lines.append(f"Approved by the validation gate: {len(approved)} inject(s); {len(runs)} run.")
         if out_of_band:
             lines.append(
                 f"Enabled out of band since the validation gate was filed: {', '.join(out_of_band)}; "
@@ -952,6 +1014,9 @@ def register(
             )
         if chained:
             lines.append("Not spaced (their delay counts from a parent inject): " + ", ".join(chained) + ".")
+        changed = await _changed_since_plan(scenario_id, expected, guard)
+        if changed:
+            return _stopped(f"since the launch was planned, {changed}")
         return True, "\n".join(lines), restore, delays, redisable, expected
 
     async def _restore_delays(scenario_id: str, delays: dict[str, int]) -> str:
@@ -1007,71 +1072,235 @@ def register(
             "the case scenario is back to its safety state."
         )
 
-    async def _restore_activations(scenario_id: str, expected: dict[str, bool]) -> str:
+    async def _enable_unless_replaced(scenario_id: str, iid: str, action: str) -> tuple[str, str]:
+        """#6600: enable one inject of the case scenario, read right before the write.
+
+        Returns ``(replaced, error)``, both empty once enabled. An inject retired by ``replace`` or one that
+        cannot be read is left as it is, never enabled blind. OpenAEV has no conditional write: a
+        ``replace`` landing between this read and the write is caught by the read-back after the launch.
+        """
+        stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject before enabling")
+        if err or not isinstance(stored, dict) or not stored:
+            return "", f"left disabled, it could not be read before the enable: {err or 'no body'}"
+        found = superseded_by(stored)
+        if found:
+            return _replaced_text(found), ""
+        _, err = await _api(
+            base_url,
+            headers,
+            "put",
+            f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+            action,
+            json={"inject_enabled": True},
+        )
+        return "", err or ""
+
+    async def _restore_activations(scenario_id: str, expected: dict[str, bool], guard: _CaseLaunchGuard) -> str:
         """#5482: put every inject of the case scenario back to its *expected* activation; a note line.
 
         Read after the launch's own restores: any inject whose activation still differs from the state
         before the launch (or from the gate's filing, for one enabled out of band) is written back and
         named. Empty when nothing was expected; a read failure is said, never silent.
+
+        #6600: an inject retired by ``replace`` is never enabled again; each inject that ran or is expected
+        enabled is then read whole, and one found retired and enabled is disabled. The note names them.
         """
         if not expected:
             return ""
         rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "read activations after launch")
-        if err:
+        rows = _scenario_inject_rows(rows_json)
+        if err or not rows:
             return (
-                f"Activation read-back after the launch FAILED ({err}): list the case scenario's injects and "
-                "check each activation matches its state before the gate; write it on the case."
+                f"Activation read-back after the launch FAILED ({err or 'no inject returned'}): list the case "
+                "scenario's injects and check each activation matches its state before the gate; write it on the case."
             )
-        now = {str(r["inject_id"]): r.get("inject_enabled") is not False for r in _scenario_inject_rows(rows_json)}
-        drift = sorted(i for i, on in expected.items() if i in now and now[i] != on)
-        failed: list[str] = []
-        for iid in drift:
-            _, put_err = await _api(
-                base_url,
-                headers,
-                "put",
-                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
-                "restore case inject activation after launch",
-                json={"inject_enabled": expected[iid]},
-            )
+        guard.rows = rows
+        now = {str(r["inject_id"]): r.get("inject_enabled") is not False for r in rows}
+        failed: dict[str, str] = {}
+        restored: list[str] = []
+        for iid in sorted(i for i, on in expected.items() if i in now and now[i] != on):
+            put_err: str | None
+            if expected[iid]:
+                if iid in guard.replaced:
+                    continue
+                replaced, put_err = await _enable_unless_replaced(
+                    scenario_id, iid, "restore case inject activation after launch"
+                )
+                if replaced:
+                    guard.replaced[iid] = replaced
+                    continue
+            else:
+                put_err = await _disable_inject(scenario_id, iid, "restore case inject activation after launch")
             if put_err:
-                failed.append(f"{iid} ({put_err})")
+                failed[iid] = put_err
+            else:
+                restored.append(iid)
+        unread: list[str] = []
+        for iid in sorted(i for i in now if expected.get(i) or i in guard.runs):
+            if iid in guard.replaced or iid in failed:
+                continue
+            stored, err = await _get_json(
+                f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject after launch"
+            )
+            if err or not isinstance(stored, dict):
+                unread.append(iid)
+                continue
+            found = superseded_by(stored)
+            if not found:
+                continue
+            guard.replaced[iid] = _replaced_text(found)
+            if stored.get("inject_enabled") is not False:
+                put_err = await _disable_inject(scenario_id, iid, "disable replaced case inject after launch")
+                if put_err:
+                    failed[iid] = f"{guard.replaced[iid]} but still enabled: {put_err}"
+        left = {i: why for i, why in sorted(guard.replaced.items()) if i in guard.was_on and i not in failed}
+        restored = [i for i in restored if i not in left]
+        tail = f" Left disabled on purpose: {', '.join(f'{i} ({why})' for i, why in left.items())}." if left else ""
+        if unread:
+            tail += f" Not read back whole: {', '.join(unread)}; check none of them was replaced during the launch."
         if failed:
             return (
-                f"Activation restore after the launch FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
-                "Set them back on the case scenario before its next run; write it on the case."
+                f"Activation restore after the launch FAILED for {len(failed)} inject(s): "
+                f"{', '.join(f'{i} ({why})' for i, why in failed.items())}. "
+                "Set them back on the case scenario before its next run; write it on the case." + tail
             )
-        if drift:
-            restored = ", ".join(f"{i} {'enabled' if expected[i] else 'disabled'}" for i in drift)
+        if restored:
+            changes = ", ".join(f"{i} {'enabled' if expected[i] else 'disabled'}" for i in restored)
             return (
-                f"Activations restored after the launch: {restored}; every inject is back to its state before the gate."
+                f"Activations restored after the launch: {changes}; every {'other ' if left else ''}inject is back to "
+                "its state before the gate." + tail
             )
-        return (
-            f"Activations read back after the launch: all {len(expected)} inject(s) match their state before the gate."
-        )
+        count = f"{len(expected) - len(left)} of {len(expected)}" if left else f"all {len(expected)}"
+        return f"Activations read back after the launch: {count} inject(s) match their state before the gate." + tail
 
-    async def _reenable_injects(scenario_id: str, inject_ids: list[str]) -> str:
-        """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none."""
+    async def _disable_inject(scenario_id: str, iid: str, action: str) -> str:
+        """Disable one inject of the case scenario; the error, empty when written."""
+        _, err = await _api(
+            base_url,
+            headers,
+            "put",
+            f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+            action,
+            json={"inject_enabled": False},
+        )
+        return err or ""
+
+    async def _reenable_injects(scenario_id: str, inject_ids: list[str], guard: _CaseLaunchGuard) -> str:
+        """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none.
+
+        #6600: one retired by ``replace`` since, or that cannot be read, stays disabled and is named.
+        """
         failed: list[str] = []
+        done: list[str] = []
+        left: list[str] = []
         for iid in inject_ids:
-            _, err = await _api(
-                base_url,
-                headers,
-                "put",
-                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
-                "re-enable case inject after a sample",
-                json={"inject_enabled": True},
-            )
-            if err:
+            replaced, err = await _enable_unless_replaced(scenario_id, iid, "re-enable case inject after a sample")
+            if replaced:
+                guard.replaced[iid] = replaced
+                left.append(f"{iid} ({replaced})")
+            elif err:
                 failed.append(f"{iid} ({err})")
-        if not inject_ids:
-            return ""
+            else:
+                done.append(iid)
+        notes: list[str] = []
         if failed:
-            return (
+            notes.append(
                 f"Re-enable after the sample FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
                 "Enable them before the next full-scope launch, else it would not run them; write it on the case."
             )
-        return f"Re-enabled after the sample: {len(inject_ids)} inject(s) ({', '.join(inject_ids)}); the scenario runs them again."
+        elif done:
+            notes.append(
+                f"Re-enabled after the sample: {len(done)} inject(s) ({', '.join(done)}); the scenario runs them again."
+            )
+        if left:
+            notes.append(f"Not re-enabled after the sample, retired on purpose: {', '.join(left)}.")
+        return " ".join(notes)
+
+    async def _changed_since_plan(scenario_id: str, expected: dict[str, bool], guard: _CaseLaunchGuard) -> str:
+        """#6600: what changed on the case scenario since the launch was planned, empty when it still holds.
+
+        The last reads before the launch: each planned inject whole (retired by ``replace``), then the
+        scenario's list, last because ``replace`` adds the successor first. A read failure counts as a change:
+        what would run is then unknown.
+        """
+        changes: list[str] = []
+        for iid in guard.runs:
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject at launch")
+            if err or not isinstance(stored, dict):
+                return f"inject {iid} could not be read again before the launch ({err or 'no body'})"
+            found = superseded_by(stored)
+            if found:
+                guard.replaced[iid] = _replaced_text(found)
+                changes.append(f"inject {iid} was {guard.replaced[iid]}")
+        rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "read case scenario at launch")
+        if err:
+            return f"the scenario could not be read again before the launch ({err})"
+        rows = {str(r["inject_id"]): r for r in _scenario_inject_rows(rows_json)}
+        changes += [
+            f"inject {i} ({r.get('inject_title') or 'untitled'}) was added (if it replaces another, check that one is "
+            "disabled)"
+            for i, r in rows.items()
+            if i not in expected
+        ]
+        changes += [
+            f"inject {i} was {'disabled' if i in rows else 'removed'}"
+            for i in guard.runs
+            if i not in guard.replaced and (i not in rows or rows[i].get("inject_enabled") is False)
+        ]
+        return "; ".join(changes)
+
+    async def _beyond_plan(
+        sim_id: str, guard: _CaseLaunchGuard, expected: dict[str, bool], approved: list[str] | None
+    ) -> str:
+        """#6600: what got into the simulation in the window no read before the launch can close; note lines.
+
+        An inject added to the scenario, or a planned one retired, after the last read before the launch.
+        The simulation's own injects say whether it runs there, matched by title and contract.
+        """
+        clean = "Nothing outside the approved set runs.\n" if approved is not None else ""
+        if guard.rows is None:
+            return (
+                "Not checked: whether an inject was added or replaced while the launch ran. Read the simulation's "
+                "injects before trusting that only the planned ones run.\n"
+            )
+        added = [r for r in guard.rows if str(r["inject_id"]) not in expected]
+        planned = [r for r in guard.rows if str(r["inject_id"]) in guard.runs]
+        retired = [r for r in planned if str(r["inject_id"]) in guard.replaced]
+        if not added and not retired:
+            return clean
+        body, err = (
+            await _get_json(f"/api/exercises/{sim_id}/injects", "read launched injects") if sim_id else (None, "no id")
+        )
+        launched = _scenario_inject_rows(body)
+        played = Counter(_inject_signature(r)[:2] for r in launched if r.get("inject_enabled") is not False)
+        asked = Counter(_inject_signature(r)[:2] for r in planned)
+
+        def _runs_there(row: dict[str, Any], others: int) -> str:
+            if err or not launched:
+                return "may run in this simulation (its injects could not be read)"
+            return (
+                "runs in this simulation"
+                if played[_inject_signature(row)[:2]] > others
+                else "does not run in this simulation"
+            )
+
+        added_state = [(r, _runs_there(r, asked[_inject_signature(r)[:2]])) for r in added]
+        lines = [
+            f"Inject {r['inject_id']} ({r.get('inject_title') or 'untitled'}), not in the "
+            f"{'approved' if approved is not None else 'planned'} set, was added while the launch ran: it {state}."
+            for r, state in added_state
+        ]
+        lines += [
+            f"Inject {r['inject_id']} ({r.get('inject_title') or 'untitled'}) was {guard.replaced[str(r['inject_id'])]} "
+            f"while the launch ran: its copy {_runs_there(r, 0)}."
+            for r in retired
+        ]
+        lines.append(
+            "Stop the simulation if one of them must not run; to run a successor, file the validation gate again "
+            "with it in approved_inject_ids."
+        )
+        inside = any(not state.startswith("does not") for _, state in added_state)
+        return "\n".join(lines) + "\n" + ("" if inside else clean)
 
     async def manage_openaev_simulation(
         action: str = "",
@@ -1411,6 +1640,7 @@ def register(
             redisable: list[str] = []
             delays: dict[str, int] = {}
             expected: dict[str, bool] = {}
+            guard = _CaseLaunchGuard()
             approved: list[str] | None = None
             if case_ref:
                 from app.services.ctem_copy_simulation import (
@@ -1440,15 +1670,18 @@ def register(
                     await filed_activations(case_ref),
                     # #6026: the payload each inject disabled for safety carried at the gate's filing.
                     await safety_fingerprints(case_ref),
+                    guard=guard,
                 )
                 if not ok:
                     reset = "\n".join(
                         line
                         for line in (
                             await _redisable_injects(scenario_id, redisable),
-                            await _reenable_injects(scenario_id, restore),
+                            await _reenable_injects(scenario_id, restore, guard),
                             await _restore_delays(scenario_id, delays),
-                            await _restore_activations(scenario_id, expected) if redisable or restore else "",
+                            await _restore_activations(scenario_id, expected, guard)
+                            if redisable or restore or guard.replaced
+                            else "",
                         )
                         if line
                     )
@@ -1486,13 +1719,13 @@ def register(
                 prefix += await _redisable_injects(launched_id, redisable) + "\n"
             if restore:
                 # The simulation holds its own copy of the injects: the case scenario is whole again.
-                prefix += await _reenable_injects(launched_id, restore) + "\n"
+                prefix += await _reenable_injects(launched_id, restore, guard) + "\n"
             if delays:
                 # The same for the delays a spaced case launch changed.
                 prefix += await _restore_delays(launched_id, delays) + "\n"
             if expected:
                 # #5482: every activation back to its state before the gate, not only the ones this launch wrote.
-                prefix += await _restore_activations(launched_id, expected) + "\n"
+                prefix += await _restore_activations(launched_id, expected, guard) + "\n"
             if err:
                 return prefix + err
             scenario_id = launched_id
@@ -1501,6 +1734,8 @@ def register(
             # OpenAEV answers {simulation_id} since its launch-with-targets
             # change; older builds answered the whole exercise.
             sim_id = launched.get("simulation_id") or launched.get("exercise_id")
+            if case_ref:
+                prefix += await _beyond_plan(str(sim_id or ""), guard, expected, approved)
             if not sim_id:
                 return prefix + (
                     f"Launched scenario {scenario_id}, but OpenAEV returned no "

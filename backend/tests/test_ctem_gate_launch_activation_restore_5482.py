@@ -8,6 +8,8 @@
 * Every activation is read back after the launch and any drift from the state before the gate is restored.
 * The validation gate records its scenario's activations at filing; the Gate answered wording forbids
   ``activation`` to prepare a launch and asks for the read-back.
+* An inject retired by ``replace`` before, during or just after the launch is never enabled again, its
+  "Replaced by" line is never erased, and its successor never runs without approval unnoticed (#6600).
 
 HTTP and the database are mocked.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -71,23 +74,44 @@ class _OpenAEV:
         self.activations: list[tuple[str, bool]] = []
         self.enabled_at_launch: set[str] = set()
         self.drift_after_launch: dict[str, bool] = {}
+        self.simulated: list[dict[str, Any]] = []
+        #: What another run does right before or right after the first call of that (moment, method, path).
+        self.meanwhile: dict[tuple[str, str, str], Callable[[], None]] = {}
+        #: The inject ids whose own read fails from now on.
+        self.unreadable: set[str] = set()
+
+    def replace(self, old: str, new: str = "n") -> None:
+        """What ``manage_openaev_inject`` replace writes: an enabled successor, the old one marked and disabled."""
+        self.injects[new] = _inject(new, enabled=True)
+        self.injects[old] |= {"inject_enabled": False, "inject_description": f"Replaced by {new} on 2026-12-24."}
 
     async def api(self, base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any) -> Any:
+        self.meanwhile.pop(("before", method, path), lambda: None)()
+        answer = await self._answer(method, path, **kw)
+        self.meanwhile.pop(("after", method, path), lambda: None)()
+        return answer
+
+    async def _answer(self, method: str, path: str, **kw: Any) -> Any:
         parts = path.strip("/").split("/")
         if method == "post" and path.endswith("/exercise/running"):
             self.launched.append(parts[2])
             self.enabled_at_launch = {i for i, row in self.injects.items() if row["inject_enabled"]}
+            self.simulated = [r | {"inject_id": f"sim-{i}"} for i, r in copy.deepcopy(self.injects).items()]
             for iid, on in self.drift_after_launch.items():
                 self.injects[iid]["inject_enabled"] = on
             return _Resp({"simulation_id": f"sim-of-{parts[2]}"}), None
         if method == "post":
             return _Resp({}), None
+        if method == "get" and path == "/api/exercises/sim-of-s1/injects":
+            return _Resp(copy.deepcopy(self.simulated)), None
         if method == "get" and path.startswith("/api/exercises/"):
             return _Resp({"exercise_name": "Run", "exercise_status": "RUNNING"}), None
         if method == "get" and path.startswith("/api/endpoints/"):
             return _Resp({"asset_id": parts[2], "endpoint_platform": "Windows"}), None
         if method == "get" and len(parts) == 4:
             return _Resp(list(copy.deepcopy(self.injects).values())), None
+        if method == "get" and len(parts) == 5 and parts[4] in self.unreadable:
+            return None, "read inject: 500"
         if method == "get" and len(parts) == 5:
             return _Resp(copy.deepcopy(self.injects[parts[4]])), None
         if method == "put" and path.endswith("/activation"):
@@ -100,6 +124,7 @@ class _OpenAEV:
             stored["inject_assets"] = list(body["inject_assets"])
             stored["inject_asset_groups"] = list(body["inject_asset_groups"])
             stored["inject_enabled"] = body.get("inject_enabled", True) is not False
+            stored["inject_description"] = body.get("inject_description")  # a full PUT replaces every field
             return _Resp(stored), None
         return _Resp({}), None
 
@@ -230,6 +255,173 @@ async def test_a_clean_launch_says_the_activations_match(monkeypatch: pytest.Mon
     assert fake.enabled_at_launch == {"a"}
     assert {i: r["inject_enabled"] for i, r in fake.injects.items()} == {"a": False, "b": True, "c": True}
     assert "Activations read back after the launch: all 3 inject(s) match their state before the gate" in answer
+
+
+# --- an inject retired by replace, before, during or after the launch (#6600) -----------------
+
+_POST = "/api/scenarios/s1/exercise/running"
+_A = "/api/scenarios/s1/injects/a"
+
+
+def _all_on() -> _OpenAEV:
+    fake = _OpenAEV()
+    fake.injects["a"]["inject_enabled"] = True
+    return fake
+
+
+async def _launch(monkeypatch: pytest.MonkeyPatch, fake: _OpenAEV, approved: list[str] | None, **extra: Any) -> str:
+    monkeypatch.setattr(simulations, "_api", fake.api)
+    _gate(monkeypatch, approved, None)
+    arguments = {"action": "launch", "scenario_id": "s1", "case_id": "case-1", "asset_ids": ["laptop"], **extra}
+    return await _call("manage_openaev_scenario", arguments)
+
+
+def _on(fake: _OpenAEV) -> set[str]:
+    return {i for i, row in fake.injects.items() if row["inject_enabled"]}
+
+
+def _assert_a_stays_retired(fake: _OpenAEV) -> None:
+    assert injects_module.superseded_by(fake.injects["a"]) == ("n", "2026-12-24")
+    assert fake.injects["a"]["inject_enabled"] is False
+    assert ("a", True) not in fake.activations
+
+
+async def test_replace_between_the_read_and_the_retarget_put_is_not_erased(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    # c, not approved, is disabled after every plan read and before the first retarget PUT.
+    fake.meanwhile[("after", "put", "/api/scenarios/s1/injects/c/activation")] = lambda: fake.replace("a")
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert fake.launched == []
+    _assert_a_stays_retired(fake)
+    assert _on(fake) == {"b", "c", "n"}
+    assert "since the launch was planned, inject a was replaced by n on 2026-12-24. Nothing was launched" in answer
+    assert "every inject is back" not in answer and "match their state" in answer
+    assert "2 of 3 inject(s) match" in answer and "Left disabled on purpose: a (replaced by n on 2026-12-24)" in answer
+
+
+@pytest.mark.parametrize("old", ["a", "c"])
+async def test_replace_before_the_post_launches_nothing(monkeypatch: pytest.MonkeyPatch, old: str) -> None:
+    fake = _all_on()
+    # After the last retarget PUT: the approved a, or c which this launch disabled for the sample.
+    fake.meanwhile[("after", "put", "/api/scenarios/s1/injects/b")] = lambda: fake.replace(old)
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert fake.launched == []
+    assert _on(fake) == {"a", "b", "c", "n"} - {old}
+    assert injects_module.superseded_by(fake.injects[old]) == ("n", "2026-12-24")
+    assert "inject n (Inject n) was added" in answer and "Nothing was launched" in answer
+    assert "The case assets stay the targets of a, b" in answer
+    assert f"Left disabled on purpose: {old} (replaced by n on 2026-12-24)" in answer
+    assert "Nothing outside the approved set runs" not in answer
+
+
+async def test_replace_in_the_last_window_reports_the_successor_that_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("before", "post", _POST)] = lambda: fake.replace("a")  # after the last read
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert fake.launched == ["s1"] and fake.enabled_at_launch == {"b", "n"}
+    _assert_a_stays_retired(fake)
+    assert "Inject n (Inject n), not in the approved set, was added while the launch ran: it runs in this" in answer
+    assert "Inject a (Inject a) was replaced by n on 2026-12-24 while the launch ran: its copy does not run" in answer
+    assert "Nothing outside the approved set runs" not in answer and "every inject is back" not in answer
+
+
+async def test_replace_after_the_post_leaves_the_retired_inject_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "post", _POST)] = lambda: fake.replace("a")
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert fake.enabled_at_launch == {"a", "b"}
+    _assert_a_stays_retired(fake)
+    assert _on(fake) == {"b", "c", "n"}
+    assert "its copy runs in this simulation" in answer and "it does not run in this simulation" in answer
+    assert "Nothing outside the approved set runs" in answer
+    assert "2 of 3 inject(s) match" in answer and "Left disabled on purpose: a (replaced by n on 2026-12-24)" in answer
+
+
+async def test_replace_of_an_inject_disabled_for_the_sample_is_not_undone(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "post", _POST)] = lambda: fake.replace("a")
+    answer = await _launch(monkeypatch, fake, ["b"])
+    assert fake.enabled_at_launch == {"b"}
+    _assert_a_stays_retired(fake)
+    assert _on(fake) == {"b", "c", "n"}
+    assert "Re-enabled after the sample: 1 inject(s) (c)" in answer
+    assert "Not re-enabled after the sample, retired on purpose: a (replaced by n on 2026-12-24)" in answer
+
+
+async def test_replace_between_the_enable_read_and_its_write_is_put_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "post", _POST)] = lambda: fake.meanwhile.update(
+        {("after", "get", _A): lambda: fake.replace("a")}
+    )
+    answer = await _launch(monkeypatch, fake, ["b"])
+    assert injects_module.superseded_by(fake.injects["a"]) == ("n", "2026-12-24")
+    assert fake.injects["a"]["inject_enabled"] is False and fake.activations[-1] == ("a", False)
+    assert "Left disabled on purpose: a (replaced by n on 2026-12-24)" in answer
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_an_approved_inject_already_retired_is_refused(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
+    fake = _OpenAEV()
+    fake.replace("a")
+    fake.injects["a"]["inject_enabled"] = enabled
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert "inject a (Inject a) was replaced by n on 2026-12-24: approve n" in answer
+    assert fake.launched == [] and fake.activations == []
+    assert "Nothing was changed or launched" in answer
+
+
+@pytest.mark.parametrize(("approved", "runs"), [(["b"], {"b"}), (None, {"b", "c", "n"})])
+async def test_a_retired_inject_found_enabled_is_not_run_nor_restored(
+    monkeypatch: pytest.MonkeyPatch, approved: list[str] | None, runs: set[str]
+) -> None:
+    fake = _OpenAEV()
+    fake.replace("a")
+    fake.injects["a"]["inject_enabled"] = True
+    answer = await _launch(monkeypatch, fake, approved)
+    assert fake.launched == ["s1"] and fake.enabled_at_launch == runs
+    _assert_a_stays_retired(fake)
+    assert _on(fake) == {"b", "c", "n"}
+    assert "- a (Inject a): disabled, replaced by n on 2026-12-24, retired on purpose, left disabled" in answer
+    assert "3 of 4 inject(s) match their state before the gate. Left disabled on purpose: a" in answer
+
+
+async def test_an_inject_that_cannot_be_read_is_never_enabled_blind(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "post", _POST)] = lambda: fake.unreadable.add("a")
+    answer = await _launch(monkeypatch, fake, ["b"])
+    assert fake.launched == ["s1"]
+    assert fake.injects["a"]["inject_enabled"] is False and ("a", True) not in fake.activations
+    assert (
+        "Activation restore after the launch FAILED for 1 inject(s): a (left disabled, it could not be read" in answer
+    )
+    assert "every inject is back" not in answer and "match their state" not in answer
+
+
+async def test_a_planned_inject_unreadable_before_the_launch_stops_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "put", "/api/scenarios/s1/injects/b")] = lambda: fake.unreadable.add("b")
+    answer = await _launch(monkeypatch, fake, ["a", "b"])
+    assert fake.launched == [] and _on(fake) == {"a", "b", "c"}
+    assert "inject b could not be read again before the launch" in answer
+
+
+async def test_replace_of_an_inject_built_disabled_stops_before_its_enable(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _OpenAEV()  # a is approved and built disabled: this launch would enable it
+    fake.meanwhile[("after", "put", _A)] = lambda: fake.replace("a")
+    answer = await _launch(monkeypatch, fake, ["a"])
+    assert fake.launched == []
+    _assert_a_stays_retired(fake)
+    assert _on(fake) == {"b", "c", "n"}
+    assert "inject a was replaced by n on 2026-12-24" in answer
+
+
+async def test_restoring_delays_keeps_a_replaced_inject_retired(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _all_on()
+    fake.meanwhile[("after", "post", _POST)] = lambda: fake.replace("b")
+    answer = await _launch(monkeypatch, fake, ["a", "b"], stagger_seconds=60)
+    assert "Delays restored after the spaced launch" in answer
+    assert injects_module.superseded_by(fake.injects["b"]) == ("n", "2026-12-24")
+    assert fake.injects["b"]["inject_enabled"] is False
 
 
 def test_filed_activations_of_reads_the_gate_payload() -> None:
