@@ -12,6 +12,10 @@
  * row still opens the device page. One asset is one line whatever its number of products (#6477): Running version leads
  * with the product that explains the state, Fixed version is that product's fix, and the badge's tooltip and panel hold
  * each product's finding. A line above the table says what closes the case, counted from the same rows.
+ *
+ * #6581: on a case no version closes (an exposed port, a control to restore) the rows rest on the case's own checks:
+ * the badge, its tooltip, its panel, the Source filter and Last seen name the check, the columns no row can fill are
+ * left out, and the closing line asks for a new check, never for a version.
  */
 import { useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -31,7 +35,8 @@ import { formatPercent } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
 import {
-  NO_DATA_SHORT,
+  CHECK_CONDITION,
+  CHECK_RESULT_LABEL,
   ROW_STATE_LABEL,
   ROW_STATE_RANK,
   ROW_STATE_TONE,
@@ -40,9 +45,9 @@ import {
   assetLine,
   closingCounts,
   exposingProduct,
-  noDataShort,
   otherProductsByState,
-  rowSources,
+  rowProviders,
+  shortReason,
   shownAssetRows,
   sourcesByState,
   stateReason,
@@ -103,7 +108,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[o.state === "exposed" ? "open" : "fixed"])} />
     </dl>
   );
-  const dated = row.state_at && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  // A check carries its date in its own facts below.
+  const check = row.by_check ? row.check : null;
+  const dated = row.state_at && !check && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
@@ -111,29 +118,40 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
           reason: dated ? t_i18n("{reason}, read on {date}", { reason: t_i18n(reason.key, values), date: dated }) : t_i18n(reason.key, values),
         })}
       </span>
+      {check && (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5" data-testid="ctem-case-asset-state-tip-check">
+          <TipFact label={t_i18n("Source")} value={check.provider ? signalProviderName(check.provider, t_i18n) : null} />
+          <TipFact label={t_i18n("Result")} value={t_i18n(CHECK_RESULT_LABEL[check.result])} />
+          <TipFact label={t_i18n("Checked on (asset check)")} value={date(check.at)} />
+        </dl>
+      )}
       {exposing && other(exposing, 0)}
       {sources.length > 0 ? (
         sources.map(source)
-      ) : (
+      ) : row.running_versions.length === 0 && !row.fixed_version ? null : (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <TipFact label={t_i18n("Version seen")} value={row.running_versions.join(", ")} />
           <TipFact label={t_i18n("Fixed version")} value={row.fixed_version} />
         </dl>
       )}
       {others.map((o, i) => (o === exposing ? null : other(o, i)))}
-      {(sources.length > 0 || others.length > 0) && <span className="text-default-secondary">{t_i18n("Press to open the finding.")}</span>}
+      {sources.length > 0 || others.length > 0 ? (
+        <span className="text-default-secondary">{t_i18n("Press to open the finding.")}</span>
+      ) : (
+        check && <span className="text-default-secondary">{t_i18n("Press to open the check.")}</span>
+      )}
     </span>
   );
 }
 
 /**
- * The row's one state badge (#6338): the plain label, the mark of the source it rests on, the short reason of a "No
- * data"; a press opens the finding panel, a hover or focus its structured tooltip. A press never opens the device page.
+ * The row's one state badge (#6338): the plain label, the mark of the source or the check it rests on, the short
+ * reason of a "No data" or a "To check"; a press opens the finding panel, a hover or focus its structured tooltip. A press never opens the device page.
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
   const { t_i18n } = useFormatter();
-  const lead = sourcesByState((exposingProduct(row) ?? row).sources)[0];
-  const short = noDataShort(row);
+  const lead = row.by_check ? row.check?.provider : sourcesByState((exposingProduct(row) ?? row).sources)[0]?.provider;
+  const short = shortReason(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
     <Tip content={<StateTipBody row={row} />}>
@@ -143,14 +161,14 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
         data-testid="ctem-case-asset-state"
         data-state={row.state}
-        data-source={lead?.provider}
-        aria-label={short ? `${label}: ${t_i18n(NO_DATA_SHORT[short])}` : label}
+        data-source={lead ?? undefined}
+        aria-label={short ? `${label}: ${t_i18n(short)}` : label}
         aria-haspopup="dialog"
       >
-        <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead.provider} /> : undefined}>
+        <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead} /> : undefined}>
           {label}
         </ToneBadge>
-        {short && <span className="content-compact text-default-secondary">{t_i18n(NO_DATA_SHORT[short])}</span>}
+        {short && <span className="content-compact text-default-secondary">{t_i18n(short)}</span>}
       </button>
     </Tip>
   );
@@ -173,10 +191,24 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       </div>
     );
   }
+  const checks = table.closing?.checks ?? null;
+  if (checks?.closed) {
+    const text =
+      checks.unproven > 0
+        ? t_i18n("{count, plural, one {The case is closed, but no check proves it fixed on # device.} other {The case is closed, but no check proves it fixed on # devices.}}", {
+            count: checks.unproven,
+          })
+        : t_i18n("Every device is fixed, not exposed or accepted: the case is closed.");
+    return (
+      <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closed="true">
+        <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      </div>
+    );
+  }
   const c = closingCounts(table);
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
-  const noData = table.closing ? table.closing.counts.no_data + (table.ids_only?.count ?? 0) : c.noData;
+  const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
   const conditions: string[] = [];
   if (c.below > 0)
     conditions.push(
@@ -186,6 +218,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
     );
   if (c.bySource > 0)
     conditions.push(t_i18n("{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}", { count: c.bySource }));
+  if (checks)
+    for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
+      if (checks[kind] > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind] }));
   const blockers: string[] = [];
   if (fixUnknown > 0) blockers.push(t_i18n("{count, plural, one {# device has no known fix} other {# devices have no known fix}}", { count: fixUnknown }));
   if (noData > 0) blockers.push(t_i18n("{count, plural, one {# device has no data} other {# devices have no data}}", { count: noData }));
@@ -195,7 +230,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
     text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
     // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
     if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
-  } else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   const decision =
     fixUnknown > 0
       ? t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
@@ -239,7 +275,19 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
   const line = (r: CtemCaseAssetRow) => assetLine(r, t_i18n("Another product"));
   const providerList = (providers: string[]) => formatList(providers.map((p) => signalProviderName(p, t_i18n)), intl.locale);
 
-  const columns: DataTableColumn<CtemCaseAssetRow>[] = [
+  // The columns a case no version closes leaves out when none of its rows has a value for them (#6581).
+  const empty = new Set<string>();
+  if (table.led_by_checks) {
+    const has = (value: (r: CtemCaseAssetRow) => unknown) => table.rows.some((r) => Boolean(value(r)));
+    if (!has((r) => line(r).running.length > 0)) empty.add("running");
+    if (!has((r) => line(r).fixed)) empty.add("fixed");
+    if (!has((r) => r.severity)) empty.add("severity");
+    if (!has((r) => r.cvss != null)) empty.add("cvss");
+    if (!has((r) => r.epss != null)) empty.add("epss");
+    if (!has((r) => r.kev)) empty.add("kev");
+    if (!has((r) => (r.other_products ?? []).length > 0)) empty.add("other_products");
+  }
+  const allColumns: DataTableColumn<CtemCaseAssetRow>[] = [
     {
       key: "name",
       header: "Asset",
@@ -306,7 +354,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       firstSort: "desc",
       hideable: true,
       // At 1080 the card is under 56rem: Last seen and Severity step aside (back from Columns) so the table never scrolls sideways.
-      hideBelow: "4xl",
+      // With no version column the date of the check has its room at every width (#6581).
+      hideBelow: empty.has("running") ? undefined : "4xl",
     },
     {
       key: "severity",
@@ -355,10 +404,11 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       csv: (r) => (r.other_products ?? []).map((o) => [o.product, o.installed_version, o.fixed_version, o.state].filter(Boolean).join(" ")).join("; "),
     },
   ];
+  const columns = allColumns.filter((c) => !empty.has(c.key));
 
   // Typed filters, as on the Running versions table beside it (UX r1 B4 on #6315): the row state and the source.
   const states = (Object.keys(ROW_STATE_RANK) as CtemCaseAssetRowState[]).filter((s) => table.rows.some((r) => r.state === s));
-  const providers = [...new Set(table.rows.flatMap((r) => rowSources(r).map((s) => s.provider)))];
+  const providers = [...new Set(table.rows.flatMap(rowProviders))];
   const filters: DataTableFilter<CtemCaseAssetRow>[] = [
     {
       key: "state",
@@ -374,7 +424,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
           {
             key: "source",
             label: "Source",
-            values: (r: CtemCaseAssetRow) => rowSources(r).map((s) => s.provider),
+            values: rowProviders,
             options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
           } satisfies DataTableFilter<CtemCaseAssetRow>,
         ]

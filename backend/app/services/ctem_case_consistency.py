@@ -6,7 +6,9 @@
 (``ctem_case_asset_table.fold``) against its own inputs, independently of the rule that built it:
 a row whose state contradicts its sources, versions or retest, a row counted affected while its state
 says it is not, a head count that is not the rows' count, a closing line that says "every device is
-fixed" over an exposed row, and a case resolved while a source still reports the finding open.
+fixed" over an exposed row, and a case resolved while a source still reports the finding open. #6581: on a
+case its checks close (an exposed port, a control to restore), a row that contradicts the newest check that
+speaks for its asset (:func:`contradicts_check`).
 
 :func:`report` runs them over the cases of a live platform, read only (no write, no commit), and
 answers the counts with the breakdown per contradiction, so the counts before and after a deploy can
@@ -23,6 +25,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.ctem_case import REMEDIATION_KINDS
+from app.services.ctem_case_check_evidence import CHECK_KINDS
+
 logger = logging.getLogger(__name__)
 
 #: Every contradiction a row can carry, as the report names them.
@@ -34,6 +39,7 @@ ROW_CONTRADICTIONS = (
     "counted_affected_when_not",
     "not_read_beside_version",
     "fix_not_a_version",
+    "contradicts_check",
 )
 #: Every contradiction a table (a case) can carry.
 TABLE_CONTRADICTIONS = (
@@ -43,13 +49,24 @@ TABLE_CONTRADICTIONS = (
     "resolved_over_open",
 )
 #: The states that say the device needs nothing more.
-_DONE = frozenset({"fixed", "not_affected", "accepted"})
+_DONE = frozenset({"fixed", "not_exposed", "not_affected", "accepted"})
+#: #6581: the state a row whose state rests on its check must show, per what that check says.
+_STATE_OF_CHECK = {
+    "failed": "exposed",
+    "passed": "fixed",
+    "not_exposed": "not_exposed",
+    "mitigated": "mitigated",
+    "unnamed": "to_check",
+    "test_failed": "to_check",
+}
 #: The most cases one report reads by default.
 DEFAULT_LIMIT = 500
 #: The case ids named per contradiction in a report.
 EXAMPLES = 5
-#: The remediation kinds of the cases a report reads: the vulnerability cases (a manual CVE case included).
-CASE_KINDS = ("patch", "upgrade", "manual")
+#: The remediation kinds a version closes: their rows come from the findings the case's signals name.
+VERSION_KINDS = ("patch", "upgrade")
+#: The remediation kinds of the cases a report reads: every one since #6581, the cases their checks close included.
+CASE_KINDS = REMEDIATION_KINDS
 
 
 def _open(sources: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -78,6 +95,8 @@ def row_contradictions(row: Mapping[str, Any]) -> list[str]:
         or _sub_open(row)
         or row.get("version_status") == "below_fixed"
         or validated.get("status") == "below_fixed"
+        # #6581: a failed check of the case is an input of its own.
+        or (row.get("check") or {}).get("result") == "failed"
     ):
         out.append("exposed_without_input")
     if state in {"fixed", "not_affected"} and open_sources:
@@ -105,16 +124,67 @@ def open_at_source_of(rows: Iterable[Mapping[str, Any]]) -> int:
     )
 
 
+def contradicts_check(row: Mapping[str, Any], check: Mapping[str, Any] | None) -> bool:
+    """Whether *row* contradicts *check*, the newest check of the case that speaks for its asset (pure, #6581).
+
+    A risk accepted, an open source, another product still open or a version read has its own rule and is
+    left to it, except that a proven exposure is never shown as anything but exposed by a row nothing else
+    speaks for. A row no check settles never reads exposed, mitigated or cleared on its own.
+    """
+    state = row.get("state")
+    version_told = row.get("version_status") in {"below_fixed", "fixed", "not_affected"}
+    if (
+        state == "accepted"
+        or _open(row.get("sources") or ())
+        or _sub_open(row)
+        or version_told
+        or (row.get("validated") or {}).get("status")
+    ):
+        return False
+    if check:
+        return state != _STATE_OF_CHECK[check["result"]]
+    return state in {"exposed", "mitigated", "not_exposed"} or (state == "fixed" and not row.get("sources"))
+
+
+def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str | None) -> set[int]:
+    """The positions of the rows of *answer* that contradict the case's *validations* (pure, #6581).
+
+    The checks are read again from the case, never from the ``check`` the row carries.
+    """
+    from app.services import ctem_case_check_evidence as evidence
+
+    if not (answer.get("led_by_checks") or kind in CHECK_KINDS):
+        return set()
+    rows = list(answer.get("rows") or [])
+    total = int(answer.get("member_count") or 0) + int((answer.get("ids_only") or {}).get("count") or 0)
+    names = {" ".join(str(n).split()).casefold() for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
+    return {
+        i
+        for i, r in enumerate(rows)
+        if contradicts_check(r, evidence.check_of(validations, r, kind=kind, total=total, case_names=names))
+    }
+
+
 def table_contradictions(
-    answer: Mapping[str, Any], *, case_state: str | None = None
+    answer: Mapping[str, Any],
+    *,
+    case_state: str | None = None,
+    validations: Any = None,
+    remediation_kind: str | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
     """``(table codes, row codes per row name)`` of one folded table (pure).
 
     A table over :data:`ctem_case_asset_table.MAX_ROWS` rows is checked on the rows it answers; its counts
-    are then only checked when ``more`` is 0.
+    are then only checked when ``more`` is 0. *validations* and *remediation_kind* (the case's, #6581) add
+    the rows that contradict the case's own checks.
     """
     rows = list(answer.get("rows") or [])
-    per_row = {str(r.get("name")): codes for r in rows if (codes := row_contradictions(r))}
+    against = _check_contradictions(answer, validations, remediation_kind)
+    per_row = {
+        str(r.get("name")): codes
+        for i, r in enumerate(rows)
+        if (codes := [*row_contradictions(r), *(["contradicts_check"] if i in against else [])])
+    }
     out: list[str] = []
     whole = not answer.get("more")
     if whole and int(answer.get("open_at_source") or 0) != open_at_source_of(rows):
@@ -155,9 +225,13 @@ def add_to_report(
     *,
     case_state: str | None,
     resolution_kind: str | None = None,
+    validations: Any = None,
+    remediation_kind: str | None = None,
 ) -> None:
     """Count one case's table in *report* (pure, in place)."""
-    codes, per_row = table_contradictions(answer, case_state=case_state)
+    codes, per_row = table_contradictions(
+        answer, case_state=case_state, validations=validations, remediation_kind=remediation_kind
+    )
     report["cases_read"] += 1
     report["rows_read"] += len(answer.get("rows") or [])
     report["rows_with_contradictions"] += len(per_row)
@@ -179,6 +253,23 @@ def add_to_report(
                 named.append(str(case_id))
 
 
+async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """The assets a case its checks close is about, with no viewer (#6581): the ones its signals name.
+
+    Such a case holds no finding, so its table read with no inventory input has no row and the report would
+    check nothing. A patch or upgrade case answers ``None``: its rows come from its findings, as before.
+    """
+    if case.remediation_kind in VERSION_KINDS:
+        return None
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_asset_table as table
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
+    issues = [{"assets": names, "open": True} for s in signals if (names := case_signal_asset_names(s))]
+    return await table.affected_for_case(db, case, {"issues": issues})
+
+
 async def report(
     db: AsyncSession,
     *,
@@ -186,11 +277,12 @@ async def report(
     limit: int = DEFAULT_LIMIT,
     case_ids: Iterable[uuid.UUID] = (),
 ) -> dict[str, Any]:
-    """The consistency report of the newest *limit* vulnerability cases (read only, never a write).
+    """The consistency report of the newest *limit* cases of :data:`CASE_KINDS` (read only, never a write).
 
     Each case is read with ``ctem_case_asset_table.read`` (its signals, their findings, the accepted
     copies); the inventory input is the one the case page builds from the viewer's issues, which a
-    report has no viewer for, so a row the inventory alone names is not read here. A case whose read
+    report has no viewer for, so a row the inventory alone names is not read here on a patch or upgrade
+    case; any other case is read with the assets its signals name (:func:`_assets_of`). A case whose read
     fails is counted in ``cases_unread``, never as consistent.
     """
     from app.models.ctem_case import CtemCase
@@ -206,7 +298,7 @@ async def report(
     out = empty_report()
     for case in cases:
         try:
-            answer = (await table.read(db, case, None))["asset_table"]
+            answer = (await table.read(db, case, await _assets_of(db, case)))["asset_table"]
         except Exception:  # one case never stops the report: it is counted unread
             logger.warning("CTEM consistency report: case %s unread", case.id, exc_info=True)
             out["cases_unread"] += 1
@@ -214,5 +306,13 @@ async def report(
         if answer.get("findings_unread"):
             out["cases_unread"] += 1
             continue
-        add_to_report(out, case.id, answer, case_state=case.state, resolution_kind=case.resolution_kind)
+        add_to_report(
+            out,
+            case.id,
+            answer,
+            case_state=case.state,
+            resolution_kind=case.resolution_kind,
+            validations=case.validations,
+            remediation_kind=case.remediation_kind,
+        )
     return out
