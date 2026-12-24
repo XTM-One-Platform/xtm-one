@@ -212,6 +212,8 @@ _RAW_LIST = re.compile(r"[\[\]{}\"]")
 _FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(?:-(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
 #: A MITRE ATT&CK technique id (#4817).
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+#: The technique ids a step's title names (#6590).
+_TECHNIQUE_IN_TEXT = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 #: A CVE id, which a caller lists as not tested when no template covers it (#1458), kept as given (#5574).
 _CVE = re.compile(r"^CVE-\d{4}-\d+$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
@@ -1147,44 +1149,167 @@ def untested_of(events: list[Any], ref: str | None, ids: list[Any] | None) -> li
 
 
 def unmapped_count(events: list[Any], ref: str | None, ids: list[Any] | None) -> int:
-    """How many of the caller's untested *ids* map to nothing for *ref* and are dropped (pure, #5574).
+    """How many of the caller's untested *ids* match nothing for *ref* and are dropped (pure, #5574).
 
     A dropped id was still listed as not tested: the caller keeps the validation non-conclusive and the
-    answer names the count (no recorded window, or a window with no injects, maps no inject id).
+    answer names the count (no recorded window, or a window with no injects, maps no inject id). #6590: the
+    id of an inject of the launch that carries no technique did match one, so it is not counted.
     """
     launch = launch_of(events, ref)
-    return sum(1 for raw in ids or [] if str(raw).strip() and not _mapped_untested([raw], launch))
+    known = {step["id"].lower() for step in _launch_steps(launch)}
+    listed = [str(raw).strip() for raw in ids or []]
+    return sum(1 for i in listed if i and i.lower() not in known and not _mapped_untested([i], launch))
+
+
+def _launch_steps(launch: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """``{id, techniques}`` of each inject the launch recorded, its ATT&CK ids only (pure, #6590)."""
+    return [
+        {
+            "id": str(inject.get("id") or "").strip(),
+            "techniques": list(
+                dict.fromkeys(
+                    str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())
+                )
+            ),
+        }
+        for inject in (launch or {}).get("injects") or []
+        if isinstance(inject, Mapping)
+    ]
+
+
+def _launch_statuses(
+    launch: Mapping[str, Any] | None, executions: Mapping[str, Mapping[str, Any]] | None, unread: bool = False
+) -> Mapping[str, Mapping[str, Any]] | None:
+    """*executions* when they tell what the launch's steps did, else ``None`` (pure, #6590).
+
+    ``None`` when the statuses were not read, no launch matches or it recorded no injects, and when they
+    name none of its injects: a window kept from the approval holds the scenario's inject ids, and the
+    simulation runs its own copies, so nothing there says that a step did not start.
+    """
+    steps = _launch_steps(launch)
+    if unread or executions is None or not steps:
+        return None
+    if executions and not any(step["id"].lower() in executions for step in steps):
+        return None
+    return executions
 
 
 def _not_executed(
     launch: Mapping[str, Any], executions: Mapping[str, Mapping[str, Any]]
-) -> tuple[set[str], list[dict[str, str]], list[str]]:
-    """#5720: the techniques the launch's injects executed, and those of the injects that did not (pure).
+) -> tuple[set[str], list[dict[str, Any]]]:
+    """#5720: the techniques the launch's injects executed, and the steps that did not execute (pure).
 
-    *executions* maps an inject id (lower case) to ``{status, played}`` as
+    *executions* maps an inject id (lower case) to ``{status, played, title, cves}`` as
     :func:`app.services.ctem_validation_window.execution_of` reads it. An inject of the launch with no row
-    there never started (``NOT_STARTED``). A technique another inject executed is played, never listed.
-    The third part is the ids of the injects that did not execute.
+    there never started (``NOT_STARTED``).
+
+    #6590: one row ``{technique, status, inject_id, title}`` per failed step and technique, ``technique``
+    absent when the step has none and ``title`` when the read carries none. ``technique_played`` marks a
+    technique another step executed: it counts as played, the row only names the failed step.
     """
-    played: set[str] = set()
-    failed: list[tuple[str, str]] = []
-    failed_injects: list[str] = []
-    for inject in launch.get("injects") or []:
-        if not isinstance(inject, Mapping):
-            continue
-        techniques = [str(t).upper() for t in inject.get("techniques") or [] if _TECHNIQUE.match(str(t).upper())]
-        execution = executions.get(str(inject.get("id") or "").strip().lower()) or {}
+    steps = [(step, executions.get(step["id"].lower()) or {}) for step in _launch_steps(launch)]
+    played = {t for step, execution in steps if execution.get("played") for t in step["techniques"]}
+    rows: list[dict[str, Any]] = []
+    for step, execution in steps:
         if execution.get("played"):
-            played.update(techniques)
+            continue
+        named: dict[str, Any] = {"status": str(execution.get("status") or "").strip().upper() or "NOT_STARTED"}
+        if step["id"]:
+            named["inject_id"] = step["id"]
+        if execution.get("title"):
+            named["title"] = str(execution["title"])
+        rows += [
+            {"technique": t, **named, **({"technique_played": True} if t in played else {})} for t in step["techniques"]
+        ] or [named]
+    return played, rows
+
+
+def _step_labels(rows: list[dict[str, Any]], aliases: Mapping[str, list[str]] | None = None) -> list[str]:
+    """``name (STATUS)`` of each step that did not execute, said once (pure, #6590).
+
+    The name is the technique, else the step's title or inject id; a technique another step executed is
+    named with its step, so it never reads as untested. *aliases* maps an inject id (lower case) to the ids a
+    caller listed that only the step's own title or contract names: they name it as the caller did.
+    """
+    labels: list[str] = []
+    for row in rows:
+        listed = (aliases or {}).get(str(row.get("inject_id") or "").lower()) or []
+        step = str(row.get("title") or row.get("inject_id") or "unnamed step")
+        step = step if len(step) <= _STEP_NAME_CHARS else step[: _STEP_NAME_CHARS - 3].rstrip() + "..."
+        names = list(listed)
+        if row.get("technique_played"):
+            names.append(f"{row['technique']} step {step}")
+        elif row.get("technique"):
+            names.append(row["technique"])
+        elif not listed:
+            names.append(step)
+        labels += [f"{name} ({row['status']})" for name in names]
+    return list(dict.fromkeys(labels))
+
+
+def _named_ids(execution: Mapping[str, Any] | None) -> set[str]:
+    """The technique and CVE ids a step names itself: its title, and the CVEs its contract names (pure, #6590)."""
+    found = execution or {}
+    return {*(found.get("cves") or []), *_TECHNIQUE_IN_TEXT.findall(str(found.get("title") or "").upper())}
+
+
+def coverage_parts(
+    events: list[Any],
+    ref: str | None,
+    ids: list[Any] | None,
+    *,
+    executions: Mapping[str, Mapping[str, Any]] | None = None,
+    executions_unread: bool = False,
+) -> list[tuple[str, list[str]]]:
+    """The ``(prefix, names)`` note parts of what a scenario validation did not test (pure, #6590).
+
+    ``not executed``: every launched step that did not complete, with its status, listed by the caller or
+    not. ``not tested (no template)``: a listed id that has no step. ``not tested``, with no reason: a listed
+    id when the platform does not know whether it had a step (:func:`_launch_statuses`), when its step did
+    execute, when the scenario holds a step the launch did not run, and when a listed CVE matches no step
+    while a failed step names no technique: which of the two it is would be a guess. An id matches a step by
+    its inject id, its techniques, or the ids the step's own title (or contract, for a CVE) names.
+    """
+    launch = launch_of(events, ref)
+    statuses = _launch_statuses(launch, executions, executions_unread)
+    known = statuses or {}
+    rows = _not_executed(launch, statuses)[1] if launch is not None and statuses is not None else []
+    failed = {str(row.get("inject_id") or "").lower() for row in rows}
+    unmapped = any(not row.get("technique") for row in rows)
+    steps = _launch_steps(launch)
+    # A technique the scenario carries but this launch left out has a payload, unless it is a placeholder.
+    missing = {str(t).upper() for t in (scenario_of(events) or {}).get("missing_ids") or []}
+    left_out = set((launch or {}).get("plan_techniques") or []) - missing
+    aliases: dict[str, list[str]] = {}
+    no_template: list[str] = []
+    no_reason: list[str] = []
+    for raw in ids or []:
+        value = str(raw).strip()
+        name = value.upper()
+        own = [step for step in steps if value and step["id"].lower() == value.lower()]
+        names = [name]
+        if _TECHNIQUE.match(name) or (_CVE.match(value) and not own):
+            by_text = [
+                s for s in steps if name not in s["techniques"] and name in _named_ids(known.get(s["id"].lower()))
+            ]
+            for step in by_text:
+                aliases.setdefault(step["id"].lower(), []).append(name)
+            matched = [s for s in steps if name in s["techniques"]] + by_text
+        elif own:
+            title = (known.get(value.lower()) or {}).get("title")
+            matched, names = own, own[0]["techniques"] or [str(title or value)]
         else:
-            status = str(execution.get("status") or "").strip().upper() or "NOT_STARTED"
-            failed += [(t, status) for t in techniques]
-            failed_injects.append(str(inject.get("id") or "").strip())
-    not_executed: dict[str, str] = {}
-    for technique, status in failed:
-        if technique not in played:
-            not_executed.setdefault(technique, status)
-    return played, [{"technique": t, "status": s} for t, s in not_executed.items()], [i for i in failed_injects if i]
+            continue
+        if any(step["id"].lower() in failed for step in matched):
+            continue
+        guess = name in left_out or (unmapped and bool(_CVE.match(value)))
+        (no_reason if statuses is None or matched or guess else no_template).extend(names)
+    parts = [
+        ("not executed", _step_labels(rows, aliases)),
+        ("not tested (no template)", list(dict.fromkeys(no_template))),
+        ("not tested", list(dict.fromkeys(no_reason))),
+    ]
+    return [(prefix, names) for prefix, names in parts if names]
 
 
 def _launched_partial(
@@ -1201,13 +1326,23 @@ def _launched_partial(
     #5720: with the simulation's *executions* read at record time, *played* keeps only the techniques of
     the injects whose execution completed; the others are not tested and listed in ``not_executed`` with
     their status (``ERROR``, ``TIMEOUT``, ``NOT_STARTED``...).
+
+    #6590: ``not_executed`` holds every step that did not execute (:func:`_not_executed`). One with no
+    technique counts in no figure and makes the result not conclusive; one whose technique another step
+    executed changes neither the figures nor the conclusion.
     """
-    not_executed: list[dict[str, str]] = []
-    failed_injects: list[str] = []
+    not_executed: list[dict[str, Any]] = []
     if executions is not None:
-        ran, not_executed, failed_injects = _not_executed(launch, executions)
+        ran, not_executed = _not_executed(launch, executions)
     else:
         ran = {t for t in launch["techniques"] or [] if _TECHNIQUE.match(t)}
+    rows = {"not_executed": not_executed} if not_executed else {}
+    unmapped = any(not row.get("technique") for row in not_executed)
+    failed_techniques = [r["technique"] for r in not_executed if r.get("technique") and not r.get("technique_played")]
+    labels = _step_labels(not_executed)
+    failed = f"; not executed: {', '.join(labels[:_NOT_EXECUTED_NAMED])}" if labels else ""
+    if len(labels) > _NOT_EXECUTED_NAMED:
+        failed += f" and {len(labels) - _NOT_EXECUTED_NAMED} more"
     incompatible_ids = [str(t).upper() for t in found.get("incompatible_ids") or []]
     scenario = list(
         dict.fromkeys(
@@ -1218,7 +1353,7 @@ def _launched_partial(
                 *(found.get("disabled_ids") or []),
                 *incompatible_ids,
                 # #5720: a launched technique that did not execute is not tested, plan or not.
-                *(row["technique"] for row in not_executed),
+                *failed_techniques,
             ]
         )
     )
@@ -1227,17 +1362,29 @@ def _launched_partial(
     of_launch = f" (launch {simulation_id})" if simulation_id else ""
     if not ids:
         reported = int(found.get("techniques_total") or 0)
-        if scenario or reported <= len(ran):
+        if not scenario and reported > len(ran):
+            # A window with no scenario plan: what it did not play is not known by id, so no count is printed.
+            return {
+                "note": f"partial scenario: {len(ran)} of {reported} techniques played{of_launch}; not tested: "
+                f"unknown (the launch recorded no scenario plan){failed}.",
+                "ids": [],
+                "conclusive": False,
+                "played": len(ran),
+                "total": reported,
+                "simulation_id": simulation_id,
+                **rows,
+            }
+        if not not_executed:
             return None
-        # A window with no scenario plan: what it did not play is not known by id, so no count is printed.
+        # #6590: every technique played, yet a launched step did not execute: said, never silent.
         return {
-            "note": f"partial scenario: {len(ran)} of {reported} techniques played{of_launch}; not tested: "
-            "unknown (the launch recorded no scenario plan).",
+            "note": f"partial scenario: {len(ran)} of {len(ran)} techniques played{of_launch}{failed}.",
             "ids": [],
-            "conclusive": False,
+            "conclusive": False if unmapped else None,
             "played": len(ran),
-            "total": reported,
+            "total": len(ran),
             "simulation_id": simulation_id,
+            **rows,
         }
     count = len(ids)
     total = len(ran | set(ids))
@@ -1251,48 +1398,46 @@ def _launched_partial(
     note += f" ({named})" if named else ""
     if incompatible:
         note += f", {incompatible} of them no scoped platform can run"
-    if not_executed:
-        failed = ", ".join(f"{row['technique']} ({row['status']})" for row in not_executed[:_NOT_EXECUTED_NAMED])
-        more = len(not_executed) - _NOT_EXECUTED_NAMED
-        note += f"; not executed: {failed}" + (f" and {more} more" if more > 0 else "")
+    note += failed
     out: dict[str, Any] = {
         "note": note + ".",
         "ids": ids,
         # An emulable technique of the plan that this launch did not run: the pass is not the threat's.
-        # #5720: so is an emulable launched technique that did not execute.
+        # #5720: so is an emulable launched technique that did not execute; #6590: and a step with none.
         "conclusive": False
-        if count > incompatible or any(r["technique"] not in incompatible_ids for r in not_executed)
+        if count > incompatible or unmapped or any(t not in incompatible_ids for t in failed_techniques)
         else None,
         "played": len(ran),
         "total": total,
         "simulation_id": simulation_id,
     }
-    if not_executed:
-        out["not_executed"] = not_executed
-        # The injects that did not execute: their entries leave the played part of the run order.
-        out["not_executed_injects"] = failed_injects
-    return out
+    return {**out, **rows}
 
 
 def played_run_order(run_order: list[Any] | None, partial: Mapping[str, Any] | None) -> list[str] | None:
     """*run_order* without the steps that did not execute (pure, #5720).
 
     A step naming an inject id or a technique of :func:`partial_validation`'s ``not_executed`` part is
-    dropped (case-insensitive), so the run order lists only what played.
+    dropped (case-insensitive), so the run order lists only what played. #6590: a technique another step
+    executed stays, only the failed step's inject id leaves.
     """
     if not isinstance(run_order, list):
         return None
     steps = [str(n) for n in run_order]
     if not partial or not partial.get("not_executed"):
         return steps
-    gone = {str(i).strip().lower() for i in partial.get("not_executed_injects") or []}
-    gone |= {str(r.get("technique") or "").strip().lower() for r in partial["not_executed"]}
+    gone = {str(r.get("inject_id") or "").strip().lower() for r in partial["not_executed"]}
+    gone |= {
+        str(r.get("technique") or "").strip().lower() for r in partial["not_executed"] if not r.get("technique_played")
+    }
     gone.discard("")
     return [s for s in steps if s.strip().lower() not in gone]
 
 
-#: Most not-executed techniques the partial-scenario note names with their status (#5720).
+#: Most not-executed steps the partial-scenario note names with their status (#5720).
 _NOT_EXECUTED_NAMED = 10
+#: The longest step title a note names a step with (#6590); the row keeps it whole.
+_STEP_NAME_CHARS = 80
 
 
 def partial_validation(
@@ -1322,13 +1467,20 @@ def partial_validation(
     #5720: *executions* are the launch's inject executions read at record time (inject id, lower case, to
     ``{status, played}``): only completed executions count as played. *executions_unread* says that read
     failed: the played set is unknown and never the launch-time list.
+
+    #6590: a launched step that did not execute is reported whether or not it has a technique, and one with
+    none makes the result not conclusive. Executions that name no inject of the launch are not its statuses.
     """
     found = scenario_of(events)
-    if found is None or found.get("techniques_total") is None:
-        return None
     launch = launch_of(events, ref)
+    statuses = _launch_statuses(launch, executions, executions_unread)
+    if found is None or found.get("techniques_total") is None:
+        if launch is None or statuses is None or not _not_executed(launch, statuses)[1]:
+            return None
+        # #6590: with no scenario figures, only the launched steps that did not execute are reported.
+        return _launched_partial({}, {**launch, "plan_techniques": []}, statuses)
     if launch is not None and launch["techniques"] is not None:
-        if executions_unread:
+        if executions_unread or (executions and statuses is None):
             return _executions_unread(found, launch)
         return _launched_partial(found, launch, executions)
     # #5574: a reference that matches no recorded launch never borrows another launch's figures.

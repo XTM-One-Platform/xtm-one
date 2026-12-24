@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -115,10 +116,24 @@ PLAYED_STATUSES = frozenset({"SUCCESS", "EXECUTED", "MAYBE_PREVENTED", "MAYBE_PA
 #: A PARTIAL execution played only with an execution trace other than a cleanup.
 _PARTIAL_STATUS = "PARTIAL"
 _CLEANUP_ACTION = "CLEANUP_EXECUTION"
+#: The longest step title kept with its execution (#6590).
+MAX_STEP_TITLE = 200
+_CVE_IN_TEXT = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+
+
+def _step_cves(row: Mapping[str, Any], title: str) -> list[str]:
+    """The CVE ids an inject result row names itself: its title and its contract's labels (pure, #6590)."""
+    contract = row.get("inject_injector_contract")
+    labels = contract.get("injector_contract_labels") if isinstance(contract, Mapping) else None
+    texts = [title, *(str(v) for v in labels.values())] if isinstance(labels, Mapping) else [title]
+    return list(dict.fromkeys(cve.upper() for text in texts for cve in _CVE_IN_TEXT.findall(text)))
 
 
 def execution_of(row: Mapping[str, Any]) -> dict[str, Any]:
     """``{status, played}`` of one inject result row (pure, #5720).
+
+    #6590: with ``title`` and ``cves`` (the CVE ids the row names itself) when the row carries them, so a
+    step that did not execute can be named.
 
     Played: a completed execution (``SUCCESS`` / ``EXECUTED``, a ``MAYBE_*`` prevention), or ``PARTIAL``
     with at least one execution trace that is not a cleanup. ``ERROR``, ``TIMEOUT``,
@@ -135,11 +150,18 @@ def execution_of(row: Mapping[str, Any]) -> dict[str, Any]:
         )
     else:
         played = name in PLAYED_STATUSES
-    return {"status": name or "NOT_STARTED", "played": played}
+    out: dict[str, Any] = {"status": name or "NOT_STARTED", "played": played}
+    title = " ".join(str(row.get("inject_title") or "").split())
+    if title:
+        out["title"] = title[:MAX_STEP_TITLE].rstrip()
+    cves = _step_cves(row, title)
+    if cves:
+        out["cves"] = cves
+    return out
 
 
 async def inject_executions(read: Read, simulation_id: str) -> dict[str, dict[str, Any]] | None:
-    """#5720: the simulation's injects as executed, inject id (lower case) to ``{status, played}``.
+    """#5720: the simulation's injects as executed, inject id (lower case) to :func:`execution_of`.
 
     Read at record time from ``/api/exercises/{simulation_id}/injects/results``; ``None`` when the
     statuses cannot be read, so the caller reports the played set as unknown, never the launch-time list.
