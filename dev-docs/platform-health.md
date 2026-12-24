@@ -889,7 +889,13 @@ How, so the exception cannot leak:
   `health_module_analyst_spend` locked month then day, the `health_analysis_spend`
   pattern; real usage replaces the reservation after the call, a failed call books its
   reserved worst case. Over any ceiling the turn is refused, the run stops with what it
-  has written, and the cycle digest and the page say so.
+  has written, and the cycle digest and the page say so (#6570): the run ends `completed`
+  with `stop_reason` `budget_exhausted`, the refusal's code is kept on its open cycle
+  (`module_analyst_ceiling.note_refusal`), and `cycles._checker_end` closes the cycle
+  `budget_reached` with that code (`cycle_ceiling_reached` or `ceiling_reached`), whether
+  or not the report was stored before the refusal. A ceiling not set (`ceiling_not_set`)
+  or a model with no price (`no_price`) refuses the same way but is not a ceiling reached:
+  the cycle closes `completed` with that code and its digest reads `partial`.
 - It does not touch the fleet budget of `budget.py` (caps of the other members) either:
   one ceiling, one ledger, no double count.
 
@@ -935,7 +941,11 @@ decision written here).
 - **Health page.** On a finding: a "Module Analyst" block under the recommendation with
   the agentic recommendation, its confidence, the evidence it read and when; agentic
   findings carry an "Agentic" tag and a category filter value. On the module card: the
-  last investigation (time, outcome) and "Investigate now" for an administrator.
+  last investigation (time, outcome) and "Investigate now" for an administrator. Its
+  outcome (`last_investigation.status`) is the cycle's digest status, the one
+  `get_health_cycle` answers, so a round that ended without its report reads `partial`,
+  never `completed`; `report_recorded` says whether the report was stored, `null` while no
+  digest says so.
 - **Cycles.** Each cycle is a `HealthCycle` of the member (target type `module`, its
   registration's title), listed in the Cycles tab with its digest (what it read, what it
   attached, what it could not read, its spend).

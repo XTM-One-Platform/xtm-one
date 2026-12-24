@@ -378,7 +378,13 @@ async def _run_tree(db: AsyncSession, root_id: uuid.UUID) -> list:
     from app.services.orchestration_engine import find_child_runs
 
     ids = [root_id, *await find_child_runs(db, [root_id])]
-    query = select(AssignmentRun.id, AssignmentRun.status, AssignmentRun.error, AssignmentRun.completed_at)
+    query = select(
+        AssignmentRun.id,
+        AssignmentRun.status,
+        AssignmentRun.error,
+        AssignmentRun.completed_at,
+        AssignmentRun.stop_reason,
+    )
     return list((await db.execute(query.where(AssignmentRun.id.in_(ids)))).all())
 
 
@@ -467,6 +473,26 @@ async def _stop_runs(db: AsyncSession, run_ids: list[uuid.UUID], reason: str) ->
 _CAPS: Final = ("cycle_budget_reached", "month_budget_reached")
 
 
+async def _checker_end(
+    db: AsyncSession, cycle_id: uuid.UUID, run_stop_reason: str | None
+) -> tuple[Literal["completed", "budget_reached"], str | None]:
+    """How a module checker's cycle closes when its run ended ``completed`` (dev-docs 12.5, #6570).
+
+    A run the Module Analyst's ceiling stopped ends ``completed`` with ``budget_exhausted``,
+    whether or not its report was stored before: ``budget_reached``, with the refusal's code
+    (``module_analyst_ceiling.note_refusal``). A ceiling not set or a model with no price is
+    not a ceiling reached: the cycle keeps that code and its digest reads ``partial``.
+    """
+    from app.services.health.module_analyst_ceiling import REFUSED_STOP_REASON, UNENFORCEABLE_REFUSALS
+
+    if run_stop_reason != REFUSED_STOP_REASON:
+        return "completed", None
+    code = await db.scalar(select(HealthCycle.stop_reason).where(HealthCycle.id == cycle_id))
+    if code in UNENFORCEABLE_REFUSALS:
+        return "completed", code
+    return "budget_reached", code or "budget_reached"
+
+
 async def _settle_cycle(db: AsyncSession, cycle_id: uuid.UUID, root_id: uuid.UUID, *, now: datetime) -> int:
     """Book one open cycle's ended runs; stop the rest past a cap, or close it (1) once all ended. Commits."""
     from app.services.assignment_engine import TERMINAL_RUN_STATUSES
@@ -497,10 +523,13 @@ async def _settle_cycle(db: AsyncSession, cycle_id: uuid.UUID, root_id: uuid.UUI
     if not booked or root is None:
         return 0
     refusal = None if own_ledger else await budget_refusal(db, cycle_id)
+    reason: str | None
     if refusal in _CAPS:
         # A cap reached when the run ends may have cut its work short, and
         # which tool call it refused is not recorded: never read as completed.
         status, reason = "budget_reached", refusal
+    elif root.status == "completed" and own_ledger:
+        status, reason = await _checker_end(db, cycle_id, root.stop_reason)
     elif root.status == "completed":
         status, reason = "completed", None
     elif root.status == "failed":

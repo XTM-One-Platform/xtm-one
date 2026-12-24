@@ -17564,7 +17564,10 @@ export interface HealthModuleCard {
 export interface HealthLastInvestigation {
   cycle_id: string;
   registration_id: string;
-  status: "open" | "completed" | "budget_reached" | "failed" | "cancelled";
+  /** The cycle's digest status once built: `partial` when the round ended without its check report. */
+  status: "open" | "completed" | "partial" | "budget_reached" | "failed" | "cancelled";
+  /** Whether the round stored its check report; null or absent while no digest says so. */
+  report_recorded?: boolean | null;
   trigger: "schedule" | "signal" | "on_demand";
   opened_at: string;
   closed_at: string | null;

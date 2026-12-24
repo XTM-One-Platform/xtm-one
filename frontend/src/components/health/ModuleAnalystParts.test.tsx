@@ -65,6 +65,19 @@ describe("ModuleAnalystBlock", () => {
     expect(line.textContent).not.toContain("budget_reached");
   });
 
+  it("tells a round that ended without its report from a completed one (#6570)", () => {
+    const { unmount } = renderBlock({ investigation: { ...INVESTIGATION, status: "partial", report_recorded: false } });
+    const partial = screen.getByTestId("health-investigation-opencti").textContent;
+    expect(partial).toContain("Partly completed");
+    expect(partial).toContain("No report recorded");
+    expect(partial).not.toContain("Failed");
+    unmount();
+    renderBlock({ investigation: { ...INVESTIGATION, status: "completed", report_recorded: true } });
+    const completed = screen.getByTestId("health-investigation-opencti").textContent;
+    expect(completed).toContain("Completed");
+    expect(completed).not.toContain("No report recorded");
+  });
+
   it("says when the module was never investigated", () => {
     renderBlock({ module: "openaev", investigation: null });
     expect(screen.getByTestId("health-investigation-openaev").textContent).toContain("No check round yet");

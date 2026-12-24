@@ -13,6 +13,7 @@ import {
   healthReasonLabel,
   healthRefusalCodeKey,
   healthRefusalKey,
+  healthSkipLabel,
   defaultHealthName,
   healthTargetHref,
   labelOf,
@@ -23,6 +24,17 @@ test("a known code reads its label, an unknown one reads as itself", () => {
   assert.equal(labelOf(HEALTH_SIGNAL_LABELS, "future_signal"), "future_signal");
   assert.equal(labelOf(HEALTH_SIGNAL_LABELS, "toString"), "toString");
   assert.equal(healthReasonLabel("unmeasured"), "unmeasured");
+});
+
+test("every ceiling refusal and a missing check report read in plain words (#6570)", () => {
+  assert.deepEqual(["cycle_ceiling_reached", "ceiling_reached", "ceiling_not_set", "no_price", "not_recorded"].map(healthReasonLabel), [
+    "the ceiling per cycle is reached",
+    "the daily or monthly ceiling is reached",
+    "a ceiling is not set",
+    "the model has no price",
+    "not recorded",
+  ]);
+  assert.equal(healthSkipLabel("check_report"), "Check report");
 });
 
 test("a refusal reads by its code, the generic message otherwise", () => {

@@ -8996,7 +8996,7 @@ async def execute_assignment_run(
                 if _module_analyst_exempt:
                     from app.services.health.module_analyst_ceiling import ModuleAnalystCeilingLLM
 
-                    _loop_llm = ModuleAnalystCeilingLLM(llm, model=wf_resolved_model)
+                    _loop_llm = ModuleAnalystCeilingLLM(llm, model=wf_resolved_model, run_id=run.id)
                 loop_kwargs: dict = dict(
                     llm=_loop_llm,
                     messages=messages,

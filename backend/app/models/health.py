@@ -56,6 +56,7 @@ class HealthCycle(Base):
     month: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
     # ``open`` | ``completed`` | ``budget_reached`` | ``failed`` | ``cancelled``.
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", server_default="open")
+    # Why it closed; on an open module checker cycle, the last ceiling refusal of its run (``note_refusal``).
     stop_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reserved_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     reserved_cost_usd: Mapped[Decimal] = mapped_column(_COST, nullable=False, default=0, server_default="0")

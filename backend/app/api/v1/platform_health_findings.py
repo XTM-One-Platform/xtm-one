@@ -90,8 +90,11 @@ class LastInvestigation(BaseModel):
 
     cycle_id: str
     registration_id: str
-    #: ``open`` | ``completed`` | ``budget_reached`` | ``failed`` | ``cancelled``.
+    #: The cycle's digest status once built, as ``get_health_cycle`` answers it: ``open`` | ``completed`` |
+    #: ``partial`` | ``budget_reached`` | ``failed`` | ``cancelled``.
     status: str
+    #: Whether the round stored its check report; ``None`` while no digest says so.
+    report_recorded: bool | None = None
     #: ``schedule`` (daily) | ``signal`` (finding set changed) | ``on_demand`` (Investigate now).
     trigger: str
     opened_at: datetime
@@ -297,6 +300,7 @@ async def _analyst_recommendations(
 async def _last_investigations(db: AsyncSession) -> dict[str, LastInvestigation]:
     """The module checkers' newest cycle per analysed module, over all of the module's registrations."""
     from app.models.health import HealthCycle
+    from app.models.health_cycle import HealthCycleRun
     from app.models.platform_registration import PlatformRegistration
     from app.services.health.identity import MODULE_CHECKER_ROLES
 
@@ -306,8 +310,9 @@ async def _last_investigations(db: AsyncSession) -> dict[str, LastInvestigation]
             continue
         row = (
             await db.execute(
-                select(HealthCycle)
+                select(HealthCycle, HealthCycleRun.digest)
                 .join(PlatformRegistration, PlatformRegistration.id == HealthCycle.target_id)
+                .outerjoin(HealthCycleRun, HealthCycleRun.cycle_id == HealthCycle.id)
                 .where(
                     HealthCycle.target_type == "module",
                     HealthCycle.specialist.in_(sorted(MODULE_CHECKER_ROLES)),
@@ -316,15 +321,18 @@ async def _last_investigations(db: AsyncSession) -> dict[str, LastInvestigation]
                 .order_by(HealthCycle.opened_at.desc())
                 .limit(1)
             )
-        ).scalar_one_or_none()
+        ).one_or_none()
         if row is not None:
+            cycle, digest = row
+            digest = digest or {}
             latest[module] = LastInvestigation(
-                cycle_id=str(row.id),
-                registration_id=str(row.target_id),
-                status=row.status,
-                trigger=row.trigger,
-                opened_at=row.opened_at,
-                closed_at=row.closed_at,
+                cycle_id=str(cycle.id),
+                registration_id=str(cycle.target_id),
+                status=digest.get("status", cycle.status),
+                report_recorded=(digest.get("check_report") or {}).get("recorded"),
+                trigger=cycle.trigger,
+                opened_at=cycle.opened_at,
+                closed_at=cycle.closed_at,
             )
     return latest
 

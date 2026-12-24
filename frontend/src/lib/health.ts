@@ -99,6 +99,7 @@ const SKIP_LABELS = {
   budget: "Budget",
   experiments: "Experiments",
   measurement: "Measurement",
+  check_report: "Check report",
   writes: "Writes",
 } as const;
 
@@ -114,6 +115,11 @@ const REASON_LABELS = {
   budget_reached: "budget reached",
   cycle_budget_reached: "the budget per cycle is reached",
   month_budget_reached: "the monthly budget is reached",
+  cycle_ceiling_reached: "the ceiling per cycle is reached",
+  ceiling_reached: "the daily or monthly ceiling is reached",
+  ceiling_not_set: "a ceiling is not set",
+  no_price: "the model has no price",
+  not_recorded: "not recorded",
   unmeasured: "unmeasured",
   progression: "progression",
   neutral: "neutral",

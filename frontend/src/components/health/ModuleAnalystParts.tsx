@@ -42,6 +42,7 @@ export const ANALYST_MODULES: readonly HealthModule[] = ["opencti", "openaev", "
 const INVESTIGATION_STATUS_LABELS = {
   open: "Running",
   completed: "Completed",
+  partial: "Partly completed",
   budget_reached: "Ceiling reached",
   failed: "Failed",
   cancelled: "Cancelled",
@@ -50,6 +51,7 @@ const INVESTIGATION_STATUS_LABELS = {
 const INVESTIGATION_STATUS_BADGE = {
   open: "secondary",
   completed: "success",
+  partial: "warning",
   budget_reached: "warning",
   failed: "destructive",
   cancelled: "outline",
@@ -150,6 +152,7 @@ function InvestigationBody({ investigation }: { investigation: HealthLastInvesti
       </Badge>
       <DateTimeCell value={investigation.closed_at ?? investigation.opened_at} />
       <span>{t_i18n(labelOf(INVESTIGATION_TRIGGER_LABELS, investigation.trigger, INVESTIGATION_TRIGGER_LABELS.schedule))}</span>
+      {investigation.report_recorded === false ? <span>{t_i18n("No report recorded")}</span> : null}
     </div>
   );
 }
