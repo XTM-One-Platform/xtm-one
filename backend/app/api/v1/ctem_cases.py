@@ -1420,9 +1420,10 @@ async def get_ctem_case_consistency(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Read-only consistency report of the vulnerability cases' asset tables, administrators only (#6338).
+    """Read-only consistency report of the cases' asset tables, administrators only (#6338).
 
-    Counts the cases and rows whose state contradicts their own inputs (sources, versions, retests) and
+    Counts the cases and rows whose state contradicts their own inputs (sources, versions, retests, and since
+    #6581 the checks of the cases no version closes) and
     the resolved cases a source still reports open, with the breakdown per contradiction and a few case
     ids each; nothing is written. Run before and after a deploy to compare.
     """

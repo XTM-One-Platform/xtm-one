@@ -14,10 +14,13 @@ reported the finding open on three laptops. This module folds them into one view
   (``ctem_case_versions.assets_for_case``) with the findings, per asset: running version and status
   against the fix, the live state per source (open / fixed), last seen, severity, CVSS, EPSS, KEV.
 - :func:`provenance` (pure) counts the signals that opened or joined the case per source.
-- :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, fix unknown, no data,
-  accepted, fixed, not affected), with its reason and the date of the reading it rests on; the version
-  status, the sources and ``affected`` never contradict it. :func:`closing` says what closes the case from
-  the same rows, and ``open_at_source`` is the case's one count of devices a source still reports open.
+- :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, fix unknown, to check,
+  no data, mitigated, accepted, fixed, not exposed, not affected), with its reason and the date of the
+  reading it rests on; the version status, the sources and ``affected`` never contradict it. :func:`closing`
+  says what closes the case from the same rows, and ``open_at_source`` is the case's one count of devices a
+  source still reports open.
+- #6581: a case no version closes (an exposed port, a control to restore) reads each row from the checks
+  recorded on the case (``ctem_case_check_evidence``, :func:`check_state`), never from a version.
 
 Nothing is hidden: a finding the read could not load is never a "fixed" source; a source the case
 read could not reach is named in ``sources_unread``; a case resolved while a source reports an open
@@ -86,7 +89,20 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
 #: #6386: the candidate ids an ambiguous row keeps, the cap of ``ctem_case_assets.AMBIGUOUS_IDS_CAP``.
 AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
-STATES = ("exposed", "fix_unknown", "no_data", "accepted", "fixed", "not_affected")
+#: #6581: ``to_check``, ``mitigated`` and ``not_exposed`` are the states only a case led by its checks has.
+STATES = (
+    "exposed",
+    "fix_unknown",
+    "to_check",
+    "no_data",
+    "mitigated",
+    "accepted",
+    "fixed",
+    "not_exposed",
+    "not_affected",
+)
+#: The states that say the device needs nothing more: a row in one of them is never counted affected.
+SETTLED_STATES = frozenset({"fixed", "not_exposed", "not_affected", "accepted"})
 #: #6338: a device no source has read for this long is silent: its row says since when, never a guess.
 SILENT_DAYS = 14
 _STATE_RANK = {s: i for i, s in enumerate(STATES)}
@@ -118,6 +134,10 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # WebView2 on a Chrome case), each its own sub-line, never folded into the case product's columns.
         "other_products": [],
         "validated": None,
+        # #6581: the newest check that speaks for the asset on a case led by its checks, and whether the row's
+        # state rests on it (else on a source or a version, whose rule is unchanged).
+        "check": None,
+        "by_check": False,
         "accepted": False,
         # #6338: a device the case's signals do not name, joined from the inventory below the fix.
         "joined": False,
@@ -288,7 +308,56 @@ def _silent_since(row: Mapping[str, Any], now: datetime | None) -> str | None:
     return str(seen) if now - stamp > timedelta(days=SILENT_DAYS) else None
 
 
-def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[str, str, Any]:
+#: #6581: the reason of a row no check covers, and of the ones whose newest check does not settle them.
+TO_CHECK_REASON = "not checked yet: no conclusive check covers this asset"
+UNNAMED_REASON = "failed on the case's assets without naming which one is exposed"
+TEST_FAILED_REASON = "ran a test that failed, which does not say whether the asset is still exposed"
+
+
+def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
+    """``(state, reason, at)`` of a row whose state rests on a check of the case (pure, #6581), else ``None``.
+
+    ``None`` leaves the row to :func:`row_state`: a risk accepted, a source that reports the finding open and
+    is not older than a check that cleared the asset, another product still open, or a version read after the
+    check keep their own rule.
+    """
+    from app.services import ctem_case_check_evidence as evidence
+
+    check = row.get("check") or None
+    if row.get("accepted") or not check:
+        return None
+    validated = row.get("validated") or {}
+    if validated.get("status") and not evidence.is_before(validated.get("at"), check["recorded_at"]):
+        return None
+    result, at = check["result"], check["at"]
+    by = check["provider"] or "a check"
+    open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
+    if result == evidence.FAILED:
+        if open_sources and not validated.get("status"):
+            return None
+        if check["test"]:
+            return "exposed", f"{by} tested it and the test failed", at
+        active = "active check " if check["source_mode"] == "active" else ""
+        return "exposed", f"{by} {active}proved the exposure", at
+    if any(_sub_state(o) == "exposed" for o in row.get("other_products") or ()):
+        return None
+    if result in evidence.CLEARED:
+        newest_open = max((str(s["last_seen"]) for s in open_sources if s.get("last_seen")), default=None)
+        if open_sources and not evidence.is_before(newest_open, at):
+            return None
+        if result == evidence.MITIGATED:
+            return "mitigated", f"{by} proved a mitigation, not the permanent fix", at
+        if result == evidence.NOT_EXPOSED:
+            return "not_exposed", f"{by} checked it: not exposed", at
+        return "fixed", f"{by} checked it: the exposure is gone", at
+    if open_sources or row.get("version_status") == "below_fixed":
+        return None
+    return "to_check", f"{by} {UNNAMED_REASON if result == evidence.UNNAMED else TEST_FAILED_REASON}", at
+
+
+def row_state(
+    row: Mapping[str, Any], *, now: datetime | None = None, led_by_checks: bool = False
+) -> tuple[str, str, Any]:
     """``(state, reason, at)`` of one asset row (pure, #6338): THE one rule of the table, every column agrees.
 
     - ``accepted``: a person accepted the risk on this asset.
@@ -299,6 +368,8 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform.
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
       inventory, silent since a date, no source reports it).
+    - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, and the states
+      :func:`check_state` reads from a check, asked before this rule.
 
     *at* is the date of the reading the state rests on, ``None`` when none is dated.
     """
@@ -349,6 +420,9 @@ def row_state(row: Mapping[str, Any], *, now: datetime | None = None) -> tuple[s
         return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
     if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
+    if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
+        # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
+        return "to_check", TO_CHECK_REASON, None
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
     if row.get("ambiguous") and not row.get("asset_id"):
@@ -387,6 +461,45 @@ def _is_ambiguous(row: Mapping[str, Any]) -> bool:
     return row.get("state") == "no_data" and bool(row.get("ambiguous")) and not row.get("asset_id")
 
 
+def _devices(count: int) -> str:
+    return f"{count} device{'s' if count != 1 else ''}"
+
+
+def check_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """The rows a check decides, per what closes them (pure, #6581): the counts the page writes its line from.
+
+    ``checked`` and ``tested`` are proven exposed by a check or by a failed test, ``unnamed`` belong to a
+    failure that names no asset, ``to_check`` have no check that settles them, ``mitigated`` await the fix.
+    """
+    out = {"checked": 0, "tested": 0, "unnamed": 0, "to_check": 0, "mitigated": 0}
+    for row in rows:
+        state, check = row["state"], row.get("check") or {}
+        if state == "exposed" and row.get("by_check"):
+            out["tested" if check.get("test") else "checked"] += 1
+        elif state == "to_check":
+            out["unnamed" if check.get("result") == "unnamed" else "to_check"] += 1
+        elif state == "mitigated":
+            out["mitigated"] += 1
+    return out
+
+
+def _check_parts(counts: Mapping[str, int]) -> list[str]:
+    parts: list[str] = []
+    if counts["checked"]:
+        parts.append(f"a new check no longer finds the exposure on {_devices(counts['checked'])}")
+    if counts["tested"]:
+        parts.append(f"a new test passes on {_devices(counts['tested'])}")
+    if counts["unnamed"]:
+        parts.append(
+            f"a new check clears {_devices(counts['unnamed'])} (the last one failed without naming which is exposed)"
+        )
+    if counts["to_check"]:
+        parts.append(f"a check clears {_devices(counts['to_check'])} still to check")
+    if counts["mitigated"]:
+        parts.append(f"the permanent fix is proven on {_devices(counts['mitigated'])}, only mitigated today")
+    return parts
+
+
 def closing(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -396,6 +509,7 @@ def closing(
     accepted_until: Any = None,
     not_listed: int = 0,
     cap: int | None = None,
+    led_by_checks: bool = False,
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
@@ -406,8 +520,13 @@ def closing(
 
     #6385: *not_listed* devices the case names past the inventory read's *cap* have no row; the sentence
     names them, ``closable`` stays false while any is left, so a count never reads as the whole case.
+
+    #6581: on a case *led_by_checks* a check closes a row, never a version: ``checks`` serves the counts
+    (:func:`check_counts`), with ``closed`` true and the ``unproven`` devices once the case is resolved. A
+    device proven exposed or still to check is a condition of the close, never a decision to set it apart.
     """
     rows = list(rows)
+    checks: dict[str, Any] | None = {**check_counts(rows), "closed": False, "unproven": 0} if led_by_checks else None
     past_cap = max(0, int(not_listed or 0))
     past_cap_blocker = (
         f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the {cap}-device cap"
@@ -445,12 +564,13 @@ def closing(
             "accepted": True,
             "accepted_until": until,
             "not_listed": past_cap,
+            "checks": checks,
         }
     counts = {s: 0 for s in STATES}
     below = by_source = 0
     for row in rows:
         counts[row["state"]] = counts.get(row["state"], 0) + 1
-        if row["state"] == "exposed":
+        if row["state"] == "exposed" and not row.get("by_check"):
             if any(s["state"] == "open" for s in row.get("sources") or ()) or any(
                 _sub_state(o) == "exposed" for o in row.get("other_products") or ()
             ):
@@ -466,6 +586,8 @@ def closing(
         parts.append(f"{below} device{'s' if below != 1 else ''} {'is' if below == 1 else 'are'} {target}")
     if by_source:
         parts.append(f"the sources stop reporting it on {by_source} device{'s' if by_source != 1 else ''}")
+    if checks is not None:
+        parts += _check_parts(checks)
     blockers: list[str] = []
     if counts["fix_unknown"]:
         blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
@@ -482,12 +604,21 @@ def closing(
     closable = not counts["fix_unknown"] and not no_data and not ambiguous and not past_cap and not empty
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
+    elif checks is not None and case_state in _CLOSED_STATES:
+        unproven = sum(1 for row in rows if row["state"] not in SETTLED_STATES) + ids_only + past_cap
+        checks.update(closed=True, unproven=unproven)
+        text = (
+            f"The case is closed, but no check proves it fixed on {_devices(unproven)}."
+            if unproven
+            else "Every device is fixed, not exposed or accepted: the case is closed."
+        )
     elif not parts and not blockers:
         text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
         text = "Closes when " + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
     else:
-        text = "No device left to fix, but " + ", ".join(blockers) + ": a person decides."
+        lead = "No device left to fix" if checks is None else "No device is proven exposed"
+        text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
@@ -513,6 +644,7 @@ def closing(
         "accepted": False,
         "accepted_until": None,
         "not_listed": past_cap,
+        "checks": checks,
     }
 
 
@@ -608,6 +740,7 @@ def fold(
     all_accepted: bool = False,
     accepted_until: Any = None,
     now: datetime | None = None,
+    remediation_kind: str | None = None,
 ) -> dict[str, Any]:
     """The case's assets, one row each (pure).
 
@@ -622,7 +755,13 @@ def fold(
     a retest made, newer than a source's word; *accepted_assets* are the names of the assets whose risk a
     person accepted. Each row then carries ``state``, ``state_reason`` and ``state_at`` (:func:`row_state`),
     and the table ``closing`` (:func:`closing`).
+
+    #6581: *remediation_kind* says whether a version can close the case at all
+    (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
+    speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``.
     """
+    from app.services import ctem_case_check_evidence as evidence
+
     product_fixes = list(products)
     product_names = [p for p, _ in product_fixes]
     # #6338: a case of several products with their own fixes (a multi-product advisory) resolves each row's
@@ -737,6 +876,16 @@ def fold(
             _index(key, [name])
 
     validated = _validated_by_asset(validations, product_names, fix, fix_keys if per_product else None)
+    ids_count = sum(len(v) for v in ids_only.values())
+    # #6385: the inventory read answers at most its cap of rows and counts the rest in ``more_assets``; those
+    # devices have no row here, so every total carries them and the closing sentence names them.
+    not_listed = max(0, int((affected or {}).get("more_assets") or 0))
+    led_by_checks = evidence.led_by_checks(
+        remediation_kind,
+        versioned=bool(fix or fix_keys or validated)
+        or any(r["running_versions"] or r["sources"] or r["other_products"] for r in rows.values()),
+    )
+    case_total = sum(1 for r in rows.values() if not r["joined"]) + ids_count + not_listed
     for key, row in rows.items():
         if per_product:
             # The fix of the product the row runs; none when no map product matches it (fix unknown).
@@ -776,10 +925,25 @@ def fold(
         # A source that reports the finding open on the asset keeps it affected, whatever the inventory read.
         if any(s["state"] == "open" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
-        row["state"], row["state_reason"], row["state_at"] = row_state(row, now=now)
+        checked = None
+        if led_by_checks:
+            row["aliases"] = sorted({n for n in names if n != _key(row["name"])})
+            row["check"] = evidence.check_of(
+                validations, row, kind=remediation_kind, total=case_total, case_names=by_name
+            )
+            checked = check_state(row)
+            row["by_check"] = checked is not None
+            seen = (row["check"] or {}).get("at")
+            # The check read the asset itself: its date is a sighting, unless it names no asset.
+            if row["check"] and row["check"]["result"] != evidence.UNNAMED:
+                if not row["last_seen"] or evidence.is_before(row["last_seen"], seen):
+                    row["last_seen"] = seen
+        row["state"], row["state_reason"], row["state_at"] = checked or row_state(
+            row, now=now, led_by_checks=led_by_checks
+        )
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
         # conclusive retest at the fix): the row is not counted affected while its state says fixed.
-        if row["state"] in {"fixed", "not_affected", "accepted"}:
+        if row["state"] in SETTLED_STATES:
             row["affected"] = False
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
@@ -805,15 +969,11 @@ def fold(
             or any(o["state"] == "exposed" for o in r["other_products"])
         )
     )
-    ids_count = sum(len(v) for v in ids_only.values())
     fix_label = None
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {fix}" if product_names else fix
     joined = sum(1 for r in ordered if r.get("joined"))
     ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
-    # #6385: the inventory read answers at most its cap of rows and counts the rest in ``more_assets``; those
-    # devices have no row here, so every total carries them and the closing sentence names them.
-    not_listed = max(0, int((affected or {}).get("more_assets") or 0))
     from app.services import ctem_case_versions as case_versions
 
     cap = case_versions.MAX_ASSETS if not_listed else None
@@ -843,7 +1003,10 @@ def fold(
             accepted_until=accepted_until,
             not_listed=not_listed,
             cap=cap,
+            led_by_checks=led_by_checks,
         ),
+        # #6581: no version closes the case: its rows are read from its checks.
+        "led_by_checks": led_by_checks,
         # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
         # the fix: the table counts them, the case's running versions (its members) do not.
         "joined_count": joined,
@@ -988,6 +1151,7 @@ async def read(
         # #6338 S3: the clock the silent-device rule reads; without it a device no source read for weeks
         # was never said silent on a live read.
         now=datetime.now(UTC),
+        remediation_kind=getattr(case, "remediation_kind", None),
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}
