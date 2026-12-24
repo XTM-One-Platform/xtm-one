@@ -58,4 +58,11 @@ describe("HealthCyclesList", () => {
     expect(screen.getByText("OpenAEV Health Checker")).toBeInTheDocument();
     expect(screen.queryByTestId("health-cycle-target")).toBeNull();
   });
+
+  it("says a module checker reached its ceiling, another specialist the budget (#6570)", () => {
+    cycles.push(cycle({ status: "budget_reached" }), cycle({ id: "c3", specialist: "quality_analyst", status: "budget_reached" }));
+    renderWithProviders(<HealthCyclesList />);
+    expect(screen.getByRole("button", { name: /OpenCTI Health Checker/ })).toHaveTextContent("Ceiling reached");
+    expect(screen.getByRole("button", { name: /Quality Analyst/ })).toHaveTextContent("Budget reached");
+  });
 });
