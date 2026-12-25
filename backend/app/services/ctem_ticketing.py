@@ -48,6 +48,7 @@ from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_ownership as ownership
+from app.services.ctem_ticket_ownership import humanize
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +442,8 @@ MAX_STEP_CHARS = 1000
 DESCRIPTION_LIMITS = {"jira": 32000, "servicenow": 4000}
 #: The line that replaces the steps a description has no room for; the case link stays below it.
 STEPS_CUT_LINE = "The remaining steps are on the case."
+#: #6608: what stands for the approved steps when the description has no room for one of them.
+STEPS_ON_CASE_LINE = "The approved steps are on the case."
 _STEP_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d{1,3}[.)])\s+")
 
 
@@ -541,6 +544,8 @@ STEPS_SECTION_HEADING = "## Steps"
 ASSETS_SECTION_HEADING = "## Affected assets"
 DONE_WHEN_HEADING = "## Done when"
 DONE_WHEN_LINE = "The fix is applied on every affected asset; XTM One re-tests it and closes the case."
+#: #6608: the done condition of a ticket with approved steps, true when they are cut or only on the case.
+STEPS_DONE_LINE = "The approved steps are done; XTM One then checks the case again."
 LINKS_HEADING = "## Links"
 #: The link text of the case page on every ticket and comment (#5688).
 CASE_LINK_TEXT = "Open the case in XTM One"
@@ -548,27 +553,10 @@ CASE_LINK_TEXT = "Open the case in XTM One"
 REFERENCE_PREFIX = "XTM One reference: "
 _TITLE_TOKEN = re.compile(r"[^\w.-]+")
 
-#: How a remediation kind reads on a ticket (#5688); any other kind is humanised by :func:`humanize`.
-REMEDIATION_WORDS = {
-    "upgrade": "Upgrade",
-    "patch": "Apply the patch",
-    "config": "Change the configuration",
-    "course_of_action": "Apply the course of action",
-    "manual": "Manual fix",
-    "restore_control": "Restore the control",
-    "restore_coverage": "Restore the coverage",
-}
-
 
 def reference_line(correlation: str) -> str:
     """The footer of a ticket body (#5688): the correlation as inline code, which the label also carries."""
     return f"{REFERENCE_PREFIX}`{correlation}`"
-
-
-def humanize(value: object) -> str:
-    """A machine value in words (#5688): ``control_decay`` reads ``Control decay`` (pure)."""
-    text = " ".join(str(value or "").replace("_", " ").split())
-    return text[:1].upper() + text[1:]
 
 
 def case_url(base_url: str, case_id: object) -> str:
@@ -707,12 +695,16 @@ def draft_of(
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
     *preconditions* are the owner checks of the remediation option chosen (#2947), written
-    before the fix line so whoever works the ticket reads them first. *assets* (#4331) are the
+    before the approved steps so whoever works the ticket reads them first. *assets* (#4331) are the
     affected asset names of a patch case and how many more, the case page's affected set
     (``ctem_case_versions.ticket_assets``): a member no affected product runs on is never listed.
     *steps* (#4801) are the remediation steps a person approved at the case's Mobilize gate,
     written numbered under :data:`STEPS_HEADING` after the preconditions and before the header
     lines; only they are cut to the provider's description limit, the case link always kept.
+    #6608: they are then the only instruction of the ticket. The Fix line (the case's ``remediation_kind``,
+    which its trigger suggested before anyone decided) is left out, a ``fixed_version`` stays as a target
+    version, the done condition is :data:`STEPS_DONE_LINE`, and with no room for one step
+    :data:`STEPS_ON_CASE_LINE` says where they are.
     The due date follows :func:`ticket_due` (#5410): never a date already past.
     #5645: a case with no loop severity takes the severity of its *shown_priority* (the priority the
     case page shows, :func:`ctem_cases_view.case_priority`), so the priority, the body line and the
@@ -731,14 +723,13 @@ def draft_of(
     if due_line:
         summary.append(due_line)
     summary.append(f"**Trigger:** {humanize(case.trigger_path)}")
-    fix = REMEDIATION_WORDS.get(str(case.remediation_kind or ""), humanize(case.remediation_kind))
     lines = [" | ".join(summary), "", WHY_HEADING, "", " ".join(str(case.title or "").split()), ""]
-    lines += [
-        STEPS_SECTION_HEADING,
-        "",
-        f"**Fix:** {fix}" + (f" to `{case.fixed_version}`" if case.fixed_version else ""),
-    ]
-    lines.append("")
+    lines += [STEPS_SECTION_HEADING, ""]
+    if not steps:
+        fix = ownership.fix_words(case.remediation_kind)
+        lines += [f"**Fix:** {fix}" + (f" to `{case.fixed_version}`" if case.fixed_version else ""), ""]
+    elif case.fixed_version:
+        lines += [f"**Target version:** `{case.fixed_version}`", ""]
     if preconditions:
         lines += ["**Before applying** (required by the organization): " + "; ".join(preconditions), ""]
     steps_at = len(lines)
@@ -748,7 +739,7 @@ def draft_of(
         if more:
             lines.append(f"- and {more} more (listed on the case)")
         lines.append("")
-    lines += [DONE_WHEN_HEADING, "", DONE_WHEN_LINE, ""]
+    lines += [DONE_WHEN_HEADING, "", STEPS_DONE_LINE if steps else DONE_WHEN_LINE, ""]
     if link:
         lines += [LINKS_HEADING, "", f"- [{CASE_LINK_TEXT}]({link})", ""]
     lines += ["---", reference_line(correlation_of(case))]
@@ -756,7 +747,7 @@ def draft_of(
         limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
         room = limit - len("\n".join(lines)) - 2
         block = _steps_lines(steps, room if steps_room is None else min(room, steps_room))
-        lines[steps_at:steps_at] = [*block, ""] if block else []
+        lines[steps_at:steps_at] = [*(block or [STEPS_ON_CASE_LINE]), ""]
     labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
     fields: tuple[tuple[str, str], ...] = ()
     assignee = ""
@@ -1107,6 +1098,20 @@ async def _written_digest(adapter: Any, key: str) -> str:
         return ""
 
 
+#: #6608: a severity a description took from the case's shown priority (:func:`ticket_severity`).
+_SHOWN_SEVERITY = re.compile(r"Severity:\W*(P\d) \(" + re.escape(SHOWN_PRIORITY_BASIS) + r"\)")
+_UNSET_SEVERITY = "**Severity:** not set"
+
+
+def _with_shown_severity(draft: TicketDraft, current: str) -> TicketDraft:
+    """*draft* with the severity *current* took from the shown priority, which a rewrite is not given (pure, #6608)."""
+    said = _SHOWN_SEVERITY.findall(current)
+    if len(said) != 1 or _UNSET_SEVERITY not in draft.description or SHARED_SECTION_PREFIX in draft.description:
+        return draft
+    line = f"**Severity:** {said[0]} ({SHOWN_PRIORITY_BASIS})"
+    return replace(draft, description=draft.description.replace(_UNSET_SEVERITY, line, 1))
+
+
 async def _replace_body(
     adapter: Any,
     key: str,
@@ -1126,9 +1131,11 @@ async def _replace_body(
     read = getattr(adapter, "read_body", None)
     if read is None:
         return ownership.KEPT_UNREAD, ""
+    current = await read(key)
+    draft = _with_shown_severity(draft, current.text or "")
     new = f"{draft.description}\n{markdown_to_plain(draft.description)}"
     reason = ownership.keep_reason(
-        await read(key), new, digests=[str(r.get("body_digest") or "") for r in records], replaced=replaced
+        current, new, digests=[str(r.get("body_digest") or "") for r in records], replaced=replaced
     )
     if reason:
         return reason, ""
@@ -1147,6 +1154,12 @@ async def _say_kept(
     limit = DESCRIPTION_LIMITS.get(str(getattr(adapter, "provider", "")), DESCRIPTION_LIMITS["servicenow"])
     block = _steps_lines(steps, limit - len(text) - 2)
     await adapter.comment(key, "\n".join([text, "", *block]) if block else text)
+
+
+async def _plan_of(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[str]:
+    """The approved steps *ticket* carries for *case*: the recorded ones (#6005), else the decision's."""
+    recorded = recorded_plan(ticket)
+    return recorded if recorded is not None else await approved_steps(db, case.id)
 
 
 async def _render_group(
@@ -1172,10 +1185,7 @@ async def _render_group(
     record = group[0][1].get("sync") or {}
     correlation = str(record.get("correlation") or correlation_of(case))
     shared = len(group) > 1
-    plans: dict[Any, list[str]] = {}
-    for member, entry in group:
-        recorded = recorded_plan(entry)
-        plans[member.id] = recorded if recorded is not None else await approved_steps(db, member.id)
+    plans: dict[Any, list[str]] = {member.id: await _plan_of(db, member, entry) for member, entry in group}
     written = any((entry.get("sync") or {}).get("body_digest") for _member, entry in group)
     replaced: list[str] = [step for steps in plans.values() for step in steps]
     if shared and not written:
@@ -1264,6 +1274,8 @@ async def render_shared(
     back. Nothing is written when the signature is unchanged, on a closed ticket, on a ticket the sync did not
     create (:func:`ticket_origin`), or on a provider with no ``rewrite_body``. #6448: a description a person
     edited is left as it is, with one comment. A failed write is logged, retried next sync.
+    #6608: a rendering of an earlier format is written once more for the same cases when one of them has
+    approved steps (:func:`_settled`).
     """
     write = getattr(adapter, "rewrite_body", None)
     if write is None or str(ticket.get("status") or "open") not in ("open", "in_progress"):
@@ -1275,17 +1287,21 @@ async def render_shared(
     record = group[0][1].get("sync") or {}
     shared = len(group) > 1
     signature = shared_signature([member for member, _entry in group]) if shared else ""
-    if str(record.get("shared_signature") or "") == signature and (
-        not shared or record.get("body_format") == BODY_FORMAT or record.get("body_kept")
-    ):
+    same_cases = str(record.get("shared_signature") or "") == signature
+    if same_cases and not (shared and _format_due(record)):
+        return False
+    if same_cases and _settled([(entry.get("sync") or {}, await _plan_of(db, m, entry)) for m, entry in group]):
+        for member, entry in group:
+            _stamp_sync(member, entry, body_format=BODY_FORMAT)
         return False
     try:
         if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
             return False
         kept, steps = await _render_group(db, case, ticket, adapter, sync, others, base_url=base_url, now=now)
         if kept:
-            await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
-            _stamp_group(db, _followers(case, ticket, others), now, {"body_kept": kept})
+            if not (same_cases and record.get("body_kept") == kept):
+                await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
+            _stamp_group(db, _followers(case, ticket, others), now, {"body_kept": kept, "body_format": BODY_FORMAT})
     except TicketingError as exc:
         logger.warning("CTEM shared ticket %s not rendered: %s", key, exc)
         return False
@@ -2572,20 +2588,46 @@ async def push_case_state(
     return outcome
 
 
-#: #5688: the body format a ticket was written in; a loop ticket without it is rewritten once in this format.
-BODY_FORMAT = "markdown-5688"
+#: The body format a ticket was last written in, or checked against and left as it was (:func:`_settled`). An open
+#: ticket of the sync without it is looked at once. #6608: approved steps are the only instruction of a ticket.
+BODY_FORMAT = "markdown-6608"
+#: The format before #6608: the same text on a ticket with no approved steps.
+BODY_FORMAT_5688 = "markdown-5688"
+
+
+def _format_due(record: Mapping[str, Any]) -> bool:
+    """Whether the description of a sync *record* was never written in, nor checked against, the current format (pure).
+
+    One a person edited stays theirs. One kept for the lines it holds is compared once more: before #6608 the
+    Fix line of some remediation kinds was taken for a person's.
+    """
+    return record.get("body_format") != BODY_FORMAT and record.get("body_kept") in (None, "", ownership.KEPT_DROPS)
+
+
+def _settled(plans: Sequence[tuple[Mapping[str, Any], Sequence[str]]]) -> bool:
+    """Whether a description of an earlier format stays as it is (pure, #6608), from each record and its approved steps.
+
+    With no approved steps: a #5688 text is already right, and a kept one stays kept. With some: only when a
+    comment has since carried another plan than the recorded one, which a rewrite would bring back.
+    """
+    if not any(steps for _record, steps in plans):
+        return all(r.get("body_kept") or r.get("body_format") == BODY_FORMAT_5688 for r, _steps in plans)
+    return any(
+        r.get("body_kept") and r.get("comment_plan") and r["comment_plan"] != ownership.body_digest("\n".join(steps))
+        for r, steps in plans
+    )
 
 
 def body_rewrite_due(ticket: dict[str, Any]) -> bool:
-    """*ticket* is still open and not in the #5688 format (pure): not known to be a person's (#6448), nor left alone.
+    """*ticket* is still open and not in the current format (pure): not known to be a person's (#6448), nor left alone.
 
-    Only a first sort: :func:`ticket_origin` then asks for the proof that the sync created it.
+    Only a first sort: :func:`_settled` then reads its approved steps, and :func:`ticket_origin` asks for the
+    proof that the sync created it.
     """
     sync = ticket.get("sync") or {}
     return (
         bool(sync)
-        and sync.get("body_format") != BODY_FORMAT
-        and not sync.get("body_kept")
+        and _format_due(sync)
         and ownership.origin_of(ticket) != ownership.LINKED
         and str(ticket.get("status") or "open") in ("open", "in_progress")
     )
@@ -2889,7 +2931,7 @@ async def rewrite_body_once(
     target: str = "",
     asset_lines: Sequence[str] = (),
 ) -> bool:
-    """Rewrite the description of an open loop ticket of *case* once in the #5688 format; ``True`` when written.
+    """Rewrite the description of an open loop ticket of *case* once in the current format; ``True`` when written.
 
     The body is the one a new ticket would carry (approved steps, preconditions, assets, case link),
     on the ticket's own correlation; only the description changes. The sync record then carries
@@ -2897,6 +2939,7 @@ async def rewrite_body_once(
     next sync; an adapter with no ``rewrite_body`` (a provider that cannot) is left as it is.
     #6448: only a ticket the sync created is rewritten (:func:`ticket_origin`), and one whose text a person
     edited, or that lists steps the case does not hold, keeps it: one comment says so (``body_kept``).
+    #6608: a ticket already in the #5688 format is rewritten only when it carries approved steps (:func:`_settled`).
     """
     ticket = managed_ticket(case, target)
     if ticket is None or getattr(adapter, "rewrite_body", None) is None:
@@ -2911,12 +2954,14 @@ async def rewrite_body_once(
         return False
     now = now or datetime.now(UTC)
     key = str(ticket["key"])
+    plan = await _plan_of(db, case, ticket)
+    if _settled([(ticket.get("sync") or {}, plan)]):
+        _stamp_sync(case, ticket, body_format=BODY_FORMAT)
+        return False
     try:
         if await ticket_origin(case, ticket, adapter) != ownership.CREATED:
             return False
         ticket = managed_ticket(case, target) or ticket
-        recorded = recorded_plan(ticket)
-        plan = recorded if recorded is not None else await approved_steps(db, case.id)
         draft = await own_draft(
             db,
             case,
@@ -2932,12 +2977,14 @@ async def rewrite_body_once(
         record = ticket.get("sync") or {}
         draft = _on_correlation(draft, str(record.get("correlation") or ""))
         kept, digest = await _replace_body(adapter, key, draft, [record])
-        if kept:
+        if kept and kept != record.get("body_kept"):
             await _say_kept(adapter, key, kept, [case], plan, base_url=base_url)
     except TicketingError as exc:
-        logger.warning("CTEM ticket %s not rewritten in the #5688 format: %s", key, exc)
+        logger.warning("CTEM ticket %s not rewritten in the current format: %s", key, exc)
         return False
-    written = {"body_kept": kept} if kept else {"body_format": BODY_FORMAT, "body_digest": digest}
+    written: dict[str, Any] = {"body_format": BODY_FORMAT, "body_kept": kept}
+    if not kept:
+        written |= {"body_digest": digest, "plan_steps": plan or None}
     case_loop.record_ticket(
         db,
         case,

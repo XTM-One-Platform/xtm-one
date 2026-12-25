@@ -97,7 +97,9 @@ def test_the_body_has_words_not_codes_and_a_linked_case(provider: str) -> None:
         assert raw not in body
     lines = body.split("\n")
     assert lines[0].startswith("**Severity:** P3") and "**Trigger:** Control decay" in lines[0]
-    assert "**Fix:** Restore the control" in lines
+    # #6608: the approved steps are the only instruction, the trigger's fix is not repeated above them.
+    assert "1. Reinstall the sensor" in lines and "Fix:" not in body
+    assert "**Fix:** Restore the control" in _draft(case, provider).description.split("\n")
     start = lines.index(tk.ASSETS_SECTION_HEADING) + 2
     assert lines[start : start + 3] == ["- PC-1", "- PC-2", "- and 3 more (listed on the case)"]
     assert f"- [{tk.CASE_LINK_TEXT}]({BASE}/ctem/cases/{case.id})" in lines
@@ -152,7 +154,7 @@ def test_jira_gets_headings_lists_and_link_marks() -> None:
     code = [t["text"] for t in _nodes(doc, "text") if {"type": "code"} in t.get("marks", [])]
     assert code == [tk.correlation_of(case)]
     strong = [t["text"] for t in _nodes(doc, "text") if {"type": "strong"} in t.get("marks", [])]
-    assert "Severity:" in strong and "Fix:" in strong
+    assert strong == ["Severity:", "Trigger:"]
 
 
 def test_markdown_to_adf_keeps_mentions_bare_urls_and_code_blocks() -> None:

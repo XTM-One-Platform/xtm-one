@@ -58,14 +58,13 @@ def test_the_steps_come_in_order_under_the_heading(provider: str) -> None:
         case, SYNC, provider=provider, preconditions=["take a backup"], steps=STEPS, base_url="https://x.example"
     )
     lines = draft.description.splitlines()
-    # #5541, #5688: summary, Why / Steps / Done when / Links; the approved steps follow the fix and the
-    # preconditions under Steps, numbered.
+    # #5541, #5688: summary, Why / Steps / Done when / Links; the approved steps follow the preconditions
+    # under Steps, numbered, with no fix line above them (#6608).
     assert lines[0].startswith("**Severity:**") and lines[2] == tk.WHY_HEADING and lines[4] == case.title
     at = lines.index(tk.STEPS_SECTION_HEADING)
-    assert lines[at + 2].startswith("**Fix:** ")
-    assert lines[at + 4].startswith("**Before applying**")
-    assert lines[at + 6] == tk.STEPS_HEADING
-    assert lines[at + 7 : at + 10] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    assert lines[at + 2].startswith("**Before applying**")
+    assert lines[at + 4] == tk.STEPS_HEADING
+    assert lines[at + 5 : at + 8] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
     assert lines[-1] == tk.reference_line(tk.correlation_of(case))
     assert f"- [{tk.CASE_LINK_TEXT}](https://x.example/ctem/cases/{case.id})" in lines
 
@@ -166,9 +165,9 @@ async def test_the_pending_creation_retry_carries_the_steps_and_preconditions() 
     kind, created = adapter.drafts[-1]
     lines = created.description.splitlines()
     at = lines.index(tk.STEPS_SECTION_HEADING)
-    assert kind == "create" and lines[at + 4].startswith("**Before applying**") and "take a backup" in lines[at + 4]
-    assert lines[at + 6] == tk.STEPS_HEADING
-    assert lines[at + 7 : at + 10] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
+    assert kind == "create" and lines[at + 2].startswith("**Before applying**") and "take a backup" in lines[at + 2]
+    assert lines[at + 4] == tk.STEPS_HEADING
+    assert lines[at + 5 : at + 8] == [f"{n}. {s}" for n, s in enumerate(STEPS, 1)]
 
 
 def test_a_pending_entry_without_a_plan_retries_as_before() -> None:

@@ -11,6 +11,8 @@ Pinned without a database and without OpenAEV:
 - a single-inject re-test (``approved_inject_ids``) and a ``planned_steps`` re-test keep question and options;
 - ``validation_scope`` ``steps`` / ``build`` mark a gate scoped; ``atomic`` keeps its own path (#4913);
 - a whole-scenario gate with no scope field is unchanged (#4817, #5322);
+- an ``approved_inject_ids`` sent as an empty list keeps the card too, unless an option runs the scenario;
+- both seeded orchestrator personas carry the rule;
 - every completion is idempotent.
 """
 
@@ -18,11 +20,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from app.agents import builtin_agents
 from app.services import ctem_validation_scenario as scenario_mod
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -57,6 +61,22 @@ _LAUNCH_ASK: dict[str, Any] = {
         {"key": "do_not_run", "label": "Do not run and clean up", "effect": "Delete the scenario."},
     ],
     "recommendation": "groups",
+}
+
+
+#: The first card of the reopened issue: close the case, or build the missing tests; nothing is launched.
+_CLOSE_OR_BUILD_ASK: dict[str, Any] = {
+    "question": "Close this case, or build the two missing tests first?",
+    "context": "Two techniques were never tested on the case's hosts.",
+    "options": [
+        {"key": "A", "label": "Close the case as it stands", "effect": "The case closes; nothing is launched."},
+        {
+            "key": "B",
+            "label": "Keep the case open and build the two missing tests",
+            "effect": "Two tests are built, disabled; nothing runs until a new decision.",
+        },
+    ],
+    "recommendation": "B",
 }
 
 
@@ -142,7 +162,11 @@ def test_the_scope_marker_is_read_from_the_payload() -> None:
     assert scenario_mod.is_scoped_gate({"validation_scope": "build"})
     assert scenario_mod.is_scoped_gate({"approved_inject_ids": ["i1"]})
     assert scenario_mod.is_scoped_gate({"planned_steps": [{"name": "s"}]})
-    assert not scenario_mod.is_scoped_gate({"approved_inject_ids": []})
+    assert scenario_mod.is_scoped_gate({"approved_inject_ids": []})
+    assert not scenario_mod.is_scoped_gate({"approved_inject_ids": []}, _LAUNCH_ASK)
+    malformed_lists: list[Any] = [None, "", "i1", {}, [""], [None], [3]]
+    for malformed in malformed_lists:
+        assert not scenario_mod.is_scoped_gate({"approved_inject_ids": malformed})
     assert not scenario_mod.is_scoped_gate({"planned_steps": []})
     assert not scenario_mod.is_scoped_gate({"validation_scope": "atomic"})
     assert not scenario_mod.is_scoped_gate({})
@@ -188,6 +212,64 @@ def test_a_whole_scenario_gate_is_unchanged() -> None:
     out = _complete(_LAUNCH_ASK, None)
     assert out == scenario_mod.complete_ask(_LAUNCH_ASK, _found(), None, "APT-X")
     assert out["question"] == scenario_mod.PARTIAL_QUESTION
+
+
+def test_an_empty_approved_list_keeps_a_card_that_launches_nothing() -> None:
+    payload: dict[str, Any] = {"approved_inject_ids": []}
+    out = _complete(_CLOSE_OR_BUILD_ASK, payload)
+    for field in ("question", "options", "recommendation"):
+        assert out[field] == _CLOSE_OR_BUILD_ASK[field]
+    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert "Two techniques were never tested" in _full(out)
+    assert _complete(out, payload) == out
+
+
+def test_the_same_card_without_a_list_or_a_scope_is_unchanged() -> None:
+    payloads: list[dict[str, Any]] = [{}, {"approved_inject_ids": None}, {"approved_inject_ids": "i1"}]
+    for payload in payloads:
+        out = _complete(_CLOSE_OR_BUILD_ASK, payload)
+        assert out == scenario_mod.complete_ask(_CLOSE_OR_BUILD_ASK, _found(), None, "APT-X")
+        assert out["question"] == scenario_mod.PARTIAL_QUESTION
+        assert any(o["label"].startswith("Play the ") for o in out["options"])
+
+
+def test_an_empty_list_beside_a_run_option_reads_as_missing() -> None:
+    out = _complete(_LAUNCH_ASK, {"approved_inject_ids": []})
+    assert out == _complete(_LAUNCH_ASK, None)
+    # The completed card still offers the run, so the launch it approves reads the list the same way.
+    assert not scenario_mod.launches_nothing({"approved_inject_ids": []}, out)
+    # The build marker is explicit: no option wording turns it off.
+    assert scenario_mod.keeps_agent_card(_LAUNCH_ASK, _BUILD)
+    assert scenario_mod.launches_nothing(_BUILD, _LAUNCH_ASK)
+
+
+@pytest.mark.parametrize(("ask", "reads_scopes"), [(_CLOSE_OR_BUILD_ASK, False), (_LAUNCH_ASK, True)])
+async def test_the_sample_run_is_added_only_to_a_card_that_launches(
+    monkeypatch: pytest.MonkeyPatch, ask: dict[str, Any], reads_scopes: bool
+) -> None:
+    from app.services import ctem_validation_scope_card, ctem_validation_targets
+
+    read: list[Any] = []
+
+    async def case_assets(_db: Any, case_id: Any, _user_id: Any) -> list[Any]:
+        read.append(case_id)
+        return []
+
+    monkeypatch.setattr(ctem_validation_targets, "case_assets", case_assets)
+    key = "ctem:validation:3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e"
+    out = await ctem_validation_scope_card.complete_gate_ask(
+        cast(Any, None), key, ask, payload={"approved_inject_ids": []}
+    )
+    assert out == ask and bool(read) is reads_scopes
+
+
+@pytest.mark.parametrize("slug", ["ctem-threat-response-orchestrator", "ctem-vuln-prioritization-orchestrator"])
+def test_the_seeded_persona_carries_the_scope_rule(slug: str) -> None:
+    path = Path(builtin_agents.__file__).parent / "seed_data" / "agent_persona" / f"{slug}.md"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    (rule,) = [line for line in lines if line.startswith("- Scope of a validation gate")]
+    for word in ("`validation_scope`", "`steps`", "`build`", "`approved_artefact`", "`ctem.close_without_retest`"):
+        assert word in rule
 
 
 def test_an_atomic_gate_keeps_its_own_path() -> None:

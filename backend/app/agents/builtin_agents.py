@@ -3411,12 +3411,7 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "contract, the approved targets and content), launch it (action launch), then record it on the "
     "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
-    "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
-    "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
-    "its card keeps your question and options. A gate scoped to named steps carries validation_scope "
-    "steps (with planned_steps, retest_ids or approved_inject_ids), and one that only builds or prepares "
-    "steps carries validation_scope build: its card keeps your question, options and recommendation, "
-    "with no stock launch, and a launch stays a separate gate."
+    "injects, a recurrence or a contract without atomic testing keep the scenario path."
 )
 #: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
 #: it, the recorded one leads the card instead of an unread warning.
