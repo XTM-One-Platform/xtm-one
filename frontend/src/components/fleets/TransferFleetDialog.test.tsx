@@ -206,7 +206,7 @@ describe("TransferFleetDialog", () => {
     expect(await section.findByText('The new owner cannot open the workspace "Office room".')).toBeTruthy();
     expect(section.getByText("12 integrations can no longer be used")).toBeTruthy();
     for (const name of names) expect(section.getByText(name)).toBeTruthy();
-    expect(section.getAllByText("Used by Lead, Writer")).toHaveLength(12);
+    expect(section.getAllByText("Used by Lead and Writer")).toHaveLength(12);
     expect(section.getByText("From Lead to an agent you cannot open")).toBeTruthy();
     expect(section.getByText("Lead: the integration it listens to can no longer be used.")).toBeTruthy();
     expect(section.getByText("Lead: only an administrator's automation hears every event.")).toBeTruthy();
