@@ -1736,6 +1736,7 @@ async def list_signals(
     sort: str | None = None,
     direction: str | None = None,
     compact: bool = False,
+    bulk: bool = False,
     recorded_since: datetime | None = None,
 ) -> tuple[list[Any], int, dict[str, int]]:
     """One page of signals, newest sighting first, the total and the counts by state.
@@ -1748,7 +1749,8 @@ async def list_signals(
     signals whose gate decision carries it (#2830); ``cve`` the signals that name that CVE
     (:func:`cve_condition`, #2880); ``q`` a search (:func:`search_condition`); ``sort`` one of
     :data:`SIGNAL_SORTS` and ``direction`` ``asc`` or ``desc`` (#3158). ``compact`` answers
-    :func:`to_row_dict` shapes instead of rows, the decision record and the evidence never loaded.
+    :func:`to_row_dict` shapes instead of rows, the decision record and the evidence never loaded;
+    ``bulk`` the shorter :func:`to_compact` ones an agent reads in number (#4225), read the same way.
     ``state`` may name a stage view (:data:`SIGNAL_STAGE_VIEWS`); ``recorded_since`` keeps the
     signals created at or after it (#4492).
     """
@@ -1779,7 +1781,7 @@ async def list_signals(
     total = sum(counts.get(s, 0) for s in SIGNAL_STAGE_VIEWS.get(state, (state,))) if state else sum(counts.values())
     order = _sort_columns(sort, direction)
     page = page.order_by(*order).limit(max(1, min(int(limit), MAX_PAGE))).offset(max(0, int(offset)))
-    if compact:
+    if compact or bulk:
         # #3158: a list row never loads the decision record (up to ~75 KB with its related signals,
         # primary assets and scope chains) nor the evidence; the few keys a row draws are read in SQL,
         # on the page's ids alone: the JSON columns are parsed for the rows shown, never for the
@@ -1787,7 +1789,8 @@ async def list_signals(
         ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
         # #4241 (UX r1 B1 on #4262): the row says whether its case is still open, so a closed case's
         # signal reads "Case closed", never "Case opened".
-        columns = {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        columns = _COMPACT_SUMMARY if bulk else {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        shape = to_compact if bulk else to_row_dict
         summary = [expression.label(name) for name, expression in columns.items()]
         statement = (
             select(CtemSignal, *summary)
@@ -1796,7 +1799,7 @@ async def list_signals(
             .order_by(*order)
         )
         found = (await db.execute(statement)).all()
-        shaped = [to_row_dict(record[0], dict(zip(columns, record[1:], strict=True))) for record in found]
+        shaped = [shape(record[0], dict(zip(columns, record[1:], strict=True))) for record in found]
         return shaped, total, counts
     rows = (await db.execute(page)).scalars()
     return list(rows), total, counts
@@ -2535,21 +2538,109 @@ COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
     "last_seen_at",
     "seen_count",
     "facts",
+    "software",
 )
+#: The evidence keys :func:`routing_facts` reads.
+ROUTING_FACT_KEYS: tuple[str, ...] = ("cisa_kev", "epss_score", "stix_type", "software", "pir")
+#: What a compact row keeps of a stored value: characters of a string, items of a list, and the
+#: characters of ``reason_params`` in all. The whole record is a ``signal_id`` read.
+COMPACT_TEXT_CHARS = 60
+COMPACT_LIST_ITEMS = 3
+COMPACT_PARAMS_CHARS = 200
+
+_SOFTWARE_REFS = CtemSignal.decision[("reconcile", "software_refs")]
+#: What :func:`to_compact` reads in SQL (#4225): the short decision, the evidence values the routing
+#: facts are computed on (as stored, so a text or boolean score reads as it does on the full evidence)
+#: and the software the gate matched, its first name and how many. Neither JSON column is loaded.
+_COMPACT_SUMMARY: dict[str, Any] = {
+    **{
+        key: _ROW_SUMMARY[key]
+        for key in (
+            "reason_code",
+            "outcome",
+            "reason_params",
+            "decided_at",
+            "incomplete",
+            "threat_lookup",
+            "cve_lookup",
+        )
+    },
+    **{f"evidence_{key}": CtemSignal.evidence[key] for key in ROUTING_FACT_KEYS},
+    "software_ref": CtemSignal.decision[("reconcile", "software_refs", 0)].as_string(),
+    "software_refs": case(
+        (func.json_typeof(_SOFTWARE_REFS) == "array", func.json_array_length(_SOFTWARE_REFS)), else_=0
+    ),
+}
 
 
-def to_compact(signal: CtemSignal) -> dict[str, Any]:
-    """One short row of a signal (#4225): the routing facts of its evidence, never the evidence."""
+def _shortened(value: Any) -> Any:
+    """*value* with its long strings and lists cut, each cut marked by an ellipsis."""
+    if isinstance(value, str) and len(value) > COMPACT_TEXT_CHARS:
+        return value[: COMPACT_TEXT_CHARS - 1] + "…"
+    if isinstance(value, list):
+        kept = [_shortened(item) for item in value[:COMPACT_LIST_ITEMS]]
+        return [*kept, f"… +{len(value) - len(kept)}"] if len(value) > len(kept) else kept
+    if isinstance(value, dict):
+        return {key: _shortened(item) for key, item in value.items()}
+    return value
+
+
+def _compact_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """The short decision of a list row (:func:`_row_decision`), bounded whatever wrote it (#4225).
+
+    A ``reason_params`` entry past :data:`COMPACT_PARAMS_CHARS` in all is left out;
+    ``reason_params_cut`` is true when any of them was shortened or left out.
+    """
+    decision = _row_decision(summary)
+    if decision is None:
+        return None
+    params = decision.pop("reason_params", None)
+    short: dict[str, Any] = _shortened(decision)
+    if params:
+        kept: dict[str, Any] = {}
+        for key, value in params.items():
+            candidate = {**kept, key: _shortened(value)}
+            if len(json.dumps(candidate, ensure_ascii=False)) <= COMPACT_PARAMS_CHARS:
+                kept = candidate
+        short["reason_params"] = kept
+        if kept != params:
+            short["reason_params_cut"] = True
+    return short
+
+
+def _compact_software(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """The first software a signal names and how many it names, ``None`` when it names none (#4225).
+
+    The evidence's own ``software`` first, as the Signals table shows it, else the first reference the
+    gate matched: a CVE's or a threat's software read from OpenCTI is in the decision, not the evidence.
+    ``names`` counts the longer of the two lists, so a CVE of many products never reads as naming one.
+    """
+    stored = summary.get("evidence_software")
+    values = stored if isinstance(stored, list) else [stored]
+    named = list(dict.fromkeys(v.strip() for v in values if isinstance(v, str) and v.strip()))
+    first = named[0] if named else str(summary.get("software_ref") or "").strip()
+    if not first:
+        return None
+    return {"first": _shortened(first), "names": max(len(named), int(summary.get("software_refs") or 0), 1)}
+
+
+def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
+    """One short row of a signal (#4225): the short decision, the routing facts and the first software.
+
+    *summary* holds the values of :data:`_COMPACT_SUMMARY`; the evidence and the whole decision never
+    travel (``inputs``, the ``reconcile`` lists, ``scope``): they are read with ``signal_id``.
+    """
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
         "state": signal.state,
-        "decision": signal.decision,
+        "decision": _compact_decision(summary),
         "case_id": str(signal.case_id) if signal.case_id else None,
         "subject_label": signal.subject_label,
         "last_seen_at": _iso(signal.last_seen_at),
         "seen_count": signal.seen_count,
-        "facts": routing_facts(signal.evidence),
+        "facts": routing_facts({key: summary.get(f"evidence_{key}") for key in ROUTING_FACT_KEYS}),
+        "software": _compact_software(summary),
     }
 
 
