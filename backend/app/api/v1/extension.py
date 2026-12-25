@@ -48,6 +48,7 @@ from app.services.quota import (
     check_agentic_quota,
     increment_agentic_usage,
     quota_payer,
+    quota_refusal_text,
     refund_agentic_usage_for_failure,
     refund_agentic_usage_for_provider_outage,
 )
@@ -73,7 +74,7 @@ async def execute_extension_task(
     """Execute a browser-extension task statelessly.
 
     1. Validate the agent slug starts with ``browser-``.
-    2. Enforce per-user agentic quota (429 if exceeded).
+    2. Enforce the agentic quota of the agent's payer (429 if exceeded).
     3. Resolve the agent by slug from the database.
     4. Call ``run_agent_chat()`` with empty history and no persistence.
     5. Parse the agent's text response as JSON and return it.
@@ -102,7 +103,7 @@ async def execute_extension_task(
         )
 
     # ── Quota check + increment (after resolution to avoid charging for 404s)
-    # A shared agent's task is charged to its owner (#4093).
+    # The task is charged to the owner of the agent (#4093, #6650).
     payer = quota_payer(agent, user.id)
     try:
         await check_agentic_quota(db, payer)
@@ -110,7 +111,7 @@ async def execute_extension_task(
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
-            detail=str(exc),
+            detail=quota_refusal_text(exc, payer, user.id),
             headers={"Retry-After": str(exc.retry_after_seconds())},
         ) from exc
 

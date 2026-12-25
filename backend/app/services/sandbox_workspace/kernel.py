@@ -578,6 +578,7 @@ async def execute_in_remote_kernel(
         QuotaExceededError,
         enforce_combined_sandbox_quota,
         increment_sandbox_usage,
+        quota_refusal_text,
     )
 
     def _refused(error: str) -> dict:
@@ -595,8 +596,8 @@ async def execute_in_remote_kernel(
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     try:
         await enforce_combined_sandbox_quota(effective_quota_user)
-    except QuotaExceededError:
-        return _refused(QUOTA_EXCEEDED_MESSAGE)
+    except QuotaExceededError as exc:
+        return _refused(quota_refusal_text(exc, effective_quota_user, user_id, own=QUOTA_EXCEEDED_MESSAGE))
     except QuotaCheckUnavailableError:
         return _refused(QUOTA_UNAVAILABLE_MESSAGE)
 

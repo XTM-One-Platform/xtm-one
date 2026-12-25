@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The owner of a shared agent pays its agentic quota (#4093)."""
+"""The owner of an agent pays its agentic quota (#4093), company-managed agents and accountless calls included (#6650)."""
 
 from __future__ import annotations
 
@@ -9,15 +9,23 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from app.services.quota import quota_payer
+import pytest
+
+from app.services.quota import (
+    OWNER_QUOTA_EXCEEDED_MESSAGE,
+    PLATFORM_QUOTA_EXCEEDED_MESSAGE,
+    QuotaExceededError,
+    quota_payer,
+    quota_refusal_text,
+)
 
 OWNER = uuid.uuid4()
 USER = uuid.uuid4()
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
-def _agent(owner: Any = OWNER, company: bool = False) -> SimpleNamespace:
-    return SimpleNamespace(user_id=owner, is_company_managed=company)
+def _agent(owner: Any = OWNER, company: bool = False, builtin: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(user_id=owner, is_company_managed=company, is_builtin=builtin)
 
 
 def test_shared_agent_is_charged_to_its_owner() -> None:
@@ -34,19 +42,37 @@ def test_own_agent_charges_its_owner_unchanged() -> None:
     assert quota_payer(_agent(), str(OWNER)) == str(OWNER)
 
 
-def test_company_managed_agent_keeps_the_acting_person() -> None:
-    assert quota_payer(_agent(company=True), USER) == USER
+def test_company_managed_agent_is_charged_to_its_owner() -> None:
+    assert quota_payer(_agent(company=True), USER) == OWNER
 
 
-def test_no_account_keeps_the_platform_tiers() -> None:
-    assert quota_payer(_agent(), None) is None
-    assert quota_payer(_agent(), "anonymous") == "anonymous"
-    assert quota_payer(_agent(), "mcp-global") == "mcp-global"
+def test_a_call_with_no_account_is_charged_to_the_owner() -> None:
+    assert quota_payer(_agent(), None) == OWNER
+    assert quota_payer(_agent(), "anonymous") == str(OWNER)
+    assert quota_payer(_agent(company=True), "mcp-global") == str(OWNER)
+
+
+@pytest.mark.parametrize("acting", [USER, str(USER), None, "anonymous"], ids=["uuid", "text", "none", "anonymous"])
+def test_a_built_in_agent_never_charges_the_seed_administrator(acting: Any) -> None:
+    assert quota_payer(_agent(builtin=True, company=True), acting) == acting
 
 
 def test_agent_without_owner_or_missing_agent() -> None:
     assert quota_payer(_agent(owner=None), USER) == USER
     assert quota_payer(None, USER) == USER
+
+
+def test_the_refusal_says_whose_quota_it_is_without_its_figures() -> None:
+    spent = QuotaExceededError("agentic", 1234, 1240, "monthly", note="1200 agentic + 40 sandbox")
+    ceiling = QuotaExceededError("agentic", 1234, 1240, "monthly", platform_wide=True)
+    assert quota_refusal_text(spent, OWNER, str(OWNER)) == str(spent)
+    assert quota_refusal_text(spent, OWNER, OWNER, own="yours") == "yours"
+    assert quota_refusal_text(spent, None, None, own="yours") == "yours"
+    others = {
+        quota_refusal_text(exc, OWNER, reader, own="yours") for exc in (spent, ceiling) for reader in (USER, None)
+    }
+    assert others == {OWNER_QUOTA_EXCEEDED_MESSAGE, PLATFORM_QUOTA_EXCEEDED_MESSAGE}
+    assert not any("1234" in text or "1240" in text or "yours" in text for text in others)
 
 
 def _calls(path: Path, name: str) -> list[ast.Call]:
@@ -65,6 +91,7 @@ def test_every_charging_path_names_the_payer() -> None:
         "services/assignment_engine.py",
         "api/v1/extension.py",
         "api/v1/platform.py",
+        "api/v1/public_chat.py",
         "api/v1/a2a_server.py",
     ):
         assert _calls(APP / rel, "quota_payer"), rel

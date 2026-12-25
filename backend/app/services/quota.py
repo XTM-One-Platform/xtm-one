@@ -246,6 +246,17 @@ QUOTA_EXCEEDED_MESSAGE = (
 ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE = "This service is at capacity right now. Please try again later."
 ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE = "This service is temporarily unavailable. Please try again later."
 
+# What the user of someone else's agent reads (#6650): the quota spent is the
+# agent owner's, never "yours", and the owner's figures stay the owner's.
+OWNER_QUOTA_EXCEEDED_MESSAGE = (
+    "The owner of this agent has reached their agentic execution quota for the current period. "
+    "Please contact the owner of the agent or your administrator, or wait for the quota to reset."
+)
+PLATFORM_QUOTA_EXCEEDED_MESSAGE = (
+    "The platform has reached its agentic execution quota for the current period. "
+    "Please contact your administrator or wait for the quota to reset."
+)
+
 
 def quota_fail_closed() -> bool:
     """True when the quota fail mode is ``closed`` (refuse execution when the
@@ -340,30 +351,39 @@ async def quota_store_out() -> bool:
 def quota_payer(agent: Any, acting_user_id: Any) -> Any:
     """Who pays the agentic quota of a run of *agent* acted for *acting_user_id*.
 
-    The owner pays (#4093): a run of an agent owned by A and shared with B,
-    started by B, is charged to A, whatever the path (chat turn, assignment
-    run, delegated task, channel turn, extension, A2A). B's counters do not
-    move, and A's group budgets are the ones that hold. A company-managed
-    agent keeps the rule it had: the acting person pays (its row's owner is
-    only the administrator who created it). A run with no account behind it
-    (``None``, ``"anonymous"``, a platform key) keeps the platform-wide
-    tiers alone. The value keeps the type it was given (UUID or text).
+    The owner pays (#4093, #6650), whoever uses the agent and whatever the
+    path (chat turn, assignment run, delegated task, channel turn, public
+    widget, extension, A2A), a company-managed agent and a run with no account
+    behind it (``None``, ``"anonymous"``, a platform key) included. The user's
+    counters do not move, and the owner's group budgets are the ones that
+    hold. The cost counts for the same owner's department: one rule,
+    ``agent_ownership.accountable_owner``.
+
+    A built-in agent, an agent with no owner and a call with no agent (the
+    General Assistant) charge the acting person, or the platform-wide tiers
+    alone when no account is behind the run. The value keeps the type it was
+    given (UUID or text; a UUID for ``None``).
     """
-    if acting_user_id is None or agent is None:
+    from app.services.agent_ownership import accountable_owner
+
+    owner = accountable_owner(agent)
+    if owner is None or str(acting_user_id) == str(owner):
         return acting_user_id
-    if getattr(agent, "is_company_managed", False):
-        return acting_user_id
-    owner = getattr(agent, "user_id", None)
-    if owner is None:
-        return acting_user_id
-    try:
-        acting = uuid.UUID(str(acting_user_id))
-    except (TypeError, ValueError):
-        # Not an account (an anonymous sender, a platform key): unchanged.
-        return acting_user_id
-    if acting == owner:
-        return acting_user_id
-    return owner if isinstance(acting_user_id, uuid.UUID) else str(owner)
+    return str(owner) if isinstance(acting_user_id, str) else owner
+
+
+def quota_refusal_text(exc: QuotaExceededError | None, payer: Any, reader: Any, *, own: str | None = None) -> str:
+    """What *reader* is told when *payer*'s quota refused the run.
+
+    Their own quota: *own*, else the refusal with its figures. Someone else's
+    (the owner of the agent they use): whose it is and what to do, never the
+    owner's figures.
+    """
+    if payer is None or str(payer) == str(reader):
+        return own if own is not None else str(exc)
+    if exc is not None and exc.platform_wide:
+        return PLATFORM_QUOTA_EXCEEDED_MESSAGE
+    return OWNER_QUOTA_EXCEEDED_MESSAGE
 
 
 def agent_failure_pool_size() -> int:
@@ -392,6 +412,7 @@ class QuotaExceededError(Exception):
         model: str | None = None,
         note: str | None = None,
         resets_at: datetime | None = None,
+        platform_wide: bool = False,
     ):
         self.quota_type = quota_type
         self.limit = limit
@@ -401,6 +422,8 @@ class QuotaExceededError(Exception):
         # Set when the window does not end with the calendar period: the yearly
         # license ceiling, which resets on the license anniversary.
         self.resets_at = resets_at
+        #: The platform's own ceiling refused, not the account's limit.
+        self.platform_wide = platform_wide
         detail = f"{quota_type} quota exceeded"
         if model:
             detail += f" for model {model}"
@@ -1870,7 +1893,7 @@ async def _check_platform_wide_limit(
         note = f"{current} agentic + {sandbox_current} sandbox" if sandbox_current else None
         current += sandbox_current
     if current >= platform_limit:
-        raise QuotaExceededError(quota_type, platform_limit, current, period, note=note)
+        raise QuotaExceededError(quota_type, platform_limit, current, period, note=note, platform_wide=True)
 
 
 async def check_llm_proxy_quota(
@@ -1979,7 +2002,15 @@ async def check_agentic_quota(
                 total = xtm_current + sandbox_current
                 if total >= xtm_limit:
                     note = f"{xtm_current} agentic + {sandbox_current} sandbox" if sandbox_current else None
-                    raise QuotaExceededError("agentic", xtm_limit, total, xtm_period, note=note, resets_at=resets_at)
+                    raise QuotaExceededError(
+                        "agentic",
+                        xtm_limit,
+                        total,
+                        xtm_period,
+                        note=note,
+                        resets_at=resets_at,
+                        platform_wide=True,
+                    )
 
         if user_id is None:
             return

@@ -5641,15 +5641,17 @@ async def send_platform_chat_message(
         QuotaExceededError,
         check_agentic_quota,
         quota_payer,
+        quota_refusal_text,
     )
 
+    # The payer of the turn: the agent's owner (#4093, #6650).
+    quota_payer_id = quota_payer(agent, user.id)
     try:
-        # The payer of the turn: a shared agent's owner (#4093).
-        await check_agentic_quota(db, quota_payer(agent, user.id))
+        await check_agentic_quota(db, quota_payer_id)
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
-            detail=str(exc),
+            detail=quota_refusal_text(exc, quota_payer_id, user.id),
             headers={"Retry-After": str(exc.retry_after_seconds())},
         ) from exc
 

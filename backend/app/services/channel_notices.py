@@ -355,6 +355,18 @@ NOTICES: dict[str, dict[str, str]] = {
         "fr": "Vous avez atteint votre quota d'exécutions agentiques pour la période en cours. Veuillez contacter votre administrateur ou attendre la réinitialisation du quota.",
         "ja": "現在の期間のエージェント実行クォータに達しました。管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
     },
+    "owner_quota_exceeded": {
+        "en": "The owner of this agent has reached their agentic execution quota for the current period. Please contact the owner of the agent or your administrator, or wait for the quota to reset.",
+        "es": "El propietario de este agente ha alcanzado su cuota de ejecuciones agénticas del periodo actual. Póngase en contacto con el propietario del agente o con su administrador, o espere a que se restablezca la cuota.",
+        "fr": "Le propriétaire de cet agent a atteint son quota d'exécutions agentiques pour la période en cours. Veuillez contacter le propriétaire de l'agent ou votre administrateur, ou attendre la réinitialisation du quota.",
+        "ja": "このエージェントの所有者が、現在の期間のエージェント実行クォータに達しました。エージェントの所有者または管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
+    },
+    "platform_quota_exceeded": {
+        "en": "The platform has reached its agentic execution quota for the current period. Please contact your administrator or wait for the quota to reset.",
+        "es": "La plataforma ha alcanzado su cuota de ejecuciones agénticas del periodo actual. Póngase en contacto con su administrador o espere a que se restablezca la cuota.",
+        "fr": "La plateforme a atteint son quota d'exécutions agentiques pour la période en cours. Veuillez contacter votre administrateur ou attendre la réinitialisation du quota.",
+        "ja": "プラットフォームが現在の期間のエージェント実行クォータに達しました。管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
+    },
     "quota_unavailable": {
         "en": "Unable to verify your usage quota because the quota backend is currently unavailable. Please try again later or contact your administrator.",
         "es": "No se puede verificar su cuota de uso porque el servicio de cuotas no está disponible en este momento. Vuelva a intentarlo más tarde o póngase en contacto con su administrador.",
@@ -1050,6 +1062,8 @@ REPLY_NOTICES: tuple[str, ...] = (
     "budget_exhausted",
     "model_downgrade",
     "quota_exceeded",
+    "owner_quota_exceeded",
+    "platform_quota_exceeded",
     "quota_unavailable",
     "accountless_quota_exceeded",
     "accountless_quota_unavailable",

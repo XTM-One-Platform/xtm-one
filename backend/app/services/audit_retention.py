@@ -18,7 +18,10 @@ Some rows outlive the window: each user's most recent completed sign-in
 ``ix_audit_logs_sign_ins``) and, where the login history shows more
 (``services/login_history.py``), that many of the sign-ins it lists. The Users page's last login and the Security
 Audit's dormant-account check read it, and an account nobody signed in to for
-longer than the window would otherwise read as never signed in.
+longer than the window would otherwise read as never signed in. So does every
+owner transfer of an agent: the daily usage aggregates outlive the window, and a
+re-attribution counts past usage for the owner of that time
+(``services/agent_ownership.py``).
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ _BATCH_SQL = text(
     SELECT a.id
     FROM audit_logs a
     WHERE a.created_at < :cutoff
+      AND NOT (a.action = 'transfer_ownership' AND a.entity_type = 'agent')
       AND NOT EXISTS (
           SELECT 1
           FROM (

@@ -101,6 +101,8 @@ What none of them names is reported apart, by reason: the platform's own calls, 
 
 Departments are the org units an administrator sets in Settings > Observability > Departments (see [Monitoring](../deployment/monitoring.md#departments)). A person's department is the one their identity provider sends as their directory department, else the first group rule they match, else `Unassigned`. It is recorded with the usage when it happens: a person who changes team brings no past usage with them.
 
+The usage of an agent counts for the department of its **owner**, whoever uses it, so the whole cost of an agent is in one department; the General Assistant and the built-in agents count for the person who uses them. The user breakdown still says who used what.
+
 A read can name departments, groups and people together, leave some out, or ask for everyone outside the ones named - "everyone but the seven named departments" is the `Others` bucket.
 
 ## Budgeting

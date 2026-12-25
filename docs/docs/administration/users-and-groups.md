@@ -113,7 +113,12 @@ What to know before you start:
 
 The `Quotas` tab sets limits for this person alone, above their groups' limits and the platform default. For agentic executions (chat messages and assignment runs), set a limit per period, turn on `Unlimited` to lift it, or clear it to inherit from the person's groups or the platform. The platform-wide quota still applies as a hard cap, and a limit cannot exceed what the license allows.
 
-**Who pays for a shared agent.** The runs of an agent are charged to its owner, whoever starts them: a chat turn, an assignment run, a delegated task, a channel turn, a browser extension task or an A2A task of an agent owned by A and shared with B, started by B, counts against A's quota and A's group budgets, and B's counters do not move. A company-managed agent keeps the earlier rule: the person who uses it pays. A run with no account behind it (a public widget visitor, an anonymous channel sender) counts against the platform-wide quota alone.
+**Who pays for an agent.** The owner of an agent is accountable for it: its quota and its whole cost count for the owner, whoever uses the agent and however it is started. A chat turn, an assignment run, a delegated task, a channel turn, a public widget turn, a browser extension task or an A2A task of an agent owned by A, started by B or by a visitor with no account, counts against A's quota and A's group budgets, and B's counters do not move. A company-managed agent follows the same rule. The cost counts for A's department in the analytics (see [Departments](../deployment/monitoring.md#departments)).
+
+- **Built-in agents and the General Assistant** have no owner to charge: the person who uses them pays, and a run with no account behind it counts against the platform-wide quota alone.
+- **A consulted agent.** One request counts one action, on the agent that was asked. The cost follows the work: what the consulted agent spent counts for its own owner.
+- **When the owner's quota is spent**, the people who use the agent read that its owner has reached their quota and whom to contact, without the owner's figures.
+- **After a transfer**, new usage counts for the new owner. The past stays with the former one.
 
 The tab also shows the person's current usage. `Reset usage` sets their counters back to zero, and is recorded in the audit log. See [Quotas](settings.md#quotas) for how the limits combine.
 

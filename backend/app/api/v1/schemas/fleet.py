@@ -387,7 +387,8 @@ class FleetResponse(BaseModel):
     is_company_managed: bool
     #: Runs, traces, work items and state hidden from non-admins (#11624).
     hide_activity_from_non_admins: bool = False
-    #: The department the members' unattended usage counts for (#6349); None = each owner's.
+    #: The department the built-in members' unattended usage counts for (#6349); any
+    #: other member counts for its owner's (#6650).
     cost_department_id: str | None = None
     #: Seeded by the platform (``BUILTIN_FLEETS``): read-only except archiving
     #: and the run defaults (``services.fleets.BUILTIN_FLEET_WRITABLE_FIELDS``).

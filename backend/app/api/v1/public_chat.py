@@ -1877,13 +1877,12 @@ async def _run_public_agent_chat(
 ) -> str:
     """Run one widget turn, metered like every agentic request.
 
-    A visitor has no account, so the one agentic gate
-    (``agent_chat.enforce_agentic_quota_ex``) checks the turn against and
-    charges it to the platform-wide tiers alone - the licence ceilings and
-    ``platform_limit`` - and words its refusal for a visitor. A turn that
-    reached no model (no provider configured, a failure before the loop, a
-    provider that could not be reached) gets that charge back; any other
-    failure keeps it, as there is no user whose failure pool could forgive it.
+    A visitor has no account: the one agentic gate
+    (``agent_chat.enforce_agentic_quota_ex``) charges the turn to the agent's
+    owner (``quota.quota_payer``; to the platform-wide tiers alone for a
+    built-in agent) and words its refusal for a visitor. A turn that reached no
+    model (no provider configured, a failure before the loop, a provider that
+    could not be reached) gets that charge back; any other failure keeps it.
 
     *compact_conversation_id* names the conversation *history* is read from:
     its memory management, which can call the LLM, runs only once the gate
@@ -1891,8 +1890,10 @@ async def _run_public_agent_chat(
     model this turn reached, so it keeps its charge whatever happens next.
     """
     from app.services.agent_chat import enforce_agentic_quota_ex
+    from app.services.quota import quota_payer
 
-    refusal, metered = await enforce_agentic_quota_ex(db, None, agent_id=str(agent.id))
+    payer = quota_payer(agent, None)
+    refusal, metered = await enforce_agentic_quota_ex(db, payer, agent_id=str(agent.id), reader_id=None)
     if refusal:
         return refusal
     # A compaction cycle that got an answer reached a model for this turn.
@@ -1906,7 +1907,7 @@ async def _run_public_agent_chat(
         from app.services.quota import refund_agentic_usage_for_provider_outage
 
         await refund_agentic_usage_for_provider_outage(
-            None, agent.id, db=db, reason="public widget turn that reached no model"
+            payer, agent.id, db=db, reason="public widget turn that reached no model"
         )
 
     turn: dict = {}

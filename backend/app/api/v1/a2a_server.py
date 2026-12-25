@@ -1035,13 +1035,18 @@ async def a2a_jsonrpc(
         # fail-open like the platform default, because the executor's own
         # metering (which also catches an exhaustion racing this gate) is
         # the layer that actually charges.
-        from app.services.quota import QuotaExceededError, check_agentic_quota, quota_payer
+        from app.services.quota import (
+            ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE,
+            QuotaExceededError,
+            check_agentic_quota,
+            quota_payer,
+        )
 
         existing = await task_svc.find_existing_task(db, client_id, message_id)
         if existing is None:
             try:
                 await check_agentic_quota(db, quota_payer(agent, exposure.run_as_user_id))
-            except QuotaExceededError as exc:
+            except QuotaExceededError:
                 a2a_metrics.record_refusal("quota_exhausted")
                 await log_audit(
                     db,
@@ -1052,14 +1057,16 @@ async def a2a_jsonrpc(
                     entity_name=agent.name,
                     summary=(
                         f"Refused an A2A submission from client {client_id} "
-                        f"to '{agent.name}': usage allowance of the run-as "
-                        f"user exhausted"
+                        f"to '{agent.name}': the agentic quota it is charged to "
+                        f"is exhausted"
                     ),
                     details={"client_id": client_id},
                     request=request,
                 )
                 await db.commit()
-                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.QUOTA_EXHAUSTED, str(exc)))
+                # The partner's own words for it: never the payer's figures.
+                refusal = ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE
+                return JSONResponse(content=proto.jsonrpc_error(req_id, proto.QUOTA_EXHAUSTED, refusal))
             except Exception:  # quota backend outage: defer to the executor
                 logger.warning(
                     "A2A quota pre-check unavailable; deferring to the executor's own metering",

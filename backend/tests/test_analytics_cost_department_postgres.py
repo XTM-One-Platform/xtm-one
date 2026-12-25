@@ -1,12 +1,14 @@
 """The department an agent serves, in LLM analytics, against PostgreSQL (#6349).
 
-Usage with no acting person behind it - an unattended assignment run, a
-webhook or channel bot (attributed to the agent's owner), the sub-agents of
-such a run - counts for the agent's cost department, else its home fleet's,
-else, as before, the owner's. A person's own usage keeps their department.
-One synthetic tenant: one owner of three agents (one with its own cost
-department, one in a fleet with one, one with neither), nothing from a real
-one. The ``c6349costdept1`` revision is run on rollup rows here too (rule 9 of
+Usage of a built-in agent with no acting person behind it - an unattended
+assignment run, a webhook or channel bot (attributed to the agent's owner),
+the sub-agents of such a run - counts for the agent's cost department, else
+its home fleet's, else the owner's. A person's own usage keeps their
+department. Any other agent counts for its owner
+(``test_agent_owner_accountability_postgres.py``, #6650).
+One synthetic tenant: one owner of three agents (a built-in one with its own
+cost department, a built-in one in a fleet with one, a plain one), nothing
+from a real one. The ``c6349costdept1`` revision is run on rollup rows here too (rule 9 of
 dev-docs/reference/migrations-safety.md).
 """
 
@@ -100,6 +102,8 @@ async def _tenant(*, cost_departments: bool = True) -> AsyncIterator[Tenant]:
                 agent = Agent(
                     name=f"{key.title()} desk",
                     user_id=owner.id,
+                    # A cost department is applied to a built-in agent only (#6650).
+                    is_builtin=key != "plain",
                     cost_department_id=departments["Legal"] if key == "legal" and cost_departments else None,
                 )
                 session.add(agent)
@@ -202,9 +206,9 @@ async def test_each_attribution_branch_places_its_department() -> None:
         # A webhook (attributed to the agent's owner) counts for the agent's fleet.
         assert rows[webhook.id].attribution == "agent_owner"
         assert placed[webhook.id] == (finance, BASIS_FLEET)
-        # The sub-agent inherits the department of the run it serves.
+        # The consulted agent counts for its own owner (#6650), not for the run it serves.
         assert rows[child.id].attribution == "parent"
-        assert placed[child.id] == (legal, BASIS_AGENT)
+        assert placed[child.id] == (office, BASIS_OWNER)
         # The person it counts for never changes: only the department.
         assert {row.attributed_user_id for row in rows.values()} == {tenant.owner.id}
 

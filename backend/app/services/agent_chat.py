@@ -1074,6 +1074,10 @@ def _execution_is_recorded(*, meter_quota: bool, evaluation_mode: bool) -> bool:
     return meter_quota and not evaluation_mode
 
 
+#: ``reader_id`` default of the gate: the payer reads its own refusal.
+_PAYER_READS: Any = object()
+
+
 async def enforce_agentic_quota_ex(
     db: AsyncSession,
     user_id: str | None,
@@ -1084,6 +1088,7 @@ async def enforce_agentic_quota_ex(
     source: str = SOURCE_AGENT_CHAT,
     quota_out: dict | None = None,
     receipt_token: str | None = None,
+    reader_id: Any = _PAYER_READS,
 ) -> tuple[str | None, bool]:
     """Meter one logical agentic request: execution telemetry + quota.
 
@@ -1116,6 +1121,11 @@ async def enforce_agentic_quota_ex(
     checked against and charged to the platform-wide tiers alone (the
     licence ceilings, ``platform_limit``), under the same fail mode, and
     refused in words for a reader who has no quota of their own.
+
+    ``reader_id`` is the person (or ``None`` / ``"anonymous"``) the refusal is
+    shown to when that is not the payer *user_id*: the user of an agent whose
+    owner pays (``quota.quota_payer``) reads whose quota is spent, a visitor
+    that the service is at capacity.
     """
 
     def _report(actions_consumed: int, reason: str) -> None:
@@ -1143,10 +1153,12 @@ async def enforce_agentic_quota_ex(
         increment_agentic_usage,
         is_quota_store_outage,
         quota_fail_closed,
+        quota_refusal_text,
     )
 
     # ``None``: no account behind the request, the platform-wide tiers only.
     uid = safe_uuid(user_id)
+    reader = user_id if reader_id is _PAYER_READS else reader_id
     checked = False
     try:
         import uuid as _quota_uuid
@@ -1166,15 +1178,14 @@ async def enforce_agentic_quota_ex(
         return None, True
     except QuotaExceededError as exc:
         _report(0, "quota_exceeded")
-        if uid is None:
+        if safe_uuid(reader) is None:
             logger.info(
-                "Refused an agentic request with no account behind it (%s): "
-                "the platform-wide agentic limit is reached - %s",
-                user_id or "no user",
+                "Refused an agentic request with no account behind it (%s): %s",
+                reader or "no user",
                 format_exception_message(exc),
             )
             return ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE, False
-        return QUOTA_EXCEEDED_MESSAGE, False
+        return quota_refusal_text(exc, uid, reader, own=QUOTA_EXCEEDED_MESSAGE), False
     except Exception as exc:
         # Includes ValueError from a malformed agent_id UUID.
         # Quota backend failure must NOT silently grant unlimited usage —
@@ -1193,7 +1204,7 @@ async def enforce_agentic_quota_ex(
             _report(0, "quota_unavailable")
             if quota_out is not None and not checked and is_quota_store_outage(exc):
                 quota_out[QUOTA_STORE_OUTAGE_KEY] = True
-            if uid is None:
+            if safe_uuid(reader) is None:
                 return ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE, False
             return QUOTA_UNAVAILABLE_MESSAGE, False
         logger.error(
@@ -2411,9 +2422,9 @@ async def run_agent_chat(
     # for observability.  A refunded run returns from the skip_llm branch
     # before any trace is opened, so the two can never disagree.
     _quota_out: dict = quota_out if quota_out is not None else {}
-    # The owner of a shared agent pays for its turns, not the person who
-    # uses it (#4093, ``quota.quota_payer``); every charge and credit of this
-    # turn below names the same payer.
+    # The owner of the agent pays for its turns, not the person who uses it
+    # (``quota.quota_payer``); every charge and credit of this turn below names
+    # the same payer.
     from app.services.quota import quota_payer
 
     _quota_user_id = quota_payer(agent, user_id)
@@ -2425,6 +2436,7 @@ async def run_agent_chat(
         agent_id=str(agent.id),
         quota_out=_quota_out,
         receipt_token=quota_receipt_token,
+        reader_id=user_id,
     )
     if _quota_refusal:
         # Surface the refusal in the machine-readable envelope too, so a REST
@@ -4916,6 +4928,7 @@ async def run_agent_chat(
                 conversation_id=conversation_id,
                 assignment_run_id=parent_run_id,
                 image_sink=code_images,
+                quota_user_id=str(_quota_user_id) if _quota_user_id else None,
             )
             composite.add_tools(ci_defs, ci_exec)
 

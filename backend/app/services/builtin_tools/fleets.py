@@ -2522,7 +2522,7 @@ def build_fleet_tools(
                     "is_company_managed": {"type": "boolean", "description": "Admin only."},
                     "cost_department": {
                         "type": "string",
-                        "description": "Admin: department of unattended usage; 'none' clears.",
+                        "description": "Admin: applied to built-in agents only; 'none' clears.",
                     },
                     "member_defaults": {
                         "type": "object",
