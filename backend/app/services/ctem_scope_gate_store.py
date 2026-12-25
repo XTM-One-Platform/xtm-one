@@ -4733,8 +4733,8 @@ async def recheck_held(
 
     Run after a primary-asset link sync or an endpoint software change completes:
     a signal held by ``primary_asset_below_policy``, ``criticality_unknown`` or
-    ``below_scope_threshold`` whose decision predates the change is decided
-    again, *batch* per call, oldest first. Idempotent: a decided signal's
+    ``below_scope_threshold`` (or waiting on ``asset_name_shared``, #6614) whose decision predates the change is
+    decided again, *batch* per call, oldest first. Idempotent: a decided signal's
     ``updated_at`` moves past *since*, so the next call skips it. A signal the
     gate confirms waits for the case sweep (one case per fix key). The caller commits.
     *prefetched*: a caller deciding inside a savepoint ran :func:`prefetch_held` before it (#2781).
@@ -5398,13 +5398,19 @@ async def count_source_unmatched(db: AsyncSession, *, organization_id: uuid.UUID
 
 def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
     """The selection of :func:`recheck_held`, shared with its count (#4206)."""
+    from sqlalchemy import and_, or_
+
     # The held reasons are filtered in SQL before the limit: watchlist rows held for
     # another reason never take the batch from the scope-held ones (#1591 S3 review).
+    reason = CtemSignal.decision["reason_code"].as_string()
     return (
         CtemSignal.organization_id == organization_id,
-        CtemSignal.state == "watchlist",
         CtemSignal.updated_at < since,
-        CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+        or_(
+            and_(CtemSignal.state == "watchlist", reason.in_(HELD_BY_SCOPE)),
+            # #6614: a link moved, or assets of one name merged, can settle which of them the signal names.
+            and_(CtemSignal.state == "to_validate", reason == gate.ASSET_NAME_SHARED_CODE),
+        ),
         # #6360: a signal a rollback retracted is decided again by a new sighting only, never by a sync.
         not_rolled_back(),
     )
