@@ -66,7 +66,7 @@ export function NotificationBellRow({
               className={cn("content-compact", isPinned ? "font-semibold text-feedback-warning-primary" : unread ? "font-semibold" : "font-medium text-default-secondary")}
             />
           </span>
-          <span className={cn("flex items-center gap-1 shrink-0", canMarkRead && "group-hover:mr-6 group-focus-within:mr-6")}>
+          <span className={cn("flex items-center gap-1 shrink-0", canMarkRead && "group-hover:mr-7 group-focus-within:mr-7")}>
             {isPinned && <span className="content-caption font-medium text-feedback-warning-primary mr-1">{t_i18n("Action needed")}</span>}
             <span className="content-caption text-default-secondary">{formatTimeAgo(intl, item.created_at)}</span>
           </span>
