@@ -19,8 +19,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * The person is searched in the user directory (`GET /users/directory`, two
  * letters at least, active accounts, never the reader); "Keep edit access"
  * leaves the former owner an edit grant. The fleet dialog adds its own field
- * (the member agents) as `children`. Who may open it is the server's
- * `can_transfer`: the owner or an administrator.
+ * (the member agents) as `children`, and what the transfer would stop as
+ * `review`. Who may open it is the server's `can_transfer`: the owner or an
+ * administrator.
  *
  * Every field is a `SettingsField` (frontend-design-system.md, Forms).
  */
@@ -69,6 +70,9 @@ export function TransferOwnershipDialog({
   idPrefix,
   aiUnavailable = false,
   adminOnly = false,
+  onPersonChange,
+  review,
+  blocked = false,
   children,
 }: {
   open: boolean;
@@ -90,6 +94,12 @@ export function TransferOwnershipDialog({
   aiUnavailable?: boolean;
   /** The work opens for administrators only: the new owner must be one, and the former owner keeps opening it. */
   adminOnly?: boolean;
+  /** The person picked, `null` once the dialog closes: what a `review` reads. */
+  onPersonChange?: (userId: string | null) => void;
+  /** What the transfer would change, shown under the fields before it is sent. */
+  review?: ReactNode;
+  /** The review is still being read, or it says the transfer would be refused. */
+  blocked?: boolean;
   /** Fields of the entity's own, under the person and above "Keep edit access". */
   children?: ReactNode;
 }) {
@@ -111,6 +121,7 @@ export function TransferOwnershipDialog({
       setQuery("");
       setPicked(null);
       setKeepAccess(false);
+      onPersonChange?.(null);
       onReset();
     }
     onOpenChange(next);
@@ -131,7 +142,7 @@ export function TransferOwnershipDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (picked && !aiUnavailable) onSubmit({ userId: picked.id, keepAccess });
+            if (picked && !aiUnavailable && !blocked) onSubmit({ userId: picked.id, keepAccess });
           }}
         >
           <SettingsField
@@ -151,6 +162,7 @@ export function TransferOwnershipDialog({
                 onReset();
                 const next = (people ?? []).find((p) => p.id === value) ?? (picked?.id === value ? picked : null);
                 setPicked(next);
+                onPersonChange?.(next?.id ?? null);
               }}
               onSearchChange={setQuery}
               placeholder={t_i18n("Search by name or email")}
@@ -180,6 +192,8 @@ export function TransferOwnershipDialog({
             }}
           />
 
+          {review}
+
           {error && <RefusalAlert message={error.message} detail={error.detail} detailOpen={error.detailOpen} />}
 
           <div className="sticky -bottom-6 -mb-6 flex justify-end gap-2 bg-elevation-default pb-6 pt-2">
@@ -190,7 +204,7 @@ export function TransferOwnershipDialog({
               <Button
                 type="submit"
                 className="gap-1.5"
-                disabled={!picked || pending || aiUnavailable}
+                disabled={!picked || pending || aiUnavailable || blocked}
                 aria-busy={pending || undefined}
               >
                 {pending && <Spinner size="sm" tone="inherit" />}
