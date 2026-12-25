@@ -650,6 +650,21 @@ All pass: outcome `case`, state `confirmed`, with a severity.
 
 `services/ctem_primary_assets.py` reads, once per organization and decision pass, the inventory assets that reach a primary asset through `organization_primary_asset_links` (sources `manual`, `opencrq`, `rule`; a removed link reaches nothing): directly, or as a member of a linked asset group. For each it keeps what the asset runs: its own software list, its OS family (Intune, Defender) and the installed software endpoint sources report (`organization_asset_software`). A signal's software (names, CPEs, matched tech stack products) or subject key reaching such an asset adds the primary asset to `primary_assets` with its chain (`scope.sources[].chain`: software, asset, through, through_kind, source, roles) and to `reconcile.primary_assets`; `reconcile.inventory_links_read` says the index was read. The legacy name list (`asset_names`) is still read for one release.
 
+#6614: a link sits on one record of a merged asset, and the asset answers to the name, external id and hostname of
+every record of it: a renamed device whose link is on the record of its old name is reached by its new one, and the
+reverse. A hop cites the merged asset's current name (`asset`, and `through` for a direct link). The OS build is that
+of the most recently seen record that reports one, and the OS family is read from the other records when the linked
+one has none; products and links stay those of the linked record. `load_index` reads this with three more statements
+at most, one array parameter each (a fourth when it is narrowed to one primary asset).
+
+A name several merged assets hold is ambiguous and lends no link by itself (`PrimaryAssetIndex.named`, the rule of the
+host join, `ctem_case_assets.settle_ambiguous`): it names the asset another key of the signal names with certainty (an
+external id, device id, serial, MAC address or a name of its own), or all of its holders when each of them reaches a
+primary asset. Otherwise, when the primary asset left out would have passed the policy, the decision is `to_validate`
+with `reason_code` `asset_name_shared` (`reason_params`: `name`, `assets`) and `reconcile.shared_asset_names` lists
+the names. `recheck_held` decides these signals again with the ones held by `primary_asset_below_policy`: after a sync
+that changed links or software, never because of a deployment.
+
 #2832: a scope with no primary asset criticality on a signal whose asset an OpenCRQ link should reach is a link-placement gap, not a gate defect: the gate reads the primary asset's criticality as soon as a link reaches the asset (a placed `opencrq` link on a device gives a `surface_drift` signal on it the primary asset's criticality). The OpenCRQ link sync (`organization_context_opencrq_links`, see `dev-docs/asset-model.md`) places a supporting asset by its OpenCRQ id on any record, its name, derived name, identity hostname / FQDN keys and the hostname / FQDN / URL its OpenCRQ detail names, and reports each unplaced one with its id, reason and the keys tried (`links.unplaced`). Once a sync writes links, `recheck_held` decides again the signals held by `primary_asset_below_policy`: no purge is needed. A name-only threat hop (#2780) still sets no criticality.
 
 #2711: a software reference that is one joined package name (`mail-mcp-bridge 1.3.0`, `xcode_mcp_server`) names an inventory label only by its full name; a long title (more than `LONG_TITLE_WORDS` = 3 name words, versions left out) by its full name, its words after the vendor, or a run of two words or more at its start (vendor and product), the label compared with its version kept (`Windows Server 2022` does not open `Windows Server 2019 Standard Edition`) and a bare family or generic label (`Microsoft Windows`, `Client`) by the full name alone (#2628, #2685); never by one of its words (`Mail`, `mcp`, `analytics`), in the device and the repository branches alike, so such a word match is never `version_verified` either (`reference_names` in `ctem_primary_assets.py`). A `reach` hop's `software` is the inventory label the asset runs; the software reference that named it is in `reference`.
@@ -785,7 +800,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",
   "reason": "one line",
-  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported | pir_desk_hunt | pir_desk_hits_no_case",
+  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | asset_name_shared | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported | pir_desk_hunt | pir_desk_hits_no_case",
   "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count", "reason"},
   "decided_at": "ISO-8601"
 }

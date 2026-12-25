@@ -20075,6 +20075,7 @@
   "{threshold}, scope default": "{threshold}, scope default",
   "{threshold}, set by the prioritization policy": "{threshold}, set by the prioritization policy",
   "None: no inventory link reaches a primary asset": "None: no inventory link reaches a primary asset",
+  "None counted: several assets share this name": "None counted: several assets share this name",
   "group {group}": "group {group}",
   "Primary assets named": "Primary assets named",
   "{primary} (role: {roles})": "{primary} (role: {roles})",
@@ -25073,6 +25074,7 @@
   "Re-running": "Re-running",
   "Could not re-run this run: {reason}": "Could not re-run this run: {reason}",
   "Ended {time}": "Ended {time}",
+  "Last failure seen: {date}": "Last failure seen: {date}",
   "Partner task": "Partner task",
   "External reference": "External reference",
   "This work item could not be shown.": "This work item could not be shown.",
@@ -25239,5 +25241,7 @@
   "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}": "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}",
   "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}": "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}",
   "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}": "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}",
-  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}"
+  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}",
+  "Decided again once your inventory or a new sighting tells these assets apart": "Decided again once your inventory or a new sighting tells these assets apart",
+  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset"
 }

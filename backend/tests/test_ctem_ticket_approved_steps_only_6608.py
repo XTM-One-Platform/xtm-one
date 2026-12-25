@@ -223,14 +223,14 @@ async def test_a_kept_ticket_of_any_kind_with_no_digest_is_corrected(sync: Sync,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("why", ["a person's line", "no steps", "another plan in a comment"])
+@pytest.mark.parametrize("why", ["a person's line", "a person's line, no steps", "another plan in a comment"])
 async def test_a_kept_ticket_that_must_stay_is_left_in_silence(sync: Sync, why: str) -> None:  # noqa: F811
     case = _stale()
-    APPROVED[case.id] = [] if why == "no steps" else LOCATE
+    APPROVED[case.id] = [] if why.endswith("no steps") else LOCATE
     _legacy(case)
     _record(case)["body_kept"] = ownership.KEPT_DROPS
     body = _old_body(case, *APPROVED[case.id])
-    if why == "a person's line":
+    if why.startswith("a person's line"):
         body += "\nAsk Ana before you start"
     if why == "another plan in a comment":
         _record(case)["comment_plan"] = ownership.body_digest("Reimage the host")

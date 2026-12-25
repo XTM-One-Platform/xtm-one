@@ -63,7 +63,7 @@ PREPARE_TIMEOUT_SECONDS = 5.0
 UPLOAD_CONCURRENCY = 16
 #: The named lock every read-modify-write of ``kernel_state`` holds (:meth:`WorkspaceSession.update_kernel_state`).
 KERNEL_STATE_LOCK = "kernel_state"
-#: How long a command or a lab waits for the workspace writes of its own tool round.
+#: How long a command or a lab waits for the workspace writes and commits of its own tool round.
 SETTLE_TIMEOUT_SECONDS = 60.0
 #: How long it first lets the other calls of its round start: each goes through the loop's dispatch
 #: (span, cancellation race, timeout) before its handler counts its write.
@@ -184,6 +184,10 @@ class WorkspaceSession:
         self._tool_writes_in_flight = 0
         self._tools_settled_event = asyncio.Event()
         self._tools_settled_event.set()
+        #: Commits made from workspace files in flight (``committing``): only a command or a lab start waits for them.
+        self._commits_in_flight = 0
+        self._commits_settled_event = asyncio.Event()
+        self._commits_settled_event.set()
         #: One workspace-writing tool at a time (``write_turn``): each reads the
         #: files it changes, computes, and commits them whole, so two of one tool
         #: round on the same file would otherwise both succeed and the later
@@ -645,6 +649,42 @@ class WorkspaceSession:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(event.wait(), timeout)
         return time.monotonic() - started, max(0, self._in_flight(tools_only))
+
+    @contextlib.contextmanager
+    def committing(self) -> Iterator[None]:
+        """Count one commit made from workspace files in flight, from its start to its end.
+
+        A commit rewrites the checkout record twice (the pending note before
+        it, the move to the new commit after it), so a command of the same
+        tool round waits for the whole call (:meth:`commits_settled`). Counted
+        apart from :meth:`writing`: a commit reads what the edits of its round
+        wrote, so its own :meth:`settled` must keep waiting for them, and an
+        edit or a ``code_interpreter`` call never waits for a commit, which
+        may be waiting for it.
+        """
+        self._commits_in_flight += 1
+        self._commits_settled_event.clear()
+        try:
+            yield
+        finally:
+            self._commits_in_flight -= 1
+            if self._commits_in_flight <= 0:
+                self._commits_in_flight = 0
+                self._commits_settled_event.set()
+
+    async def commits_settled(self, timeout: float = SETTLE_TIMEOUT_SECONDS) -> tuple[float, int]:
+        """Wait until no commit made from workspace files is in flight, at most *timeout* seconds.
+
+        For a command or a lab start, after :meth:`settled` (whose grace let
+        the round's calls start). Returns (seconds waited, commits still in
+        flight at the end).
+        """
+        if self._commits_in_flight <= 0:
+            return 0.0, 0
+        started = time.monotonic()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._commits_settled_event.wait(), max(0.0, timeout))
+        return time.monotonic() - started, self._commits_in_flight
 
     @contextlib.asynccontextmanager
     async def lock(self, name: str) -> AsyncIterator[None]:

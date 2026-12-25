@@ -440,6 +440,8 @@ MAX_STEP_CHARS = 1000
 #: The description length each system takes (#4801): Jira's text field holds 32,767 characters,
 #: ServiceNow's ``description`` column 4,000 by default. Only the steps are cut to fit.
 DESCRIPTION_LIMITS = {"jira": 32000, "servicenow": 4000}
+#: #6608: the most pages of a Jira issue's history read; a longer one proves nothing.
+MAX_HISTORY_PAGES = 10
 #: The line that replaces the steps a description has no room for; the case link stays below it.
 STEPS_CUT_LINE = "The remaining steps are on the case."
 #: #6608: what stands for the approved steps when the description has no room for one of them.
@@ -1137,6 +1139,17 @@ async def _replace_body(
     reason = ownership.keep_reason(
         current, new, digests=[str(r.get("body_digest") or "") for r in records], replaced=replaced
     )
+    if reason == ownership.KEPT_DROPS:
+        # #6608: no digest, and the case may have changed since. With the title and the assets aside nothing is
+        # dropped, and nobody changed the description since the sync created the ticket: the text is the sync's.
+        facts_aside = replace(current, text=ownership.without_case_facts(current.text))
+        untouched = getattr(adapter, "body_untouched", None)
+        if (
+            untouched is not None
+            and not ownership.keep_reason(facts_aside, new, digests=(), replaced=replaced)
+            and await untouched(key)
+        ):
+            reason = ""
     if reason:
         return reason, ""
     if with_fields:
@@ -1146,11 +1159,15 @@ async def _replace_body(
 
 
 async def _say_kept(
-    adapter: Any, key: str, reason: str, cases: Sequence[CtemCase], steps: Sequence[str], *, base_url: str = ""
+    adapter: Any, key: str, reason: str, cases: Sequence[CtemCase], steps: Sequence[str] = (), *, base_url: str = ""
 ) -> None:
-    """The comment that carries the plan when the description of a ticket is left as it is (#6448)."""
+    """The comment that says the description of a ticket is left as it is, with the *steps* it was not given (#6448).
+
+    #6608: none when the plan did not change. Listing it again would bring back a step replaced since on the ticket.
+    """
     names = "; ".join(case_reference(c, base_url) for c in ordered_cases(cases)[:SHARED_LIMIT])
-    text = f"XTM One left the description of this ticket as it is: {reason}. Its plan is on {names}."
+    lead = "Its plan is on" if steps else "It follows"
+    text = f"XTM One left the description of this ticket as it is: {reason}. {lead} {names}."
     limit = DESCRIPTION_LIMITS.get(str(getattr(adapter, "provider", "")), DESCRIPTION_LIMITS["servicenow"])
     block = _steps_lines(steps, limit - len(text) - 2)
     await adapter.comment(key, "\n".join([text, "", *block]) if block else text)
@@ -1160,6 +1177,10 @@ async def _plan_of(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> 
     """The approved steps *ticket* carries for *case*: the recorded ones (#6005), else the decision's."""
     recorded = recorded_plan(ticket)
     return recorded if recorded is not None else await approved_steps(db, case.id)
+
+
+#: The keys a sync record gets when the ticket is written, or its text compared, for its case.
+_LOOKED_AT = ("body_format", "body_digest", "body_kept", "plan_steps", "shared_signature")
 
 
 async def _render_group(
@@ -1177,7 +1198,8 @@ async def _render_group(
     """Write the rendering of a ticket the sync created for every case following it (#5937, #6448).
 
     *plan* replaces the approved steps of *case*. Answers why the description was kept (``""`` when written,
-    every record then stamped together) and the steps of all the cases. Raises :class:`TicketingError`.
+    every record then stamped together) and the steps of the cases the ticket was never looked at for (#6608: the
+    others' did not change). Raises :class:`TicketingError`.
     """
     key = str(ticket.get("key") or "")
     provider = getattr(adapter, "provider", "jira")
@@ -1226,7 +1248,8 @@ async def _render_group(
             {"body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""},
             plans=plans,
         )
-    return kept, list(dict.fromkeys(step for steps in plans.values() for step in steps))
+    fresh = [m.id for m, entry in group if not any((entry.get("sync") or {}).get(k) for k in _LOOKED_AT)]
+    return kept, list(dict.fromkeys(step for member_id in fresh for step in plans[member_id]))
 
 
 def _stamp_group(
@@ -1273,9 +1296,10 @@ async def render_shared(
     no case rewrites it alone. A ticket rendered shared and now followed by *case* alone gets *case*'s own body
     back. Nothing is written when the signature is unchanged, on a closed ticket, on a ticket the sync did not
     create (:func:`ticket_origin`), or on a provider with no ``rewrite_body``. #6448: a description a person
-    edited is left as it is, with one comment. A failed write is logged, retried next sync.
+    edited is left as it is, with one comment, which lists the steps of the cases new on the ticket alone
+    (#6608). A failed write is logged, retried next sync.
     #6608: a rendering of an earlier format is written once more for the same cases when one of them has
-    approved steps (:func:`_settled`).
+    approved steps, and one kept for its lines is compared once with the ticket's history (:func:`_settled`).
     """
     write = getattr(adapter, "rewrite_body", None)
     if write is None or str(ticket.get("status") or "open") not in ("open", "in_progress"):
@@ -1292,7 +1316,7 @@ async def render_shared(
         return False
     if same_cases and _settled([(entry.get("sync") or {}, await _plan_of(db, m, entry)) for m, entry in group]):
         for member, entry in group:
-            _stamp_sync(member, entry, body_format=BODY_FORMAT)
+            _stamp_sync(member, entry, **_CHECKED)
         return False
     try:
         if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
@@ -1301,7 +1325,7 @@ async def render_shared(
         if kept:
             if not (same_cases and record.get("body_kept") == kept):
                 await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
-            _stamp_group(db, _followers(case, ticket, others), now, {"body_kept": kept, "body_format": BODY_FORMAT})
+            _stamp_group(db, _followers(case, ticket, others), now, {**_CHECKED, "body_kept": kept})
     except TicketingError as exc:
         logger.warning("CTEM shared ticket %s not rendered: %s", key, exc)
         return False
@@ -1743,7 +1767,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: ``plan_steps`` (#6005) are the steps the ticket was written with, so a body rewrite never swaps in other ones.
 #: #6448: ``origin`` (with the older ``adopted``) says who wrote the ticket, ``body_digest`` what the sync last
 #: wrote on it, ``body_kept`` why its description was left alone, ``comment_plan`` the plan last put in a comment
-#: and ``told`` the case state last said on a ticket the sync did not create.
+#: and ``told`` the case state last said on a ticket the sync did not create. ``kept_check``: :data:`KEPT_CHECK`.
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1751,6 +1775,7 @@ _ORIGIN_KEYS = (
     "body_format",
     "body_digest",
     "body_kept",
+    "kept_check",
     "plan_steps",
     "comment_plan",
     "told",
@@ -2593,28 +2618,44 @@ async def push_case_state(
 BODY_FORMAT = "markdown-6608"
 #: The format before #6608: the same text on a ticket with no approved steps.
 BODY_FORMAT_5688 = "markdown-5688"
+#: #6608: ``sync.kept_check`` of a description compared with the ticket's history (:func:`_replace_body`). One kept for
+#: its lines without it is compared once more.
+KEPT_CHECK = "history"
+#: What a sync record carries once its description was looked at under the current rules.
+_CHECKED: dict[str, Any] = {"body_format": BODY_FORMAT, "kept_check": KEPT_CHECK}
+
+
+def _compare_again(record: Mapping[str, Any]) -> bool:
+    """Whether a description kept for the lines it holds was never compared with the ticket's history (pure, #6608)."""
+    return record.get("body_kept") == ownership.KEPT_DROPS and record.get("kept_check") != KEPT_CHECK
 
 
 def _format_due(record: Mapping[str, Any]) -> bool:
     """Whether the description of a sync *record* was never written in, nor checked against, the current format (pure).
 
     One a person edited stays theirs. One kept for the lines it holds is compared once more: before #6608 the
-    Fix line of some remediation kinds was taken for a person's.
+    Fix line of some remediation kinds, then the former title and assets of the case, were taken for a person's.
     """
+    if _compare_again(record):
+        return True
     return record.get("body_format") != BODY_FORMAT and record.get("body_kept") in (None, "", ownership.KEPT_DROPS)
 
 
 def _settled(plans: Sequence[tuple[Mapping[str, Any], Sequence[str]]]) -> bool:
     """Whether a description of an earlier format stays as it is (pure, #6608), from each record and its approved steps.
 
-    With no approved steps: a #5688 text is already right, and a kept one stays kept. With some: only when a
-    comment has since carried another plan than the recorded one, which a rewrite would bring back.
+    A kept one stays when a comment has since carried another plan than the recorded one, which a rewrite would
+    contradict. Else, with no approved steps, a #5688 text is already right, and a kept one stays once it was
+    compared with the ticket's history.
     """
-    if not any(steps for _record, steps in plans):
-        return all(r.get("body_kept") or r.get("body_format") == BODY_FORMAT_5688 for r, _steps in plans)
-    return any(
+    if any(
         r.get("body_kept") and r.get("comment_plan") and r["comment_plan"] != ownership.body_digest("\n".join(steps))
         for r, steps in plans
+    ):
+        return True
+    return not any(steps for _record, steps in plans) and all(
+        not _compare_again(r) and (r.get("body_kept") or r.get("body_format") == BODY_FORMAT_5688)
+        for r, _steps in plans
     )
 
 
@@ -2938,7 +2979,8 @@ async def rewrite_body_once(
     ``body_format``, so a second sync writes nothing. A failed write is logged and retried at the
     next sync; an adapter with no ``rewrite_body`` (a provider that cannot) is left as it is.
     #6448: only a ticket the sync created is rewritten (:func:`ticket_origin`), and one whose text a person
-    edited, or that lists steps the case does not hold, keeps it: one comment says so (``body_kept``).
+    edited, or that lists steps the case does not hold, keeps it: one comment says so (``body_kept``), without
+    the steps, which did not change (#6608).
     #6608: a ticket already in the #5688 format is rewritten only when it carries approved steps (:func:`_settled`).
     """
     ticket = managed_ticket(case, target)
@@ -2956,7 +2998,7 @@ async def rewrite_body_once(
     key = str(ticket["key"])
     plan = await _plan_of(db, case, ticket)
     if _settled([(ticket.get("sync") or {}, plan)]):
-        _stamp_sync(case, ticket, body_format=BODY_FORMAT)
+        _stamp_sync(case, ticket, **_CHECKED)
         return False
     try:
         if await ticket_origin(case, ticket, adapter) != ownership.CREATED:
@@ -2978,11 +3020,11 @@ async def rewrite_body_once(
         draft = _on_correlation(draft, str(record.get("correlation") or ""))
         kept, digest = await _replace_body(adapter, key, draft, [record])
         if kept and kept != record.get("body_kept"):
-            await _say_kept(adapter, key, kept, [case], plan, base_url=base_url)
+            await _say_kept(adapter, key, kept, [case], base_url=base_url)
     except TicketingError as exc:
         logger.warning("CTEM ticket %s not rewritten in the current format: %s", key, exc)
         return False
-    written: dict[str, Any] = {"body_format": BODY_FORMAT, "body_kept": kept}
+    written: dict[str, Any] = {**_CHECKED, "body_kept": kept}
     if not kept:
         written |= {"body_digest": digest, "plan_steps": plan or None}
     case_loop.record_ticket(
@@ -3715,6 +3757,32 @@ class JiraAdapter:
                 str(label).startswith(ownership.CORRELATION_LABEL_PREFIX) for label in fields.get("labels") or []
             ),
         )
+
+    async def body_untouched(self, key: str) -> bool:
+        """#6608: whether the issue's history, read whole, holds no change of its description since it was created."""
+        seen = 0
+        for _page in range(MAX_HISTORY_PAGES):
+            page = await self._issue_call(
+                key,
+                "get",
+                f"issue/{key}/changelog",
+                f"read the history of {key}",
+                params={"startAt": seen, "maxResults": 100},
+            )
+            entries = page.get("values")
+            if not isinstance(entries, list):
+                return False
+            for entry in entries:
+                for item in entry.get("items") or []:
+                    if "description" in (item.get("fieldId"), str(item.get("field") or "").lower()):
+                        return False
+            seen += len(entries)
+            total = page.get("total")
+            if page.get("isLast") is True or (isinstance(total, int) and seen >= total):
+                return True
+            if not entries:
+                return False
+        return False
 
     async def comment(self, key: str, text: str) -> None:
         from app.integrations.providers.jira._common import markdown_to_adf

@@ -20075,6 +20075,7 @@
   "{threshold}, scope default": "{threshold}（スコープの既定値）",
   "{threshold}, set by the prioritization policy": "{threshold}（優先順位付けポリシーで設定）",
   "None: no inventory link reaches a primary asset": "なし: 主要資産に到達するインベントリのリンクはありません",
+  "None counted: several assets share this name": "対象なし: 複数の資産がこの名前を共有しています",
   "group {group}": "グループ {group}",
   "Primary assets named": "指定された主要資産",
   "{primary} (role: {roles})": "{primary}（役割: {roles}）",
@@ -25073,6 +25074,7 @@
   "Re-running": "再実行中",
   "Could not re-run this run: {reason}": "この実行を再実行できませんでした: {reason}",
   "Ended {time}": "終了 {time}",
+  "Last failure seen: {date}": "最後に検出された異常：{date}",
   "Partner task": "パートナータスク",
   "External reference": "外部参照",
   "This work item could not be shown.": "この作業項目を表示できません。",
@@ -25239,5 +25241,7 @@
   "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}": "{count, plural, other {# 件のチェックが未実行です。上限に到達しました。}}",
   "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}": "{count, plural, other {# 件のチェックが未実行です。サイクルあたりの上限に到達しました。}}",
   "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}": "{count, plural, other {# 件のチェックが未実行です。日次または月次の上限に到達しました。}}",
-  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, other {# 件のチェックが未実行です。モデルに価格がありません。}}"
+  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, other {# 件のチェックが未実行です。モデルに価格がありません。}}",
+  "Decided again once your inventory or a new sighting tells these assets apart": "インベントリまたは新しい検出でこれらの資産を区別できるようになると再判定されます",
+  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{name} という名前の資産が {assets, plural, other {# 件}}あり、シグナルからは主要資産にリンクされた資産かどうかを判別できません"
 }
