@@ -400,7 +400,8 @@ first (a later slice).
 Built in S5 (`services/health/opencti_checks.py`, one result per registered OpenCTI,
 subject `{registration_id}`, connectors `{registration_id, connector_id}`):
 `opencti.heartbeat` (critical, `is_healthy`, 15 min), `opencti.connector_stale` (warning,
-active connector silent 30 min), `opencti.connector_errors` (warning, > 10 works in error),
+active connector silent 30 min), `opencti.connector_restarting` (warning, 6 starts or more in
+the last hour, below), `opencti.connector_errors` (warning, > 10 works in error),
 `opencti.queue_depth` (warning, > 100,000), `opencti.queue_consumers` (critical, messages
 waiting with no consumer), `opencti.search_engine` (yellow warning, red critical),
 `opencti.search_disk` (warning, > 85 %), `opencti.ingestion_lag` (warning, > 15 min). Every
@@ -409,6 +410,20 @@ the snapshot does not carry records nothing; each check closes out the subjects 
 reads. The (E) thresholds are `HealthSettings.opencti` (S10b), read once per pass. Owed:
 connector version, feeds, playbooks, retention and coverage (their snapshot keys come with
 the OpenCTI push PR), and the version and licence row (read from the registration).
+
+`opencti.connector_restarting` (#6612): a connector that crashes at every start registers each
+time, and a registration is a heartbeat, so `opencti.connector_stale` passes. The check reads
+`starts_last_hour` and fails from 6 (`CONNECTOR_RESTARTING_STARTS`, a constant, not a setting:
+a crash loop under a 5-minute back-off gives about 12, an upgrade or a few manual restarts stay
+below). It judges every connector that carries the key, `active` or not, since OpenCTI says
+`active` only once a connector has pinged. Both connector findings may be open on one connector.
+OpenCTI sends the key for every `active` connector, 0 included, and leaves it out for a
+connector stopped or declared run and terminate, whose finding closes out. An `active` connector
+without it means the starts were not read (an older OpenCTI, a failed read), as does a missing or
+stale snapshot: the findings of that registration the pass did not judge stand
+(`connector_starts_not_read`), never a pass. Known limits: a connector that exits after each run
+without declaring `CONNECTOR_RUN_AND_TERMINATE` reads as a crash loop (the recommendation says
+so), and the starts of several replicas sharing one connector id add up.
 
 ### 4.4 OpenAEV (XTM One mode, automatic)
 
@@ -490,7 +505,9 @@ stored per registration (`platform_health_snapshots`, one row, replaced). Module
 OpenCTI, OpenAEV and OpenCRQ are opened on team approval (skill section 16).
 
 Built in S5 (`services/health/snapshots.py`): format version 1 reads `connectors` (id,
-name, active, updated_at, works_in_error, queue_messages; 500 at most), `rabbitmq`
+name, active, updated_at, works_in_error, queue_messages, and since #6612 the optional
+starts_last_hour, the registrations of the last 60 minutes, and last_started_at, the latest
+one; 500 at most), `rabbitmq`
 (queue_messages, consumers), `search_engine` (status green/yellow/red, disk_used_percent)
 and `ingestion_lag_seconds`; other keys are dropped, numbers clamped, strings cut. A
 snapshot of another version, over 256 KB or that does not read is ignored and logged, never

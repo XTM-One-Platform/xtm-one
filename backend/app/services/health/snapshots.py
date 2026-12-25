@@ -30,7 +30,8 @@ Snapshot format, version :data:`SCHEMA_VERSION` (every key optional)::
     {
       "schema_version": 1,
       "connectors": [{"id", "name", "active": bool, "updated_at": ISO 8601,
-                      "works_in_error": int, "queue_messages": int}],
+                      "works_in_error": int, "queue_messages": int,
+                      "starts_last_hour": int, "last_started_at": ISO 8601}],
       "rabbitmq": {"queue_messages": int, "consumers": int},
       "search_engine": {"status": "green" | "yellow" | "red", "disk_used_percent": number},
       "ingestion_lag_seconds": int,
@@ -44,6 +45,11 @@ Snapshot format, version :data:`SCHEMA_VERSION` (every key optional)::
 
 OpenCTI sends the first four keys, OpenAEV the next three (#101 S6), OpenCRQ
 ``jobs`` (#101 S7).
+
+``starts_last_hour`` (the registrations of the last 60 minutes) and
+``last_started_at`` (the latest one) are additive, same format version (#6612).
+OpenCTI leaves both out for a connector stopped or declared run and terminate, and
+for every connector when it could not read them.
 
 Tenants (#2992): a multi-tenant OpenAEV or OpenCRQ adds ``tenant_id`` and
 ``tenant_name`` to each ``integrations`` and ``jobs`` entry, and per-tenant
@@ -143,13 +149,14 @@ def _connector(entry: Any) -> dict[str, Any] | None:
     kept: dict[str, Any] = {"id": connector_id, "name": _text(entry.get("name")) or connector_id}
     if isinstance(entry.get("active"), bool):
         kept["active"] = entry["active"]
-    for key in ("works_in_error", "queue_messages"):
+    for key in ("works_in_error", "queue_messages", "starts_last_hour"):
         number = _count(entry.get(key))
         if number is not None:
             kept[key] = number
-    updated = _moment(entry.get("updated_at"))
-    if updated is not None:
-        kept["updated_at"] = updated
+    for key in ("updated_at", "last_started_at"):
+        moment = _moment(entry.get(key))
+        if moment is not None:
+            kept[key] = moment
     return kept
 
 
