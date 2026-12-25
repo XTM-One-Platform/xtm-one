@@ -404,6 +404,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    an open `new`, `analyzing` or `waiting_decision` case whose every signal
    leaves on that recorded inference (a gate held by a person gets the close
    proposed instead), cancelling its pending decision.
+   **What counts as a version** (#6622, `states_version`, `has_version_fact`):
+   a running or installed version holds a digit and does not open by saying it
+   is unknown, so `unknown`, `not read` or `N/A` states nothing.
+   `version_basis` alone says the version was read only for `read`,
+   `verified`, `confirmed`, `observed`, `measured`, `exact`, `range`,
+   `below_fix` and `release_named` (`READ_VERSION_BASES`; case, `_` and `-`
+   ignored); any other value counts as not read. A basis that says `unknown`
+   or `not read` is believed over the version beside it. The rule is the same
+   whatever the intake tool, and signals already decided are not moved.
    **An agent's row with no version is a candidate** (#5986): a
    `new_vulnerability` signal recorded through the signal tool
    (`recorded_via: tool`) whose evidence names a host but states no version

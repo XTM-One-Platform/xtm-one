@@ -986,22 +986,61 @@ def version_inferred(evidence: Any) -> bool:
 NO_VERSION_BASIS = "none"
 
 
+#: #6622: the ``version_basis`` values that say the running version was read (:func:`_plain_words`); any other one
+#: counts as not read. ``read`` is what the evidence contract implies; the last ones are the bases a hop answers.
+READ_VERSION_BASES: frozenset[str] = frozenset(
+    {"read", "verified", "confirmed", "observed", "measured", "exact", "range", "below fix", "release named"}
+)
+#: #6622: the words a value opens with when it says that no version was read (``unknown``, ``not read``, ``N/A``).
+_NOT_READ = re.compile(
+    r"(?:unknown|unread|unverified|undetermined|unavailable|unspecified|not|no|none|null|n ?a|tbd|pending|missing"
+    r"|inferred|deduced|assumed|estimated|guess(?:ed)?)\b"
+)
+
+
+def _plain_words(value: Any) -> str:
+    """*value* in lower case, its separators read as spaces: ``not_read`` is ``not read``, ``N/A`` is ``n a`` (pure)."""
+    return " ".join(re.sub(r"[\W_]+", " ", str(value or "").lower()).split())
+
+
+def states_version(value: Any) -> bool:
+    """Whether *value* (one or a list) states a version somebody read, never a placeholder (pure, #6622).
+
+    A version holds a digit and does not open by saying it is unknown (``unknown (fix 7.1.0)``).
+    """
+    values = value if isinstance(value, list) else [value]
+    return any(
+        isinstance(v, (str, int, float))
+        and not isinstance(v, bool)
+        and any(c.isdigit() for c in str(v))
+        and not _NOT_READ.match(_plain_words(v))
+        for v in values
+    )
+
+
 def has_version_fact(evidence: Any) -> bool:
     """Whether *evidence* states a version fact of the reached assets (pure, #5986).
 
     A ``running_version`` or ``installed_version``, a ``fixes`` entry with ``running_versions``, or a
-    ``version_basis`` that says the version was read (any value outside :data:`INFERRED_VERSION_BASES`).
+    ``version_basis`` that says the version was read (:data:`READ_VERSION_BASES`).
     A ``fixed_version`` alone says what fixes the CVE, never what runs.
+
+    #6622: a placeholder (``unknown``, ``not read``, ``N/A``) is no version (:func:`states_version`), and a
+    ``version_basis`` saying the version was not read is believed over the version beside it.
     """
     if not isinstance(evidence, dict):
         return False
-    if any(str(evidence.get(key) or "").strip() for key in ("running_version", "installed_version")):
+    basis = _plain_words(evidence.get("version_basis"))
+    if _NOT_READ.match(basis):
+        return False
+    if any(states_version(evidence.get(key)) for key in ("running_version", "installed_version")):
         return True
     fixes = evidence.get("fixes")
-    if isinstance(fixes, list) and any(isinstance(f, dict) and f.get("running_versions") for f in fixes):
+    if isinstance(fixes, list) and any(
+        isinstance(f, dict) and states_version(f.get("running_versions")) for f in fixes
+    ):
         return True
-    basis = str(evidence.get("version_basis") or "").strip().lower()
-    return bool(basis) and basis not in INFERRED_VERSION_BASES
+    return basis in READ_VERSION_BASES
 
 
 def evidence_running_versions(evidence: Any) -> list[str]:

@@ -1005,6 +1005,67 @@ def _keep_first_summary(before: dict[str, Any], merged: dict[str, Any], fresh: s
         merged[LATER_SUMMARIES_EVIDENCE] = later
 
 
+#: #6622: the evidence keys that say which version runs and how it is known: one claim, kept or replaced whole.
+VERSION_READING_KEYS: tuple[str, ...] = ("running_version", "installed_version", "version_basis", "version_verified")
+#: #6622: the evidence keys that say which version fixes: a sighting naming either replaces both.
+FIXED_VERSION_KEYS: tuple[str, ...] = ("fixed_version", "fixed_versions")
+
+
+def _version_reading(evidence: dict[str, Any]) -> int:
+    """#6622: what *evidence* says of the running version: 2 it was read, 1 it is inferred, 0 nothing. Pure."""
+    from app.services.ctem_scope_gate import (
+        evidence_running_versions,
+        has_version_fact,
+        states_version,
+        version_inferred,
+    )
+
+    if version_inferred(evidence):
+        return 1
+    if has_version_fact(evidence):
+        return 2
+    return 1 if states_version(evidence_running_versions(evidence)) else 0
+
+
+def _without_running_versions(fixes: Any) -> Any:
+    """#6622: *fixes* with the products and their fixes alone, for a sighting whose running version comes from elsewhere."""
+    if not isinstance(fixes, list):
+        return fixes
+    return [{k: v for k, v in f.items() if k != "running_versions"} if isinstance(f, dict) else f for f in fixes]
+
+
+def keep_version_facts(before: dict[str, Any], merged: dict[str, Any]) -> dict[str, Any]:
+    """#6622: *merged* (a claimed sighting's evidence) with the version facts the stored evidence *before* holds. Pure.
+
+    The running version and its basis are one claim: the sighting's replaces the stored one whole, unless the
+    stored one is better known (read over inferred, inferred over nothing). So a text alone, or ``unknown``,
+    never erases a version read, and a version read never keeps an old ``inferred``. A fix the sighting does not
+    name stays, without the running versions of a claim that was replaced.
+    """
+    from app.services.ctem_scope_gate import evidence_running_versions, states_version
+
+    said, held = _version_reading(merged), _version_reading(before)
+    keep = held > said
+    out = dict(merged)
+    if keep:
+        for key in VERSION_READING_KEYS:
+            out.pop(key, None)
+            if before.get(key) is not None:
+                out[key] = before[key]
+        if out.get("fixes"):
+            out["fixes"] = _without_running_versions(out["fixes"])
+    names_fix = any(out.get(key) for key in FIXED_VERSION_KEYS)
+    for key in (*FIXED_VERSION_KEYS, "fixes"):
+        if out.get(key) or not before.get(key) or (names_fix and key in FIXED_VERSION_KEYS):
+            continue
+        replaced = key == "fixes" and said and not keep
+        out[key] = _without_running_versions(before[key]) if replaced else before[key]
+    if keep and _version_reading(out) < held:
+        # The stored version was in the ``fixes`` this sighting replaced.
+        out["running_version"] = [v for v in evidence_running_versions(before) if states_version(v)]
+    return out
+
+
 def merge_evidence(
     stored: dict[str, Any] | None,
     incoming: dict[str, Any],
@@ -1018,7 +1079,8 @@ def merge_evidence(
     first sighting's ``summary`` stays and a different later one is appended to
     :data:`LATER_SUMMARIES_EVIDENCE` (the newest :data:`LATER_SUMMARIES_KEPT`), so the first finding's
     evidence is never overwritten by another's; *fresh_claim* is the new text of a claim that changed
-    without a new summary (:func:`changed_claim`), kept there too.
+    without a new summary (:func:`changed_claim`), kept there too. #6622: such a sighting never erases a version
+    an earlier one read (:func:`keep_version_facts`).
 
     The latest sighting's facts win, except what a sighting without PIR data must
     not erase: the PIR matches are merged by PIR id (highest score kept), the
@@ -1066,6 +1128,7 @@ def merge_evidence(
             merged["cves"] = seen
     if keep_first_summary:
         _keep_first_summary(before, merged, fresh_claim or new_summary(before, incoming))
+        merged = keep_version_facts(before, merged)
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
@@ -1076,8 +1139,12 @@ def merge_evidence(
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True
             )
-        if keep_first_summary and isinstance(before.get(SUMMARY_EVIDENCE), str):
-            merged[SUMMARY_EVIDENCE] = before[SUMMARY_EVIDENCE]
+        if keep_first_summary:
+            if isinstance(before.get(SUMMARY_EVIDENCE), str):
+                merged[SUMMARY_EVIDENCE] = before[SUMMARY_EVIDENCE]
+            versioned = keep_version_facts(before, merged)
+            if len(repr(versioned)) <= MAX_EVIDENCE_CHARS:
+                merged = versioned
     return merged
 
 

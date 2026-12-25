@@ -846,6 +846,21 @@ One row per `(organization_id, recorded_by, dedupe_key)`.
 | `created_at` | when the row was first written |
 | `gate_attempted_at` | the clock of the `new` recheck: the first sighting, then each gate decision attempt (a decision, a deferred row rotated, a failed row); a re-sighting moves `updated_at`, never this clock (#4972); the score recheck reads it too, and a sighting that makes the scores of a kept verdict due sets it back (#6539); null on a row written before the column, read then as `updated_at` |
 
+**The version of a claimed finding (#6622).** A side finding (`update_ctem_case` `side_findings`) carries its version
+facts beside its evidence (`VERSION_FIELDS`: `fixed_version`, `running_version`, `installed_version`, `version_basis`,
+`version_verified`, `fixes`; a text, a number or a list for the versions). A fact the evidence already states is never
+overwritten, and no version is read out of free text. One finding naming several devices speaks for all of them:
+devices on different versions are one side finding each.
+
+- **A later sighting never erases a version read** (`keep_version_facts`, claims only; a sensor's signal keeps its
+  latest sighting). The running version and its basis are one claim, replaced whole by a sighting that states a
+  version, kept when the sighting states none (a text alone, `unknown`) or only an inferred one over a version read. A
+  sighting naming a fix replaces the stored `fixed_version` / `fixed_versions`; one naming none keeps them.
+- **The answer says what the gate decided** (`gate_answer`, read after `evaluate_after_record`, on the close path too):
+  `state`; when no case holds the signal, `reason_code` and `reason`; `next` when it waits for a version; `cves`, which
+  are part of its key, so the agent can record the same signal again. A signal the gate has not decided is `new` with a
+  `gate_note`, and so is said a re-sighting the gate did not decide again. `ignored_fields` names the fields not kept.
+
 Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder
 is part of the key: a caller never reads back, nor overwrites, a row another
