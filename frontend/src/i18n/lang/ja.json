@@ -20071,6 +20071,7 @@
   "{threshold}, scope default": "{threshold}（スコープの既定値）",
   "{threshold}, set by the prioritization policy": "{threshold}（優先順位付けポリシーで設定）",
   "None: no inventory link reaches a primary asset": "なし: 主要資産に到達するインベントリのリンクはありません",
+  "None counted: several assets share this name": "対象なし: 複数の資産がこの名前を共有しています",
   "group {group}": "グループ {group}",
   "Primary assets named": "指定された主要資産",
   "{primary} (role: {roles})": "{primary}（役割: {roles}）",
