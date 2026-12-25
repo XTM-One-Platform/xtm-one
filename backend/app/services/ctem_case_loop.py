@@ -5955,6 +5955,7 @@ async def sweep(
     now: datetime | None = None,
     deadline: float | None = None,
     min_steps: int = 0,
+    progress: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """The scheduled pass: open the cases of waiting confirmed signals, close the cases of retired assets,
     escalate SLA breaches.
@@ -5972,6 +5973,10 @@ async def sweep(
 
     *min_steps* (#4084): the first *min_steps* steps run even past the deadline, so a caller whose
     earlier work spent the budget still moves the cursor on every call and every step runs in turn.
+
+    *progress* (#6628, when given, with a deadline) is kept current with the ``step`` under way and the
+    ``steps_done``, so a sweep cancelled past its budget still says where it was. The control fold before the
+    first step is named ``control fold`` and is no step.
 
     While an administrator paused case opening (#1951, services/ctem_case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
@@ -6154,9 +6159,15 @@ async def sweep(
         for step in steps.values():
             await step()
         return counts
+
+    def _at(step: str, done: int) -> None:
+        if progress is not None:
+            progress.update(step=step, steps_done=done)
+
     # #5584 reopen: the per-device control cases fold onto their control before the steps, on a floor of
     # their own, so a sweep that stops partial at its deadline still completes that repair (what the floor
     # leaves, the next sweep folds first again).
+    _at("control fold", 0)
     if await _writer():
         folded = await merge_device_control_cases(
             db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
@@ -6185,10 +6196,13 @@ async def sweep(
                 len(order),
             )
             return counts
+        _at(SWEEP_STEPS[index], position)
         # #4094: the stale step run again is marked so, so a second cancellation inside it skips it next time.
         await _write_sweep_step(index, STEP_RUNNING_AGAIN if index == stale else "running", vertical)
         await steps[SWEEP_STEPS[index]]()
         await db.commit()
+        # The step is done once committed: a cancellation from here on counts it.
+        _at(SWEEP_STEPS[index], position + 1)
         await publish_pending(events)
     owners = SWEEP_STEPS.index("owners")
     if owners_cut[0] and order[-1] == owners:

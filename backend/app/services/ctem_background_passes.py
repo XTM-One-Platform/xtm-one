@@ -461,22 +461,12 @@ async def _pir_desk_case_fold(_deadline: float) -> None:
     await pir_desk_case_fold.run_periodic_pass()
 
 
-#: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
-RECHECK_BUDGET_SHARE = 0.5
-
-
-def recheck_deadline(deadline: float, *, now: float | None = None) -> float:
-    """#4084: the parked-signal recheck's own deadline, a share of the time left before *deadline*."""
-    at = time.monotonic() if now is None else now
-    return min(deadline, at + max(0.0, deadline - at) * RECHECK_BUDGET_SHARE)
-
-
 async def _case_sweep(deadline: float) -> None:
-    """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after.
+    """#857: open the waiting cases, escalate SLA breaches; #1390, #2451 after.
 
-    #4084: the recheck spends at most :data:`RECHECK_BUDGET_SHARE` of the time left, the catch-up stops at
-    the deadline, and the sweep always runs at least one step (``min_steps=1``), so its cursor moves on
-    every call however large the parked backlog is.
+    #4084: the catch-up stops at the deadline, and the sweep always runs at least one step (``min_steps=1``),
+    so its cursor moves on every call. #6628: the parked-signal recheck is a pass of its own
+    (:func:`_parked_recheck`), so the whole budget is the steps'.
     """
     from app.core.database import async_session
     from app.services import (
@@ -484,34 +474,28 @@ async def _case_sweep(deadline: float) -> None:
         ctem_cases_store,
         ctem_decision_groups,
         ctem_retest_launches,
-        ctem_scope_gate_store,
     )
     from app.services.ctem_case_routing import catch_up
 
-    # #2528: no recheck and no case sweep while a purge of every signal runs.
+    # #2528: no case sweep while a purge of every signal runs.
     if await _paused() or not await ctem_case_loop.sweep_due():
         return
 
+    # #6628: where the sweep is, kept in its run record when it is cancelled.
+    progress: dict[str, Any] = {"step": "catch-up", "steps_done": 0}
+
     async def _work() -> dict[str, Any]:
-        # #4049: the catch-up first, in its own session: a recheck and sweep that spend the budget
-        # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
+        # #4049: the catch-up first, in its own session: a sweep that spends the budget
+        # on a large backlog never leaves the cases the queue room left behind unasked for a cadence.
         caught_up = await catch_up(deadline=deadline)
         async with async_session() as db:
-            if time.monotonic() < deadline:
-                # #4282: every parked signal, whatever its age (no retention window bounds it any more).
-                # #4084: the recheck has its share of the budget only, never the sweep's.
-                rechecked = await ctem_scope_gate_store.recheck_parked(
-                    db, seen_within_days=0, deadline=recheck_deadline(deadline)
-                )
-                await db.commit()
-                if rechecked:
-                    logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
             pending = ctem_case_loop.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
             # #4084: at least one step per call, whatever the steps before it spent.
-            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline, min_steps=1)
+            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline, min_steps=1, progress=progress)
             await db.commit()
+            progress["step"] = "after the steps"
             await ctem_case_loop.publish_pending(pending)
             counts["caught_up"] = caught_up
             stopped = "stopped_at_step" in counts
@@ -541,7 +525,10 @@ async def _case_sweep(deadline: float) -> None:
     try:
         # #4703: its run (start, duration, settings with the budget, counts) is read by get_ctem_pass_outcomes;
         # a cancellation past the budget is kept ``interrupted`` with the budget's reason.
-        outcome = await ctem_pass_runs.track("case_sweep", ctem_pass_runs.case_sweep_settings(), _work())
+        # #6628: with the step it was in and the steps done.
+        outcome = await ctem_pass_runs.track(
+            "case_sweep", ctem_pass_runs.case_sweep_settings(), _work(), progress=progress
+        )
         if outcome.get("stopped"):
             # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
             # from its cursor instead of waiting a cadence.
@@ -575,6 +562,33 @@ async def _score_recheck(deadline: float) -> None:
     rescored = await ctem_pass_runs.track("score_recheck", ctem_pass_runs.score_recheck_settings(), _work())
     if rescored:
         logger.info("CTEM score_missing signals read again: %s", rescored)
+
+
+async def _parked_recheck(deadline: float) -> None:
+    """#6628: the parked signals decided before the last profile save, decided again (#1505).
+
+    A pass of its own: inside the case sweep it had half of the sweep's budget and no kept gate reads, so it
+    decided 0 or 1 row a run, and the seconds it took were the sweep's steps'.
+    """
+    from app.services import ctem_scope_gate_store
+
+    if not ctem_scope_gate_store.parked_recheck_due() or await _paused():
+        return
+
+    async def _work() -> dict[str, Any]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
+
+        async def _recheck(db: Any) -> dict[str, int]:
+            # #4282: every parked signal, whatever its age (no retention window bounds it any more).
+            return await ctem_scope_gate_store.recheck_parked(
+                db, seen_within_days=0, deadline=deadline, progress=progress
+            )
+
+        return await _decide_within("parked recheck", deadline, progress, _recheck)
+
+    rechecked = await ctem_pass_runs.track("parked_recheck", ctem_pass_runs.parked_recheck_settings(), _work())
+    if rechecked:
+        logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
 
 
 #: #4063: the detached scheduled recompute; one at a time per process.
@@ -889,6 +903,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
     ("score recheck", _score_recheck),
+    ("parked recheck", _parked_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),
