@@ -20075,6 +20075,7 @@
   "{threshold}, scope default": "{threshold}, valeur par défaut du périmètre",
   "{threshold}, set by the prioritization policy": "{threshold}, fixé par la politique de priorisation",
   "None: no inventory link reaches a primary asset": "Aucun : aucun lien d'inventaire n'atteint un actif primaire",
+  "None counted: several assets share this name": "Aucun pris en compte : plusieurs actifs portent ce nom",
   "group {group}": "groupe {group}",
   "Primary assets named": "Actifs primaires nommés",
   "{primary} (role: {roles})": "{primary} (rôle : {roles})",
@@ -25228,5 +25229,7 @@
   "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}": "{count, plural, one {# contrôle non exécuté : un plafond a été atteint.} other {# contrôles non exécutés : un plafond a été atteint.}}",
   "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}": "{count, plural, one {# contrôle non exécuté : le plafond par cycle a été atteint.} other {# contrôles non exécutés : le plafond par cycle a été atteint.}}",
   "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}": "{count, plural, one {# contrôle non exécuté : le plafond journalier ou mensuel a été atteint.} other {# contrôles non exécutés : le plafond journalier ou mensuel a été atteint.}}",
-  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# contrôle non exécuté : le modèle n’a pas de prix.} other {# contrôles non exécutés : le modèle n’a pas de prix.}}"
+  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# contrôle non exécuté : le modèle n’a pas de prix.} other {# contrôles non exécutés : le modèle n’a pas de prix.}}",
+  "Decided again once your inventory or a new sighting tells these assets apart": "Réévalué dès que votre inventaire ou une nouvelle observation distingue ces actifs",
+  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{assets, plural, one {# actif porte} other {# actifs portent}} le nom {name}, et le signal ne dit pas s'il s'agit de celui lié à un actif primaire"
 }
