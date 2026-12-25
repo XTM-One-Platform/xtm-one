@@ -59,6 +59,9 @@ APPROVING = [
     ("patch_now", "Patch now, keep the exclusion"),
     ("a", "a) Yes, open the ticket"),
     ("open_ticket", "Open the ticket and hold the reboot until Monday"),
+    ("A", "Open the ticket; the case stays open until the re-test"),
+    ("A", "Yes, create a change request and keep the case open"),
+    ("open_ticket_case_stays_open", None),
 ]
 REFUSING = [
     "do_not_mobilize",
@@ -83,6 +86,12 @@ REFUSING_LABELS = [
     "Close the case",
     "Ask for more evidence",
     "Accept the risk",
+    "The case stays open",
+    "Handled by the owner, keep the case open",
+    "Open ticket stays open",
+    "Open no other ticket; the case stays open",
+    "Open the case without a ticket and keep it open",
+    "Open the ticket if the case stays open",
 ]
 
 

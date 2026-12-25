@@ -397,7 +397,15 @@ _MOBILIZE_EMPTIED = re.compile(
 _TICKET_REFUSED = re.compile(
     r"\b(?:no|without(?: an?| any)?)(?: new)? tickets?\b|\b(?:do not|dont|don t|never) (?:open|create|file|mobili[sz]e)\b"
     r"|^(?:the |a )?(?:ticket|change|fix|remediation|mobili[sz]ation|approval) (?:is )?(?:not\b|later$|unnecessary\b)"
-    r"|\bon hold$|\bstays? open\b|\bkeep (?:it |the case )?open\b"
+    r"|\bon hold$"
+)
+#: The case left as it is: a refusal, unless the option opens on the ticket itself (:data:`_LEADS_WITH_THE_TICKET`).
+_CASE_STAYS_OPEN = re.compile(r"\bstays? open\b|\bkeep (?:it |the case )?open\b")
+#: An option that opens on the ticket: "Open the ticket; the case stays open until the re-test". Not "open no other
+#: ticket", not "open ticket stays open" (the ticket the case has), not "open the ticket if the case stays open".
+_LEADS_WITH_THE_TICKET = re.compile(
+    _OPENS_ON + r"(?!.*\b(?:if|unless)\b)(?:open|create|file|approve)\b(?:(?!\b(?:no|not|without|never)\b)[^,;.])*?"
+    r"\b(?:tickets?|change request)\b(?! stays?\b)"
 )
 
 
@@ -418,7 +426,11 @@ def _refuses_mobilize(text: str) -> bool:
     opened = _OPENS_THE_TICKET.search(text)
     if _MOBILIZE_REFUSED.search(text):
         return opened is None
-    return opened is None and _TICKET_REFUSED.search(text) is not None
+    if opened is not None:
+        return False
+    if _TICKET_REFUSED.search(text):
+        return True
+    return _CASE_STAYS_OPEN.search(text) is not None and _LEADS_WITH_THE_TICKET.search(text) is None
 
 
 def approves_mobilize(option: object, label: object = None) -> bool:
