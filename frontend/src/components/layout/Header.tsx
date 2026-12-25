@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import { Header as HeaderBar, HeaderGroup } from "@filigran/design-system";
 import { useNavigate } from "react-router-dom";
-import { Bell, Check, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogIn, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
+import { Bell, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogIn, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useDismissNotification, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
 import { clearAllTokens } from "@/lib/api";
@@ -16,8 +16,7 @@ import { EmergencyResumeDialog } from "./EmergencyResumeDialog";
 import { AboutDialog } from "./AboutDialog";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { formatTimeAgo } from "@/lib/relative-time";
-import { canMarkAllRead as anyReadable, badgeCount, badgeText, decisionSource, hasUnreadApproval, isWaitingDecision, notificationSubtitle, readsOnOpen } from "@/lib/notification-kinds";
+import { canMarkAllRead as anyReadable, badgeCount, badgeText, decisionSource, hasUnreadApproval, isWaitingDecision, readsOnOpen } from "@/lib/notification-kinds";
 import { waitingForMePath } from "@/lib/task-routes";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useDesktopBridge, useRunnersEnabled } from "@/hooks/useDesktop";
@@ -27,15 +26,66 @@ import { withBasePath } from "@/lib/base-path";
 import { browserDraftStorage, clearAllWizardDrafts } from "@/pages/new-agent-wizard/draft-storage";
 import { ManualTriggerButton } from "./ManualTriggerButton";
 import { GlobalSearch } from "./GlobalSearch";
+import { NotificationBellRow } from "./NotificationBellRow";
 import { useArcade } from "@/components/arcade/arcade-context";
 import { useAICatalogEnabled, usePlatformName } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
+import type { NotificationItem } from "@/types";
 
+/** The glyph of a bell entry's kind. */
+function KindIcon({ item }: { item: NotificationItem }) {
+  const source = decisionSource(item);
+  if (source) {
+    /* One decision kind, one treatment (UX round 1, B1): the same
+       12 px glyph for every source, no opacity animation; only the
+       glyph changes (question for a flow), and an answered decision
+       is dimmed by its colour token (#901). */
+    const Glyph = source === "flow_run" ? MessageCircleQuestion : Hand;
+    return <Glyph className={cn("h-3 w-3 shrink-0", item.unread ? "text-feedback-warning-primary" : "text-default-secondary")} />;
+  }
+  switch (item.kind) {
+    case "analytics_refresh":
+      return <LayoutDashboard className="h-3 w-3 text-accent shrink-0" />;
+    case "flow":
+      return <Workflow className="h-3 w-3 text-filigran-ia-primary shrink-0" />;
+    case "auth_failure":
+      return <ShieldAlert className="h-3 w-3 text-feedback-warning-primary shrink-0" />;
+    case "stale_reference":
+    case "continuation_refused":
+      return <Link2Off className="h-3 w-3 text-feedback-warning-primary shrink-0" />;
+    case "security_audit":
+      return <ShieldAlert className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} />;
+    case "api_key":
+      return <Key className="h-3 w-3 text-feedback-warning-primary shrink-0" />;
+    case "agent_account":
+      return <UserCog className="h-3 w-3 text-accent shrink-0" />;
+    case "run_action_request":
+      return <Hand className="h-3 w-3 text-feedback-warning-primary shrink-0" />;
+    case "reminder":
+      return <AlarmClock className="h-3 w-3 text-accent shrink-0" />;
+    case "agent_message":
+      return <Bot className="h-3 w-3 text-filigran-ia-primary shrink-0" />;
+    case "builtin_tools_outside_allowlist":
+      return <Sparkles className="h-3 w-3 text-accent shrink-0" />;
+    case "shared_agent_lending":
+      return <Users className="h-3 w-3 text-accent shrink-0" />;
+    case "dashboard_alert":
+      return <LayoutDashboard className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} />;
+    case "organization_import":
+      /* A background platform import ended (#5216): failed in the error tone. */
+      return <Database className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-accent")} />;
+    case "integration_sign_in":
+      return <LogIn className="h-3 w-3 text-accent shrink-0" />;
+    case "notice":
+      return <Info className="h-3 w-3 text-accent shrink-0" />;
+    default:
+      return <CheckCircle2 className="h-3 w-3 text-feedback-success-primary shrink-0" />;
+  }
+}
 
 export function Header() {
   useTick(REFETCH_INTERVAL_SLOW); // keep notification timestamps fresh
-  // Notification times in the app language: "à l'instant", not "just now".
-  const { t_i18n, intl } = useFormatter();
+  const { t_i18n } = useFormatter();
   const { data: user } = useMe();
   /* The bell reads the server's feed (`GET /notifications`): the same items,
      routes and read state the companion's Inbox and a phone push use, so a
@@ -93,11 +143,6 @@ export function Header() {
   const markAllRead = useCallback(() => markRead.mutate(), [markRead]);
 
   const markOneRead = useCallback((id: string) => dismissNotification.mutate(id), [dismissNotification]);
-
-  const dismissOne = useCallback((id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    markOneRead(id);
-  }, [markOneRead]);
 
   return (
     /* The library owns the bar itself: its 68px height, the gradient surface at
@@ -184,96 +229,17 @@ export function Header() {
                 </button>
               )}
               <div className="max-h-96 overflow-y-auto">
-                {allNotifs.length > 0 ? allNotifs.map((item) => {
-                  // One decision kind, three sources (#842, S4): the run's hand,
-                  // the flow's question, the work item's hand.
-                  const source = decisionSource(item);
-                  // Pinned until answered: the warning chrome, no read dot, no
-                  // "Mark as read"; opening it does not read it (#991).
-                  const isPinned = isWaitingDecision(item) && item.unread;
-                  const isAnalyticsRefresh = item.kind === "analytics_refresh";
-                  const unread = isPinned || item.unread;
-                  return (
-                    <div
-                      key={item.id}
-                      className={cn(
-                        "px-4 py-3 border-b border-elevation-subtle-soft last:border-0 hover:bg-elevation-hover transition-colors cursor-pointer relative group",
-                        isPinned ? "bg-feedback-warning-primary/[0.05] border-l-2 border-l-feedback-warning-primary/50" : unread && "bg-accent/[0.03]",
-                      )}
-                      /* Opening a notification reads it (#901), except a decision
-                         still waiting, read only by its answer (#991). */
-                      onClick={() => { if (readsOnOpen(item)) markOneRead(item.id); navigate(item.route); setShowNotifs(false); }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {unread && !isPinned && <span className="flex h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
-                          {source ? (
-                            /* One decision kind, one treatment (UX round 1, B1): the same
-                               12 px glyph for every source, no opacity animation; only the
-                               glyph changes (question for a flow), and an answered decision
-                               is dimmed by its colour token (#901). */
-                            source === "flow_run" ? (
-                              <MessageCircleQuestion className={cn("h-3 w-3 shrink-0", item.unread ? "text-feedback-warning-primary" : "text-default-secondary")} />
-                            ) : (
-                              <Hand className={cn("h-3 w-3 shrink-0", item.unread ? "text-feedback-warning-primary" : "text-default-secondary")} />
-                            )
-                          ) : isAnalyticsRefresh ? (
-                            <LayoutDashboard className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "flow" ? (
-                            <Workflow className="h-3 w-3 text-filigran-ia-primary shrink-0" />
-                          ) : item.kind === "auth_failure" ? (
-                            <ShieldAlert className="h-3 w-3 text-feedback-warning-primary shrink-0" />
-                          ) : item.kind === "stale_reference" || item.kind === "continuation_refused" ? (
-                            <Link2Off className="h-3 w-3 text-feedback-warning-primary shrink-0" />
-                          ) : item.kind === "security_audit" ? (
-                            <ShieldAlert className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} />
-                          ) : item.kind === "api_key" ? (
-                            <Key className="h-3 w-3 text-feedback-warning-primary shrink-0" />
-                          ) : item.kind === "agent_account" ? (
-                            <UserCog className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "run_action_request" ? (
-                            <Hand className="h-3 w-3 text-feedback-warning-primary shrink-0" />
-                          ) : item.kind === "reminder" ? (
-                            <AlarmClock className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "agent_message" ? (
-                            <Bot className="h-3 w-3 text-filigran-ia-primary shrink-0" />
-                          ) : item.kind === "builtin_tools_outside_allowlist" ? (
-                            <Sparkles className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "shared_agent_lending" ? (
-                            <Users className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "dashboard_alert" ? (
-                            <LayoutDashboard className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} />
-                          ) : item.kind === "organization_import" ? (
-                            /* A background platform import ended (#5216): failed in the error tone. */
-                            <Database className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-accent")} />
-                          ) : item.kind === "integration_sign_in" ? (
-                            <LogIn className="h-3 w-3 text-accent shrink-0" />
-                          ) : item.kind === "notice" ? (
-                            <Info className="h-3 w-3 text-accent shrink-0" />
-                          ) : (
-                            <CheckCircle2 className="h-3 w-3 text-feedback-success-primary shrink-0" />
-                          )}
-                          <p className={cn("content-compact truncate", isPinned ? "font-semibold text-feedback-warning-primary" : unread ? "font-semibold" : "font-medium text-default-secondary")}>{item.title}</p>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isPinned && <span className="content-caption font-medium text-feedback-warning-primary mr-1">{t_i18n("Action needed")}</span>}
-                          <span className="content-caption text-default-secondary">{formatTimeAgo(intl, item.created_at)}</span>
-                          {unread && !isPinned && (
-                            <Tip content={t_i18n("Mark as read")}>
-                              <button aria-label={t_i18n("Mark as read")} className="hidden group-hover:flex h-4 w-4 items-center justify-center rounded-sm hover:bg-elevation-hover" onClick={(e) => dismissOne(item.id, e)}>
-                                <Check className="h-2.5 w-2.5 text-default-secondary" />
-                              </button>
-                            </Tip>
-                          )}
-                        </div>
-                      </div>
-                      <p className="content-caption text-default-secondary mt-0.5">{notificationSubtitle(item, t_i18n)}</p>
-                      <p className={cn("content-caption mt-0.5 line-clamp-1", isPinned ? "text-feedback-warning-primary" : "text-default-secondary")}>
-                        {item.summary}
-                      </p>
-                    </div>
-                  );
-                }) : (
+                {allNotifs.length > 0 ? allNotifs.map((item) => (
+                  <NotificationBellRow
+                    key={item.id}
+                    item={item}
+                    icon={<KindIcon item={item} />}
+                    /* Opening a notification reads it (#901), except a decision
+                       still waiting, read only by its answer (#991). */
+                    onOpen={() => { if (readsOnOpen(item)) markOneRead(item.id); navigate(item.route); setShowNotifs(false); }}
+                    onMarkRead={() => markOneRead(item.id)}
+                  />
+                )) : (
                   <div className="py-8 text-center">
                     <p className="content-compact text-default-secondary">{t_i18n("No notifications yet")}</p>
                     <p className="content-caption text-default-secondary mt-1">{t_i18n("Completed assignment results and analytics refresh updates will appear here")}</p>

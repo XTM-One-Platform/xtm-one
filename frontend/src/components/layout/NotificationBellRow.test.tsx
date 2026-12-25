@@ -1,0 +1,91 @@
+/**
+ * One entry of the notification bell (#6658): a button the keyboard opens, a cut title and
+ * summary read whole on focus and on hover, and "Mark as read" beside the button.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
+
+import { renderWithProviders } from "@/testing/providers";
+import type { NotificationItem } from "@/types";
+import { NotificationBellRow } from "./NotificationBellRow";
+
+const TITLE = "Nightly report: 4 of 5 sources answered this month";
+const SUMMARY = "Most used by Triage and Digest. The last source answers again tomorrow, or once an administrator raises its limit.";
+
+function item(over: Partial<NotificationItem> = {}): NotificationItem {
+  return {
+    id: "n-1",
+    kind: "notice",
+    created_at: "2026-11-03T10:00:00Z",
+    route: "/profile/quotas",
+    title: TITLE,
+    summary: SUMMARY,
+    subtitle: "Reports",
+    unread: true,
+    ...over,
+  } as NotificationItem;
+}
+
+function cutEverything() {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+}
+
+async function nextFrame() {
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+  });
+}
+
+const entry = () => screen.getByRole("button", { name: /Nightly report/ });
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("NotificationBellRow", () => {
+  it("reads a cut title and a cut summary whole when the entry takes the focus", async () => {
+    cutEverything();
+    renderWithProviders(<NotificationBellRow icon={null} item={item()} onOpen={() => {}} onMarkRead={() => {}} />);
+    act(() => entry().focus());
+    await nextFrame();
+    const [tip] = await screen.findAllByRole("tooltip");
+    expect(tip.textContent).toContain(TITLE);
+    expect(tip.textContent).toContain(SUMMARY);
+  });
+
+  it("draws no tooltip when the texts fit", async () => {
+    renderWithProviders(<NotificationBellRow icon={null} item={item()} onOpen={() => {}} onMarkRead={() => {}} />);
+    act(() => entry().focus());
+    await nextFrame();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("opens from its button, and marks as read without opening", () => {
+    const onOpen = vi.fn();
+    const onMarkRead = vi.fn();
+    renderWithProviders(<NotificationBellRow icon={null} item={item()} onOpen={onOpen} onMarkRead={onMarkRead} />);
+    const markRead = screen.getByRole("button", { name: "Mark as read" });
+    expect(entry().contains(markRead)).toBe(false);
+    fireEvent.click(markRead);
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(entry());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no Mark as read on an entry already read or a decision still waiting", () => {
+    const { rerender } = renderWithProviders(
+      <NotificationBellRow icon={null} item={item({ unread: false })} onOpen={() => {}} onMarkRead={() => {}} />,
+    );
+    expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+    rerender(
+      <NotificationBellRow
+        icon={null}
+        item={item({ kind: "decision", source: "work_item", awaiting_answer: true })}
+        onOpen={() => {}}
+        onMarkRead={() => {}}
+      />,
+    );
+    expect(screen.getByText("Action needed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+  });
+});
