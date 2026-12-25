@@ -15,9 +15,11 @@ import uuid
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy import func, select
 
+from app.api.v1.fleets import transfer_fleet_endpoint
+from app.api.v1.schemas.fleet import FleetTransfer
 from app.models.assignment import Assignment
 from app.models.audit_log import AuditLog
 from app.models.integration import Integration
@@ -77,7 +79,7 @@ async def _world(session: Any) -> dict[str, Any]:
         session.add(WorkItem(title=status, user_id=alice.id, owner_agent_id=lead.id, status=status))
     session.add(SharedState(key="desk", value={}, user_id=alice.id, owner_agent_id=lead.id))
     await session.commit()
-    return {"alice": alice, "bob": bob, "lead": lead, "fleet": fleet, "private": private}
+    return {"alice": alice, "bob": bob, "lead": lead, "dev": dev, "fleet": fleet, "private": private}
 
 
 async def test_the_check_names_all_that_stops_and_changes_nothing() -> None:
@@ -174,14 +176,64 @@ async def test_an_administrator_reads_the_quota_and_the_check_through_the_fleet_
         await session.commit()
         fleet, bob = world["fleet"], world["bob"]
 
-        _defs, executor = build_fleet_tools(str(admin.id))
-        answer = await executor.handler("get_fleet")(fleet_id=str(fleet.id), transfer_check_user_id=str(bob.id))
+        answer = await _tool_check(admin, fleet, bob)
         assert "Nothing was transferred" in answer
         assert all(row.name in answer for row in world["private"])
         assert "12 used of 3000" in answer
 
-        _defs, executor = build_fleet_tools(str(world["alice"].id))
-        answer = await executor.handler("get_fleet")(fleet_id=str(fleet.id), transfer_check_user_id=str(bob.id))
-        assert "quota" not in answer
+        assert "quota" not in await _tool_check(world["alice"], fleet, bob)
         await session.refresh(fleet)
         assert fleet.user_id == world["alice"].id
+
+
+async def _tool_check(user: Any, fleet: Any, new_owner: Any) -> str:
+    _defs, executor = build_fleet_tools(str(user.id))
+    handler = executor.handler("get_fleet")
+    assert handler is not None
+    return str(await handler(fleet_id=str(fleet.id), transfer_check_user_id=str(new_owner.id)))
+
+
+async def test_the_route_checks_then_transfers_with_the_same_impact() -> None:
+    async with _database() as session:
+        world = await _world(session)
+        alice, fleet = world["alice"], world["fleet"]
+        fleet_id, bob_id = str(fleet.id), str(world["bob"].id)
+        request = Request({"type": "http", "headers": [], "client": None})
+
+        asked = FleetTransfer(user_id=bob_id, check_only=True)
+        checked = await transfer_fleet_endpoint(fleet_id, asked, request, user=alice, db=session)
+        assert checked.transferred is False and checked.impact is not None
+        assert len(checked.impact.integrations) == 12
+        assert checked.fleet.user_id == str(alice.id)
+        await session.commit()
+        await session.refresh(fleet)
+        assert fleet.user_id == alice.id
+
+        asked = FleetTransfer(user_id=bob_id, keep_access=False)
+        done = await transfer_fleet_endpoint(fleet_id, asked, request, user=alice, db=session)
+        assert done.transferred is True
+        assert done.impact == checked.impact
+
+
+async def test_an_item_handed_over_inside_the_fleet_is_not_counted_as_left_behind() -> None:
+    async with _database() as session:
+        world = await _world(session)
+        alice, lead, dev = world["alice"], world["lead"], world["dev"]
+        # Lead holds a handover to Dev and both move: Dev still reads what Lead handed it.
+        session.add(
+            WorkItem(
+                title="handed", user_id=alice.id, owner_agent_id=dev.id, created_by_agent_id=lead.id, status="open"
+            )
+        )
+        session.add(WorkItem(title="by hand", user_id=alice.id, owner_agent_id=dev.id, status="open"))
+        await session.commit()
+        result = await check_fleet_transfer(
+            session,
+            actor=alice,
+            fleet=world["fleet"],
+            new_owner_id=str(world["bob"].id),
+            keep_access=False,
+            include_agents=True,
+        )
+        assert result.impact is not None
+        assert result.impact.open_work_items == 2

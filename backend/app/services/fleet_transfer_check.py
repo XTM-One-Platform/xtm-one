@@ -41,9 +41,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Text, cast, func, literal, or_, select
+from sqlalchemy import Text, and_, cast, false, func, or_, select
 
-from app.api.v1.helpers import get_user_group_ids, shared_with_user_column_clause, user_visible_filter
+from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -220,10 +220,22 @@ async def _cut_automations(
 async def _left_behind(db: AsyncSession, agent_ids: list[uuid.UUID], former_owner_id: uuid.UUID) -> tuple[int, int]:
     """``(open work items, active shared state entries)`` filed under the former owner, in no workspace.
 
-    An agent keeps reading an item the former owner filed while they may still
-    open the agent (the hand-off grant); a shared state entry has no such grant.
+    An agent keeps reading an item the former owner filed on a hand-off grant
+    (``work_item._handed_to_clause``); a shared state entry has no such grant.
     """
-    still_opens = select(Agent.id).where(shared_with_user_column_clause(Agent, literal(former_owner_id)))
+    from app.services.company_managed_writes import agent_writer
+    from app.services.work_item import _handed_to_clause
+
+    unread = [
+        and_(
+            WorkItem.owner_agent_id == agent_id,
+            # An item no agent created compares to NULL: not handed.
+            func.coalesce(_handed_to_clause(agent_writer(is_company_managed=False, agent_id=agent_id)), false()).is_(
+                False
+            ),
+        )
+        for agent_id in agent_ids
+    ]
     items = await db.execute(
         select(func.count())
         .select_from(WorkItem)
@@ -231,8 +243,7 @@ async def _left_behind(db: AsyncSession, agent_ids: list[uuid.UUID], former_owne
             WorkItem.user_id == former_owner_id,
             WorkItem.workspace_id.is_(None),
             WorkItem.is_company_managed.is_(False),
-            WorkItem.owner_agent_id.in_(agent_ids),
-            WorkItem.owner_agent_id.not_in(still_opens),
+            or_(*unread),
             WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
         )
     )

@@ -2491,7 +2491,7 @@ def build_fleet_tools(
                     "fleet_id": fleet_ref,
                     "transfer_check_user_id": {
                         "type": "string",
-                        "description": "User id: answer what giving them the fleet would stop; transfers nothing.",
+                        "description": "User id: only answer what giving it to them stops.",
                     },
                 },
                 "required": ["fleet_id"],
@@ -2682,10 +2682,10 @@ def build_fleet_tools(
                 "type": "object",
                 "properties": {
                     "fleet_id": fleet_ref,
-                    "agent_id": {"type": "string", "description": "The home member to move (agent id)."},
+                    "agent_id": {"type": "string", "description": "The home member."},
                     "parent_agent_id": {
                         "type": "string",
-                        "description": "The home member it reports to (agent id); empty or null for top level.",
+                        "description": "A home member; empty or null for top level.",
                     },
                     "role_label": {
                         "type": "string",
@@ -2706,10 +2706,10 @@ def build_fleet_tools(
                 "type": "object",
                 "properties": {
                     "fleet_id": fleet_ref,
-                    "agent_id": {"type": "string", "description": "The home member to move (agent id)."},
+                    "agent_id": {"type": "string", "description": "The home member."},
                     "target_fleet_id": {
                         "type": "string",
-                        "description": "The fleet it joins, as list_fleets shows it.",
+                        "description": "The fleet it joins.",
                     },
                 },
                 "required": ["fleet_id", "agent_id", "target_fleet_id"],

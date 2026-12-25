@@ -986,6 +986,70 @@ class FleetTransfer(BaseModel):
     keep_access: bool = False
     #: Move the home member agents the former owner owns with the fleet.
     include_agents: bool = True
+    #: Answer what the transfer would stop, without making it.
+    check_only: bool = False
+
+
+class LostIntegrationOut(BaseModel):
+    """An integration the agents that move can no longer use."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    provider: str
+    agents: list[str]
+
+
+class LostHandoverOut(BaseModel):
+    """A handover the transfer deactivates; a name is null for an agent the caller cannot open."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    from_agent: str | None
+    to_agent: str | None
+
+
+class CutAutomationOut(BaseModel):
+    """An automation that stops hearing what starts it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    agent: str
+    automation: str
+    #: ``administrator_scope``: it hears every event only for an administrator;
+    #: ``integration``: the integration it listens to is lost.
+    reason: str
+
+
+class QuotaOutlookOut(BaseModel):
+    """The new owner's agentic allowance for the current period; ``limit`` null: no limit."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    limit: int | None
+    used: int
+    period: str
+    shared_pool: bool
+
+
+class FleetTransferImpactOut(BaseModel):
+    """What the transfer of a fleet stops (``services/fleet_transfer_check.py``)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    #: The fleet's workspace, when the new owner cannot open it.
+    workspace: str | None
+    integrations: list[LostIntegrationOut]
+    handovers: list[LostHandoverOut]
+    automations: list[CutAutomationOut]
+    #: Filed under the former owner in no workspace, unread by the agents once they run for the new owner.
+    open_work_items: int
+    shared_states: int
+    #: Runs of the agents that move in the last 30 days.
+    recent_runs: int
+    #: Null unless the caller is an administrator, or when it cannot be read.
+    quota: QuotaOutlookOut | None
 
 
 class FleetTransferResponse(BaseModel):
@@ -996,6 +1060,8 @@ class FleetTransferResponse(BaseModel):
     agents_transferred: list[str]
     agents_kept: list[str]
     warnings: list[str]
+    #: What the transfer stops, or would stop with ``check_only``; null when the fleet already has this owner.
+    impact: FleetTransferImpactOut | None = None
 
 
 class FleetFork(BaseModel):
