@@ -666,6 +666,73 @@ async def _list_once(sandbox: Any, command: str, listing_path: str, detail: str)
     return await _read_helper_json(sandbox, listing_path, action="list", result=result, detail=detail)
 
 
+async def read_contents(
+    session: WorkspaceSession,
+    workspace_id: uuid.UUID,
+    wanted: list[ManifestEntry],
+    *,
+    concurrency: int,
+    error: type[Exception],
+) -> tuple[list[ManifestEntry], dict[str, bytes]]:
+    """The contents of *wanted*, one read per distinct content: the entries really read, and their bytes by sha256.
+
+    A write of the workspace drops the contents it released, so a list read
+    just before can name one that is gone. The manifest is then read again
+    once and each path that named it is resolved on its own (several paths may
+    have shared the content and hold different ones now): its current entry
+    takes its place, and a path removed meanwhile is left out. Any other failed
+    read is tried once more on the same content. What still fails raises
+    *error*, naming the file: a TaskGroup's own message ("1 sub-exception")
+    names nothing.
+    """
+    from app.services.file_storage import FileNotFoundInStorageError
+
+    blobs: dict[str, bytes] = {}
+    gate = asyncio.Semaphore(concurrency)
+
+    async def read(entry: ManifestEntry, gone: set[str] | None) -> None:
+        async with gate:
+            for attempt in range(1, BLOB_READ_ATTEMPTS + 1):
+                try:
+                    blobs[entry.sha256] = await session.store.read_blob(workspace_id, entry.sha256)
+                    return
+                except Exception as exc:
+                    if isinstance(exc, FileNotFoundInStorageError) and gone is not None:
+                        gone.add(entry.sha256)
+                        return
+                    if attempt == BLOB_READ_ATTEMPTS:
+                        raise error(
+                            f"{entry.path} could not be read from the workspace store "
+                            f"({format_exception_message(exc)}, after {attempt} attempts)"
+                        ) from exc
+
+    async def read_all(entries: list[ManifestEntry], gone: set[str] | None) -> None:
+        # The first path of each distinct content: the file a failed read is named by.
+        first: dict[str, ManifestEntry] = {}
+        for entry in entries:
+            if entry.sha256 not in blobs:
+                first.setdefault(entry.sha256, entry)
+        try:
+            async with asyncio.TaskGroup() as reads:
+                for entry in first.values():
+                    reads.create_task(read(entry, gone))
+        except BaseExceptionGroup as group:
+            raise first_leaf(group) from group
+
+    gone: set[str] = set()
+    await read_all(wanted, gone)
+    if not gone:
+        return wanted, blobs
+    current = await session.entries(refresh=True)
+    held = [
+        current[entry.path] if entry.sha256 in gone else entry
+        for entry in wanted
+        if entry.sha256 not in gone or entry.path in current
+    ]
+    await read_all(held, None)
+    return held, blobs
+
+
 async def reconcile(
     sandbox: Any, session: WorkspaceSession, entries: dict[str, ManifestEntry], *, ignore: list[str] | None = None
 ) -> RemoteState:
@@ -687,33 +754,21 @@ async def reconcile(
     extra = [path for path in stale if path not in entries]
     state = RemoteState(entries=dict(entries))
     blobs: dict[str, bytes] = {}
-    gate = asyncio.Semaphore(BLOB_READ_CONCURRENCY)
-    # The first path of each distinct content: the file a failed read is named by.
-    first_path: dict[str, str] = {}
-    for entry in wanted:
-        first_path.setdefault(entry.sha256, entry.path)
-
-    async def read(sha256: str) -> None:
-        # One more try for a read that failed, then the failure names the file:
-        # a TaskGroup's own message ("1 sub-exception") names nothing.
-        async with gate:
-            for attempt in range(1, BLOB_READ_ATTEMPTS + 1):
-                try:
-                    blobs[sha256] = await session.store.read_blob(record.id, sha256)
-                    return
-                except Exception as exc:
-                    if attempt == BLOB_READ_ATTEMPTS:
-                        raise UploadReadError(
-                            f"{first_path[sha256]} could not be read from the workspace store "
-                            f"({format_exception_message(exc)}, after {attempt} attempts)"
-                        ) from exc
-
-    try:
-        async with asyncio.TaskGroup() as reads:
-            for sha256 in first_path:
-                reads.create_task(read(sha256))
-    except BaseExceptionGroup as group:
-        raise first_leaf(group) from group
+    if wanted and record is not None:
+        asked = wanted
+        wanted, blobs = await read_contents(
+            session, record.id, asked, concurrency=BLOB_READ_CONCURRENCY, error=UploadReadError
+        )
+        # The baseline is what was really sent: with the entry given kept, collect would report a
+        # file replaced meanwhile as the command's change, and saving it would undo the later write.
+        sent = {entry.path: entry for entry in wanted}
+        state.entries.update(sent)
+        for entry in asked:
+            if entry.path not in sent:
+                # Removed meanwhile: out of the baseline, and out of the container when an older copy is there.
+                del state.entries[entry.path]
+                if entry.path in stale:
+                    extra.append(entry.path)
     parts = _upload_parts(wanted, blobs)
     for index, part in enumerate(parts):
         buffer = io.BytesIO()

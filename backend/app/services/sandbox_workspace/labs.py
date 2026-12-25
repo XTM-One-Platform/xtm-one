@@ -61,7 +61,7 @@ from app.services.sandbox_workspace import licences, model_keys, preview
 from app.services.sandbox_workspace.commands import IGNORED_PATTERNS
 from app.services.sandbox_workspace.kube import ExecResult, KubeClient, KubeError
 from app.services.sandbox_workspace.paths import is_under, normalize
-from app.services.sandbox_workspace.remote import first_leaf
+from app.services.sandbox_workspace.remote import first_leaf, read_contents
 from app.services.sandbox_workspace.services import (
     DEFAULT_LOG_LINES,
     MAX_LOG_CHARS,
@@ -111,8 +111,6 @@ _COPY_ATTEMPTS = 2
 #: Seconds before the second copy when the API server refused the first exec stream (a 404 on a pod it
 #: has not caught up with yet, around a worker loss).
 _COPY_REFUSED_PAUSE_SECONDS = 3.0
-#: Tries of one blob read while the checkout is archived for a lab.
-_BLOB_READ_ATTEMPTS = 2
 #: Delete calls a stop makes before it reads the pod (a timeout under load is transient).
 _STOP_ATTEMPTS = 2
 _NAME_RE = re.compile(r"[^a-z0-9-]+")
@@ -357,42 +355,17 @@ async def checkout_archive(
     record = await workspace.record(create=False) if entries else None
     if record is None:
         return _tar([]), 0
-    paths = [
-        path
+    wanted = [
+        entries[path]
         for path in sorted(entries)
         if is_under(path, checkout) and not _ignored(path) and (since is None or entries[path].mtime >= since)
     ]
     # One read per distinct content, _ARCHIVE_READ_CONCURRENCY at a time: in
     # sequence, a 6,000-file checkout spent about 200 s here before a lab started.
-    blobs: dict[str, bytes] = {}
-    gate = asyncio.Semaphore(_ARCHIVE_READ_CONCURRENCY)
-    # The first path of each distinct content: the file a failed read is named by.
-    first_path: dict[str, str] = {}
-    for path in paths:
-        first_path.setdefault(entries[path].sha256, path)
-
-    async def read(sha256: str) -> None:
-        # One more try for a blob read that failed (a store hiccup under 32 parallel reads), then the
-        # failure names the file: a TaskGroup's own message ("1 sub-exception") names nothing (#10928).
-        async with gate:
-            for attempt in range(1, _BLOB_READ_ATTEMPTS + 1):
-                try:
-                    blobs[sha256] = await workspace.store.read_blob(record.id, sha256)
-                    return
-                except Exception as exc:
-                    if attempt == _BLOB_READ_ATTEMPTS:
-                        raise ArchiveReadError(
-                            f"{first_path[sha256]} could not be read from the workspace store "
-                            f"({format_exception_message(exc)}, after {attempt} attempts)"
-                        ) from exc
-
-    try:
-        async with asyncio.TaskGroup() as reads:
-            for sha256 in first_path:
-                reads.create_task(read(sha256))
-    except BaseExceptionGroup as group:
-        raise first_leaf(group) from group
-    return _tar([(path, entries[path].mtime, blobs[entries[path].sha256]) for path in paths]), len(paths)
+    held, blobs = await read_contents(
+        workspace, record.id, wanted, concurrency=_ARCHIVE_READ_CONCURRENCY, error=ArchiveReadError
+    )
+    return _tar([(entry.path, entry.mtime, blobs[entry.sha256]) for entry in held]), len(held)
 
 
 class ArchiveReadError(RuntimeError):
