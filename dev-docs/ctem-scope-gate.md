@@ -75,6 +75,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.
+  The source, version and held rechecks due in a run share its 240 s
+  (`RECHECK_WALL_SECONDS`, #6607): each gets an equal part of the time left when
+  it starts, and the time one leaves unused goes to those that were cut. The held
+  and version rechecks stay owed the same way (`held_recheck_pending`,
+  `version_recheck_pending`) when they are cut by the time or the round cap, fail
+  or are interrupted, and the pass then reads `partial`. `version_recheck_pending`
+  holds a position, never a list of products: `since` (the signals decided before
+  it are to decide), `after` (the last candidate read) and `again` (software was
+  written while it was owed). The next run takes it even when it changed no
+  software, on the products of its source in the stored inventory (the operating
+  systems of its devices included) and those of its own read, from that position;
+  when the candidates run out and `again` is set, it goes over them once more from
+  the oldest. A frequent read therefore never sends it back before it reached the
+  end.
   A run cut under the recheck (#4329: a worker shutdown cancels it, its
   connection closes inside a savepoint) ends there instead of logging a recheck
   warning: its writes roll back, the sync row records `interrupted: true`,
@@ -256,6 +270,21 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   device with no full build, or on a line no fix names, stays family-only and
   unverified (`version_not_verified`). The rule bump makes the lookup retry pass
   decide the held backlog again.
+- macOS against the fix (#6609, version rule 6609): the release line of macOS is
+  its major number (`10.x` before macOS 11). A reference to macOS itself (the bare
+  family or its CPE, `names_macos`) compares the `os_version` of each device
+  (`27.0.1 (26A434)`, Defender's `Tahoe 26.5`) with the fix of that major: `26.5.2`
+  with `26.7.2`, never with `27.2` or `15.8.4`. Below it the hop is `below_fix`; at
+  or above it the hop stays, marked `version_not_affected`, and the device counts in
+  `not_affected` of the totals. A major no fix names, or a named version whose missing
+  number would decide (`Tahoe 26.7` against `26.7.2`), is unknown. The case versions
+  (`FixResolver`) and the CPE path use the same functions (`ctem_fixed_version`).
+  Only the fixes of macOS are compared (`macos_fixes`): one CVE often covers iOS,
+  Safari and macOS on the same major number, so a fix that names no product counts
+  only when macOS is the signal's only product. With none, the upper bounds of the
+  macOS entries of `evidence.software_versions` are read. A sync that changes
+  `os_version` alone rechecks the parked signals naming that OS
+  (`version_recheck_products`).
 
 ## 2. Reconcile
 
@@ -335,7 +364,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `reach(..., fixed_version=...)`. The decision records
    `reconcile.fixed_versions`, `reconcile.fixed_version_source` (`evidence`,
    `opencti_remediates`, `course_of_action`, `none`) and `reconcile.fix_lookup`
-   (`null` when not taken). With no fix known anywhere the signal stays
+   (`null` when not needed). A fix the decision needs that no cache holds, on a
+   pass that takes no remote read, is `not read` (#6609): the decision is
+   incomplete, so a re-sighting keeps the verdict taken with the fix, and a
+   sighting that changed a gate field makes the signal due for a decision with
+   its reads. With no fix known anywhere the signal stays
    `version_not_verified` as before; a fix read that failed marks the held
    decision `incomplete` and `recheck_lookup_failed` retries it, and a
    `version_not_verified` decision with no `fixed_version_source` (taken by a
@@ -371,6 +404,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    an open `new`, `analyzing` or `waiting_decision` case whose every signal
    leaves on that recorded inference (a gate held by a person gets the close
    proposed instead), cancelling its pending decision.
+   **What counts as a version** (#6622, `states_version`, `has_version_fact`):
+   a running or installed version holds a digit and does not open by saying it
+   is unknown, so `unknown`, `not read` or `N/A` states nothing.
+   `version_basis` alone says the version was read only for `read`,
+   `verified`, `confirmed`, `observed`, `measured`, `exact`, `range`,
+   `below_fix` and `release_named` (`READ_VERSION_BASES`; case, `_` and `-`
+   ignored); any other value counts as not read. A basis that says `unknown`
+   or `not read` is believed over the version beside it. The rule is the same
+   whatever the intake tool, and signals already decided are not moved.
    **An agent's row with no version is a candidate** (#5986): a
    `new_vulnerability` signal recorded through the signal tool
    (`recorded_via: tool`) whose evidence names a host but states no version

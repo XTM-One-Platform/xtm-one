@@ -13,11 +13,13 @@
 
 """The module checkers' check reports and agentic findings (#101 S15c, ``dev-docs/platform-health.md`` 13.6).
 
-A module checker ends its round with ``record_module_check_report``: every check of its
-playbook with a verdict (``pass``, ``warn``, ``fail``, ``not_run``) and the evidence it
-read. :func:`clean_checks` bounds what the model sent; :func:`apply_verdicts` turns each
-verdict into the life of the agentic finding ``<module>.agentic.<check>`` of that
-registration:
+A module checker stores its verdicts with ``record_module_check_report`` as it reaches them:
+each check of its playbook with a verdict (``pass``, ``warn``, ``fail``, ``not_run``) and the
+evidence it read, merged by check id into the cycle's one report. Once the cycle is closed,
+:func:`complete_report` adds the checks never reported as ``not_run``, so a round its ceiling
+stopped keeps what it did (#6606). :func:`clean_checks` bounds what the model sent;
+:func:`apply_verdicts` turns each verdict into the life of the agentic finding
+``<module>.agentic.<check>`` of that registration:
 
 * ``warn`` opens or refreshes it as a warning, ``fail`` as a critical, at once: the
   round already is the confirming read, so the engine's two-read rule does not apply;
@@ -38,15 +40,21 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import logging
 import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.health import HealthCycle
+    from app.models.health_module_analyst import HealthModuleCheckReport
+
+logger = logging.getLogger(__name__)
 
 #: The most checks one report holds (the playbooks hold 8 to 12, section 13.4).
 MAX_CHECKS: Final = 30
@@ -68,6 +76,19 @@ AGENTIC_SEGMENT: Final = "agentic"
 CHECK_LOGIC_KEY: Final = "check_logic"
 #: Evidence older than this is too old to act on without a new round (Analyse now).
 MAX_EVIDENCE_AGE: Final = timedelta(hours=24)
+#: Entry key of a check the server recorded as not run: the code of what stopped the round.
+STOPPED_BY_KEY: Final = "stopped_by"
+#: :data:`STOPPED_BY_KEY` of a round no ceiling stopped (it failed, timed out or ended by itself).
+STOPPED_ROUND_ENDED: Final = "round_ended"
+#: The reason stored with each code; the page words the code itself in the reader's language.
+STOPPED_REASONS: Final[dict[str, str]] = {
+    "cycle_ceiling_reached": "The round stopped before this check: its ceiling per cycle is reached.",
+    "ceiling_reached": "The round stopped before this check: the daily or monthly ceiling is reached.",
+    "ceiling_not_set": "The round stopped before this check: a ceiling is not set.",
+    "no_price": "The round stopped before this check: the model has no price.",
+    "budget_reached": "The round stopped before this check: a ceiling is reached.",
+    STOPPED_ROUND_ENDED: "The round ended without a verdict on this check.",
+}
 
 
 #: The one module checks skill (#1943): shared rules and report, then one ``## <Label>`` section per module.
@@ -99,6 +120,16 @@ def module_playbook(module: str) -> str:
         if current is not None:
             current.append(line)
     return "".join(shared) + "".join(own) if own else ""
+
+
+def playbook_check_ids(module: str) -> list[str]:
+    """The check ids of *module*'s playbook, in its order; empty when they cannot be read."""
+    try:
+        text = module_playbook(module)
+    except (OSError, UnicodeDecodeError):
+        logger.exception("Platform Health: the check list of %s could not be read", module)
+        return []
+    return re.findall(r"^\| `([a-z][a-z0-9_]*)` \|", text, flags=re.MULTILINE)
 
 
 @functools.cache
@@ -252,9 +283,14 @@ def clean_checks(checks: Any) -> list[CheckVerdict]:
 
 def counts(verdicts: list[CheckVerdict]) -> dict[str, int]:
     """The report counts: ``passed``, ``warned``, ``failed``, ``not_run``."""
+    return entry_counts([{"verdict": v.verdict} for v in verdicts])
+
+
+def entry_counts(entries: list[dict[str, Any]]) -> dict[str, int]:
+    """The report counts of stored *entries*."""
     tally = {"pass": 0, "warn": 0, "fail": 0, "not_run": 0}
-    for v in verdicts:
-        tally[v.verdict] += 1
+    for entry in entries:
+        tally[str(entry["verdict"])] += 1
     return {"passed": tally["pass"], "warned": tally["warn"], "failed": tally["fail"], "not_run": tally["not_run"]}
 
 
@@ -324,6 +360,150 @@ async def apply_verdicts(
     return finding_ids, tally
 
 
+def open_cycle_ids() -> Any:
+    """The cycles still open: their reports hold the verdicts reached so far, not a finished round."""
+    from sqlalchemy import select
+
+    from app.models.health import HealthCycle
+
+    return select(HealthCycle.id).where(HealthCycle.status == "open")
+
+
+def merge_entries(stored: list[dict[str, Any]], newer: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*stored* with each entry of *newer* in place of the one with its check id, or after the others."""
+    merged = {str(entry.get("id")): entry for entry in stored}
+    merged.update({str(entry.get("id")): entry for entry in newer})
+    return list(merged.values())
+
+
+def write_entries(row: HealthModuleCheckReport, entries: list[dict[str, Any]]) -> dict[str, int]:
+    """Put *entries* on the report *row* with their counts, which it returns."""
+    tally = entry_counts(entries)
+    row.checks = entries
+    row.passed, row.warned = tally["passed"], tally["warned"]
+    row.failed, row.not_run = tally["failed"], tally["not_run"]
+    return tally
+
+
+async def locked_report(
+    db: AsyncSession, *, cycle_id: uuid.UUID, registration_id: uuid.UUID, module: str
+) -> tuple[HealthModuleCheckReport, bool]:
+    """The one report of *cycle_id*, created empty when missing, locked; and whether it was created.
+
+    Two calls of one turn may run at once: each waits for the other's verdicts and adds its own.
+    """
+    from sqlalchemy import select
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.health_module_analyst import HealthModuleCheckReport
+
+    created = await db.execute(
+        pg_insert(HealthModuleCheckReport)
+        .values(id=uuid.uuid4(), cycle_id=cycle_id, registration_id=registration_id, module=module)
+        .on_conflict_do_nothing(index_elements=["cycle_id"])
+        .returning(HealthModuleCheckReport.id)
+    )
+    is_new = created.scalar_one_or_none() is not None
+    row = (
+        await db.execute(
+            select(HealthModuleCheckReport)
+            .where(HealthModuleCheckReport.cycle_id == cycle_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    return row, is_new
+
+
+def _stop_code(cycle: HealthCycle) -> str | None:
+    """The ceiling that stopped *cycle*'s round, ``None`` when no ceiling did."""
+    from app.services.health.module_analyst_ceiling import UNENFORCEABLE_REFUSALS
+
+    if cycle.status == "budget_reached":
+        return cycle.stop_reason or "budget_reached"
+    return cycle.stop_reason if cycle.stop_reason in UNENFORCEABLE_REFUSALS else None
+
+
+async def complete_report(db: AsyncSession, cycle: HealthCycle) -> None:
+    """Finish the report of a closed module checker *cycle*: the checks it never reported are ``not_run``.
+
+    Written by the server, no model call (#6606). A round a ceiling stopped always gets its
+    report, even before its first verdict; a round that ended another way (failed, timed out,
+    ended by itself) gets it completed only when it stored a verdict. A check list that cannot
+    be read adds nothing: the digest says the report is incomplete. Flushed, safe to run again.
+    """
+    from sqlalchemy import select
+
+    from app.models.health_module_analyst import HealthModuleCheckReport
+    from app.models.platform_registration import PlatformRegistration
+    from app.services.health.identity import MODULE_CHECKER_ROLES
+
+    if cycle.specialist not in MODULE_CHECKER_ROLES or cycle.target_type != "module" or cycle.target_id is None:
+        return
+    closed_at = cycle.closed_at or datetime.now(UTC)
+    stop = _stop_code(cycle)
+    module = await db.scalar(select(HealthModuleCheckReport.module).where(HealthModuleCheckReport.cycle_id == cycle.id))
+    if module is None:
+        if stop is None:
+            return
+        module = await db.scalar(
+            select(PlatformRegistration.platform_identifier).where(PlatformRegistration.id == cycle.target_id)
+        )
+        if module is None or not playbook_check_ids(module):
+            return
+    row, created = await locked_report(db, cycle_id=cycle.id, registration_id=cycle.target_id, module=module)
+    if created:
+        row.started_at = cycle.opened_at
+    row.finished_at = closed_at
+    ids = playbook_check_ids(module)
+    stored = list(row.checks or [])
+    reported = {str(entry.get("id")) for entry in stored}
+    code = stop or STOPPED_ROUND_ENDED
+    missing = [
+        CheckVerdict(
+            check=check, verdict="not_run", reason=STOPPED_REASONS.get(code, STOPPED_REASONS["budget_reached"])
+        )
+        for check in ids
+        if check not in reported
+    ]
+    if missing:
+        finding_ids, _ = await apply_verdicts(
+            db, module=module, registration_id=cycle.target_id, verdicts=missing, now=closed_at
+        )
+        logic = check_logic_version(module)
+        added = [
+            {**v.as_entry(finding_id, logic), STOPPED_BY_KEY: code}
+            for v, finding_id in zip(missing, finding_ids, strict=True)
+        ]
+        rank = {check: position for position, check in enumerate(ids)}
+        write_entries(row, sorted([*stored, *added], key=lambda entry: rank.get(str(entry.get("id")), len(ids))))
+    await db.flush()
+
+
+async def cut_registrations(db: AsyncSession, *, since: datetime) -> set[uuid.UUID]:
+    """The registrations whose newest round opened from *since* on was stopped by a ceiling with checks not run."""
+    from sqlalchemy import select
+
+    from app.models.health import HealthCycle
+    from app.models.health_module_analyst import HealthModuleCheckReport
+
+    rows = (
+        await db.execute(
+            select(HealthCycle.target_id, HealthCycle.status, HealthModuleCheckReport.checks)
+            .outerjoin(HealthModuleCheckReport, HealthModuleCheckReport.cycle_id == HealthCycle.id)
+            .where(HealthCycle.target_type == "module", HealthCycle.opened_at >= since)
+            .order_by(HealthCycle.target_id, HealthCycle.opened_at.desc())
+            .distinct(HealthCycle.target_id)
+        )
+    ).all()
+    return {
+        row.target_id
+        for row in rows
+        if row.status == "budget_reached"
+        and (row.checks is None or any(entry.get(STOPPED_BY_KEY) for entry in row.checks))
+    }
+
+
 #: The most failing checks listed per module in the weekly digest's Modules part.
 WEEKLY_MOST_FAILED: Final = 5
 
@@ -334,7 +514,8 @@ async def weekly_module_summary(db: AsyncSession, *, since: datetime, until: dat
     Read from the stored reports only (finished in ``[since, until)``), so the digest's
     figures are the reports' own and never a model's count. ``rounds`` is the number of
     reports, ``registrations`` the registrations they cover; ``most_failed`` ranks the
-    checks by the rounds that failed them (warn counted apart), ties by check id.
+    checks by the rounds that failed them (warn counted apart), ties by check id. A round
+    still running is left out: it is counted once, in the window it closes in.
     """
     from sqlalchemy import select
 
@@ -343,7 +524,9 @@ async def weekly_module_summary(db: AsyncSession, *, since: datetime, until: dat
     rows = (
         await db.execute(
             select(HealthModuleCheckReport).where(
-                HealthModuleCheckReport.finished_at >= since, HealthModuleCheckReport.finished_at < until
+                HealthModuleCheckReport.finished_at >= since,
+                HealthModuleCheckReport.finished_at < until,
+                HealthModuleCheckReport.cycle_id.not_in(open_cycle_ids()),
             )
         )
     ).scalars()

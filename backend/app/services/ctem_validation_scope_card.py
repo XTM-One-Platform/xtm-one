@@ -199,7 +199,7 @@ async def complete_gate_ask(
         return ask
     from app.services.ctem_validation_scenario import is_atomic_gate, is_scoped_gate
 
-    if is_atomic_gate(payload) or is_scoped_gate(payload):
+    if is_atomic_gate(payload) or is_scoped_gate(payload, ask):
         return ask
     from app.models.ctem_case import CtemCase
     from app.services import ctem_case_asset_retire, ctem_validation_scopes, ctem_validation_targets

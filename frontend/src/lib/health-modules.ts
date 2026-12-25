@@ -54,6 +54,7 @@ export const HEALTH_CHECK_TITLES = {
   "opencrq.heartbeat": "OpenCRQ heartbeat missing",
   "opencrq.job_failing": "OpenCRQ job failing",
   "opencti.connector_errors": "OpenCTI connector in error",
+  "opencti.connector_restarting": "OpenCTI connector keeps restarting",
   "opencti.connector_stale": "OpenCTI connector stale",
   "opencti.heartbeat": "OpenCTI heartbeat missing",
   "opencti.ingestion_lag": "OpenCTI ingestion lagging",
@@ -126,6 +127,7 @@ const HEALTH_EVIDENCE_LABELS = {
   last_completed_at: "Last completed",
   last_error: "Last error",
   last_heartbeat_at: "Last heartbeat",
+  last_started_at: "Last start",
   last_success_at: "Last good push",
   last_triggered_at: "Last triggered",
   limit: "Run limit",
@@ -164,6 +166,7 @@ const HEALTH_EVIDENCE_LABELS = {
   score: "Score",
   signals: "Signals",
   source: "Source",
+  starts_last_hour: "Starts in the last hour",
   state: "State",
   status: "Status",
   // The tenant name of a per-tenant OpenAEV or OpenCRQ finding (#2992); its id is never shown.
@@ -225,6 +228,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "opencrq.heartbeat": "Check that OpenCRQ is running and reaches XTM One (XTM_ONE__URL and XTM_ONE__TOKEN on the OpenCRQ side, PLATFORM_REGISTRATION_TOKEN here).",
   "opencrq.job_failing": "Open the job in OpenCRQ, read the error of its last run and retry it once the cause is fixed.",
   "opencti.connector_errors": "Open the connector's works in OpenCTI and fix the cause of the errors.",
+  "opencti.connector_restarting":
+    "Read the logs of the connector's container for the error that stops it. If the connector is meant to exit after each run, set CONNECTOR_RUN_AND_TERMINATE to true on it.",
   "opencti.connector_stale": "Restart the connector or check its logs; it has stopped reporting to OpenCTI.",
   "opencti.heartbeat": "Check that OpenCTI is running and reaches XTM One (XTM_ONE_URL and XTM_ONE_TOKEN on the OpenCTI side, PLATFORM_REGISTRATION_TOKEN here).",
   "opencti.ingestion_lag": "Add OpenCTI workers or check the broker: ingestion is falling behind.",

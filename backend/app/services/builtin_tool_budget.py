@@ -209,7 +209,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: only, a part with words is reported as not read, never dropped silently; total 516,172 on 21 Dec 2026).
 #: Raised to 516_550 for the history arguments of ``get_ctem_case`` (#6473: a case's history is paged past its
 #: newest 20 entries, by kind or by entry id; total 516,525 on 22 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 516_550
+#: Raised to 516_700 for the version fields of ``side_findings`` on ``update_ctem_case`` (#6622: a side finding
+#: with no running version is held, and nothing asked for it; on 25 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 516_700
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

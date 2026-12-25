@@ -3411,12 +3411,7 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "contract, the approved targets and content), launch it (action launch), then record it on the "
     "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
-    "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
-    "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
-    "its card keeps your question and options. A gate scoped to named steps carries validation_scope "
-    "steps (with planned_steps, retest_ids or approved_inject_ids), and one that only builds or prepares "
-    "steps carries validation_scope build: its card keeps your question, options and recommendation, "
-    "with no stock launch, and a launch stays a separate gate."
+    "injects, a recurrence or a contract without atomic testing keep the scenario path."
 )
 #: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
 #: it, the recorded one leads the card instead of an unread warning.
@@ -3818,9 +3813,11 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
     "'no case' without that read. Record every side finding in update_ctem_case side_findings "
-    "(subject, subject_kind, trigger_path, source, evidence, cves), never only in a note: each becomes a "
-    "signal, and no close happens before it is recorded. A finding about a CVE carries its CVE ids in "
-    "cves, never only in the evidence text, so the device joins that CVE's case. A device every source "
+    "(subject, subject_kind, trigger_path, source, evidence, cves, running_version, version_basis), never only "
+    "in a note: each becomes a signal, and no close happens before it is recorded. A finding about a CVE "
+    "carries its CVE ids in cves, never only in the evidence text, so the device joins that CVE's case, and in "
+    "running_version the version read on that device, or version_basis inferred when none was read: without a "
+    "version read it is held, not in a case. Devices on different versions are one side finding each. A device every source "
     "last saw under the stale threshold is offline, not a coverage gap: no blind_spot side finding for it; a "
     "real sensor gap carries sensor_last_seen_at in its evidence."
 )

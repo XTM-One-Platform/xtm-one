@@ -27,13 +27,15 @@ Every ``chat`` / ``chat_stream`` / ``chat_stream_with_tools`` call then:
 Over any ceiling, or with no price row for the model (the dollar ceiling cannot be
 enforced, so it is refused rather than guessed), the call is not made: the loop gets
 an answer with ``stop_reason`` ``budget_exhausted`` and no tool call, so the run ends
-with what it has written, and the refusal's code is kept on the run's open cycle
-(:func:`note_refusal`). The fleet budget of ``budget.py`` never sees this run
-(``cycles._book_runs`` skips it): one ceiling, one ledger, no double count.
+with the verdicts it stored, and the refusal's code is kept on the run's open cycle
+(:func:`note_refusal`). A call that fits what is spent and is only held up by other rounds'
+calls in flight waits for them first (#6606). The fleet budget of ``budget.py`` never sees
+this run (``cycles._book_runs`` skips it): one ceiling, one ledger, no double count.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -58,6 +60,12 @@ MAX_CALL_OUTPUT: Final = 8192
 #: Characters per token of the estimate: low on purpose, so the reservation is a worst case.
 _CHARS_PER_TOKEN: Final = 2
 REFUSED_NO_PRICE: Final = "no_price"
+#: The longest one run waits, in all, for other rounds' calls in flight, and how often it looks
+#: again (seconds). It leaves 1,500 of the run's 1,800 seconds to the work itself.
+MAX_HOLD_WAIT: Final = 300.0
+HOLD_POLL_SECONDS: Final = 5.0
+#: How often a spend is written before its failure is given up on.
+BOOK_ATTEMPTS: Final = 3
 
 REFUSAL_TEXT: Final[dict[str, str]] = {
     mab.REFUSED_CEILING_NOT_SET: "The Module Analyst's spend limit is not set: the investigation stops here.",
@@ -134,6 +142,32 @@ def usage_tokens(usage: dict[str, Any] | None) -> int:
     return total if isinstance(total, int) and total > 0 else 0
 
 
+async def refusal_before_start(db: Any, agent: Any, assignment: Any) -> str | None:
+    """Why a round of *agent* would not get even one model call, ``None`` when it may start (#6606).
+
+    The smallest call the round can make: its persona and its prompt, and the output cap every
+    call reserves, at the price of the model it is set to use. A model or a price that is not
+    known here leaves the dollar part to the call itself.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.llm.agent_model import agent_model_selection
+    from app.services.health.settings import load_health_settings
+    from app.services.tracing.cost_calculator import resolve_model_price_any
+
+    chars = len(agent.persona or "") + len(assignment.prompt or "")
+    input_tokens = chars // _CHARS_PER_TOKEN + 1
+    model = (await agent_model_selection(db, agent)).model or (await get_platform_settings(db)).agent_default_model
+    price = await resolve_model_price_any(db, model) if model else None
+    cost = ModuleAnalystCeilingLLM._priced({"input_tokens": input_tokens, "output_tokens": MAX_CALL_OUTPUT}, price)
+    return await mab.refusal_before_start(
+        db,
+        (await load_health_settings(db)).module_analyst,
+        now=datetime.now(UTC),
+        tokens=input_tokens + MAX_CALL_OUTPUT,
+        cost=cost or Decimal(0),
+    )
+
+
 class ModuleAnalystCeilingLLM:
     """The run's provider, every model call reserved and booked on the Module Analyst ledger.
 
@@ -151,6 +185,7 @@ class ModuleAnalystCeilingLLM:
         price_resolver: Callable[[Any, str], Awaitable[Any]] | None = None,
         settings_loader: Callable[[Any], Awaitable[Any]] | None = None,
         clock: Callable[[], datetime] | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self._inner = inner
         self._model = model
@@ -159,6 +194,7 @@ class ModuleAnalystCeilingLLM:
         self._price_resolver = price_resolver
         self._settings_loader = settings_loader
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._sleep = sleep or asyncio.sleep
         self._price: Any = None
         self._price_resolved = False
         #: What this run (one cycle: the member delegates nothing) spent and holds, in tokens.
@@ -167,6 +203,9 @@ class ModuleAnalystCeilingLLM:
         self.refusal: str | None = None
         self._stop_override: str | None = None
         self._usage_override: dict | None = None
+        self._reserved_once = False
+        #: Seconds this run may still wait for other rounds' reservations.
+        self._wait_left: float = MAX_HOLD_WAIT
 
     # ── pass-through ────────────────────────────────────────────────────
     def __getattr__(self, name: str) -> Any:
@@ -217,34 +256,49 @@ class ModuleAnalystCeilingLLM:
         return priced.total_cost if priced is not None else None
 
     async def _reserve(self, messages: list[Any], tools: list[Any] | None, kwargs: dict[str, Any]) -> tuple | None:
-        """``(now, tokens, cost)`` once reserved; ``None`` with :attr:`refusal` set when refused."""
+        """``(now, tokens, cost, hold id)`` once reserved; ``None`` with :attr:`refusal` set when refused.
+
+        When only other rounds' calls in flight stand in the way, it waits for them with no
+        session open, :data:`MAX_HOLD_WAIT` seconds at most over the whole run, then refuses.
+        """
         model = kwargs.get("model") or self._model or getattr(self._inner, "default_model", None)
         out_cap = min(int(kwargs.get("max_tokens") or DEFAULT_OUTPUT_CAP), MAX_CALL_OUTPUT)
         # The provider is called with the cap reserved, never more (``kwargs`` is the call's own).
         kwargs["max_tokens"] = out_cap
         tokens = estimate_input_tokens(messages, tools) + int(out_cap)
-        now = self._clock()
-        async with self._session() as db:
-            price = await self._price_row(db, model)
-            worst = self._priced({"input_tokens": tokens - int(out_cap), "output_tokens": int(out_cap)}, price)
-            if worst is None:
-                await self._refuse(db, REFUSED_NO_PRICE)
-                return None
-            refusal = await mab.reserve(
-                db,
-                await self._settings(db),
-                now=now,
-                tokens=tokens,
-                cost=worst,
-                cycle_tokens_used=self.cycle_tokens_used,
-            )
-            if refusal is not None:
+        hold_id = uuid.uuid4()
+        while True:
+            now = self._clock()
+            async with self._session() as db:
+                price = await self._price_row(db, model)
+                worst = self._priced({"input_tokens": tokens - int(out_cap), "output_tokens": int(out_cap)}, price)
+                if worst is None:
+                    await self._refuse(db, REFUSED_NO_PRICE)
+                    return None
+                refusal = await mab.reserve(
+                    db,
+                    await self._settings(db),
+                    now=now,
+                    tokens=tokens,
+                    cost=worst,
+                    hold_id=hold_id,
+                    run_id=self._run_id,
+                    first_call=not self._reserved_once,
+                    cycle_tokens_used=self.cycle_tokens_used,
+                )
+                if refusal is None:
+                    await db.commit()
+                    break
                 await db.rollback()
-                await self._refuse(db, refusal)
-                return None
-            await db.commit()
+                if refusal != mab.CEILING_HELD or self._wait_left <= 0:
+                    await self._refuse(db, mab.REFUSED_CEILING_REACHED if refusal == mab.CEILING_HELD else refusal)
+                    return None
+            pause = min(HOLD_POLL_SECONDS, self._wait_left)
+            self._wait_left -= pause
+            await self._sleep(pause)
+        self._reserved_once = True
         self.cycle_tokens_used += tokens
-        return now, tokens, worst
+        return now, tokens, worst, hold_id
 
     async def _refuse(self, db: Any, code: str) -> None:
         """Set :attr:`refusal` and keep it on the run's cycle; a failed write never makes the call go through."""
@@ -259,26 +313,30 @@ class ModuleAnalystCeilingLLM:
             await db.rollback()
 
     async def _book(self, held: tuple, usage: dict[str, Any] | None) -> None:
-        now, tokens, cost = held
+        now, tokens, cost, hold_id = held
         spent_tokens = usage_tokens(usage) or tokens
         spent_cost = self._priced(usage, self._price)
         if spent_cost is None:
             spent_cost = cost
-        try:
-            async with self._session() as db:
-                await mab.book(
-                    db,
-                    now=now,
-                    reserved_tokens=tokens,
-                    reserved_cost=cost,
-                    spent_tokens=spent_tokens,
-                    spent_cost=spent_cost,
-                )
-                await db.commit()
-        except Exception:
-            # The reservation stays held: the ceiling stays hard, never loosened by a failed write.
-            logger.exception("Module Analyst: a model call's spend could not be booked")
-            return
+        for attempt in range(BOOK_ATTEMPTS):
+            try:
+                async with self._session() as db:
+                    await mab.book(
+                        db,
+                        now=now,
+                        hold_id=hold_id,
+                        spent_tokens=spent_tokens,
+                        spent_cost=spent_cost,
+                        again=attempt > 0,
+                    )
+                    await db.commit()
+                break
+            except Exception:
+                if attempt == BOOK_ATTEMPTS - 1:
+                    # The hold stays until its run ends: the ceiling is not loosened while the round goes on.
+                    logger.exception("Module Analyst: a model call's spend could not be booked")
+                    return
+                await self._sleep(1)
         self.cycle_tokens_used += spent_tokens - tokens
 
     def _refused_response(self, model: str | None) -> Any:

@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select, text, union_all, update
+from sqlalchemy import func, inspect, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
@@ -1547,11 +1547,13 @@ async def _with_cve_fixes(
         return facts
 
     def fixed(found: Any, how: str) -> gate.SignalFacts:
-        versions, source = found if isinstance(found, tuple) and len(found) == 2 else ((), "")
+        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3) else ((), "")
         return replace(
             facts,
             cve_fixes=tuple(str(v) for v in versions or ()),
             cve_fix_source=str(source or "") if versions else "",
+            # #6609: the product each fix is of, when OpenCTI names it.
+            cve_product_fixes=tuple(named[0]) if named else (),
             fix_lookup=how,
         )
 
@@ -1574,6 +1576,22 @@ async def _with_cve_fixes(
         logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
     return fixed(found, how)
+
+
+def fixes_unread(facts: gate.SignalFacts, resolution: gate.Resolution) -> bool:
+    """#6609: whether the fixes *facts* is decided on were needed and never asked for (pure).
+
+    The rule of :func:`_needs_fixes` on a resolve already run: a version-checked signal naming a CVE, no fix in
+    its evidence, that reached inventory software with no version proven. A read that was taken, answered or
+    not, is no unread fix.
+    """
+    return (
+        not facts.fix_lookup
+        and facts.trigger_path in gate.VERSION_PATHS
+        and not gate.evidence_branch_fixes(facts.evidence)
+        and bool(gate.matched_cve_ids(facts))
+        and bool(gate.version_not_verified(facts, resolution))
+    )
 
 
 def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
@@ -2359,7 +2377,10 @@ def _reads_answered(
             if resolution is None or not resolution.resolved:
                 return False
     versioned = facts.trigger_path in gate.VERSION_PATHS and not gate.evidence_branch_fixes(facts.evidence)
-    if cves and versioned and _session_hit(db, ("cve_fixes", reader, tuple(cves))) is None:
+    # #6609: the CVEs :func:`_needs_fixes` reads: a relationship naming its own software takes no software read
+    # (``cves`` is empty), and its fix was never asked for.
+    fixed = gate.matched_cve_ids(facts) if versioned else []
+    if fixed and _session_hit(db, ("cve_fixes", reader, tuple(fixed))) is None:
         resolution = _resolution_held(profile, facts, primary_assets)
         if resolution is None or gate.version_not_verified(facts, resolution):
             return False
@@ -3081,6 +3102,10 @@ async def evaluate(
     _step("related")
     # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
     resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
+    if not remote_reads and resolution is not None and fixes_unread(facts, resolution):
+        # #6609: a fix the decision needs and no cache holds is "not read", never "none known": the decision is
+        # incomplete, so the verdict taken with its fix is kept (#6236) or the signal is retried (#6237).
+        facts = replace(facts, fix_lookup=gate.LOOKUP_NOT_READ)
     _step("resolve")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
@@ -3108,6 +3133,11 @@ async def evaluate(
         if not remote_reads and row.state != "new" and not _lookup_failed(row.decision):
             # #6236: a pass that takes no remote read (a re-sighting decided on cached reads) never undoes a verdict
             # taken with its reads, and never counts an attempt: the row keeps its decision as it is.
+            # #6609: a sighting that changed a field the gate reads makes it due for a decision with its reads, and a
+            # verdict that weighed the scores is read again once a day as #6539 does.
+            changed = bool(getattr(row, "gate_fields_changed", False))
+            if isinstance(row.decision, dict) and (changed or _weighed_scores(row.decision)):
+                note_scores_due(row, at)
             return None
         previous = row.decision if isinstance(row.decision, dict) else {}
         pending = waiting_for_opencti(decision.record, previous, at)
@@ -3269,6 +3299,13 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 _EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
+async def _reread_expired(db: AsyncSession, row: Any) -> None:
+    """#6622: *row* read again when the savepoint just rolled back expired it, so its state can still be read."""
+    state = inspect(row, raiseerr=False)
+    if state is not None and state.expired_attributes:
+        await db.refresh(row)
+
+
 async def _decide_and_open(
     db: AsyncSession,
     row: CtemSignal,
@@ -3286,6 +3323,8 @@ async def _decide_and_open(
     from app.services import ctem_case_loop
 
     started = time.monotonic()
+    # Read now: a savepoint rolled back on a database error expires the row (#6622).
+    row_id = getattr(row, "id", "?")
     try:
         async with db.begin_nested():
             await evaluate(db, row, remote_reads=remote)
@@ -3294,18 +3333,20 @@ async def _decide_and_open(
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
-            getattr(row, "id", "?"),
+            row_id,
             exc_info=True,
         )
+        await _reread_expired(db, row)
         try:
             async with db.begin_nested():
                 await evaluate(db, row, remote_reads=False)
         except Exception:
             logger.warning(
                 "CTEM scope gate not run on signal %s; it stays new for the scheduled recheck",
-                getattr(row, "id", "?"),
+                row_id,
                 exc_info=True,
             )
+            await _reread_expired(db, row)
             recorded(None)
             return pending
     verdict = signals.verdict_of(row.state)
@@ -3320,7 +3361,8 @@ async def _decide_and_open(
         timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
         pending.items.clear()
-        logger.warning("CTEM case not opened for signal %s; the sweep retries", getattr(row, "id", "?"), exc_info=True)
+        logger.warning("CTEM case not opened for signal %s; the sweep retries", row_id, exc_info=True)
+        await _reread_expired(db, row)
     recorded(verdict)
     return pending
 
@@ -3646,6 +3688,7 @@ async def recheck_lookup_failed(
         # LOOKUP_RETRY_ROW_SECONDS or the decision bound) is rotated with its attempt counted, so one slow
         # row never heads the selection run after run and the rows behind it are decided.
         cut: list[tuple[Any, Any]] = []
+        held = {id(row): row.decision for row in chunk}
         done = await _decide_again(
             db,
             chunk,
@@ -3659,6 +3702,13 @@ async def recheck_lookup_failed(
         )
         for state, count in done.items():
             counts[state] = counts.get(state, 0) + count
+        if done.get("deferred", 0) <= len(cut):
+            # #6609: a row that kept its decision (its fix read did not answer) goes to the back like a decided one:
+            # raising the version rule selects the whole backlog, and such rows would head every run.
+            slow = {id(row) for row, _previous in cut}
+            for row in chunk:
+                if id(row) not in slow and row.state == "to_validate" and row.decision is held[id(row)]:
+                    mark_gate_attempt(row, at)
         # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
         if done.get("deferred", 0) > len(cut):
             counts["deferred"] += len(rows) - start - len(chunk)
@@ -5085,6 +5135,10 @@ VERSION_RECHECK_PAGE = 1000
 VERSION_RECHECK_MATCH_BUDGET_S = 5.0
 
 
+#: Version texts that prove no running version.
+NO_VERSION: frozenset[str] = frozenset({"", "unknown", "n/a", "-"})
+
+
 def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
     """#5700: the products an endpoint read reports with a running version, each once (pure).
 
@@ -5098,7 +5152,7 @@ def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
                 continue
             product = str(row.get("product") or "").strip()
             version = str(row.get("version") or "").strip().lower()
-            if product and version and version not in {"unknown", "n/a", "-"}:
+            if product and version not in NO_VERSION:
                 out[product] = None
     return list(out)
 
@@ -5115,18 +5169,67 @@ def written_products(software: Mapping[str, Any] | None) -> list[str]:
     return list(out)
 
 
+async def stored_products(db: AsyncSession, *, organization_id: uuid.UUID, source: str) -> tuple[list[str], list[str]]:
+    """#6607: the products *source* reports in the stored inventory: those with a running version, then all of them.
+
+    What an owed version recheck matches: the reads that left it owed are in the inventory, so no list of
+    products is kept on the sync. An operating system is held in the device's ``os_family`` and ``os_version``,
+    never as software: the families *source* reports are products too, or a device's new ``os_version`` whose
+    recheck was cut would be lost by a later run that changed nothing (#6609).
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware as Installed
+    from app.models.organization_asset import OrganizationAssetSource as Record
+
+    running = func.bool_or(func.lower(func.trim(Installed.version)).not_in(sorted(NO_VERSION)))
+    rows = (
+        await db.execute(
+            select(Installed.product, running)
+            .where(Installed.organization_id == organization_id, Installed.sources.contains([source]))
+            .group_by(Installed.product)
+            .order_by(Installed.product)
+        )
+    ).all()
+    family = Record.fields["os_family"].as_string()
+    known = func.bool_or(func.lower(func.trim(Record.fields["os_version"].as_string())).not_in(sorted(NO_VERSION)))
+    systems = (
+        await db.execute(
+            select(family, known)
+            .where(Record.organization_id == organization_id, Record.source == source, family != "")
+            .group_by(family)
+            .order_by(family)
+        )
+    ).all()
+    found = [*rows, *systems]
+    return (
+        list(dict.fromkeys(product for product, versioned in found if versioned)),
+        list(dict.fromkeys(product for product, _versioned in found)),
+    )
+
+
 def _version_unverified_filter(
-    organization_id: uuid.UUID, since: datetime, *, unresolved: bool = False, exclude_source: str | None = None
+    organization_id: uuid.UUID,
+    since: datetime,
+    *,
+    unresolved: bool = False,
+    exclude_source: str | None = None,
+    until: datetime | None = None,
 ) -> tuple[Any, ...]:
     """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*.
 
     #6335: with *unresolved*, the ``to_validate`` / ``subject_unresolved`` signals of any source too, but
     *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
+
+    #6607: with *until* (the start of a run that goes on with an owed recheck, later than *since*), a signal
+    only sighted again after *since* is still read: *since* bounds the last decision (:func:`recheck_clock`)
+    and *until* the last write, so a signal this run writes is never read twice.
     """
     from sqlalchemy import and_, or_
 
     reason = CtemSignal.decision["reason_code"].as_string()
     waiting: Any = reason == "version_not_verified"
+    undecided: list[Any] = [CtemSignal.updated_at < (until or since)]
+    if until is not None:
+        undecided.append(recheck_clock() < since)
     if unresolved:
         parked: Any = reason == "subject_unresolved"
         if exclude_source:
@@ -5139,7 +5242,7 @@ def _version_unverified_filter(
         CtemSignal.organization_id == organization_id,
         CtemSignal.state == "to_validate",
         waiting,
-        CtemSignal.updated_at < since,
+        *undecided,
         not_rolled_back(),  # #6360: #6335's subject_unresolved widening never takes a retracted signal
     )
 
@@ -5172,6 +5275,8 @@ class VersionRecheckMatcher:
         self.exclude_source = exclude_source or None
         self.after: tuple[datetime, uuid.UUID] | None = None
         self.unfinished = False
+        #: #6607: whether the last round read the candidates to their end.
+        self.exhausted = False
         self._index: Any = None
         self._seen: dict[str, bool] = {}
         self._written_index: Any = None
@@ -5239,7 +5344,12 @@ class VersionRecheckMatcher:
 
 
 async def _version_recheck_ids(
-    db: AsyncSession, organization_id: uuid.UUID, since: datetime, matcher: VersionRecheckMatcher, batch: int
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    since: datetime,
+    matcher: VersionRecheckMatcher,
+    batch: int,
+    until: datetime | None = None,
 ) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
     """#6118: the ids of up to *batch* candidates after ``matcher.after`` naming a product, the last key read,
     and whether the candidates after that key ran out (False: the budget or the scan cap stopped the call).
@@ -5265,7 +5375,11 @@ async def _version_recheck_ids(
             CtemSignal.decision["reason_code"].as_string(),
         ).where(
             *_version_unverified_filter(
-                organization_id, since, unresolved=matcher.unresolved, exclude_source=matcher.exclude_source
+                organization_id,
+                since,
+                unresolved=matcher.unresolved,
+                exclude_source=matcher.exclude_source,
+                until=until,
             )
         )
         if after is not None:
@@ -5303,6 +5417,7 @@ async def recheck_version_unverified(
     matcher: VersionRecheckMatcher | None = None,
     written: list[str] | None = None,
     exclude_source: str | None = None,
+    until: datetime | None = None,
 ) -> dict[str, int]:
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
@@ -5326,15 +5441,19 @@ async def recheck_version_unverified(
     OpenCTI signal on a product a Defender or Intune read just wrote no longer waits for its next update.
     *exclude_source* leaves out the unresolved signals of the sync's own source, already taken by
     :func:`recheck_source_unmatched` in the same run.
+
+    #6607: a recheck an earlier run left owed goes on from its position with that run's *since* and this
+    run's start as *until* (:func:`_version_unverified_filter`).
     """
     if not products and not written and not (matcher is not None and matcher.unresolved):
         return {}
     matcher = matcher if matcher is not None else VersionRecheckMatcher(products, written, exclude_source)
-    matcher.unfinished = False
+    matcher.unfinished = matcher.exhausted = False
     want = max(1, int(batch))
-    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)
+    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want, until)
     if not ids:
         matcher.after = after
+        matcher.exhausted = exhausted
         matcher.unfinished = not exhausted
         return {}
     rows = list(
@@ -5346,7 +5465,9 @@ async def recheck_version_unverified(
     else:
         decided = {}
     matcher.after = after
-    matcher.unfinished = not exhausted and len(ids) < want
+    matcher.exhausted = exhausted
+    # A picked row another writer took meanwhile leaves fewer decided than the batch: never read as the end.
+    matcher.unfinished = not exhausted and sum(decided.values()) < want
     return decided
 
 

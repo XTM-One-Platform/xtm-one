@@ -98,6 +98,7 @@ def test_the_opencti_checks_are_registered_on_the_engine() -> None:
     assert {c.check_id for c in CHECKS} == {
         "opencti.heartbeat",
         "opencti.connector_stale",
+        "opencti.connector_restarting",
         "opencti.connector_errors",
         "opencti.queue_depth",
         "opencti.queue_consumers",
@@ -137,7 +138,7 @@ async def test_an_unhealthy_snapshot_opens_one_finding_per_cause_and_resolves_on
     async with _temp_database("hoc_findings") as sessions, sessions() as db:
         reg = await _register(db, T0, UNHEALTHY)
         totals = await _pass(db, T0)
-        assert totals["checks"] == 8
+        assert totals["checks"] == 9
         found = await _open(db)
         assert set(found) == {
             ("opencti.connector_stale", "c-stale"),
@@ -186,10 +187,104 @@ async def test_a_registration_without_a_snapshot_has_only_the_heartbeat_check() 
     async with _temp_database("hoc_nosnap") as sessions, sessions() as db:
         await _register(db, T0, None)
         totals = await _pass(db, T0)
-        assert totals["checks"] == 8
+        assert totals["checks"] == 9
         assert await _open(db) == {}
         rows = (await db.execute(select(HealthCheckFinding))).scalars().all()
         assert rows == []
+
+
+def _starting(starts: int | None, at: datetime, *, active: bool = True, silent_for: int = 0) -> dict[str, Any]:
+    """A snapshot of one connector started *starts* times in the last hour (``None``: the keys are not sent)."""
+    connector: dict[str, Any] = {"id": "c-loop", "name": "Export", "active": active}
+    connector["updated_at"] = (at - timedelta(minutes=silent_for)).isoformat()
+    if starts is not None:
+        connector |= {"starts_last_hour": starts, "last_started_at": at.isoformat()}
+    return {"schema_version": 1, "connectors": [connector]}
+
+
+RESTARTING = ("opencti.connector_restarting", "c-loop")
+STALE = ("opencti.connector_stale", "c-loop")
+
+
+@pytest.mark.asyncio
+async def test_a_connector_crashing_at_every_start_opens_after_two_reads_and_resolves_once_it_stays_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#6612: its heartbeat is always recent, so connector_stale passes; the starts say it."""
+    monkeypatch.setattr(engine, "OPEN_AFTER_FAILS", 2)
+    async with _temp_database("hoc_loop") as sessions, sessions() as db:
+        reg = await _register(db, T0, _starting(12, T0))
+        await _pass(db, T0)
+        assert await _open(db) == {}
+        second = T0 + timedelta(minutes=5)
+        await _set_snapshot(db, reg, _starting(12, second), second)
+        await _pass(db, second)
+        found = await _open(db)
+        assert set(found) == {RESTARTING}
+        row = found[RESTARTING]
+        assert (row.severity, row.category) == ("warning", "availability")
+        assert row.evidence["values"] == {
+            "name": "Export",
+            "starts_last_hour": 12,
+            "last_started_at": second.isoformat(),
+        }
+        assert "container" in row.recommendation and "CONNECTOR_RUN_AND_TERMINATE" in row.recommendation
+        for minutes, starts in ((60, 1), (65, 0)):
+            at = T0 + timedelta(minutes=minutes)
+            await _set_snapshot(db, reg, _starting(starts, at), at)
+            await _pass(db, at)
+        assert await _open(db) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("starts", "active", "silent_for", "expected"),
+    [
+        (1, True, 0, set()),  # one restart, or a rolling upgrade
+        (5, True, 0, set()),
+        (6, True, 0, {RESTARTING}),
+        (12, False, 0, {RESTARTING}),  # crashed at every start before its first ping
+        (None, False, 0, set()),  # stopped, or declared run and terminate
+        (None, True, 0, set()),  # an OpenCTI that does not send the starts
+        (None, True, 31, {STALE}),
+        (0, True, 31, {STALE}),
+        (6, True, 31, {RESTARTING, STALE}),  # neither finding hides the other
+    ],
+)
+async def test_the_starts_that_open_a_restarting_finding(
+    starts: int | None, active: bool, silent_for: int, expected: set[tuple[str, str]]
+) -> None:
+    async with _temp_database("hoc_starts") as sessions, sessions() as db:
+        await _register(db, T0, _starting(starts, T0, active=active, silent_for=silent_for))
+        await _pass(db, T0)
+        assert set(await _open(db)) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept", "stands"),
+    [
+        (_starting(None, T0), True),  # active without its starts: they were not read
+        ({}, True),  # no connectors in the snapshot
+        (None, True),  # no fresh snapshot
+        (_starting(None, T0, active=False), False),  # stopped on purpose: out of the check's scope
+        ({"connectors": []}, False),  # deleted
+    ],
+)
+async def test_starts_not_read_never_resolve_a_restarting_finding(kept: dict[str, Any] | None, stands: bool) -> None:
+    async with _temp_database("hoc_notread") as sessions, sessions() as db:
+        reg = await _register(db, T0, _starting(12, T0))
+        await _pass(db, T0)
+        assert set(await _open(db)) == {RESTARTING}
+        for minutes in (20, 25):
+            at = T0 + timedelta(minutes=minutes)
+            if kept is None:
+                reg.last_heartbeat_at = at
+                await db.flush()
+            else:
+                await _set_snapshot(db, reg, kept, at)
+            await _pass(db, at)
+        assert (RESTARTING in await _open(db)) is stands
 
 
 @pytest.mark.asyncio

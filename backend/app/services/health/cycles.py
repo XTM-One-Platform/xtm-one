@@ -75,6 +75,9 @@ CycleRefusal = Literal[
     "cycle_budget_reached",
     "month_budget_reached",
     "cycle_closed",
+    # A module checker's own ceiling (``module_analyst_budget``), before its round starts.
+    "ceiling_reached",
+    "ceiling_not_set",
 ]
 
 #: What the caller of :func:`start_cycle` may be told for each refusal: generic,
@@ -93,6 +96,8 @@ REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "transient": "{name} could not check its budget. Try again shortly.",
     "cycle_budget_reached": "{name}'s budget per cycle is reached.",
     "month_budget_reached": "{name}'s monthly budget is reached.",
+    "ceiling_reached": "The spend limit of the module checks is reached for today or this month.",
+    "ceiling_not_set": "A spend limit of the module checks is not set.",
     "cycle_closed": "{name} could not start this work.",
 }
 
@@ -133,6 +138,14 @@ class CycleStart:
         # str.replace, not str.format: the name is an administrator's text, and
         # a brace in it is a brace.
         return REFUSAL_MESSAGES.get(self.refusal, REFUSAL_MESSAGES["start_failed"]).replace("{name}", name)
+
+
+class _NoRoomError(Exception):
+    """A module check round has no room for one model call: its cycle is rolled back with this."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 async def platform_language_code(db: AsyncSession) -> str:
@@ -201,6 +214,7 @@ async def start_cycle(
     from app.services.assignment_engine import trigger_assignment
     from app.services.health.availability import health_active
     from app.services.health.budget import BudgetRefusedError, close_cycle, open_cycle
+    from app.services.health.module_analyst_ceiling import refusal_before_start
 
     if (target_type is None) != (target_id is None):
         raise ValueError("a target needs both its type and its id")
@@ -225,6 +239,13 @@ async def start_cycle(
             cycle_id = await open_cycle(
                 db, specialist=specialist, trigger=trigger, target_type=target_type, target_id=target_id
             )
+            if target_type == "module":
+                # Last, so a switch, the licence or a cycle already open is told first.
+                no_room = await refusal_before_start(db, agent, assignment)
+                if no_room is not None:
+                    raise _NoRoomError(no_room)
+    except _NoRoomError as exc:
+        return CycleStart(refusal=exc.code)
     except BudgetRefusedError as exc:
         # The savepoint is rolled back; the caller's transaction is left as it was.
         return CycleStart(refusal=exc.code)
@@ -545,12 +566,14 @@ async def _settle_cycle(db: AsyncSession, cycle_id: uuid.UUID, root_id: uuid.UUI
 
 async def settle_cycles(db: AsyncSession, *, limit: int = 50) -> int:
     """Book the spend of every open cycle's runs, stop a cycle past a cap, close the
-    cycles whose whole run tree ended, then build every missing digest; the number closed. Commits.
+    cycles whose whole run tree ended, then complete every module check report and build every
+    missing digest; the number closed. Commits.
 
     Delegation is asynchronous: a cycle closes once its run and every run
     delegated from it ended, so the digest reads the specialists' work.
     """
     from app.services.health.budget import close_stale_cycles
+    from app.services.health.check_reports import complete_report
     from app.services.health.digest import build_digest
 
     rows = (
@@ -589,6 +612,7 @@ async def settle_cycles(db: AsyncSession, *, limit: int = 50) -> int:
     )
     for cycle in pending:
         try:
+            await complete_report(db, cycle)
             await build_digest(db, cycle)
             await db.commit()
         except Exception:
