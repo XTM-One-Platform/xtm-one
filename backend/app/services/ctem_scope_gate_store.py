@@ -5085,6 +5085,10 @@ VERSION_RECHECK_PAGE = 1000
 VERSION_RECHECK_MATCH_BUDGET_S = 5.0
 
 
+#: Version texts that prove no running version.
+NO_VERSION: frozenset[str] = frozenset({"", "unknown", "n/a", "-"})
+
+
 def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
     """#5700: the products an endpoint read reports with a running version, each once (pure).
 
@@ -5098,7 +5102,7 @@ def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
                 continue
             product = str(row.get("product") or "").strip()
             version = str(row.get("version") or "").strip().lower()
-            if product and version and version not in {"unknown", "n/a", "-"}:
+            if product and version not in NO_VERSION:
                 out[product] = None
     return list(out)
 
@@ -5115,18 +5119,67 @@ def written_products(software: Mapping[str, Any] | None) -> list[str]:
     return list(out)
 
 
+async def stored_products(db: AsyncSession, *, organization_id: uuid.UUID, source: str) -> tuple[list[str], list[str]]:
+    """#6607: the products *source* reports in the stored inventory: those with a running version, then all of them.
+
+    What an owed version recheck matches: the reads that left it owed are in the inventory, so no list of
+    products is kept on the sync. An operating system is held in the device's ``os_family`` and ``os_version``,
+    never as software: the families *source* reports are products too, or a device's new ``os_version`` whose
+    recheck was cut would be lost by a later run that changed nothing (#6609).
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware as Installed
+    from app.models.organization_asset import OrganizationAssetSource as Record
+
+    running = func.bool_or(func.lower(func.trim(Installed.version)).not_in(sorted(NO_VERSION)))
+    rows = (
+        await db.execute(
+            select(Installed.product, running)
+            .where(Installed.organization_id == organization_id, Installed.sources.contains([source]))
+            .group_by(Installed.product)
+            .order_by(Installed.product)
+        )
+    ).all()
+    family = Record.fields["os_family"].as_string()
+    known = func.bool_or(func.lower(func.trim(Record.fields["os_version"].as_string())).not_in(sorted(NO_VERSION)))
+    systems = (
+        await db.execute(
+            select(family, known)
+            .where(Record.organization_id == organization_id, Record.source == source, family != "")
+            .group_by(family)
+            .order_by(family)
+        )
+    ).all()
+    found = [*rows, *systems]
+    return (
+        list(dict.fromkeys(product for product, versioned in found if versioned)),
+        list(dict.fromkeys(product for product, _versioned in found)),
+    )
+
+
 def _version_unverified_filter(
-    organization_id: uuid.UUID, since: datetime, *, unresolved: bool = False, exclude_source: str | None = None
+    organization_id: uuid.UUID,
+    since: datetime,
+    *,
+    unresolved: bool = False,
+    exclude_source: str | None = None,
+    until: datetime | None = None,
 ) -> tuple[Any, ...]:
     """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*.
 
     #6335: with *unresolved*, the ``to_validate`` / ``subject_unresolved`` signals of any source too, but
     *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
+
+    #6607: with *until* (the start of a run that goes on with an owed recheck, later than *since*), a signal
+    only sighted again after *since* is still read: *since* bounds the last decision (:func:`recheck_clock`)
+    and *until* the last write, so a signal this run writes is never read twice.
     """
     from sqlalchemy import and_, or_
 
     reason = CtemSignal.decision["reason_code"].as_string()
     waiting: Any = reason == "version_not_verified"
+    undecided: list[Any] = [CtemSignal.updated_at < (until or since)]
+    if until is not None:
+        undecided.append(recheck_clock() < since)
     if unresolved:
         parked: Any = reason == "subject_unresolved"
         if exclude_source:
@@ -5139,7 +5192,7 @@ def _version_unverified_filter(
         CtemSignal.organization_id == organization_id,
         CtemSignal.state == "to_validate",
         waiting,
-        CtemSignal.updated_at < since,
+        *undecided,
         not_rolled_back(),  # #6360: #6335's subject_unresolved widening never takes a retracted signal
     )
 
@@ -5172,6 +5225,8 @@ class VersionRecheckMatcher:
         self.exclude_source = exclude_source or None
         self.after: tuple[datetime, uuid.UUID] | None = None
         self.unfinished = False
+        #: #6607: whether the last round read the candidates to their end.
+        self.exhausted = False
         self._index: Any = None
         self._seen: dict[str, bool] = {}
         self._written_index: Any = None
@@ -5239,7 +5294,12 @@ class VersionRecheckMatcher:
 
 
 async def _version_recheck_ids(
-    db: AsyncSession, organization_id: uuid.UUID, since: datetime, matcher: VersionRecheckMatcher, batch: int
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    since: datetime,
+    matcher: VersionRecheckMatcher,
+    batch: int,
+    until: datetime | None = None,
 ) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
     """#6118: the ids of up to *batch* candidates after ``matcher.after`` naming a product, the last key read,
     and whether the candidates after that key ran out (False: the budget or the scan cap stopped the call).
@@ -5265,7 +5325,11 @@ async def _version_recheck_ids(
             CtemSignal.decision["reason_code"].as_string(),
         ).where(
             *_version_unverified_filter(
-                organization_id, since, unresolved=matcher.unresolved, exclude_source=matcher.exclude_source
+                organization_id,
+                since,
+                unresolved=matcher.unresolved,
+                exclude_source=matcher.exclude_source,
+                until=until,
             )
         )
         if after is not None:
@@ -5303,6 +5367,7 @@ async def recheck_version_unverified(
     matcher: VersionRecheckMatcher | None = None,
     written: list[str] | None = None,
     exclude_source: str | None = None,
+    until: datetime | None = None,
 ) -> dict[str, int]:
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
@@ -5326,15 +5391,19 @@ async def recheck_version_unverified(
     OpenCTI signal on a product a Defender or Intune read just wrote no longer waits for its next update.
     *exclude_source* leaves out the unresolved signals of the sync's own source, already taken by
     :func:`recheck_source_unmatched` in the same run.
+
+    #6607: a recheck an earlier run left owed goes on from its position with that run's *since* and this
+    run's start as *until* (:func:`_version_unverified_filter`).
     """
     if not products and not written and not (matcher is not None and matcher.unresolved):
         return {}
     matcher = matcher if matcher is not None else VersionRecheckMatcher(products, written, exclude_source)
-    matcher.unfinished = False
+    matcher.unfinished = matcher.exhausted = False
     want = max(1, int(batch))
-    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)
+    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want, until)
     if not ids:
         matcher.after = after
+        matcher.exhausted = exhausted
         matcher.unfinished = not exhausted
         return {}
     rows = list(
@@ -5346,7 +5415,9 @@ async def recheck_version_unverified(
     else:
         decided = {}
     matcher.after = after
-    matcher.unfinished = not exhausted and len(ids) < want
+    matcher.exhausted = exhausted
+    # A picked row another writer took meanwhile leaves fewer decided than the batch: never read as the end.
+    matcher.unfinished = not exhausted and sum(decided.values()) < want
     return decided
 
 
