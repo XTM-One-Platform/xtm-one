@@ -26,6 +26,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
+from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_sensor_coverage as coverage
@@ -213,6 +214,17 @@ async def test_primary_asset_links_of_both_assets_stay_on_their_records() -> Non
         await _sync(session, org, [OLD, LIVE])
         asset = await store.get_asset(session, org, (await _asset_of(session, "d-3"))[0])
         assert asset is not None and {"billing", "payroll"} <= set(str(asset).lower().replace("'", " ").split())
+
+
+async def test_an_open_case_on_the_name_the_computer_had_finds_the_joined_asset() -> None:
+    async with _organization() as (sessions, org), sessions() as session:
+        await _sync(session, org, [OLD, LIVE])
+        joined, _key = await _asset_of(session, "d-3")
+        rows: list[dict[str, Any]] = [{"name": name} for name in ("pc-1", "pc-3", "pc-9")]
+        await case_assets.resolve_named_rows(session, org, rows)
+        assert [r.get("asset_id") for r in rows] == [str(joined), str(joined), None]
+        hosts = await case_assets.name_candidates(session, org, ["pc-1", "pc-3"])
+        assert {asset_id for hits in hosts.values() for asset_id, _name in hits} == {str(joined)} and len(hosts) == 2
 
 
 async def test_an_older_store_is_matched_again_once() -> None:

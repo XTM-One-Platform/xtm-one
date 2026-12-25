@@ -399,7 +399,8 @@ records several sources hold on one thing into one canonical thing; the store of
 - When assets join or part (`_follow_moves`), the owner a person set and the findings follow the records: the asset
   that keeps its key keeps its own owner, else takes the other's, and a later split gives it back. Links to primary
   assets, decisions and SBOMs sit on the records. An open sensor gap of an asset that is gone is judged on the asset
-  its record is in now.
+  its record is in now, and a case opened on the name of a replaced record finds the joined asset by that name
+  (`ctem_case_assets.lookup_names`).
 - The all-zero device id is dropped by the normaliser for every source (#6627), so it never merges two records.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
