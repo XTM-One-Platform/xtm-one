@@ -581,6 +581,23 @@ describe("OrganizationSection", () => {
     expect(body.fields.software[150].product).toBe("Jira");
   });
 
+  it("keeps the linked assets count on a renamed row before Save (#6629)", async () => {
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) =>
+      path === "/inventory/primary-assets/link-counts" ? { items: { payments: { total: 7, manual: 7, opencrq: 0, rule: 0 } } } : base(path),
+    );
+    renderPage("business");
+    expect(await screen.findByText("7 linked assets")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Edit Primary assets/ }));
+    await screen.findByTestId("settings.organization.list-save-bar");
+    fireEvent.click(within(screen.getByTestId("settings.organization.primary-asset-row")).getByText("Payments"));
+    fireEvent.change(await screen.findByDisplayValue("Payments"), { target: { value: "Payments EU" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const row = await screen.findByTestId("settings.organization.primary-asset-row");
+    await waitFor(() => expect(within(row).getByText("Payments EU")).toBeTruthy());
+    expect(within(row).getByText("7 linked assets")).toBeTruthy();
+  });
+
   it("says which primary asset it renamed, so its links follow, and that none was when only another field changed (#6629)", async () => {
     patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
     const saveWith = async (current: string, next: string, times: number) => {

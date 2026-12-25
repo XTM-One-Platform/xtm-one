@@ -981,7 +981,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // Below 72rem it steps aside, else the two local fields of a synced row kept 61 px (UX r2 B1 on #1174).
       hideBelow: PRIMARY_ASSET_STEP_ASIDE,
       width: readWidth(PRIMARY_ASSET_WIDTHS.assets),
-      read: (v) => primaryAssetLinksCell(v),
+      // The links are stored under the saved name until Save moves them: a renamed row keeps its count (#6629).
+      read: (v, original) => primaryAssetLinksCell({ ...v, name: original?.name ?? "" }),
       edit: (v, set) => {
         const names = v.asset_names ?? [];
         // The groups and assets come from their row APIs (#1752 slice 3b): the profile answers no row.

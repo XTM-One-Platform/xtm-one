@@ -54,8 +54,8 @@ export interface ListEditColumn<V> {
   /** The DataTable container width below which the column steps aside (still sorted and pickable). */
   hideBelow?: DataTableColumn<unknown>["hideBelow"];
   headerClassName?: string;
-  /** The cell of a closed row. */
-  read: (value: V) => ReactNode;
+  /** The cell of a closed row; `original` is the saved row, null on a new one. */
+  read: (value: V, original: V | null) => ReactNode;
   /** The field of the open row; omitted = the column is never edited here (an OpenCRQ link). */
   edit?: (value: V, patch: (patch: Partial<V>) => void, invalid: boolean) => ReactNode;
   sortValue?: (value: V) => SortValue;
@@ -195,7 +195,7 @@ export function OrganizationListEditor<V>({
     sortValue: column.sortValue ? (row: EditRow<V>) => column.sortValue!(row.base) : undefined,
     cell: (row: EditRow<V>) => {
       // A closed row's cells let the press through to the row, which opens it.
-      if (row.key !== openKey || !column.edit || locked?.column(row.value, column.key)) return column.read(row.value);
+      if (row.key !== openKey || !column.edit || locked?.column(row.value, column.key)) return column.read(row.value, row.original);
       const rowIssues = issues.get(row.key) ?? [];
       const invalid = (column.issues ?? []).some((issue) => rowIssues.includes(issue));
       return (
