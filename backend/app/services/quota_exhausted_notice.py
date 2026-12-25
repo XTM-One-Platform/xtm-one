@@ -206,14 +206,14 @@ async def notify_owner_quota_level(
             lead = f"Most used by {most}. " if agents else ""
             tail = "Every use of an agent you own counts, whoever uses it."
             if level == LEVEL_EXHAUSTED:
-                title = f"Agentic quota spent: {spent}"
+                title = f"Quota spent: {spent}"
                 summary = (
                     f"{lead}Your agents answer nobody until the quota resets on {resets} (UTC) "
                     f"or an administrator raises it. {tail}"
                 )
                 extra = {"notification_source": NOTIFICATION_SOURCE, "path": "/profile/quotas"}
             else:
-                title = f"Agentic quota {used * 100 // (limit or 1)}% spent: {spent}"
+                title = f"Quota {used * 100 // (limit or 1)}% spent: {spent}"
                 summary = f"{lead}Once it is spent, your agents answer nobody until {resets} (UTC). {tail}"
                 extra = {"notification_source": WARNING_SOURCE, "path": "/profile/quotas"}
             await notify_web_user(
