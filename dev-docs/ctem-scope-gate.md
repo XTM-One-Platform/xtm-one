@@ -285,6 +285,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   macOS entries of `evidence.software_versions` are read. A sync that changes
   `os_version` alone rechecks the parked signals naming that OS
   (`version_recheck_products`).
+- Named device and bare OS family (#6610): a device the evidence names is not
+  `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
+  the source names the device, so its primary asset sets the scope criticality
+  (`version_verified` stays false) and it counts in `assets`. A CVE that names no
+  device keeps the family rule (#2680). One exception: a named device that itself
+  reports an OS version at or above the fix of its line, macOS named by its CPE
+  included. The source and the inventory disagree there, so the hop stays
+  `family_only`, carries `fixed_build` and sets no criticality. If only such hops
+  would bring the signal in scope, it goes to `to_validate`
+  (`version_not_verified`, `reason_params.kind` `fixed_build`), never to a case
+  and never to `primary_asset_below_policy`.
 
 ## 2. Reconcile
 
