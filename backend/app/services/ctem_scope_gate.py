@@ -341,13 +341,10 @@ class ScenarioIndex:
 
     ``connected`` says whether OpenCRQ was read for this decision; ``note``
     says why not when it was not (the decision record names it).
-    ``unanswered`` (#6628): OpenCRQ is connected and did not answer, whole
-    (``connected`` false) or in part (``connected`` true, some scenarios missing).
     """
 
     connected: bool = False
     note: str = "OpenCRQ not read"
-    unanswered: bool = False
     by_asset_id: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
     by_asset_name: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
 
@@ -362,19 +359,6 @@ class ScenarioIndex:
         return list(found.values())
 
 
-class HighestScenarioIndex(ScenarioIndex):
-    """#6628: every asset held by a risk scenario of the highest criticality: what OpenCRQ could answer at most.
-
-    A decision that reads the same with it and with no scenario does not depend on OpenCRQ's answer.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(connected=True, note="")
-
-    def for_keys(self, asset_ids: list[str], names: list[str]) -> list[RiskScenarioRef]:
-        return [RiskScenarioRef(id="any", name="any", criticality="critical")] if asset_ids or names else []
-
-
 @dataclass
 class Decision:
     """The outcome of both gates, with the record stored on the signal."""
@@ -387,14 +371,6 @@ class Decision:
     @property
     def state(self) -> str:
         return OUTCOME_STATE[self.outcome]
-
-
-def verdict_key(decision: Decision) -> tuple[str, Any]:
-    """#6628: what two decisions of one signal are compared on: the outcome and its reason (pure).
-
-    Not the severity: a signal confirmed without the scenarios is confirmed, whatever severity they would add.
-    """
-    return decision.outcome, decision.record.get("reason_code")
 
 
 # ── keys ───────────────────────────────────────────────────────────────
@@ -1010,22 +986,61 @@ def version_inferred(evidence: Any) -> bool:
 NO_VERSION_BASIS = "none"
 
 
+#: #6622: the ``version_basis`` values that say the running version was read (:func:`_plain_words`); any other one
+#: counts as not read. ``read`` is what the evidence contract implies; the last ones are the bases a hop answers.
+READ_VERSION_BASES: frozenset[str] = frozenset(
+    {"read", "verified", "confirmed", "observed", "measured", "exact", "range", "below fix", "release named"}
+)
+#: #6622: the words a value opens with when it says that no version was read (``unknown``, ``not read``, ``N/A``).
+_NOT_READ = re.compile(
+    r"(?:unknown|unread|unverified|undetermined|unavailable|unspecified|not|no|none|null|n ?a|tbd|pending|missing"
+    r"|inferred|deduced|assumed|estimated|guess(?:ed)?)\b"
+)
+
+
+def _plain_words(value: Any) -> str:
+    """*value* in lower case, its separators read as spaces: ``not_read`` is ``not read``, ``N/A`` is ``n a`` (pure)."""
+    return " ".join(re.sub(r"[\W_]+", " ", str(value or "").lower()).split())
+
+
+def states_version(value: Any) -> bool:
+    """Whether *value* (one or a list) states a version somebody read, never a placeholder (pure, #6622).
+
+    A version holds a digit and does not open by saying it is unknown (``unknown (fix 7.1.0)``).
+    """
+    values = value if isinstance(value, list) else [value]
+    return any(
+        isinstance(v, (str, int, float))
+        and not isinstance(v, bool)
+        and any(c.isdigit() for c in str(v))
+        and not _NOT_READ.match(_plain_words(v))
+        for v in values
+    )
+
+
 def has_version_fact(evidence: Any) -> bool:
     """Whether *evidence* states a version fact of the reached assets (pure, #5986).
 
     A ``running_version`` or ``installed_version``, a ``fixes`` entry with ``running_versions``, or a
-    ``version_basis`` that says the version was read (any value outside :data:`INFERRED_VERSION_BASES`).
+    ``version_basis`` that says the version was read (:data:`READ_VERSION_BASES`).
     A ``fixed_version`` alone says what fixes the CVE, never what runs.
+
+    #6622: a placeholder (``unknown``, ``not read``, ``N/A``) is no version (:func:`states_version`), and a
+    ``version_basis`` saying the version was not read is believed over the version beside it.
     """
     if not isinstance(evidence, dict):
         return False
-    if any(str(evidence.get(key) or "").strip() for key in ("running_version", "installed_version")):
+    basis = _plain_words(evidence.get("version_basis"))
+    if _NOT_READ.match(basis):
+        return False
+    if any(states_version(evidence.get(key)) for key in ("running_version", "installed_version")):
         return True
     fixes = evidence.get("fixes")
-    if isinstance(fixes, list) and any(isinstance(f, dict) and f.get("running_versions") for f in fixes):
+    if isinstance(fixes, list) and any(
+        isinstance(f, dict) and states_version(f.get("running_versions")) for f in fixes
+    ):
         return True
-    basis = str(evidence.get("version_basis") or "").strip().lower()
-    return bool(basis) and basis not in INFERRED_VERSION_BASES
+    return basis in READ_VERSION_BASES
 
 
 def evidence_running_versions(evidence: Any) -> list[str]:
@@ -1906,7 +1921,7 @@ def _primary_assets_of(
     names |= {g.lower() for g in resolution.groups}
     named = {n.lower() for n in resolution.named_primary_assets}
     # #2680: a hop reached only by a bare OS family reference is a possible exposure, never a
-    # running product: it sets no scope criticality.
+    # running product: it sets no scope criticality. #6610: a device the evidence names is not one.
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
@@ -1921,6 +1936,15 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def _fixed_build_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
+    """The criticality of each primary asset a named device already at the CVE's fix reaches (#6610, pure).
+
+    Such a hop (``fixed_build``) sets no scope criticality; it only says why the signal waits for a person.
+    """
+    linked = {str(h["primary_asset_key"]) for h in resolution.primary_assets if h.get("fixed_build")}
+    return [p.criticality for p in profile.primary_assets if " ".join(p.name.split()).casefold()[:200] in linked]
 
 
 def _threshold_source(policy: Any) -> str:
@@ -2761,6 +2785,27 @@ def decide(
                 "no internet-facing asset, and the policy requires internet exposure",
                 code="internet_exposure_required",
             )
+    # #6610: whether only the primary assets of named devices already at the fix would pass the rules below.
+    fixed_build = _fixed_build_criticalities(profile, resolution)
+    fixed_build_only = (
+        bool(fixed_build)
+        and _rank(_highest([*(c for _, c in pa_rows), *fixed_build])) >= _rank(policy.min_primary_asset_criticality)
+        and _rank(_highest([criticality, *fixed_build])) >= _rank(threshold)
+        and (bool(held) or not policy.require_risk_scenario)
+    )
+
+    def fixed_build_hold() -> Decision:
+        """#6610: the source says the device is affected, its reported OS version says it is fixed: a person validates."""
+        return done(
+            "to_validate",
+            "version not verified: the source names the device, whose reported OS version is at or above the CVE's fix",
+            code="version_not_verified",
+            params={
+                "assets": len({h["asset"] for h in resolution.primary_assets if h.get("fixed_build")}),
+                "kind": "fixed_build",
+            },
+        )
+
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
         basis = _primary_asset_basis(sources, best)
@@ -2783,6 +2828,8 @@ def decide(
             pa_check["from"] = "owned_domain"
             pa_check["domains"] = list(resolution.domains)
         checks.append(pa_check)
+        if not passed and fixed_build_only:
+            return fixed_build_hold()
         if not passed:
             return done(
                 "watchlist",
@@ -2803,6 +2850,8 @@ def decide(
                 params={"note": scenarios.note},
             )
     if not criticality:
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality unknown, below the scope threshold {threshold}",
@@ -2810,6 +2859,8 @@ def decide(
             params={"threshold": threshold},
         )
     if _rank(criticality) < _rank(threshold):
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality {criticality} below the scope threshold {threshold}",

@@ -33,35 +33,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   drains in minutes and nothing waits "for reconcile" for good. This path
   never opens a case; the case sweep keeps its cadence.
 - After a profile change (assets, groups, primary assets, owned domains, tech
-  stack, shipped products): the unmatched signals (and the `version_not_affected`
-  and `asset_not_seen` discards) decided before the newest profile version are
-  decided again (`recheck_parked`), every one whatever its age (#4282: no
-  retention window bounds it any more, so a CVE parked for months is placed the
-  day its product is added). A signal it confirms opens its case at the next case
-  sweep, grouped by case key, never one case per host, and at the paced rate
-  (`CTEM_CASE_OPEN_PER_MINUTE`, 10 by default). #6628:
-  - It is a pass of its own, `parked_recheck`
-    (`ctem_background_passes._parked_recheck`), on the kept gate reads, never a part
-    of the case sweep. It runs every cycle while it decides, rests 10 minutes when
-    nothing is owed or while the `new` backlog is high, and 2 to 10 minutes after a
-    run that decided nothing.
-  - The proof that a row is done is its decision, never `updated_at`:
-    `decision.profile_read_at` (when the kept profile and link index it was taken on
-    were read), else `decided_at`, against the last profile save. The partial index
-    `ix_ctem_signals_parked` holds that proof, so neither the selection nor the count
-    of what is owed (`phases.owed`) reads a decision.
-  - A row cut at its limit, a row whose decision the gate kept because an OpenCTI
-    read or a score is missing (`kept_decision`) and a row OpenCRQ did not answer for
-    (`scenarios_unanswered`) go behind the others and are still owed. None is a
-    decided row.
-  - OpenCRQ connected but not answering, whole or in part
-    (`ScenarioIndex.unanswered`): a row keeps its decision when a risk scenario could
-    change its outcome, which is checked by deciding it a second time as if every
-    asset were held by a critical scenario. The others are decided. With no OpenCRQ
-    connection, or a refusal, every row is decided without the scenarios.
-  - Each reader's risk scenarios are read in a task of their own
-    (`start_scenario_read`, 120 s at most, 3 readers at a time, 5 calls at a time
-    each). A read longer than a pass serves the next one; only an answer is kept.
+  stack, shipped products): the autonomous tick decides again the unmatched
+  signals last decided before the newest profile version, 500 per tick
+  (`recheck_parked`), every one whatever its age (#4282: no retention window
+  bounds it any more, so a CVE parked for months is placed the day its product
+  is added). A signal it confirms opens its case at the next case sweep, grouped by case key,
+  never one case per host.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
   `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
@@ -308,6 +285,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   macOS entries of `evidence.software_versions` are read. A sync that changes
   `os_version` alone rechecks the parked signals naming that OS
   (`version_recheck_products`).
+- Named device and bare OS family (#6610): a device the evidence names is not
+  `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
+  the source names the device, so its primary asset sets the scope criticality
+  (`version_verified` stays false) and it counts in `assets`. A CVE that names no
+  device keeps the family rule (#2680). One exception: a named device that itself
+  reports an OS version at or above the fix of its line, macOS named by its CPE
+  included. The source and the inventory disagree there, so the hop stays
+  `family_only`, carries `fixed_build` and sets no criticality. If only such hops
+  would bring the signal in scope, it goes to `to_validate`
+  (`version_not_verified`, `reason_params.kind` `fixed_build`), never to a case
+  and never to `primary_asset_below_policy`.
 
 ## 2. Reconcile
 
@@ -427,6 +415,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    an open `new`, `analyzing` or `waiting_decision` case whose every signal
    leaves on that recorded inference (a gate held by a person gets the close
    proposed instead), cancelling its pending decision.
+   **What counts as a version** (#6622, `states_version`, `has_version_fact`):
+   a running or installed version holds a digit and does not open by saying it
+   is unknown, so `unknown`, `not read` or `N/A` states nothing.
+   `version_basis` alone says the version was read only for `read`,
+   `verified`, `confirmed`, `observed`, `measured`, `exact`, `range`,
+   `below_fix` and `release_named` (`READ_VERSION_BASES`; case, `_` and `-`
+   ignored); any other value counts as not read. A basis that says `unknown`
+   or `not read` is believed over the version beside it. The rule is the same
+   whatever the intake tool, and signals already decided are not moved.
    **An agent's row with no version is a candidate** (#5986): a
    `new_vulnerability` signal recorded through the signal tool
    (`recorded_via: tool`) whose evidence names a host but states no version
