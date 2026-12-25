@@ -37,7 +37,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
@@ -434,6 +434,8 @@ def map_status(
 
 #: The heading of the remediation steps a person approved at the case's Mobilize gate (#4801).
 STEPS_HEADING = "### Remediation steps (approved at Mobilize)"
+#: #6637: the heading of steps no person approved (:class:`ProposedSteps`).
+PROPOSED_STEPS_HEADING = "### Remediation steps"
 #: The most steps a ticket lists, and the longest step kept (#4801).
 MAX_STEPS = 30
 MAX_STEP_CHARS = 1000
@@ -446,7 +448,31 @@ MAX_HISTORY_PAGES = 10
 STEPS_CUT_LINE = "The remaining steps are on the case."
 #: #6608: what stands for the approved steps when the description has no room for one of them.
 STEPS_ON_CASE_LINE = "The approved steps are on the case."
+PROPOSED_STEPS_ON_CASE_LINE = "The steps are on the case."
 _STEP_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d{1,3}[.)])\s+")
+
+
+class ProposedSteps(list[str]):
+    """Steps the caller gave and no person approved (#6637): a ticket lists them without saying they were approved.
+
+    Any other sequence of steps is an approved plan. Kept on the sync record as ``plan_proposed`` and
+    ``undelivered_proposed``, and on a pending creation as ``steps_proposed``; a ticket recorded before has none.
+    """
+
+
+def _as_plan(steps: list[str], proposed: object) -> list[str]:
+    """*steps* read back from a record, as :class:`ProposedSteps` when it says no person approved them (pure)."""
+    return ProposedSteps(steps) if proposed else steps
+
+
+def _plan_record(steps: Sequence[str]) -> dict[str, Any]:
+    """What a sync record keeps of the *steps* its ticket was written with (#6005, #6637) (pure)."""
+    return {"plan_steps": list(steps) or None, "plan_proposed": isinstance(steps, ProposedSteps) or None}
+
+
+def _owed_record(steps: Sequence[str]) -> dict[str, Any]:
+    """What a sync record keeps of the *steps* the ticketing system refused (#6448, #6637) (pure)."""
+    return {"undelivered_steps": list(steps), "undelivered_proposed": isinstance(steps, ProposedSteps) or None}
 
 
 def clean_steps(raw: Any) -> list[str]:
@@ -454,6 +480,7 @@ def clean_steps(raw: Any) -> list[str]:
 
     A leading bullet or number is dropped (the ticket numbers them again), blanks are left out,
     each step is cut at :data:`MAX_STEP_CHARS` and the list at :data:`MAX_STEPS`. Anything else: none.
+    :class:`ProposedSteps` stay so.
     """
     if isinstance(raw, str):
         items: list[Any] = raw.splitlines()
@@ -468,7 +495,7 @@ def clean_steps(raw: Any) -> list[str]:
         text = " ".join(_STEP_MARK.sub("", item).split())
         if text:
             out.append(text[:MAX_STEP_CHARS])
-    return out[:MAX_STEPS]
+    return _as_plan(out[:MAX_STEPS], isinstance(raw, ProposedSteps))
 
 
 def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
@@ -479,8 +506,9 @@ def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
     """
     if not steps:
         return []
-    out = [STEPS_HEADING]
-    used = len(STEPS_HEADING) + 1
+    heading = PROPOSED_STEPS_HEADING if isinstance(steps, ProposedSteps) else STEPS_HEADING
+    out = [heading]
+    used = len(heading) + 1
     reserve = len(STEPS_CUT_LINE) + 2
     for number, step in enumerate(steps, 1):
         line = f"{number}. {step}"
@@ -548,6 +576,7 @@ DONE_WHEN_HEADING = "## Done when"
 DONE_WHEN_LINE = "The fix is applied on every affected asset; XTM One re-tests it and closes the case."
 #: #6608: the done condition of a ticket with approved steps, true when they are cut or only on the case.
 STEPS_DONE_LINE = "The approved steps are done; XTM One then checks the case again."
+PROPOSED_STEPS_DONE_LINE = "The steps are done; XTM One then checks the case again."
 LINKS_HEADING = "## Links"
 #: The link text of the case page on every ticket and comment (#5688).
 CASE_LINK_TEXT = "Open the case in XTM One"
@@ -706,7 +735,8 @@ def draft_of(
     #6608: they are then the only instruction of the ticket. The Fix line (the case's ``remediation_kind``,
     which its trigger suggested before anyone decided) is left out, a ``fixed_version`` stays as a target
     version, the done condition is :data:`STEPS_DONE_LINE`, and with no room for one step
-    :data:`STEPS_ON_CASE_LINE` says where they are.
+    :data:`STEPS_ON_CASE_LINE` says where they are. #6637: :class:`ProposedSteps` are written the same way under
+    lines that do not say a person approved them.
     The due date follows :func:`ticket_due` (#5410): never a date already past.
     #5645: a case with no loop severity takes the severity of its *shown_priority* (the priority the
     case page shows, :func:`ctem_cases_view.case_priority`), so the priority, the body line and the
@@ -741,7 +771,9 @@ def draft_of(
         if more:
             lines.append(f"- and {more} more (listed on the case)")
         lines.append("")
-    lines += [DONE_WHEN_HEADING, "", STEPS_DONE_LINE if steps else DONE_WHEN_LINE, ""]
+    proposed = isinstance(steps, ProposedSteps)
+    steps_done = PROPOSED_STEPS_DONE_LINE if proposed else STEPS_DONE_LINE
+    lines += [DONE_WHEN_HEADING, "", steps_done if steps else DONE_WHEN_LINE, ""]
     if link:
         lines += [LINKS_HEADING, "", f"- [{CASE_LINK_TEXT}]({link})", ""]
     lines += ["---", reference_line(correlation_of(case))]
@@ -749,7 +781,8 @@ def draft_of(
         limit = DESCRIPTION_LIMITS.get(provider, DESCRIPTION_LIMITS["servicenow"])
         room = limit - len("\n".join(lines)) - 2
         block = _steps_lines(steps, room if steps_room is None else min(room, steps_room))
-        lines[steps_at:steps_at] = [*(block or [STEPS_ON_CASE_LINE]), ""]
+        elsewhere = PROPOSED_STEPS_ON_CASE_LINE if proposed else STEPS_ON_CASE_LINE
+        lines[steps_at:steps_at] = [*(block or [elsewhere]), ""]
     labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
     fields: tuple[tuple[str, str], ...] = ()
     assignee = ""
@@ -1179,6 +1212,14 @@ async def _plan_of(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> 
     return recorded if recorded is not None else await approved_steps(db, case.id)
 
 
+async def _unapproved_on(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[str]:
+    """The steps *ticket* may list from a Mobilize answer that approved nothing (#6637), else empty.
+
+    Only on a ticket whose steps were never recorded: it was then written from the decision, whatever its answer.
+    """
+    return [] if recorded_plan(ticket) is not None else await unapproved_steps(db, case.id)
+
+
 #: The keys a sync record gets when the ticket is written, or its text compared, for its case.
 _LOOKED_AT = ("body_format", "body_digest", "body_kept", "plan_steps", "shared_signature")
 
@@ -1210,6 +1251,8 @@ async def _render_group(
     plans: dict[Any, list[str]] = {member.id: await _plan_of(db, member, entry) for member, entry in group}
     written = any((entry.get("sync") or {}).get("body_digest") for _member, entry in group)
     replaced: list[str] = [step for steps in plans.values() for step in steps]
+    for member, entry in group:
+        replaced += await _unapproved_on(db, member, entry)
     if shared and not written:
         # The body one case had alone is the sync's own text: the shared one replaces it.
         for member, _entry in group:
@@ -1218,7 +1261,7 @@ async def _render_group(
             )
             replaced += alone.description.split("\n")
     if plan is not None:
-        plans[case.id] = list(plan)
+        plans[case.id] = clean_steps(plan)
     if shared:
         draft = shared_draft(
             [member for member, _entry in group],
@@ -1249,7 +1292,8 @@ async def _render_group(
             plans=plans,
         )
     fresh = [m.id for m, entry in group if not any((entry.get("sync") or {}).get(k) for k in _LOOKED_AT)]
-    return kept, list(dict.fromkeys(step for member_id in fresh for step in plans[member_id]))
+    said = list(dict.fromkeys(step for member_id in fresh for step in plans[member_id]))
+    return kept, _as_plan(said, any(isinstance(plans[member_id], ProposedSteps) for member_id in fresh))
 
 
 def _stamp_group(
@@ -1264,7 +1308,8 @@ def _stamp_group(
     signature = shared_signature([member for member, _entry in group]) if len(group) > 1 else ""
     for member, entry in group:
         previous = entry.get("sync") or {}
-        steps = {"plan_steps": list((plans or {}).get(member.id) or ()) or previous.get("plan_steps")}
+        plan = (plans or {}).get(member.id)
+        steps = _plan_record(plan) if plan else {"plan_steps": previous.get("plan_steps")}
         case_loop.record_ticket(
             db,
             member,
@@ -1314,7 +1359,11 @@ async def render_shared(
     same_cases = str(record.get("shared_signature") or "") == signature
     if same_cases and not (shared and _format_due(record)):
         return False
-    if same_cases and _settled([(entry.get("sync") or {}, await _plan_of(db, m, entry)) for m, entry in group]):
+    if same_cases and (
+        _settled([(entry.get("sync") or {}, await _plan_of(db, m, entry)) for m, entry in group])
+        # #6637: a live text that lists steps nobody approved is left alone, never rewritten for that alone.
+        or any([await _unapproved_on(db, m, entry) for m, entry in group])
+    ):
         for member, entry in group:
             _stamp_sync(member, entry, **_CHECKED)
         return False
@@ -1657,7 +1706,7 @@ def pending_plan(ticket: dict[str, Any]) -> tuple[list[str], list[str]]:
     sync = ticket.get("sync") or {}
     kept = sync.get("preconditions")
     preconditions = [str(p) for p in kept if str(p).strip()] if isinstance(kept, list) else []
-    return preconditions, clean_steps(sync.get("steps"))
+    return preconditions, _as_plan(clean_steps(sync.get("steps")), sync.get("steps_proposed"))
 
 
 def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
@@ -1708,7 +1757,8 @@ def _record_failed_creation(
             attempts=attempts,
             next_retry_at=(now + retry_delay(attempts)).isoformat(),
             preconditions=[str(p) for p in preconditions if str(p).strip()],
-            steps=clean_steps(list(steps)),
+            steps=clean_steps(steps),
+            **({"steps_proposed": True} if isinstance(steps, ProposedSteps) else {}),
             **_target_extra(target),
         ),
     }
@@ -1777,10 +1827,18 @@ _ORIGIN_KEYS = (
     "body_kept",
     "kept_check",
     "plan_steps",
+    "plan_proposed",
     "comment_plan",
     "told",
 )
-_PIN_KEYS = ("pinned", "moved_from", "shared_signature", "undelivered_steps", *_ORIGIN_KEYS)
+_PIN_KEYS = (
+    "pinned",
+    "moved_from",
+    "shared_signature",
+    "undelivered_steps",
+    "undelivered_proposed",
+    *_ORIGIN_KEYS,
+)
 
 
 def _state_after_read(ticket: dict[str, Any], status: str) -> dict[str, Any]:
@@ -2265,7 +2323,7 @@ async def ensure_ticket(
             "body_format": BODY_FORMAT,
             "body_digest": await _written_digest(adapter, remote.key),
             # #6005: the steps it was written with, read back by every later body rewrite.
-            "plan_steps": list(steps) or None,
+            **_plan_record(steps),
         }
         if outcome.created
         else _earlier_record(case, remote.key)
@@ -2560,7 +2618,7 @@ async def push_case_state(
                     origin=ownership.CREATED,
                     body_format=BODY_FORMAT,
                     body_digest=await _written_digest(adapter, linked.key),
-                    plan_steps=plan or None,
+                    **_plan_record(plan),
                 ),
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
@@ -2706,15 +2764,16 @@ async def own_draft(
         provider=provider,
         preconditions=await remediation_preconditions(db, case.id),
         assets=assets,
-        steps=list(steps) if steps is not None else await approved_steps(db, case.id),
+        steps=steps if steps is not None else await approved_steps(db, case.id),
         now=now,
     )
 
 
 def recorded_plan(ticket: dict[str, Any] | None) -> list[str] | None:
     """The steps *ticket* was written with (#6005), ``None`` for a ticket written before they were recorded."""
-    kept = ((ticket or {}).get("sync") or {}).get("plan_steps")
-    return clean_steps(kept) if isinstance(kept, list) else None
+    sync = (ticket or {}).get("sync") or {}
+    kept = sync.get("plan_steps")
+    return _as_plan(clean_steps(kept), sync.get("plan_proposed")) if isinstance(kept, list) else None
 
 
 #: #6005: the note a sync with ``steps`` adds when the ticket's steps section was rewritten.
@@ -2808,7 +2867,7 @@ async def deliver_steps(
         return StepsDelivery(unchanged + "the case has no ticket")
     if str(ticket.get("status") or "open") not in ("open", "in_progress"):
         return StepsDelivery(unchanged + "the ticket is no longer open")
-    plan = clean_steps(list(steps))
+    plan = clean_steps(steps)
     now = now or datetime.now(UTC)
     key = str(ticket["key"])
     said = ownership.body_digest("\n".join(plan))
@@ -2821,7 +2880,9 @@ async def deliver_steps(
         ticket = managed_ticket(case, target) or ticket
         record = ticket.get("sync") or {}
         before = recorded_plan(ticket)
-        if created and plan == before:
+        # #6637: the same steps, approved since, are written again under the heading that says so.
+        approved_since = isinstance(before, ProposedSteps) and not isinstance(plan, ProposedSteps)
+        if created and plan == before and not approved_since:
             _delivered(db, case, ticket, now)
             return StepsDelivery(unchanged + "the ticket already lists these steps")
         if created and getattr(adapter, "rewrite_body", None) is None:
@@ -2845,9 +2906,13 @@ async def deliver_steps(
             if target:
                 draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
             draft = _on_correlation(draft, str(record.get("correlation") or ""))
-            old = before if before is not None else await approved_steps(db, case.id)
+            old = (
+                before
+                if before is not None
+                else [*await approved_steps(db, case.id), *await _unapproved_on(db, case, ticket)]
+            )
             kept, digest = await _replace_body(adapter, key, draft, [record], replaced=old)
-            written = {"plan_steps": plan, "body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""}
+            written = {**_plan_record(plan), "body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""}
         if not kept:
             _delivered(db, case, ticket, now, **written)
             return StepsDelivery(STEPS_REWRITTEN, rewritten=True)
@@ -2867,7 +2932,7 @@ async def deliver_steps(
     except TicketingError as exc:
         logger.warning("CTEM ticket %s: the approved steps were not written: %s", key, exc)
         error = f"the approved steps are not on the ticket {key}: {exc}"
-        _stamp_sync(case, managed_ticket(case, target) or ticket, undelivered_steps=plan)
+        _stamp_sync(case, managed_ticket(case, target) or ticket, **_owed_record(plan))
         _mark(
             db,
             case,
@@ -2887,6 +2952,7 @@ async def deliver_steps(
 def _delivered(db: AsyncSession, case: CtemCase, ticket: dict[str, Any], now: datetime, **written: Any) -> None:
     """Record on *ticket* that its plan is delivered (#6448): *written*, and no refusal left of an earlier try."""
     record = dict(ticket.get("sync") or {})
+    record.pop("undelivered_proposed", None)
     if record.pop("undelivered_steps", None):
         record = {k: v for k, v in record.items() if k not in _FAILED_READ_KEYS}
         record["state"] = "in_sync"
@@ -2917,7 +2983,8 @@ async def _hand_steps(
 ) -> None:
     """After a sync step, hand *steps* to the ticket, else the plan a past refusal left there (#6448)."""
     ticket = managed_ticket(case, target)
-    plan = clean_steps(list(steps)) or clean_steps(((ticket or {}).get("sync") or {}).get("undelivered_steps"))
+    owed = (ticket or {}).get("sync") or {}
+    plan = clean_steps(steps) or _as_plan(clean_steps(owed.get("undelivered_steps")), owed.get("undelivered_proposed"))
     if not plan:
         return
     if case.state not in OPEN_STATES and not outcome.error:
@@ -2928,7 +2995,7 @@ async def _hand_steps(
     elif outcome.error:
         # The ticket could not be reached: the plan waits on its record for the next pass.
         if ticket is not None:
-            _stamp_sync(case, ticket, undelivered_steps=plan)
+            _stamp_sync(case, ticket, **_owed_record(plan))
         outcome.steps = StepsDelivery("steps: not written, the ticket could not be synced", error=outcome.error)
     else:
         outcome.steps = await deliver_steps(
@@ -2997,7 +3064,8 @@ async def rewrite_body_once(
     now = now or datetime.now(UTC)
     key = str(ticket["key"])
     plan = await _plan_of(db, case, ticket)
-    if _settled([(ticket.get("sync") or {}, plan)]):
+    # #6637: a live text that lists steps nobody approved is left alone, never rewritten for that alone.
+    if _settled([(ticket.get("sync") or {}, plan)]) or await _unapproved_on(db, case, ticket):
         _stamp_sync(case, ticket, **_CHECKED)
         return False
     try:
@@ -3026,7 +3094,7 @@ async def rewrite_body_once(
         return False
     written: dict[str, Any] = {**_CHECKED, "body_kept": kept}
     if not kept:
-        written |= {"body_digest": digest, "plan_steps": plan or None}
+        written |= {"body_digest": digest, **_plan_record(plan)}
     case_loop.record_ticket(
         db,
         case,
@@ -5614,27 +5682,6 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
     return decision_rules.preconditions_of_note(notes)
 
 
-async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
-    """Whether a person answered the ``ctem.mobilize`` decision of *case_id* (#2901): their create opens the ticket."""
-    from sqlalchemy import select
-
-    from app.models.decision import Decision
-    from app.models.work_item import WorkItem
-
-    keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
-    found = await db.execute(
-        select(Decision.id)
-        .join(WorkItem, WorkItem.id == Decision.source_id)
-        .where(
-            Decision.source_type == "work_item",
-            Decision.status == "answered",
-            WorkItem.correlation_key.in_(keys),
-        )
-        .limit(1)
-    )
-    return found.scalar() is not None
-
-
 #: The payload key of a Mobilize decision that holds the remediation steps it asks a person to approve (#4801).
 #: With :data:`STEPS_BY_OPTION_PAYLOAD_KEY` beside it, it holds only the steps every option shares (#6005).
 STEPS_PAYLOAD_KEY = "remediation_steps"
@@ -5662,8 +5709,30 @@ def _option_steps(payload: Any, ask: Any, chosen: str) -> list[str] | None:
     return None
 
 
-def plan_of_decision(payload: Any, ask: Any = None, option: Any = None) -> tuple[list[str], str]:
+def _label_of(ask: Any, option: Any, label: Any = None) -> Any:
+    """The label of the answered *option*: the answer's own *label*, else the one the card showed (pure)."""
+    if label or not isinstance(ask, dict):
+        return label
+    chosen = str(option or "").casefold()
+    entries = [o for o in ask.get("options") or [] if isinstance(o, dict)]
+    return next((o.get("label") for o in entries if chosen and str(o.get("key", "")).casefold() == chosen), None)
+
+
+def plan_of_decision(payload: Any, ask: Any = None, option: Any = None, label: Any = None) -> tuple[list[str], str]:
     """The approved remediation steps of a Mobilize decision and their source (#4801, #6005), else ``([], "")``. Pure.
+
+    #6637: nothing unless the answer approves (``ctem_gate_answer.approves_mobilize``): an option that refuses,
+    holds, waits or closes approved no step, and neither did an answer in the person's own words.
+    """
+    from app.services.ctem_gate_answer import approves_mobilize
+
+    if not approves_mobilize(option, _label_of(ask, option, label)):
+        return [], ""
+    return _held_steps(payload, ask, option)
+
+
+def _held_steps(payload: Any, ask: Any = None, option: Any = None) -> tuple[list[str], str]:
+    """The steps a Mobilize decision holds for *option* and their source, whatever its answer said (pure).
 
     Per option: with ``remediation_steps_by_option`` in the payload, the flat ``remediation_steps``
     are the steps every option shares, followed by the answered option's own list
@@ -5695,7 +5764,7 @@ def pick_plan(approved: Sequence[str], source: str, given: Sequence[str]) -> tup
     if source == STEPS_FROM_OPTION and approved:
         return list(approved), STEPS_FROM_OPTION
     if given:
-        return list(given), STEPS_FROM_ARGUMENT
+        return clean_steps(given), STEPS_FROM_ARGUMENT
     return (list(approved), STEPS_FROM_PAYLOAD) if approved else ([], "")
 
 
@@ -5707,21 +5776,108 @@ async def approved_steps(db: AsyncSession, case_id: Any) -> list[str]:
     return (await approved_plan(db, case_id))[0]
 
 
-async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]:
-    """The steps approved at the ``ctem.mobilize`` decision of *case_id* and their source (#6005).
+async def unapproved_steps(db: AsyncSession, case_id: Any) -> list[str]:
+    """The steps the newest answered Mobilize decision of *case_id* holds when its answer approved nothing (#6637)."""
+    return (await mobilize_standing(db, case_id)).unapproved
 
-    Read from the newest answered Mobilize decision (:func:`plan_of_decision`); ``([], "")`` when
-    the gate was not answered by a person or its decision recorded no steps.
+
+async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]:
+    """The steps last approved at the ``ctem.mobilize`` gate of *case_id* and their source (#6005).
+
+    Read from the newest answered Mobilize decision whose answer approves (#6637), so a later refusal or
+    written answer leaves the plan of the ticket the case has; ``([], "")`` when no answer approved or
+    that decision recorded no steps. A NEW ticket asks :func:`mobilize_standing` whether it may use it.
     """
+    standing = await mobilize_standing(db, case_id)
+    return standing.steps, standing.source
+
+
+@dataclass(frozen=True)
+class MobilizeStanding:
+    """What the answered ``ctem.mobilize`` decisions of a case allow (#6637)."""
+
+    #: The newest answer approves: an agent's create is then the person's, and carries :attr:`steps`.
+    approved: bool = False
+    #: The steps of the newest answer that approves, older than a later refusal or not, and their source.
+    steps: list[str] = field(default_factory=list)
+    source: str = ""
+    #: The steps the newest answered decision holds when its answer approved nothing: nobody's plan.
+    unapproved: list[str] = field(default_factory=list)
+    #: The work item of the newest answered decision.
+    newest_item: str = ""
+
+    def opening_plan(self) -> list[str]:
+        """The approved steps a NEW ticket may carry: none once a later answer did not approve."""
+        return self.steps if self.approved else []
+
+
+def standing_of(rows: Iterable[tuple[Any, Any, Any, Any]]) -> MobilizeStanding:
+    """:class:`MobilizeStanding` of *rows*, ``(work item id, payload, ask, answer)`` newest answer first. Pure."""
+    from app.services.ctem_gate_answer import approves_mobilize
+
+    newest_item, unapproved = "", list[str]()
+    for item_id, payload, ask, answer in rows:
+        said = answer if isinstance(answer, dict) else {}
+        option = said.get("option")
+        first = not newest_item
+        newest_item = newest_item or str(item_id)
+        if approves_mobilize(option, _label_of(ask, option, said.get("label"))):
+            steps, source = plan_of_decision(payload, ask, option, said.get("label"))
+            return MobilizeStanding(first, steps, source, unapproved, newest_item)
+        if first:
+            unapproved = _held_steps(payload, ask, option)[0]
+    return MobilizeStanding(unapproved=unapproved, newest_item=newest_item)
+
+
+#: Why an agent's call cannot act on a Mobilize answer it names (#6637).
+NO_MOBILIZE_APPROVAL = (
+    "Refused: nothing was done, the Mobilize answer cannot be applied: {why}. Name in decision_item_id the case's "
+    "newest Mobilize decision, answered by a person whose words approve the ticket, with the steps they approve."
+)
+
+
+async def apply_written_approval(
+    db: AsyncSession, case: CtemCase, decision_item_id: object, standing: MobilizeStanding, steps: Sequence[str]
+) -> None:
+    """Check that *decision_item_id* lets an agent act on the words of a Mobilize answer (#6637). Reads only.
+
+    Code reads no approval in a person's own words: the agent that read them names the decision, and the call is
+    then the person's. The provenance is the shared rule (``ctem_gate_answer.person_answered_decision``), on the
+    newest answered Mobilize decision alone, so an older yes never overrides a later no. An option that approves
+    nothing is never applied, and steps the decision holds are never taken unsaid: the caller passes *steps*.
+    Raises :class:`ctem_cases.CaseRuleError` (:data:`NO_MOBILIZE_APPROVAL`).
+    """
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_answer import approves_mobilize, person_answered_decision
+    from app.services.ctem_gate_order import MOBILIZE
+
+    _person, item, decision, gate, option, label, _words = await person_answered_decision(
+        db, case, decision_item_id, template=NO_MOBILIZE_APPROVAL
+    )
+    why = ""
+    if gate != MOBILIZE:
+        why = f"decision {item.id} is not a Mobilize decision"
+    elif str(item.id) != standing.newest_item:
+        why = f"decision {item.id} is not the newest Mobilize answer of the case"
+    elif option.strip() and not approves_mobilize(option, _label_of(decision.ask, option, label)):
+        why = f'decision {item.id} was answered "{str(label or option).strip()}", which approves no ticket'
+    elif not option.strip() and standing.unapproved and not steps:
+        why = f"decision {item.id} holds steps, and the call does not say which ones the person approved"
+    if why:
+        raise rules.CaseRuleError(NO_MOBILIZE_APPROVAL.format(why=why))
+
+
+async def mobilize_standing(db: AsyncSession, case_id: Any) -> MobilizeStanding:
+    """What the answered Mobilize decisions of *case_id* allow (:func:`standing_of`), one read."""
     from sqlalchemy import select
 
     from app.models.decision import Decision
     from app.models.work_item import WorkItem
 
     keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
-    row = (
+    rows = (
         await db.execute(
-            select(WorkItem.payload, Decision.ask, Decision.answer)
+            select(WorkItem.id, WorkItem.payload, Decision.ask, Decision.answer)
             .join(WorkItem, WorkItem.id == Decision.source_id)
             .where(
                 Decision.source_type == "work_item",
@@ -5729,13 +5885,9 @@ async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]
                 WorkItem.correlation_key.in_(keys),
             )
             .order_by(Decision.answered_at.desc().nulls_last())
-            .limit(1)
         )
-    ).first()
-    if row is None:
-        return [], ""
-    payload, ask, answer = row
-    return plan_of_decision(payload, ask, (answer or {}).get("option") if isinstance(answer, dict) else None)
+    ).all()
+    return standing_of((item_id, payload, ask, answer) for item_id, payload, ask, answer in rows)
 
 
 def _raise_retest(

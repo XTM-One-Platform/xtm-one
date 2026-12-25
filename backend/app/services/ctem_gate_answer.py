@@ -16,8 +16,9 @@ The answer bookkeeping now does both, in the transaction that closes the item:
   that gate is an unpaired ``waited`` (``ctem_case_loop.record_gate``), so
   ``waiting_on`` stops naming it;
 - an answer that starts work (any option but a decline, a close, a park or an
-  accept, see :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
-  status (``GATE_NEXT``, ``validating`` for ``ctem.validation.non_readonly``) or
+  accept, see :func:`starts_work`; on ``ctem.mobilize``, :func:`approves_mobilize`)
+  moves a case in ``waiting_decision`` to the gate's next status
+  (``GATE_NEXT``, ``validating`` for ``ctem.validation.non_readonly``) or
   ``analyzing``, unless another decision or an evidence request of the case is
   still open. An answer that starts nothing (decline, close, accept, free text)
   moves nothing: the run decides, as #1675 wants. Accepting the risk is a
@@ -356,6 +357,88 @@ def starts_work(option: object, label: object = None) -> bool:
     if accepts_risk(key, label):
         return False
     return not rules.closes_case(key)
+
+
+#: #6637: how a key or a label may open before its words, once separators are spaces: "a) ", "b. ", "yes, ".
+_OPENS_ON = r"^(?:[a-z0-9][.):] )?(?:(?:yes|ok|okay)[ ,.:;]+(?=\w))?"
+#: What a "no", a "do not" or a "skip" may be about without refusing the ticket: "no pilot", "do not wait".
+_KEEPS_THE_TICKET = (
+    r"(?! (?:(?:a|an|the|any|for) )?(?:pilot|canary|phas|stag|test group|wait|delay|hold|postpone|defer|reboot|restart"
+    r"|notify|downtime))"
+)
+#: An option that approves nothing at the Mobilize gate, whatever follows it (#6637).
+_MOBILIZE_PUT_OFF = re.compile(
+    _OPENS_ON + r"(?:declin\w*|reject\w*|refus\w*|deny|denied|hold|on hold|park\w*|postpon\w*|defer\w*|delay\w*|later"
+    r"|wait\w*|snooze\w*|dismiss\w*|withdraw\w*|abort\w*|none|nothing|never|not(?! only)|stays?|revise|rework|reassess"
+    r"|reconsider|revisit|re ?test|re ?validat\w*|re ?check"
+    r"|(?:monitor|watch|observe)(?=$| only| it| the case)"
+    r"|(?:requests?|asks?(?: for)?|needs?) (?:more|changes?|evidence|information|info|time)"
+    r"|more (?:evidence|information|info|time|analysis))\b"
+)
+#: An option that opens on a refusal, unless a later clause opens the ticket (:data:`_OPENS_THE_TICKET`).
+_MOBILIZE_REFUSED = re.compile(
+    _OPENS_ON + r"(?:(?:do not|dont|don t)\b" + _KEEPS_THE_TICKET + r"|keep\b|leave\b"
+    r"|no(?=$|[,.:;!]| (?:new |further |more )?(?:tickets?|actions?|changes?|remediation|mobili[sz]\w*|work|fix|need|thanks"
+    r"|approval|do|dont|not|keep|it|longer|go)\b)"
+    r"|without (?:an? |any )?(?:new )?ticket\b"
+    r"|(?:stop|pause|skip|cancel|close)(?=$|[,.:;]| (?:it|here|now|as|for now|(?:the |this |that )?"
+    r"(?:case|work|ticket|change|remediation|mobili[sz]\w*))\b))"
+)
+#: A clause that opens the ticket after a refusal of something else: "Do not reimage: open the ticket".
+_OPENS_THE_TICKET = re.compile(
+    r"(?:[,:;.(]|\band\b|\bbut\b) ?(?:then )?(?:just )?(?:open|create|file)\b[^,;.]*\b(?:tickets?|change request)\b"
+)
+#: An approving verb put off or emptied at once: "open later", "create no ticket", "approve nothing".
+_MOBILIZE_EMPTIED = re.compile(
+    _OPENS_ON
+    + r"\w+ (?:(?:it|the|an?|this|that|ticket|case|change) )*(?:nothing|none|later|no ticket|not now|not yet)\b"
+)
+#: The ticket or the decision itself refused, wherever the option says it: "Handled by the owner, no ticket".
+_TICKET_REFUSED = re.compile(
+    r"\b(?:no|without(?: an?| any)?)(?: new)? tickets?\b|\b(?:do not|dont|don t|never) (?:open|create|file|mobili[sz]e)\b"
+    r"|^(?:the |a )?(?:ticket|change|fix|remediation|mobili[sz]ation|approval) (?:is )?(?:not\b|later$|unnecessary\b)"
+    r"|\bon hold$|\bstays? open\b|\bkeep (?:it |the case )?open\b"
+)
+
+
+def _option_words(value: object) -> str:
+    """A key or a label as :func:`approves_mobilize` reads it: lower case, separators as spaces, no apostrophe."""
+    text = str(value or "").casefold().replace("\u2019", "'").replace("n't", "nt")
+    return _SEPARATORS.sub(" ", text).strip()
+
+
+def _refuses_mobilize(text: str) -> bool:
+    """Whether the words *text* of an option refuse, hold or put off what the Mobilize gate asks (#6637). Pure."""
+    from app.services.ctem_decision_groups import DECLINE_KEYS
+
+    if text.replace(" ", "_") in _STARTS_NOTHING | {k.casefold() for k in DECLINE_KEYS}:
+        return True
+    if _MOBILIZE_PUT_OFF.search(text) or _MOBILIZE_EMPTIED.search(text):
+        return True
+    opened = _OPENS_THE_TICKET.search(text)
+    if _MOBILIZE_REFUSED.search(text):
+        return opened is None
+    return opened is None and _TICKET_REFUSED.search(text) is not None
+
+
+def approves_mobilize(option: object, label: object = None) -> bool:
+    """Whether an answer with *option* approves what the ``ctem.mobilize`` decision asks (#6637). Pure.
+
+    The one rule of the ticket (``ctem_ticketing``) and of the case's move (:func:`apply_answer`). The keys and
+    the labels are the asking agent's own words, so both are read, separators as spaces: one that declines,
+    holds, waits, asks for more or closes the case approves nothing, and so does an accepted risk. Any other
+    option approves, as before. An answer in the person's own words (no option) approves nothing by code: the
+    agent that read them applies them by naming the decision (``ctem_ticketing.apply_written_approval``).
+    """
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import MOBILIZE
+
+    key = str(option or "").strip()
+    if not key or option_accepts(MOBILIZE, option, label) or rules.closes_case(key):
+        return False
+    if rules.chooses_close(option, label):
+        return False
+    return not any(text and _refuses_mobilize(text) for text in (_option_words(option), _option_words(label)))
 
 
 def unpaired_waited(events: Iterable[Any], gate: str, work_item_id: str | None = None) -> Any | None:
@@ -826,7 +909,7 @@ async def apply_answer(
     from app.services import ctem_case_loop as case_loop
     from app.services import ctem_case_status as case_status
     from app.services import ctem_cases as rules
-    from app.services.ctem_gate_order import open_gate_item_keys, person_evidence_requests
+    from app.services.ctem_gate_order import MOBILIZE, open_gate_item_keys, person_evidence_requests
 
     found = gate_key(getattr(item, "correlation_key", None))
     if found is None:
@@ -889,7 +972,9 @@ async def apply_answer(
     # #5892: an accept option on a gate that applies no accept (``ctem.mobilize``) starts nothing and is read
     # as the person's words: the run decides, the case never keeps waiting on the answered gate.
     accept_elsewhere = gate not in ACCEPT_GATES and accepts_risk(option, label)
-    if case.state != "waiting_decision" or not (starts_work(option, label) or free_text or accept_elsewhere):
+    # #6637: a Mobilize card answered with a refusal, a hold or a wait starts no remediation, whatever its key.
+    starts = approves_mobilize(option, label) if gate == MOBILIZE else starts_work(option, label)
+    if case.state != "waiting_decision" or not (starts or free_text or accept_elsewhere):
         return wrote
     own_key = getattr(item, "correlation_key", None)
     others = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
@@ -1592,6 +1677,7 @@ __all__ = [
     "answered_acceptance",
     "answered_close",
     "apply_answer",
+    "approves_mobilize",
     "case_decision_key",
     "check_acceptance",
     "gate_key",

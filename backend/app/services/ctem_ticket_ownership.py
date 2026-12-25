@@ -123,7 +123,7 @@ _OWN_LINES = tuple(
     for pattern in (
         r"-{3,}",
         r"(?:why|evidence|steps|affected assets(?:, by owner)?|done when|links"
-        r"|remediation steps \(approved at mobilize\)):?",
+        r"|remediation steps(?: \(approved at mobilize\))?):?",
         _SEVERITY,
         _DUE,
         r"trigger: [a-z_]+",
@@ -131,8 +131,8 @@ _OWN_LINES = tuple(
         r"fix: (?:" + _KINDS + r")(?: to \S+)?",
         r"target version: \S+",
         r"the fix is applied on every affected asset; xtm one re-tests it and closes the case\.",
-        r"the approved steps are done; xtm one then checks the case again\.",
-        r"the approved steps are on the case\.",
+        r"the (?:approved )?steps are done; xtm one then checks the case again\.",
+        r"the (?:approved )?steps are on the case\.",
         r"(?:case and loop trace|open the case in xtm one)(?:: \S+)?",
         r"\(?the remaining steps are on the case\.\)?",
         r"and \d+ more \(listed on the case\)|\d+ more assets in the attached csv \(\d+ in all\)\.",
@@ -185,7 +185,7 @@ def dropped_lines(current: str, new: str, *, replaced: Sequence[str] = ()) -> li
 
 #: The headings of the parts a ticket takes from the case itself, and the ones that end them.
 _CASE_PART = re.compile(r"(?:why|affected assets(?:, by owner)?):?")
-_OTHER_PART = re.compile(r"(?:evidence|steps|done when|links|remediation steps \(approved at mobilize\)):?|-{3,}")
+_OTHER_PART = re.compile(r"(?:evidence|steps|done when|links|remediation steps(?: \(approved at mobilize\))?):?|-{3,}")
 #: The same facts on one line each, in the format before #5688.
 _CASE_FACTS = ("ctem case: ", _ASSETS_LABEL)
 #: The heading of one case on a ticket several cases share: its linked title, without the marker in a Jira text.

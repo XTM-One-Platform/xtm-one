@@ -50,6 +50,7 @@ def _no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
     monkeypatch.setattr(tk, "remediation_preconditions", _none)
     monkeypatch.setattr(tk, "approved_steps", _none)
+    monkeypatch.setattr(tk, "unapproved_steps", _none)
 
 
 class Adapter:

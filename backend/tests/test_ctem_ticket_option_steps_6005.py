@@ -79,6 +79,7 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tk, "remediation_preconditions", _empty)
     # The decision's flat list holds an option-only step: no rewrite may bring it back.
     monkeypatch.setattr(tk, "approved_steps", _flat)
+    monkeypatch.setattr(tk, "unapproved_steps", _empty)
 
 
 def _steps_in(description: str) -> list[str]:

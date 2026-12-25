@@ -27,7 +27,12 @@ class _Db:
         self.commits += 1
 
 
-def _wire(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], calls: list[dict[str, Any]]) -> Any:
+def _wire(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, Any],
+    calls: list[dict[str, Any]],
+    standing: tk.MobilizeStanding | None = None,
+) -> Any:
     case = SimpleNamespace(id=uuid.uuid4(), demo=False)
 
     async def _visible(_db: Any, _case_id: Any, _uid: str, _vertical: Any, **_kw: Any) -> Any:
@@ -43,6 +48,9 @@ def _wire(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], calls: list[d
     async def _empty(*_a: Any, **_kw: Any) -> list[str]:
         return []
 
+    async def _standing(*_a: Any, **_kw: Any) -> tk.MobilizeStanding:
+        return standing or tk.MobilizeStanding()
+
     async def _publish(_pending: Any) -> None:
         return None
 
@@ -51,7 +59,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], calls: list[d
     monkeypatch.setattr(api, "require_acts_on", _acts_on)
     monkeypatch.setattr(tk, "sync_one", _sync_one)
     monkeypatch.setattr(tk, "remediation_preconditions", _empty)
-    monkeypatch.setattr(tk, "approved_steps", _empty)
+    monkeypatch.setattr(tk, "mobilize_standing", _standing)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     return case
 
@@ -66,6 +74,21 @@ async def test_a_person_opens_the_ticket_from_the_case_page(monkeypatch: pytest.
     shown = await api.open_ctem_case_ticket(case.id, db=db, user=user)  # type: ignore[arg-type]
     assert shown["ticket"] == {"key": "ITS-1"} and db.commits == 1
     assert calls[0]["create"] is True and calls[0]["by_person"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", [True, False])
+async def test_the_case_page_writes_only_steps_a_person_approved(
+    monkeypatch: pytest.MonkeyPatch, approved: bool
+) -> None:
+    """#6637: a later refusal or written answer never refuses the person, and their ticket lists no approved step."""
+    calls: list[dict[str, Any]] = []
+    answer = {"connected": True, "action": "created", "ticket": {"key": "ITS-1"}, "notes": []}
+    standing = tk.MobilizeStanding(approved, ["Patch it"], tk.STEPS_FROM_PAYLOAD, [] if approved else ["Wipe it"])
+    case = _wire(monkeypatch, answer, calls, standing)
+    user = SimpleNamespace(id=uuid.uuid4(), is_admin=False, ctem_vertical=None)
+    await api.open_ctem_case_ticket(case.id, db=_Db(), user=user)  # type: ignore[arg-type]
+    assert calls[0]["by_person"] is True and calls[0]["steps"] == (["Patch it"] if approved else [])
 
 
 @pytest.mark.asyncio

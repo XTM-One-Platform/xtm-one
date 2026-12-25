@@ -3085,6 +3085,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         detach: bool = False,
         move_to: str = "",
         adopt_url: str = "",
+        decision_item_id: str = "",
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
@@ -3098,6 +3099,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         *steps* rewrites the steps section of a ticket the sync created and puts them in one comment on any other
         (#6448, ``steps_rewritten``, ``steps_commented``), or its notes say why nothing was written.
         #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
+        #6637: the call counts as the person's only when the newest Mobilize answer chose an option that approves,
+        or when *decision_item_id* names that decision, answered in words the caller read as an approval. Otherwise
+        the policy and the cap apply, and the *steps* are not written as approved.
         """
         if detach and (create or recreate or str(relink_key or "").strip()):
             return "Refused: detach goes alone, without create, relink_key or recreate."
@@ -3111,6 +3115,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_ticketing
+        from app.services.ctem_cases import CaseRuleError
 
         bad_id = case_id_shape_error(case_id)
         if bad_id:
@@ -3144,24 +3149,34 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await case_loop.publish_pending(pending)
                     return _dump(answer)
                 # #2901: the daily cap and the policy bind an agent's create (a recreate too, #3174), unless a
-                # person answered the case's Mobilize decision. #5149: no create_on rule, any case stage.
+                # person approved it at the case's Mobilize gate (#6637). #5149: no create_on rule, any case stage.
                 # #5541: a move opens the new team's ticket as a create does.
                 opens = bool(create) or bool(moving) or (bool(recreate) and not str(relink_key or "").strip())
-                by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
+                given = ctem_ticketing.clean_steps(steps)
+                applying = str(decision_item_id or "").strip()
+                standing = (
+                    await ctem_ticketing.mobilize_standing(db, shown[0].id)
+                    if opens or given or applying
+                    else ctem_ticketing.MobilizeStanding()
+                )
+                if applying:
+                    await ctem_ticketing.apply_written_approval(db, shown[0], applying, standing, given)
+                approved_by_person = standing.approved or bool(applying)
+                if given and not approved_by_person:
+                    given = ctem_ticketing.ProposedSteps(given)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
                 # #6005: the answered option's own steps win, then the caller's, then the decision's flat list,
                 # which ties no step to an option (#4801 made the argument a fallback only).
-                given = ctem_ticketing.clean_steps(steps)
-                approved, source = await ctem_ticketing.approved_plan(db, shown[0].id) if opens else ([], "")
-                plan, source = ctem_ticketing.pick_plan(approved, source, given) if opens else ([], "")
+                approved = standing.opening_plan()
+                plan, source = ctem_ticketing.pick_plan(approved, standing.source, given) if opens else ([], "")
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
                     create=bool(create),
                     events=pending,
                     base_url=getattr(app_settings, "frontend_url", "") or "",
-                    by_person=by_person,
+                    by_person=opens and approved_by_person,
                     preconditions=preconditions,
                     steps=plan,
                     # #5645: the priority the case shows; a case with no loop severity is ticketed at it.
@@ -3178,6 +3193,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await db.commit()
                 await case_loop.publish_pending(pending)
                 return _dump(answer)
+        except CaseRuleError as exc:
+            return str(exc)
         except Exception:
             logger.warning("CTEM case ticket sync failed", exc_info=True)
             return "Error: the ticket could not be synced right now. Say so; the scheduled sync retries it."
@@ -5545,7 +5562,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "required": ["key", "label"],
                         },
                     },
-                    "recommendation": {"type": "string", "description": "The key of the recommended option."},
+                    "recommendation": {"type": "string", "description": "An option key."},
                     "summary": {
                         "type": "string",
                         "maxLength": _rd.SUMMARY_LIMIT,
@@ -5554,9 +5571,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "passive or active, when), what validation proved and how, why decide now."
                         ),
                     },
-                    "currency": {"type": "string", "description": "ISO code of the figures."},
+                    "currency": {"type": "string", "description": "ISO code."},
                     "answered_by": {"type": "string"},
-                    "answered_option": {"type": "string", "description": "The option key a person chose."},
+                    "answered_option": {"type": "string", "description": "The key a person chose."},
                 },
                 "required": ["case_id", "options", "recommendation", "summary"],
             },
@@ -5565,8 +5582,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="sync_ctem_case_ticket",
             description=(
-                "Create (Mobilize gate), sync, relink/recreate, detach, move_to or adopt_url a CTEM ticket. "
-                "relink_key (key or owner/repo#N) keeps a live ticket followed; recreate replaces it."
+                "Create (Mobilize gate), sync, relink, detach, move or adopt a CTEM ticket. "
+                "relink_key (key or owner/repo#N) follows a live ticket; recreate replaces it. "
+                "decision_item_id: the Mobilize answer whose words approve this."
             ),
             input_schema={
                 "type": "object",
@@ -5579,6 +5597,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "move_to": {"type": "string"},
                     "adopt_url": {"type": "string"},
                     "steps": {"type": "array", "items": {"type": "string"}},
+                    "decision_item_id": {"type": "string"},
                 },
                 "required": ["case_id"],
             },

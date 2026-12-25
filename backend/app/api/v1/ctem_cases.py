@@ -2110,7 +2110,8 @@ async def open_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id),
-        steps=await ticketing.approved_steps(db, case.id),
+        # #6637: the approved steps, none when the newest Mobilize answer refused or was written in words.
+        steps=(await ticketing.mobilize_standing(db, case.id)).opening_plan(),
         # #5645: a case with no loop severity is ticketed at the priority the page shows.
         shown_priority=str((rendered or {}).get("priority") or ""),
     )
