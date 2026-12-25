@@ -18,6 +18,7 @@ import pytest
 
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod
+from app.services import work_item_pull_requests as prs_mod
 from app.services.work_item_pull_requests import apply_pull_request_event, red_pull_requests
 
 REPO = "owner/name"
@@ -211,3 +212,118 @@ async def test_an_item_with_another_waker_stays_blocked(release):
     count, _ = await release([on_items, other_ref, recent, green])
     assert count == 0
     assert {i.status for i in (on_items, other_ref, recent, green)} == {"blocked"}
+
+
+# -- the red is read live before it decides (#6642) -----------------------------------
+
+
+def _live(head: str, conclusion: str | None) -> dict:
+    return {(REPO, 12): {"head_sha": head, "conclusion": conclusion}}
+
+
+def _decide(payload: dict, reads: dict, locked: dict | None = None) -> dict:
+    out, _ = prs_mod.bring_to_live(payload, payload if locked is None else locked, reads)
+    refs_mod.refuse_blocked_on_red_pull_request("blocked", blocked_on_refs=[_ref()], payload=out)
+    return out["pull_requests"][0]
+
+
+@pytest.mark.parametrize(
+    ("head", "conclusion"),
+    [("new", "success"), ("new", None), ("abc", "success"), ("abc", None)],
+    ids=["new head green", "new head pending", "same head green", "same head running again"],
+)
+def test_a_recorded_red_the_live_read_contradicts_no_longer_refuses(head, conclusion):
+    payload = {"pull_requests": [_binding("failure", failed_at=NOW.isoformat())]}
+    binding = _decide(payload, _live(head, conclusion))
+    assert binding["head_sha"] == head and binding["ci"]["head_sha"] == head
+    assert "failed_at" not in binding["ci"]
+    # Nothing is written in place: a refused write keeps what it had.
+    assert payload == {"pull_requests": [_binding("failure", failed_at=NOW.isoformat())]}
+
+
+@pytest.mark.parametrize("head", ["new", "abc"])
+def test_a_live_red_is_refused_on_either_head(head):
+    with pytest.raises(ValueError, match="red on its head"):
+        _decide({"pull_requests": [_binding("failure")]}, _live(head, "failure"))
+
+
+def test_a_binding_that_moved_after_the_read_is_never_moved_back():
+    payload = {"pull_requests": [_binding("failure")]}
+    newer = {"pull_requests": [_binding("failure", head="newest", ci_head="newest")]}
+    with pytest.raises(ValueError, match="red on its head"):
+        _decide(payload, _live("new", "success"), locked=newer)
+    running = {"pull_requests": [_binding(None, head="newest", ci_head="newest")]}
+    assert _decide(payload, _live("new", "success"), locked=running)["head_sha"] == "newest"
+
+
+def test_a_verdict_delivered_after_the_read_of_the_same_head_stands():
+    payload = {"pull_requests": [_binding("failure")]}
+    red_again = _binding("failure")
+    red_again["ci"]["runs"]["ci"]["attempt"] = 2
+    with pytest.raises(ValueError, match="red on its head"):
+        _decide(payload, _live("abc", None), locked={"pull_requests": [red_again]})
+
+
+def test_an_unread_pull_request_is_refused_naming_the_recorded_head():
+    payload = {"pull_requests": [_binding("failure", head="a" * 40, ci_head="a" * 40)]}
+    with pytest.raises(ValueError, match=f"red on its head.*{'a' * 12}\\).*could not be read"):
+        refs_mod.refuse_blocked_on_red_pull_request(
+            "blocked", blocked_on_refs=[_ref()], payload=payload, unread={(REPO, 12)}
+        )
+
+
+@pytest.fixture
+def live_ci(monkeypatch):
+    """The live reads of the red pull requests, and what was handed on for them."""
+    state = SimpleNamespace(answer={}, asked=[], dispatched=[])
+
+    async def _read(bindings, _user_id):
+        state.asked += [(b["repo"], b["number"]) for b in bindings]
+        return state.answer
+
+    async def _dispatch(item_id, done, _now):
+        state.dispatched.append((item_id, done.conclusion, done.head_sha))
+        return "dispatched"
+
+    monkeypatch.setattr(prs_mod, "read_live_ci", _read)
+    monkeypatch.setattr(prs_mod, "dispatch_read", _dispatch)
+    return state
+
+
+async def test_nothing_is_read_when_the_recorded_state_refuses_nothing(live_ci):
+    red = {"pull_requests": [_binding("failure")]}
+    green = {"pull_requests": [_binding("success")]}
+    read = refs_mod.read_own_red_pull_requests
+    assert await read("blocked", blocked_on_refs=[_ref()], payload=green, user_id="u") == ({}, set())
+    assert await read("blocked", blocked_on_refs=[_ref()], payload=red, user_id="u", blocked_on=["x"]) == ({}, set())
+    assert await read("open", blocked_on_refs=[_ref()], payload=red, user_id="u") == ({}, set())
+    assert live_ci.asked == []
+    assert await read("blocked", blocked_on_refs=[_ref()], payload=red, user_id="u") == ({}, {(REPO, 12)})
+    assert live_ci.asked == [(REPO, 12)]
+
+
+async def test_the_red_release_hands_on_a_green_head_nobody_announced(release, live_ci):
+    item = _blocked_item()
+    # No other pass reads such an item: its recorded verdict is decided.
+    assert not prs_mod.ci_snapshot_stale(item) and not prs_mod.ci_poll_candidate(item)
+    live_ci.answer = _live("new", "success")
+    count, _ = await release([item])
+    assert count == 0 and release.published == []
+    assert item.status == "blocked" and item.blocked_on_refs == [_ref()]
+    assert item.payload["pull_requests"][0]["head_sha"] == "new"
+    assert live_ci.dispatched == [(item.id, "success", "new")]
+
+
+async def test_the_red_release_leaves_a_head_still_running_blocked(release, live_ci):
+    item = _blocked_item()
+    live_ci.answer = _live("new", None)
+    count, _ = await release([item])
+    assert count == 0 and item.status == "blocked" and live_ci.dispatched == []
+    assert red_pull_requests(item.payload) == []
+
+
+async def test_the_red_release_still_releases_a_live_red(release, live_ci):
+    item = _blocked_item()
+    live_ci.answer = _live("abc", "failure")
+    count, _ = await release([item])
+    assert count == 1 and item.status == "open" and live_ci.dispatched == []

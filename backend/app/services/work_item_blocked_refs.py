@@ -130,6 +130,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -796,27 +797,68 @@ def _own_red_refs(refs: object, payload: object) -> list[dict]:
             continue
         binding = red.get((str(ref.get("repo") or "").lower(), ref.get("number")))
         if binding is not None:
-            out.append({**ref, "failed_at": binding.get("failed_at")})
+            head = binding.get("head_sha") or (binding.get("ci") or {}).get("head_sha")
+            out.append({**ref, "failed_at": binding.get("failed_at"), "red_head": head})
     return out
 
 
+async def read_own_red_pull_requests(
+    status: str | None, *, blocked_on_refs: object, payload: object, user_id: Any, blocked_on: object = None
+) -> tuple[dict[tuple[str, int], dict[str, Any]], set[tuple[str, int]]]:
+    """The live state of the pull requests :func:`refuse_blocked_on_red_pull_request` would refuse on (#6642).
+
+    The recorded red may be a replaced head's, or one being run again. One read
+    each with *user_id*'s credential, taken before any row lock; nothing is
+    read when the recorded state refuses nothing. The second value names the
+    ones that answered nothing. Never raises.
+    """
+    from app.services.work_item_pull_requests import read_live_ci
+
+    if status != "blocked" or blocked_on:
+        return {}, set()
+    keys = {(str(r["repo"]).lower(), r["number"]) for r in _own_red_refs(blocked_on_refs, payload)}
+    if not keys:
+        return {}, set()
+    reads = await read_live_ci([{"repo": repo, "number": number} for repo, number in sorted(keys)], user_id)
+    return reads, keys - set(reads)
+
+
 def refuse_blocked_on_red_pull_request(
-    status: str | None, *, blocked_on_refs: object, payload: object, blocked_on: object = None
+    status: str | None,
+    *,
+    blocked_on_refs: object,
+    payload: object,
+    blocked_on: object = None,
+    unread: Collection[tuple[str, int]] = (),
 ) -> None:
     """Raise ``ValueError`` when a ``blocked`` item would wait on the merge of its own red pull request.
 
     A red head merges only once its owner pushes a fix, and that owner is the
     item: parked on the merge, nothing would ever wake it. Allowed when the item
-    also waits for work items (``blocked_on``): those are its waker.
+    also waits for work items (``blocked_on``): those are its waker. *unread*
+    names the pull requests whose live state could not be read
+    (:func:`read_own_red_pull_requests`): the refusal then says it rests on the
+    recorded head.
     """
     if status != "blocked" or blocked_on:
         return
     stuck = _own_red_refs(blocked_on_refs, payload)
     if stuck:
         names = ", ".join(ref_label(r) for r in stuck)
+        recorded = ", ".join(
+            f"{ref_label(r)} at {str(r.get('red_head') or 'an unknown head')[:12]}"
+            for r in stuck
+            if (str(r["repo"]).lower(), r["number"]) in unread
+        )
         raise ValueError(
             f"{names} is red on its head: the item would wait forever on its merge. Fix the head and push "
             "(the CI completion dispatches the item again), or block on the work item that fixes it (blocked_on)"
+            + (
+                f". This rests on the recorded head ({recorded}): its live state could not be read, "
+                "the pull request is closed or not readable"
+                if recorded
+                else ""
+            )
         )
 
 
@@ -3102,6 +3144,42 @@ async def reference_token(db, provider: str, user_id: Any) -> str | None:
     return None
 
 
+async def _due_red_self_blocks(now: datetime) -> dict[uuid.UUID, tuple[Any, Any, Any]]:
+    """The items the stored snapshot says to release: user, references and payload, read without a lock."""
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        rows = await db.execute(
+            select(WorkItem)
+            .where(
+                WorkItem.status == "blocked",
+                WorkItem.blocked_on_refs.is_not(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at <= now - timedelta(seconds=POLL_MIN_AGE_SECONDS),
+                # Only items whose pull requests have a CI recorded: the rest is decided in Python.
+                cast(WorkItem.payload, Text).ilike('%"ci"%'),
+            )
+            .order_by(WorkItem.last_activity_at.asc())
+            .limit(POLL_MAX_ITEMS * 4)
+        )
+        due = {
+            item.id: (getattr(item, "user_id", None), item.blocked_on_refs, item.payload)
+            for item in rows.scalars().all()
+            if _due_red_refs(item, item.payload, now)
+        }
+    return dict(list(due.items())[:POLL_MAX_ITEMS])
+
+
+def _due_red_refs(item: Any, payload: object, now: datetime) -> list[dict[str, Any]]:
+    """The references of *item* when it waits on nothing but its own red pull requests, long enough. Pure."""
+    if item.blocked_on:
+        return []
+    stuck = _own_red_refs(list(item.blocked_on_refs or []), payload)
+    if len(stuck) != len(open_refs(item.blocked_on_refs)):
+        return []  # it also waits for something else that may still wake it
+    return stuck if red_self_block_due(stuck, item.last_activity_at, now) else []
+
+
 async def release_red_self_blocks(now: datetime | None = None) -> int:
     """Release the items blocked on the merge of their own pull request red for :data:`RED_SELF_BLOCK_SECONDS`.
 
@@ -3110,35 +3188,64 @@ async def release_red_self_blocks(now: datetime | None = None) -> int:
     references cleared, with :func:`red_self_block_note` on top of its
     description. An item that also waits for work items or for another
     reference stays blocked (those wake it). Never raises.
+
+    The CI poll reads no item whose snapshot is decided, so a red whose push
+    was never delivered would be released as red whatever its head is now:
+    each due item's pull requests are read live once, before the row lock
+    (#6642). A head still red, or unreadable, is released. One no longer red
+    stays blocked with its snapshot corrected, and a green nobody announced
+    is handed on as the CI completion it is.
     """
     from app.core.database import async_session
+    from app.services.work_item_pull_requests import (
+        CiCompleted,
+        apply_polled_ci,
+        dispatch_read,
+        reads_still_current,
+        red_pull_requests,
+        void_stale_reds,
+    )
 
     now = now or datetime.now(UTC)
     released: list[tuple[uuid.UUID, str]] = []
+    completed: list[tuple[uuid.UUID, CiCompleted]] = []
     try:
+        due = await _due_red_self_blocks(now)
+        if not due:
+            return 0
+        live: dict[uuid.UUID, dict[tuple[str, int], dict[str, Any]]] = {}
+        for item_id, (user_id, refs, payload) in due.items():
+            live[item_id], _unread = await read_own_red_pull_requests(
+                "blocked", blocked_on_refs=refs, payload=payload, user_id=user_id
+            )
         async with async_session() as db:
             rows = await db.execute(
                 select(WorkItem)
-                .where(
-                    WorkItem.status == "blocked",
-                    WorkItem.blocked_on_refs.is_not(None),
-                    WorkItem.action_mode.is_(None),
-                    WorkItem.last_activity_at <= now - timedelta(seconds=POLL_MIN_AGE_SECONDS),
-                    # Only items whose pull requests have a CI recorded: the rest is decided in Python.
-                    cast(WorkItem.payload, Text).ilike('%"ci"%'),
-                )
-                .order_by(WorkItem.last_activity_at.asc())
-                .limit(POLL_MAX_ITEMS * 4)
+                .where(WorkItem.id.in_(list(due)), WorkItem.status == "blocked")
                 .with_for_update(skip_locked=True)
             )
             for item in rows.scalars().all():
-                if item.blocked_on:
+                if item.id not in due or not _due_red_refs(item, item.payload, now):
                     continue
-                stuck = _own_red_refs(list(item.blocked_on_refs or []), item.payload)
-                if len(stuck) != len(open_refs(item.blocked_on_refs)):
-                    continue  # it also waits for something else that may still wake it
-                if not red_self_block_due(stuck, item.last_activity_at, now):
+                reads = reads_still_current(due[item.id][2], item.payload, live[item.id])
+                payload, voided = void_stale_reds(item.payload, reads)
+                if voided:
+                    item.claim_notes = [
+                        *(item.claim_notes or []),
+                        {"at": now.isoformat(), "text": f"Read live before its red release: {'; '.join(voided)}"},
+                    ]
+                stuck = _due_red_refs(item, payload, now)
+                if not stuck:
+                    red = {(b["repo"], b["number"]) for b in red_pull_requests(payload)}
+                    for (repo, number), state in reads.items():
+                        if (repo, number) in red:
+                            continue
+                        payload, done = apply_polled_ci(payload, repo=repo, number=number, state=state)
+                        if done is not None:
+                            completed.append((item.id, done))
+                    item.payload = payload
                     continue
+                item.payload = payload
                 note = red_self_block_note(stuck, now)
                 previous = item.description or ""
                 item.description = f"{note}\n\n{previous}" if previous else note
@@ -3158,6 +3265,12 @@ async def release_red_self_blocks(now: datetime | None = None) -> int:
         return 0
     for item_id, note in released:
         await _publish_surfaced(item_id, note)
+    # One dispatch per item: its run reads every pull request it names.
+    for item_id, done in {i: d for i, d in reversed(completed)}.items():
+        try:
+            await dispatch_read(item_id, done, now)
+        except Exception as exc:
+            logger.warning("CI read live could not move work item %s: %s", item_id, format_exception_message(exc))
     if released:
         logger.info("Released %d work item(s) blocked on their own red pull request", len(released))
     return len(released)

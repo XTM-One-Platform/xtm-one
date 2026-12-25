@@ -16,6 +16,7 @@ from typing import Any
 
 from app.integrations.pull_request_events import PullRequestEvent
 from app.services import work_item_blocked_refs as refs_mod
+from app.services import work_item_pull_requests as prs_mod
 
 REPO = "xtm-one-platform/xtm-one"
 
@@ -63,6 +64,16 @@ async def test_a_closing_reaches_an_item_behind_more_than_fifty_older_ones() -> 
     ids = await refs_mod._candidate_ids(db, closing)
 
     assert ids == [named]
+    assert db.limits == [refs_mod._CANDIDATE_SCAN]
+
+
+async def test_a_push_reaches_the_item_bound_to_it_behind_more_than_a_hundred_others() -> None:
+    older = [(uuid.uuid4(), {"pull_requests": [{"repo": REPO, "number": n}]}) for n in range(1, 151)]
+    named = uuid.uuid4()
+    db = _Db([*older, (named, {"pull_requests": [{"repo": REPO, "number": 1092}]})])
+    push = PullRequestEvent(kind="head", repo=REPO, pr_numbers=(1092,), head_sha="new")
+
+    assert await prs_mod._candidate_ids(db, push) == [named]
     assert db.limits == [refs_mod._CANDIDATE_SCAN]
 
 

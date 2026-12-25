@@ -45,7 +45,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -95,6 +95,7 @@ from app.services.work_item_blocked_refs import (
     normalize_blocked_on_refs,
     normalize_blocked_reason,
     own_pull_request,
+    read_own_red_pull_requests,
     refuse_blocked_on_red_pull_request,
     refuse_blocked_without_why,
     refuse_foreign_pull_request_ref,
@@ -2509,7 +2510,17 @@ async def create_work_item(
         ask=structured_ask,
         payload=payload,
     )
-    refuse_blocked_on_red_pull_request(status, blocked_on_refs=refs, payload=payload, blocked_on=blockers)
+    # The recorded red may be a replaced head's: read live when it would refuse the item (#6642).
+    live_reds, unread_reds = await read_own_red_pull_requests(
+        status, blocked_on_refs=refs, payload=payload, blocked_on=blockers, user_id=user_uuid
+    )
+    if live_reds:
+        from app.services.work_item_pull_requests import bring_to_live
+
+        payload, _ = bring_to_live(payload, payload, live_reds)
+    refuse_blocked_on_red_pull_request(
+        status, blocked_on_refs=refs, payload=payload, blocked_on=blockers, unread=unread_reds
+    )
     refuse_foreign_pull_request_ref(
         status, correlation_key=correlation_key, title=title, blocked_on_refs=refs, payload=payload
     )
@@ -3077,6 +3088,76 @@ def refuse_moved_since_read(item: WorkItem, expected_at: datetime) -> None:
     )
 
 
+def _landing_status(status: str | None, current: str, *, waits: bool, needs_human: object) -> str:
+    """The status an update leaves an item in: *status*, else *current*, as its waits move it. Pure."""
+    landing = status if status is not None and status in WORK_ITEM_STATUSES else current
+    if waits and landing not in WORK_ITEM_TERMINAL_STATUSES:
+        return "blocked"
+    if needs_human and landing == "open":
+        # Parked for a person: never back in the owner's queue before the answer (#497).
+        return "blocked"
+    return landing
+
+
+@dataclass(frozen=True)
+class _RedWait:
+    """The live state of the red pull requests a write would wait on, and the payload it was read from."""
+
+    payload: Any = None
+    reads: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
+    unread: Collection[tuple[str, int]] = ()
+
+
+async def _read_red_wait(
+    work_item_id: uuid.UUID,
+    *,
+    user_id: str | None,
+    writer: CompanyManagedWriter,
+    status: str | None,
+    payload: dict[str, Any] | None,
+    blocked_on: Sequence[str] | None,
+    blocked_on_refs: Sequence[dict[str, Any]] | None,
+    needs_human: bool | None,
+) -> _RedWait:
+    """Read live, with no row locked, the red pull requests an update would block the item on (#6642).
+
+    Nothing is read for a write that cannot block on a reference, waits for
+    work items, or that the recorded state does not refuse. Never raises: the
+    write itself refuses what is wrong with it.
+    """
+    from app.core.database import async_session
+
+    if blocked_on or not (status == "blocked" or blocked_on_refs or (needs_human and status == "open")):
+        return _RedWait()
+    try:
+        async with async_session() as db:
+            _readable, writable = await _workspace_tiers(db, user_id)
+            uid = safe_uuid(user_id) if user_id else None
+            item = (
+                await db.execute(
+                    select(WorkItem).where(WorkItem.id == work_item_id, _writable_clause(uid, writable, writer))
+                )
+            ).scalar_one_or_none()
+            if item is None or await _gate_write(db, writer, item, "update") is None:
+                return _RedWait()
+            refs = item.blocked_on_refs if blocked_on_refs is None else normalize_blocked_on_refs(blocked_on_refs)
+            waits_for_items = item.blocked_on if blocked_on is None else None
+            landing = _landing_status(
+                status, item.status, waits=bool(blocked_on_refs and refs), needs_human=needs_human
+            )
+            read_from = item.payload if payload is None else payload
+            reader_id = item.user_id
+        reads, unread = await read_own_red_pull_requests(
+            landing, blocked_on_refs=refs, payload=read_from, blocked_on=waits_for_items, user_id=reader_id
+        )
+    except Exception as exc:
+        logger.info(
+            "Pull requests of work item %s not read before its block: %s", work_item_id, format_exception_message(exc)
+        )
+        return _RedWait()
+    return _RedWait(payload=read_from, reads=reads, unread=unread)
+
+
 async def update_work_item(
     work_item_id: str,
     *,
@@ -3232,6 +3313,17 @@ async def update_work_item(
     if wid is None:
         return None
     uid = safe_uuid(user_id) if user_id else None
+    # Read before the row lock, and only when the recorded state would refuse the write (#6642).
+    red_wait = await _read_red_wait(
+        wid,
+        user_id=user_id,
+        writer=writer,
+        status=status,
+        payload=payload,
+        blocked_on=blocked_on,
+        blocked_on_refs=blocked_on_refs,
+        needs_human=needs_human,
+    )
     now = datetime.now(UTC)
     gate_warning: str | None = None
     expected_at = parse_expect_updated_at(expect_updated_at)
@@ -3239,7 +3331,14 @@ async def update_work_item(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None or expected_at:
+        if (
+            note
+            or attachment_file_ids
+            or remove_attachment_file_ids
+            or payload is not None
+            or expected_at
+            or red_wait.reads
+        ):
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
             # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
             # never from a read a concurrent requeue has since overwritten.
@@ -3297,21 +3396,24 @@ async def update_work_item(
             from app.services.work_item_ask import refuse_incomplete_person_ask
 
             refuse_incomplete_person_ask(new_ask if ask is not None else getattr(item, "ask", None))
-        landing = status if status is not None and status in WORK_ITEM_STATUSES else item.status
-        if (blockers or refs) and landing not in WORK_ITEM_TERMINAL_STATUSES:
-            landing = "blocked"
-        elif needs_human and landing == "open":
-            # Parked for a person: never back in the owner's queue before the answer (#497).
-            landing = "blocked"
+        landing = _landing_status(status, item.status, waits=bool(blockers or refs), needs_human=needs_human)
         if blockers is not None and writer_run_ids is not None and not drop_open_blockers:
             await _refuse_dropping_open_blockers(db, item, blockers, landing=landing, writer_run_ids=writer_run_ids)
+        landing_payload = item.payload if payload is None else payload
+        live_changes: list[str] = []
         if landing == "blocked" and (refs is not None or status is not None):
+            if red_wait.reads:
+                # Decided on the row as locked: a delivery may have moved it since the read.
+                from app.services.work_item_pull_requests import bring_to_live
+
+                landing_payload, live_changes = bring_to_live(red_wait.payload, landing_payload, red_wait.reads)
             # Never parked on the merge of its own red pull request: nothing would wake it.
             refuse_blocked_on_red_pull_request(
                 landing,
                 blocked_on_refs=getattr(item, "blocked_on_refs", None) if refs is None else refs,
-                payload=item.payload if payload is None else payload,
+                payload=landing_payload,
                 blocked_on=getattr(item, "blocked_on", None) if blockers is None else blockers,
+                unread=red_wait.unread,
             )
         if landing == "blocked" and refs is not None:
             # An item about pull request N never waits on a sibling of N (#11507).
@@ -3533,6 +3635,16 @@ async def update_work_item(
             item.claimed_at = None
         if correlation_key is not None:
             item.correlation_key = normalize_correlation_key(correlation_key)
+        if live_changes:
+            # Kept with the accepted write alone: a refused one leaves the red and its wake as recorded (#6642).
+            if payload is None:
+                item.payload = landing_payload
+            else:
+                payload = landing_payload
+            item.claim_notes = [
+                *(item.claim_notes or []),
+                {"at": now.isoformat(), "text": f"Read live as it was blocked: {'; '.join(live_changes)}"},
+            ]
         if payload is not None:
             # The notify delivery state is the platform's: kept as stored.
             # A test item may only notify a test recipient.
