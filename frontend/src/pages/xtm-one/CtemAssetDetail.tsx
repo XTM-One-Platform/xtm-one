@@ -5,8 +5,8 @@
  * recap of everything known on one real thing. Its fields with the source that set each one, the source records
  * merged into it and why, and its software (the version `unknown` when no source knows it, the bundling
  * component when an SBOM gave it), the open cases on it, its exposure findings (#5204) and the primary assets it
- * supports. Administrators import an
- * SBOM (CycloneDX or SPDX JSON) and keep two of its records apart (split, audited).
+ * supports, read from its stored links and from the names a person typed (#6623). Administrators import an SBOM
+ * (CycloneDX or SPDX JSON) and keep two of its records apart (split, audited).
  */
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -36,12 +36,13 @@ import { useFormatter } from "@/i18n";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { AssetOverviewCard, AssetSection } from "./ctem/AssetOverview";
 import { AssetCryptoSection } from "./ctem/AssetCryptoSection";
+import { AssetPrimaryAssetsSection } from "./ctem/AssetPrimaryAssetsSection";
 import { ScopedFindingsSection, ScopedOpenCasesSection } from "./ctem/AssetScopeSections";
 import { AssetSoftwareDialog } from "./ctem/AssetSoftwareDialog";
 import { deletableRows, recordRefs } from "./ctem/inventory-entries";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
-import { INVENTORY_PATH, assetGroupPath, isCodeRepository, primaryAssetPath, softwarePath, sourceLabel } from "./ctem/inventory";
+import { INVENTORY_PATH, assetGroupPath, isCodeRepository, softwarePath, sourceLabel } from "./ctem/inventory";
 import { CategoryMark, SourceLogo } from "./ctem/inventory-icons";
 
 /** The Software (or Dependencies) table opens at 25 rows, the platform's page size; the picker changes it. */
@@ -139,11 +140,6 @@ export default function CtemAssetDetail() {
       },
     );
   };
-
-  const nameKey = (data?.name ?? "").trim().toLowerCase();
-  const primaryAssets = nameKey
-    ? (context?.profile.primary_assets ?? []).filter((j) => (j.asset_names ?? []).some((n) => n.trim().toLowerCase() === nameKey))
-    : [];
 
   const onSbom = (file: File | undefined) => {
     if (!file) return;
@@ -375,24 +371,7 @@ export default function CtemAssetDetail() {
 
       <ScopedFindingsSection scope="assets" id={id} emptyLabel={t_i18n("No finding on this asset.")} />
 
-      <AssetSection
-        id="asset-primary-assets"
-        title={t_i18n("Primary assets it supports")}
-        count={primaryAssets.length}
-        empty={primaryAssets.length === 0}
-        emptyLabel={t_i18n("No primary asset names this asset.")}
-      >
-        <ul className="flex flex-wrap gap-2" data-testid="ctem-asset-primary-assets">
-          {primaryAssets.map((j) => (
-            <li key={j.name}>
-              <Link to={primaryAssetPath(j.name)} className="inline-flex items-center gap-1.5 text-sm underline-offset-2 hover:underline">
-                <Icon name="gem" size={16} className="text-default-secondary" aria-hidden />
-                {j.name}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </AssetSection>
+      <AssetPrimaryAssetsSection assetName={data?.name} links={data?.primary_assets} profile={context?.profile.primary_assets} />
 
       <AssetSection
         id="asset-groups"

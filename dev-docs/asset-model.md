@@ -563,6 +563,11 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   The page `/ctem/inventory/primary-assets/:name` reads it, opened from a row of the Business tab's primary assets
   table, from an asset page's "Primary assets it supports" and from a case's "Primary assets reached"; its open cases
   come from `GET /ctem-cases?primary_asset=<name>` (the cases one of whose visible issues reaches it).
+- The asset page's "Primary assets it supports" (#6623) reads the stored links `GET /assets/{asset_id}` answers in
+  `primary_assets` (one per path and source), one row per primary asset with its paths, then adds the primary assets
+  whose `asset_names` holds the asset's name with no stored link ("Named by a person"). A link holds the primary
+  asset's key, so the page shows the name of the profile entry with that key (`primaryAssetLinkKey` folds and cuts
+  like `primary_asset_key`); a key the profile no longer holds is shown as text, with no page to open.
 - The profile API never writes a row once the records are imported (#1752): `PUT /api/v1/organization`
   and `POST .../versions/{v}/restore` ignore `assets_exposure`, `asset_groups` and `ai_systems` (the stored
   lists are kept, so `save_version` applies no row write and the synced-row lock never judges a
