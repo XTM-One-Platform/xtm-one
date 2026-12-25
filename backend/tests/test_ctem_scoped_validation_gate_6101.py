@@ -164,7 +164,8 @@ def test_the_scope_marker_is_read_from_the_payload() -> None:
     assert scenario_mod.is_scoped_gate({"planned_steps": [{"name": "s"}]})
     assert scenario_mod.is_scoped_gate({"approved_inject_ids": []})
     assert not scenario_mod.is_scoped_gate({"approved_inject_ids": []}, _LAUNCH_ASK)
-    for malformed in (None, "", "i1", {}, [""], [None], [3]):
+    malformed_lists: list[Any] = [None, "", "i1", {}, [""], [None], [3]]
+    for malformed in malformed_lists:
         assert not scenario_mod.is_scoped_gate({"approved_inject_ids": malformed})
     assert not scenario_mod.is_scoped_gate({"planned_steps": []})
     assert not scenario_mod.is_scoped_gate({"validation_scope": "atomic"})
@@ -214,7 +215,7 @@ def test_a_whole_scenario_gate_is_unchanged() -> None:
 
 
 def test_an_empty_approved_list_keeps_a_card_that_launches_nothing() -> None:
-    payload = {"approved_inject_ids": []}
+    payload: dict[str, Any] = {"approved_inject_ids": []}
     out = _complete(_CLOSE_OR_BUILD_ASK, payload)
     for field in ("question", "options", "recommendation"):
         assert out[field] == _CLOSE_OR_BUILD_ASK[field]
@@ -224,7 +225,8 @@ def test_an_empty_approved_list_keeps_a_card_that_launches_nothing() -> None:
 
 
 def test_the_same_card_without_a_list_or_a_scope_is_unchanged() -> None:
-    for payload in ({}, {"approved_inject_ids": None}, {"approved_inject_ids": "i1"}):
+    payloads: list[dict[str, Any]] = [{}, {"approved_inject_ids": None}, {"approved_inject_ids": "i1"}]
+    for payload in payloads:
         out = _complete(_CLOSE_OR_BUILD_ASK, payload)
         assert out == scenario_mod.complete_ask(_CLOSE_OR_BUILD_ASK, _found(), None, "APT-X")
         assert out["question"] == scenario_mod.PARTIAL_QUESTION
@@ -236,9 +238,9 @@ def test_an_empty_list_beside_a_run_option_reads_as_missing() -> None:
     assert out == _complete(_LAUNCH_ASK, None)
     # The completed card still offers the run, so the launch it approves reads the list the same way.
     assert not scenario_mod.launches_nothing({"approved_inject_ids": []}, out)
-    # A build marker beside a run option keeps the agent's card, and never blocks that run.
+    # The build marker is explicit: no option wording turns it off.
     assert scenario_mod.keeps_agent_card(_LAUNCH_ASK, _BUILD)
-    assert not scenario_mod.launches_nothing(_BUILD, _LAUNCH_ASK)
+    assert scenario_mod.launches_nothing(_BUILD, _LAUNCH_ASK)
 
 
 @pytest.mark.parametrize(("ask", "reads_scopes"), [(_CLOSE_OR_BUILD_ASK, False), (_LAUNCH_ASK, True)])

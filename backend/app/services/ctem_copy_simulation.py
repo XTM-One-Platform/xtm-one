@@ -328,9 +328,10 @@ async def nothing_approved_refusal(
 ) -> str | None:
     """#6101: why a case launch runs nothing when the newest answered gate approved no launch, else ``None``.
 
-    The gate declares it on its payload (:func:`ctem_validation_scenario.launches_nothing`), unless the card the
-    person answered offered a run. A card that cannot be read leaves the declaration standing: refused, never an
-    unbounded launch. A gate that declares nothing keeps the launch's own path. Never raises.
+    The gate declares it on its payload (:func:`ctem_validation_scenario.launches_nothing`); an empty list counts
+    only when the card the person answered offered no run. A card that cannot be read leaves the declaration
+    standing: refused, never an unbounded launch. A gate that declares nothing keeps the launch's own path.
+    Never raises.
     """
     from app.services.ctem_validation_scenario import launches_nothing
 

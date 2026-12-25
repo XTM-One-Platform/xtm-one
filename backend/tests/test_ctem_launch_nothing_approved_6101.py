@@ -2,7 +2,7 @@
 """A case launch after an answered gate that approved no launch is refused (#6101).
 
 * An empty ``approved_inject_ids`` or ``validation_scope: build`` on the newest answered gate: refused, no OpenAEV call.
-* A gate with no list and no scope, a malformed list, or a card whose option runs the scenario: the launch's own path.
+* A gate with no list and no scope, a malformed list, or an empty list beside a run option: the launch's own path.
 * A newer approved gate after a build gate: its injects bind the launch.
 * A desk launch card of the case's scenario follows the same rule at filing.
 
@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from app.agents.openaev_detection_desk import LAUNCH_PREFIX
 from app.integrations.providers.openaev import build_tools, simulations
 from app.services import ctem_copy_simulation as copies
 from app.services import ctem_retest_launches as launches
@@ -101,7 +102,7 @@ def case(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     state = SimpleNamespace(rows=[], card=_BUILD_CARD, unreadable=False, openaev=_OpenAEV())
 
     class _Result:
-        def all(self) -> list[Any]:
+        def all(self) -> Any:
             return state.rows
 
         def scalar_one_or_none(self) -> Any:
@@ -174,13 +175,16 @@ async def test_a_gate_that_declares_nothing_keeps_the_launch(case: SimpleNamespa
     assert case.openaev.launched == [{"x", "y"}]
 
 
-@pytest.mark.parametrize("payload", [{"approved_inject_ids": []}, {"validation_scope": "build"}])
-async def test_a_run_option_on_the_answered_card_keeps_the_launch(
-    case: SimpleNamespace, payload: dict[str, Any]
-) -> None:
-    case.rows, case.card = [_gate(payload)], _LAUNCH_CARD
+async def test_a_run_option_beside_an_empty_list_keeps_the_launch(case: SimpleNamespace) -> None:
+    case.rows, case.card = [_gate({"approved_inject_ids": []})], _LAUNCH_CARD
     assert "Launched scenario s1" in await _launch()
     assert case.openaev.launched == [{"x", "y"}]
+
+
+async def test_a_run_option_never_lifts_a_build_gate(case: SimpleNamespace) -> None:
+    case.rows, case.card = [_gate({"validation_scope": "build"})], _LAUNCH_CARD
+    assert (await _launch()).startswith("Refused:")
+    assert case.openaev.calls == []
 
 
 async def test_a_newer_approved_gate_after_a_build_gate_binds_the_launch(case: SimpleNamespace) -> None:
@@ -194,8 +198,9 @@ async def test_a_desk_launch_card_follows_the_same_rule(case: SimpleNamespace, m
         return ["case-1"]
 
     monkeypatch.setattr(copies, "launching_cases", launching_cases)
-    key = f"{launches.LAUNCH_PREFIX}s1"
-    for payload in ({"approved_inject_ids": []}, {"validation_scope": "build"}):
+    key = f"{LAUNCH_PREFIX}s1"
+    payloads: list[dict[str, Any]] = [{"approved_inject_ids": []}, {"validation_scope": "build"}]
+    for payload in payloads:
         case.rows = [_gate(payload)]
         refusal = await launches.case_launch_refusal(key, {"inject_ids": ["x"]})
         assert refusal is not None and "approved_inject_ids [x]" in refusal and "Nothing was filed." in refusal

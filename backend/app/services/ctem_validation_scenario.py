@@ -2116,16 +2116,16 @@ def is_atomic_gate(payload: object) -> bool:
 def launches_nothing(payload: object, ask: object = None) -> bool:
     """Whether a gate's *payload* declares that its approval launches nothing (pure, #6101).
 
-    ``validation_scope: build``, or an ``approved_inject_ids`` present as an empty list. A missing or malformed
-    list declares nothing (:func:`approved_inject_ids`). An option of its card *ask* that runs the scenario
-    (:func:`_runs`) contradicts the declaration, which is then ignored: a person who picks that run is never
-    refused afterwards.
+    ``validation_scope: build`` always does. An ``approved_inject_ids`` present as an empty list does too, unless
+    an option of the card *ask* runs the scenario (:func:`_runs`): an agent can send the empty list by default,
+    and a person who picks that run is never refused afterwards. A missing or malformed list declares nothing.
     """
     if not isinstance(payload, Mapping):
         return False
+    if str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == BUILD_SCOPE:
+        return True
     raw = payload.get(APPROVED_INJECTS_KEY)
-    build = str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == BUILD_SCOPE
-    if not build and not (isinstance(raw, list | tuple) and not raw):
+    if not isinstance(raw, list | tuple) or raw:
         return False
     options = ask.get("options") if isinstance(ask, Mapping) else None
     return not any(_runs(o) for o in options or [] if isinstance(o, Mapping))
