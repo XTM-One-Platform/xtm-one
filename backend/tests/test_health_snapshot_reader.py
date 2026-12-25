@@ -90,6 +90,29 @@ def test_non_finite_numbers_are_dropped_never_raised() -> None:
     }
 
 
+def test_connector_starts_are_kept_and_a_malformed_one_never_loses_the_connector() -> None:
+    """#6612: the two optional keys are read, each dropped on its own when it does not read."""
+    kept = snapshots.read_snapshot(
+        {
+            "schema_version": 1,
+            "connectors": [
+                {"id": "c1", "starts_last_hour": 12, "last_started_at": "2026-12-24T11:47:00Z"},
+                {"id": "c2", "starts_last_hour": "12", "last_started_at": "2026-12-24T11:47:00Z"},
+                {"id": "c3", "starts_last_hour": 0, "last_started_at": "yesterday"},
+                {"id": "c4", "starts_last_hour": True, "last_started_at": 1766576820},
+            ],
+        }
+    )
+    assert kept == {
+        "connectors": [
+            {"id": "c1", "name": "c1", "starts_last_hour": 12, "last_started_at": "2026-12-24T11:47:00+00:00"},
+            {"id": "c2", "name": "c2", "last_started_at": "2026-12-24T11:47:00+00:00"},
+            {"id": "c3", "name": "c3", "starts_last_hour": 0},
+            {"id": "c4", "name": "c4"},
+        ]
+    }
+
+
 def test_connectors_past_the_cap_are_dropped() -> None:
     raw = {"schema_version": 1, "connectors": [{"id": f"c{i}"} for i in range(snapshots.MAX_CONNECTORS + 5)]}
     kept = snapshots.read_snapshot(raw)

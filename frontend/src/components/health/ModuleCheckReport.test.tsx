@@ -120,6 +120,19 @@ describe("ModuleCheckReportLine", () => {
     expect(rows[2].textContent).not.toContain("pass ");
   });
 
+  it.each([
+    ["ceiling_reached", "2 checks were not run: the daily or monthly ceiling was reached."],
+    ["a_new_code", "2 checks were not run: a ceiling was reached."],
+  ])("says once why a round stopped by %s left checks out (#6606)", async (code, line) => {
+    const left = (id: string) => ({ id, verdict: "not_run" as const, category: "configuration", recommendation: null, reason: "Server text.", evidence: [], finding_id: null, stopped_by: code });
+    api.get.mockImplementation(answer({ module: "opencti", items: [report({ not_run: 2, checks: [...report().checks, left("streams"), left("stale_drafts")] })] }));
+    renderWithProviders(<ModuleCheckReportLine module="opencti" />);
+    await userEvent.setup().click(await screen.findByTestId("health-checks-expand-opencti"));
+    expect((await screen.findByTestId("health-checks-stopped")).textContent).toBe(line);
+    expect(screen.getAllByTestId("health-check-row")).toHaveLength(5);
+    expect(screen.queryByText("Server text.")).toBeNull();
+  });
+
   it("names each registration over its own checks when the module has several", async () => {
     const healthy = report({
       registration_id: "r-2",

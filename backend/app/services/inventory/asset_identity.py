@@ -20,7 +20,9 @@ call; the store of later slices persists what it answers.
    keys differ (a MAC address excepted: each source sees its own adapters, so
    MACs merge on a shared value and never veto, #4229), or when an
    administrator split them. A strong-key match a higher-ranked key refused is
-   answered as a possible match of that kind, so the pair can be merged by hand. An administrator's merge
+   answered as a possible match of that kind, so the pair can be merged by hand; so is a shared
+   serial, device id or MAC address refused because one source lists both ids (#6616), never a
+   hostname alone. A pair an administrator split is never a possible match. An administrator's merge
    wins over the keys. Every canonical thing says why it was merged
    ("merged on serial") and the order of the records never changes the answer.
 2. **Fields** (:func:`resolve_fields`): each field keeps its value per
@@ -41,9 +43,10 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 
 from app.services.organization.profile import HAND_SOURCES, PLATFORM_SOURCES
@@ -70,6 +73,16 @@ MERGE_ONLY_KINDS: frozenset[str] = frozenset({"mac"})
 #: Kinds naming exactly one machine: two groups holding different values are two machines, so a
 #: merge-only kind shared by them is a possible match, never a merge (#5617), whatever the key order.
 DEVICE_ID_KINDS: tuple[str, ...] = ("serial", "device_id")
+#: Kinds of a machine's own hardware or enrolment (#6616): two things sharing a value stay possible matches
+#: even when one source lists both ids (a re-enrolled laptop), which a shared hostname never proves.
+MACHINE_KINDS: tuple[str, ...] = (*DEVICE_ID_KINDS, "mac")
+#: Device ids that name no machine (an unjoined Entra device answers the null GUID): never a possible match.
+NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000"})
+#: Most possible matches one thing names per shared value (#5458, #6616): a VPN adapter's fixed MAC address or a
+#: name can sit on thousands of machines.
+MAX_VALUE_MATCHES = 10
+#: ``reason`` of a possible match kept apart because one source lists both under different ids (#6616).
+SAME_SOURCE = "same_source"
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
@@ -313,7 +326,8 @@ class Canonical:
     records: list[SourceRecord]
     #: How each record after the first joined: ``{"record", "kind", "value"}``, or kind ``manual``.
     merged_on: list[dict[str, str]] = field(default_factory=list)
-    #: Weak-key matches with other canonical things, never merged: ``{"kind", "value", "with"}``.
+    #: Matches with other canonical things, never merged: ``{"kind", "value", "with"}``, one per other thing,
+    #: kind and value, plus ``reason`` (:data:`SAME_SOURCE`) when one source lists both under different ids.
     possible_matches: list[dict[str, str]] = field(default_factory=list)
 
     @property
@@ -340,6 +354,54 @@ class Decisions:
     merges: tuple[frozenset[RecordRef], ...] = ()
     #: Pairs of records that are never one thing.
     splits: frozenset[frozenset[RecordRef]] = frozenset()
+
+
+def split_pairs[K: Hashable](things: Mapping[K, Iterable[RecordRef]], decisions: Decisions | None) -> dict[K, set[K]]:
+    """Each of *things* (key -> its records) with the others an administrator split it from (#6616).
+
+    One split between any record of each is enough, as in :func:`match_records`. A thing with no split is absent.
+    """
+    apart: dict[K, set[K]] = {}
+    if decisions is None or not decisions.splits:
+        return apart
+    holder = {ref: key for key, refs in things.items() for ref in refs}
+    for pair in decisions.splits:
+        held = {holder[ref] for ref in pair if ref in holder}
+        for key in held:
+            if len(held) > 1:
+                apart.setdefault(key, set()).update(held - {key})
+    return apart
+
+
+def host_names(name: Any, hostnames: Any) -> set[str]:
+    """The host names a record goes by: its *name* and its *hostnames*, normalised as identity does (#6616)."""
+    return {key for value in (name, *_as_list(hostnames)) if (key := normalize_identifier("hostname", value))}
+
+
+def _picked_matches(
+    holders: Sequence[int], names: Mapping[int, set[str]], apart: Mapping[int, set[int]]
+) -> dict[int, list[int]]:
+    """For each of the *holders* of one value, the others it names: at most :data:`MAX_VALUE_MATCHES`.
+
+    Those sharing one of its *names* first, then the first *holders* in order, never one it is split from.
+    Every scan stops at the bound, so the cost is linear in the holders.
+    """
+    by_name: dict[str, list[int]] = {}
+    order = {holder: n for n, holder in enumerate(holders)}
+    for holder in holders:
+        for name in names[holder]:
+            by_name.setdefault(name, []).append(holder)
+    out: dict[int, list[int]] = {}
+    for here in holders:
+        skip = {here} | apart.get(here, set())
+        same: set[int] = set()
+        for name in names[here]:
+            same.update(islice((h for h in by_name[name] if h not in skip), MAX_VALUE_MATCHES))
+        picked = sorted(same, key=order.__getitem__)[:MAX_VALUE_MATCHES]
+        skip |= same
+        picked += islice((h for h in holders if h not in skip), MAX_VALUE_MATCHES - len(picked))
+        out[here] = picked
+    return out
 
 
 def canonical_id(refs: Iterable[RecordRef]) -> str:
@@ -414,13 +476,19 @@ def match_records(
         right = [records[i].ref for i in groups.members[rb]]
         return any(frozenset((x, y)) in decisions.splits for x in left for y in right)
 
-    def conflict(a: int, b: int, rank: int) -> str:
-        """Why *a* and *b* are not one thing: ``source``, ``key`` or ``split``; empty when nothing says so."""
-        ra, rb = groups.find(a), groups.find(b)
+    def same_source(ra: int, rb: int) -> bool:
+        """Whether one source lists the groups *ra* and *rb* under two different ids."""
         for source, ids in groups.ids[ra].items():
             other = groups.ids[rb].get(source)
             if other and source not in HAND_SOURCES and not (ids & other):
-                return "source"  # one source, two different ids: two things
+                return True
+        return False
+
+    def conflict(a: int, b: int, rank: int) -> str:
+        """Why *a* and *b* are not one thing: ``source``, ``key`` or ``split``; empty when nothing says so."""
+        ra, rb = groups.find(a), groups.find(b)
+        if same_source(ra, rb):
+            return "source"  # one source, two different ids: two things
         for kind in key_order[:rank]:
             if kind in MERGE_ONLY_KINDS:
                 continue  # a partial list: merges on a shared value, never vetoes (#4229)
@@ -436,8 +504,11 @@ def match_records(
                     return "key"
         return "split" if split(a, b) else ""
 
-    #: Strong-key matches a more reliable key refused (#4229): answered as possible matches.
-    refused: list[tuple[int, int, str, str]] = []
+    #: Per strong kind, the matches a more reliable key refused (#4229): answered as possible matches.
+    refused: dict[str, list[tuple[int, int, str]]] = {}
+    #: Per machine kind and value, every record holding it (#6616): the possible matches are chosen among all of
+    #: them once the groups are final, whatever refused the match, not among the first holder alone.
+    holding: dict[str, dict[str, list[int]]] = {}
 
     for group in decisions.merges:
         present = sorted(index_of[ref] for ref in group if ref in index_of)
@@ -450,11 +521,13 @@ def match_records(
         for i in ordered:
             for value in sorted(records[i].keys(kind)):
                 j = owner.setdefault(value, i)
+                if kind in MACHINE_KINDS and value not in NO_DEVICE_IDS:
+                    holding.setdefault(kind, {}).setdefault(value, []).append(i)
                 if j == i or groups.find(i) == groups.find(j):
                     continue
                 why = conflict(i, j, rank)
-                if why == "key":
-                    refused.append((i, j, kind, value))
+                if why == "key" and kind not in MACHINE_KINDS:
+                    refused.setdefault(kind, []).append((i, j, value))
                 if why:
                     continue
                 join(i, j, kind, value)
@@ -470,14 +543,36 @@ def match_records(
             merged_on=[event for joined, event in events if joined in mine],
         )
 
-    for i, j, kind, value in refused:
-        ra, rb = groups.find(i), groups.find(j)
-        if ra == rb:
-            continue
-        for here, there in ((ra, rb), (rb, ra)):
-            hint = {"kind": kind, "value": value, "with": canon[there].id}
-            if hint not in canon[here].possible_matches:
-                canon[here].possible_matches.append(hint)
+    apart = split_pairs({root: [r.ref for r in thing.records] for root, thing in canon.items()}, decisions)
+    names: dict[int, set[str]] = {}
+    for kind in key_order:
+        for value, indexes in sorted(holding.get(kind, {}).items()):
+            holders = sorted({groups.find(i) for i in indexes}, key=lambda root: position[first(root)])
+            if len(holders) < 2:
+                continue
+            for root in holders:
+                if root not in names:
+                    names[root] = {
+                        name
+                        for r in canon[root].records
+                        for name in host_names(r.fields.get("name"), r.identifiers.get("hostname"))
+                    }
+            for here, others in _picked_matches(holders, names, apart).items():
+                for there in others:
+                    hint = {"kind": kind, "value": value, "with": canon[there].id}
+                    if same_source(here, there):
+                        hint["reason"] = SAME_SOURCE
+                    canon[here].possible_matches.append(hint)
+        named: dict[tuple[int, str], set[int]] = {}
+        for i, j, value in refused.get(kind, ()):
+            ra, rb = groups.find(i), groups.find(j)
+            if ra == rb or rb in apart.get(ra, ()):
+                continue
+            for here, there in ((ra, rb), (rb, ra)):
+                known = named.setdefault((here, value), set())
+                if there not in known and len(known) < MAX_VALUE_MATCHES:
+                    known.add(there)
+                    canon[here].possible_matches.append({"kind": kind, "value": value, "with": canon[there].id})
 
     for kind in weak:
         seen: dict[str, int] = {}
@@ -485,7 +580,7 @@ def match_records(
             for value in sorted(records[i].keys(kind)):
                 j = seen.setdefault(value, i)
                 ra, rb = groups.find(i), groups.find(j)
-                if ra == rb:
+                if ra == rb or rb in apart.get(ra, ()):
                     continue
                 for here, there in ((ra, rb), (rb, ra)):
                     hint = {"kind": kind, "value": value, "with": canon[there].id}

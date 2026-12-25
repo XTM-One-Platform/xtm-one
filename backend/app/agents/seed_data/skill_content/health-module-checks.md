@@ -15,7 +15,7 @@ Your playbook for one registered module platform (the registration the trigger n
 
 ## Report
 
-Store every check with `record_module_check_report` before you end: its verdict, the evidence (tool, arguments, objects, values, time), a recommendation on warn and fail, a reason on not run. A warn or fail opens the check's agentic finding and a pass resolves it. Then write one line per check: name, verdict, the values read, the tool and the time. Then the recommendations you attached to open findings, and every check not run with its reason.
+Store verdicts with `record_module_check_report` as you reach them, in the same turn as your next reads, never in a turn of their own while reads remain: a round stopped by its spend limit keeps only what is stored. A later verdict on a check replaces the earlier one. Every check is stored before you end: its verdict, the evidence (tool, arguments, objects, values, time), a recommendation on warn and fail, a reason on not run. A warn or fail opens the check's agentic finding and a pass resolves it. Then write one line per check: name, verdict, the values read, the tool and the time. Then the recommendations you attached to open findings, and every check not run with its reason.
 
 ## OpenCTI
 

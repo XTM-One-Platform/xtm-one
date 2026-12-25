@@ -186,6 +186,8 @@ RETRY_REFUSALS: Final = frozenset(
         "transient",
         "cycle_budget_reached",
         "month_budget_reached",
+        "ceiling_reached",
+        "ceiling_not_set",
     }
 )
 
@@ -389,10 +391,12 @@ async def run_module_triggers(db: AsyncSession, *, now: datetime) -> int:
     the daily module round (13.2), which hands every registration no cycle covered this
     UTC day to its module's checker, with zero open findings too. Nothing in Copilot
     mode, with Platform Health off or with the module checks switched off (12.1);
-    ``start_cycle`` refuses the rest (AI off, licence, budget, a cycle already open).
+    ``start_cycle`` refuses the rest (AI off, licence, ceiling, a cycle already open). A
+    registration whose round a ceiling cut today waits for the next UTC day (#6606).
     """
     from app.core.config import settings as app_settings
     from app.models.health_cycle import HealthScheduleMark, HealthSignalState
+    from app.services.health.check_reports import cut_registrations
     from app.services.health.settings import load_health_settings
 
     if app_settings.is_copilot_like:
@@ -426,7 +430,11 @@ async def run_module_triggers(db: AsyncSession, *, now: datetime) -> int:
     }
     interval = timedelta(minutes=health.module_analyst.change_min_interval_minutes)
     due: list[tuple[uuid.UUID, str, ModuleTrigger, str]] = []
+    cut = await cut_registrations(db, since=now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0))
     for registration_id, provider in registrations:
+        if registration_id in cut:
+            # A ceiling cut its round today: the next UTC day's covers it, never a loop on a reached ceiling.
+            continue
         state = states.get(registration_id)
         current = hashes.get(str(registration_id), empty_set_hash())
         fired_at = state.fired_at if state is not None else None

@@ -422,13 +422,30 @@ one endpoint the identity engine kept as two assets (an Intune record and a
 Defender record with different Entra device ids, or an OpenAEV record with no
 device id): the pass records `merge_candidate` instead, naming both asset ids
 and the kind and value that matched (`own_asset_id`, `matched_asset_id`,
-`matched_kind`, `matched_value`). A strong-key match a more reliable key
-refused counts alone; an IP or name hint counts only when both assets carry the
-same name. Every `merge_candidate` rolls up under one reconciliation case keyed
+`matched_kind`, `matched_value`). A strong-key match the identity engine
+refused counts alone, the one refused because one source lists both assets under
+different ids included (#6616); an IP or name hint counts only when both assets
+carry the same name. A shared MAC address, whatever refused it, counts only when
+a record of each asset goes by one same name or hostname: two laptops behind one
+dock share its address, and the unprotected one stays `no_sensor`.
+
+A silent sensor replaced by an active one is a reconciliation too (#6616): when
+a device's own EDR record is silent past the threshold and a possible match on
+its serial or device id (never a MAC address, a name or an IP) holds a dated
+active sensor, the pass records `merge_candidate` with
+`own_sensor_last_seen_at`, never `sensor_silent`. When one EDR source lists both
+assets, the silent record must have stopped by the time the active one entered
+the inventory (`REPLACED_WITHIN`, one day): two records that reported side by
+side are two machines cloned with one id, and the silent one stays
+`sensor_silent`, as does a silent record nothing dates.
+
+Every `merge_candidate` rolls up under one reconciliation case keyed
 `restore_coverage:cause/xtm_one/merge_candidate`, never a per-device coverage
 case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
-whose possible match now reports (`sensor_on_possible_match`) and a
-`merge_candidate` whose two assets were merged since; a match whose sensor is
+whose possible match now reports (`sensor_on_possible_match`), an open
+`sensor_silent` one whose replacing record does (same reason), and a
+`merge_candidate` whose two assets were merged since: a device's own silent
+sensor never closes it. For a `no_sensor` gap, a match whose sensor is
 silent or stale leaves `no_sensor` as it was. The other coverage passes judged
 for the same assumption: `ctem_case_rescope` (fixed here), `ctem_evidence_health`
 (`no_source` / `version_unknown` read a source's own report of an asset, not an
@@ -845,6 +862,21 @@ One row per `(organization_id, recorded_by, dedupe_key)`.
 | `recorded_via`, `recorded_by` | `api`, `tool` or `listener`; `recorded_by` is `{user_id, agent_id, run_id}`: the user id (or `system` for a listener), and the agent and the run of a tool call (null otherwise) |
 | `created_at` | when the row was first written |
 | `gate_attempted_at` | the clock of the `new` recheck: the first sighting, then each gate decision attempt (a decision, a deferred row rotated, a failed row); a re-sighting moves `updated_at`, never this clock (#4972); the score recheck reads it too, and a sighting that makes the scores of a kept verdict due sets it back (#6539); null on a row written before the column, read then as `updated_at` |
+
+**The version of a claimed finding (#6622).** A side finding (`update_ctem_case` `side_findings`) carries its version
+facts beside its evidence (`VERSION_FIELDS`: `fixed_version`, `running_version`, `installed_version`, `version_basis`,
+`version_verified`, `fixes`; a text, a number or a list for the versions). A fact the evidence already states is never
+overwritten, and no version is read out of free text. One finding naming several devices speaks for all of them:
+devices on different versions are one side finding each.
+
+- **A later sighting never erases a version read** (`keep_version_facts`, claims only; a sensor's signal keeps its
+  latest sighting). The running version and its basis are one claim, replaced whole by a sighting that states a
+  version, kept when the sighting states none (a text alone, `unknown`) or only an inferred one over a version read. A
+  sighting naming a fix replaces the stored `fixed_version` / `fixed_versions`; one naming none keeps them.
+- **The answer says what the gate decided** (`gate_answer`, read after `evaluate_after_record`, on the close path too):
+  `state`; when no case holds the signal, `reason_code` and `reason`; `next` when it waits for a version; `cves`, which
+  are part of its key, so the agent can record the same signal again. A signal the gate has not decided is `new` with a
+  `gate_note`, and so is said a re-sighting the gate did not decide again. `ignored_fields` names the fields not kept.
 
 Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder
