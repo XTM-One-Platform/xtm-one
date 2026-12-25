@@ -371,6 +371,13 @@ records several sources hold on one thing into one canonical thing; the store of
   subset of a machine's adapters, so two MAC lists with nothing in common do not split a host matched on its
   hostname. A strong-key match a higher-ranked key refused (two serials under one hostname) is kept as a possible
   match of that kind (`{kind: "hostname", value, with}`) on both assets, so an administrator can merge the pair.
+  A shared serial, device id or MAC address (`MACHINE_KINDS`) is kept as a possible match whatever refused the
+  merge (#6616), with `reason: "same_source"` when one source lists both assets under different ids (a renamed or
+  re-enrolled laptop); a hostname refused for that reason alone is not, since a name proves no machine. The matches
+  of a value are chosen among all its holders once the groups are final, at most `MAX_VALUE_MATCHES` (10) per asset
+  and value, the assets sharing a name first: a VPN client's fixed MAC address sits on every laptop. A pair an
+  administrator split is never a possible match, on a key, a name or an IP address, and neither is the null device
+  id an unjoined Entra device answers (`NO_DEVICE_IDS`).
   The answer does not depend on the order of the records and says why (`merged on serial`).
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
@@ -723,7 +730,7 @@ read (`ensure_built` finds an installation without a version and rebuilds once).
 
 **The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
 (`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
-certificate publisher), it
+certificate publisher, or assets sharing a serial, a device id or a MAC address no possible match names, #6616), it
 schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
 task runs once per organization and process, in its own session, takes the organization lock with
 `pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again
