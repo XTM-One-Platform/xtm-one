@@ -496,6 +496,54 @@ def refresh_open_from_live(
     return out, changed, decided
 
 
+def reads_still_current(
+    read_from: object, payload: object, reads: dict[tuple[str, int], dict[str, Any]]
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """The live *reads*, taken from *read_from*, that still describe *payload* (the row once locked). Pure.
+
+    A delivery may move a binding between the read and the lock. A binding
+    whose head moved since keeps what it records: the read is never applied
+    over a newer head. So does one whose CI moved on the very head that was
+    read: the delivery is the later word on it.
+    """
+
+    def _recorded(binding: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+        ci: dict[str, Any] = binding["ci"] if isinstance(binding.get("ci"), dict) else {}
+        return binding.get("head_sha") or ci.get("head_sha"), ci
+
+    before = {(b["repo"], b["number"]): _recorded(b) for b in pull_request_bindings(read_from)}
+    out: dict[tuple[str, int], dict[str, Any]] = {}
+    for binding in pull_request_bindings(payload):
+        key = (binding["repo"], binding["number"])
+        state = reads.get(key)
+        if not isinstance(state, dict) or key not in before:
+            continue
+        head, ci = _recorded(binding)
+        head_before, ci_before = before[key]
+        if head != head_before or (ci != ci_before and state.get("head_sha") == head):
+            continue
+        out[key] = state
+    return out
+
+
+def bring_to_live(
+    read_from: object, payload: object, reads: dict[tuple[str, int], dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
+    """*payload* with the live *reads* taken from *read_from* applied, and what changed. Pure.
+
+    The order of the inbox run's end: the reds the reads contradict are voided
+    first (a failing check of the same head running again leaves no verdict to
+    refresh), then the open bindings are brought to their live state. The
+    caller stores the answer only with the write it decides (#6642).
+    """
+    current = reads_still_current(read_from, payload, reads)
+    out, voided = void_stale_reds(payload, current)
+    if not current:
+        return out, []
+    out, changed, _ = refresh_open_from_live(out, current)
+    return out, [*voided, *changed]
+
+
 def ci_told_holder(binding: dict[str, Any]) -> bool:
     """Whether the CI completion of *binding*'s current head was told to the run holding its item. Pure.
 
@@ -1091,7 +1139,9 @@ def _like_literal(value: str) -> str:
 
 
 async def _candidate_ids(db, event: PullRequestEvent) -> list[uuid.UUID]:
-    """Unfinished items whose payload mentions the repository (narrowed in Python)."""
+    """Unfinished items naming the event's pull request, matched before the cap (as ``work_item_blocked_refs``)."""
+    from app.services.work_item_blocked_refs import _CANDIDATE_SCAN
+
     rows = await db.execute(
         select(WorkItem.id, WorkItem.payload)
         .where(
@@ -1099,7 +1149,8 @@ async def _candidate_ids(db, event: PullRequestEvent) -> list[uuid.UUID]:
             WorkItem.action_mode.is_(None),
             cast(WorkItem.payload, Text).ilike(f"%{_like_literal(event.repo)}%", escape="\\"),
         )
-        .limit(_MAX_ITEMS_PER_EVENT * 4)
+        .order_by(WorkItem.last_activity_at.asc())
+        .limit(_CANDIDATE_SCAN)
     )
     out: list[uuid.UUID] = []
     for item_id, payload in rows.all():
@@ -1818,17 +1869,22 @@ async def _apply_polled(item_id: uuid.UUID, reads: dict[tuple[str, int], dict], 
     actions: list[str] = []
     for done in to_dispatch[:1]:
         # One dispatch per item: its run reads every pull request it names.
-        what = await _dispatch(item_id, done, now)
-        actions.append("dispatched" if what.startswith("dispatched") else "queued")
-        async with async_session() as db:
-            item = (
-                await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-            ).scalar_one_or_none()
-            if item is not None:
-                note = _ci_note(done, now, f"read live, no CI delivery had come; {what}")
-                item.claim_notes = [*(item.claim_notes or []), note]
-                await db.commit()
+        actions.append(await dispatch_read(item_id, done, now))
     return actions
+
+
+async def dispatch_read(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str:
+    """Hand *item_id* on for a verdict read live, no delivery having come, noted on it. ``dispatched`` / ``queued``."""
+    from app.core.database import async_session
+
+    what = await _dispatch(item_id, done, now)
+    async with async_session() as db:
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
+        if item is not None:
+            note = _ci_note(done, now, f"read live, no CI delivery had come; {what}")
+            item.claim_notes = [*(item.claim_notes or []), note]
+            await db.commit()
+    return "dispatched" if what.startswith("dispatched") else "queued"
 
 
 async def _apply_polled_closings(item_id: uuid.UUID, bindings: list[dict], user_id: Any, counts: dict) -> None:
