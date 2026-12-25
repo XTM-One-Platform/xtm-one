@@ -45,19 +45,19 @@ function LinkPaths({ links }: { links: AssetPrimaryAssetLink[] }) {
 }
 
 function PrimaryAssetName({ row }: { row: SupportedPrimaryAsset }) {
-  const icon = <Icon name="gem" size={16} className="shrink-0 text-default-secondary" aria-hidden />;
+  const icon = <Icon name="gem" size={16} className="mt-0.5 shrink-0 text-default-secondary" aria-hidden />;
   const name = <span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>;
   // A link kept under a name the profile no longer holds has no page to open.
   if (!row.inProfile) {
     return (
-      <span className="inline-flex min-w-0 items-center gap-1.5 text-sm">
+      <span className="inline-flex min-w-0 items-start gap-1.5 text-sm">
         {icon}
         {name}
       </span>
     );
   }
   return (
-    <Link to={primaryAssetPath(row.name)} className="inline-flex min-w-0 items-center gap-1.5 text-sm underline-offset-2 hover:underline">
+    <Link to={primaryAssetPath(row.name)} className="inline-flex min-w-0 items-start gap-1.5 text-sm underline-offset-2 hover:underline">
       {icon}
       {name}
     </Link>
