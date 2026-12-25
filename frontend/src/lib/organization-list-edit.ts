@@ -71,6 +71,20 @@ export function committedValues<V>(rows: readonly EditRow<V>[]): V[] {
   return [...kept, ...added];
 }
 
+/**
+ * The saved rows Save renames, new name -> previous name (#6629): only the edit knows a rename from a
+ * removal and an addition, and the backend moves the renamed row's links on it. `{}` when none was.
+ */
+export function renamedRows<V extends { name: string }>(rows: readonly EditRow<V>[]): Record<string, string> {
+  return Object.fromEntries(
+    rows.flatMap((row) => {
+      const previous = row.original?.name.trim() ?? "";
+      const name = row.value.name.trim();
+      return !row.removed && previous && name && name !== previous ? [[name, previous]] : [];
+    }),
+  );
+}
+
 export function patchRow<V>(rows: readonly EditRow<V>[], key: string, patch: Partial<V>): EditRow<V>[] {
   return rows.map((row) => (row.key === key ? { ...row, value: { ...row.value, ...patch } } : row));
 }

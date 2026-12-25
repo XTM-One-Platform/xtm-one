@@ -832,6 +832,12 @@ repository): an inventory asset, never a primary asset.
   is gone (migration `p5263pasrc01` turns a row that named its OpenCRQ asset only by it into a record of source
   `opencrq`). Inventory > Business shows a Source column like Assets and filters on Source, Criticality,
   Business service, Owner and Linked assets; `list_primary_assets` answers each primary asset's `sources`.
+- Renames (#6629): the links are keyed on the name, so a save says what it renamed. `renamed_primary_assets`
+  (`{new name: previous name}`, on `PUT` and `PATCH` of the profile and as `renamed` on the `primary_assets` change of
+  `update_organization`) is read by `primary_asset_store.plan_write` and never stored; `{}` says nothing was renamed.
+  Without it, one name gone and one new name with every other field equal is a rename; anything else is a removal and
+  a creation. `asset_records.rekey_primary_asset_links` moves or deletes the links in the save's transaction, one
+  `organization_asset_changes` row of entity `link` each. A platform's row never renames the primary asset.
 - Outbound (#5263): OpenCRQ is a bidirectional primary-asset source. An outbound `primary_assets` sync pushes
   the primary assets XTM One holds as OpenCRQ PRIMARY assets (`outbound.plan_outbound`, `createPrimaryAsset`,
   `updatePrimaryAsset`, `deletePrimaryAssets`), filters Name contains, Tenant, OpenCRQ organization and Business

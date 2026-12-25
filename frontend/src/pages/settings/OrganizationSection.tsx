@@ -78,7 +78,7 @@ import {
 } from "@/lib/organization-profile";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
-import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
+import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, renamedRows, rowIssues, startRows } from "@/lib/organization-list-edit";
 import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
 import { useSyncedRemoval } from "./InventorySyncedRemoval";
@@ -451,7 +451,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const parsed = fromForm({ ...toForm(data.profile), [key]: committedValues(listEdits[key]!.rows as EditRow<unknown>[]) });
     if ("invalid" in parsed) return;
     const kept = committedValues(listEdits[key]!.rows as EditRow<Provenance>[]);
-    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null }, {
+    // A renamed primary asset keeps its links (#6629): the save says what it renamed.
+    const renames = key === "primary_assets" ? { renamed_primary_assets: renamedRows(listRows("primary_assets")) } : {};
+    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null, ...renames }, {
       onSuccess: () => {
         // The synced rows removed with "Exclude from this sync" go on their sync's exclusions (#1134).
         synced.commit(kept);
@@ -595,7 +597,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       goToTab("exposure");
       return;
     }
-    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current }, {
+    const renamed = renamedRows(listRows("primary_assets"));
+    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current, renamed_primary_assets: renamed }, {
       onSuccess: () => {
         stopEditing();
         toast({ title: t_i18n("Organization profile saved"), variant: "success" });

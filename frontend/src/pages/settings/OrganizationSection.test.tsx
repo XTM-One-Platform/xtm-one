@@ -581,6 +581,25 @@ describe("OrganizationSection", () => {
     expect(body.fields.software[150].product).toBe("Jira");
   });
 
+  it("says which primary asset it renamed, so its links follow, and that none was when only another field changed (#6629)", async () => {
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
+    const saveWith = async (current: string, next: string, times: number) => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Edit Primary assets/ }));
+      const bar = await screen.findByTestId("settings.organization.list-save-bar");
+      fireEvent.click(within(screen.getByTestId("settings.organization.primary-asset-row")).getByText("Payments"));
+      fireEvent.change(await screen.findByDisplayValue(current), { target: { value: next } });
+      fireEvent.click(within(bar).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patch).toHaveBeenCalledTimes(times));
+      return patch.mock.calls[times - 1][1] as { fields: { primary_assets: { name: string }[] }; renamed_primary_assets: Record<string, string> };
+    };
+    renderPage("business");
+    const renamed = await saveWith("Payments", "Payments EU", 1);
+    expect(renamed.fields.primary_assets[0].name).toBe("Payments EU");
+    expect(renamed.renamed_primary_assets).toEqual({ "Payments EU": "Payments" });
+    const edited = await saveWith("Cards", "Card schemes", 2);
+    expect(edited.renamed_primary_assets).toEqual({});
+  });
+
   it("draws no asset or group table on the Exposure tab: the rows are on their row APIs, never on the profile (#1752 slice 3b)", async () => {
     renderPage("exposure");
     await screen.findByTestId("settings.organization.panel-exposure");

@@ -70,6 +70,8 @@ PROPOSABLE_PIR_PATHS: tuple[str, ...] = ("pir_details",)
 #: A CTEM setting, not a contract field: each group id must name a synced OpenAEV ``asset_groups`` row.
 VALIDATION_SAMPLE_FIELD = "validation_sample_groups"
 PROPOSABLE_VALIDATION_PATHS: tuple[str, ...] = (VALIDATION_SAMPLE_FIELD,)
+#: The one list whose change may say what it renamed, so the links of a renamed row follow it (#6629).
+PRIMARY_ASSETS_FIELD = "primary_assets"
 #: The row fields an agent never writes through the profile (#1752): the asset records own them (#1543),
 #: each with its own lock and history. Field -> the ``upsert_inventory_rows`` section that writes it.
 ROW_FIELDS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
@@ -119,6 +121,13 @@ def _set(data: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
 
 def _is_empty(path: str, value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
+
+
+def _renames(raw: Any) -> dict[str, str]:
+    """The ``renamed`` of a ``primary_assets`` change, ``{new name: previous name}`` (#6629)."""
+    if not isinstance(raw, dict) or not all(isinstance(v, str) for pair in raw.items() for v in pair):
+        raise ProfileChangeError(f"'{PRIMARY_ASSETS_FIELD}': renamed is an object of new name: previous name.")
+    return dict(raw)
 
 
 def validate_field_changes(
@@ -178,6 +187,8 @@ def validate_field_changes(
         }
         if confirmed:
             entry["confirmed"] = True
+        if path == PRIMARY_ASSETS_FIELD and raw.get("renamed") is not None:
+            entry["renamed"] = _renames(raw["renamed"])
         kept.append(entry)
     return kept
 
@@ -290,6 +301,7 @@ async def apply_changes(
             sources=org_context.accepted_sources(sources) if target.role == "primary" else sources,
             expected_revision=revision,
             audit_summary=f"Organization profile changed by agent {agent_name or 'unknown'}: {', '.join(fields)}",
+            renamed_primary_assets=next((entry["renamed"] for entry in kept if "renamed" in entry), None),
         )
     except org_context.StaleRevisionError as exc:
         raise ProfileChangeError(f"{exc} Read get_organization again.") from None
