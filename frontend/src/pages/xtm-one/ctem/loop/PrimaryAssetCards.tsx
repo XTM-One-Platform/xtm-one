@@ -24,7 +24,7 @@ import {
 } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { levelLabel } from "./DecisionReason";
-import { CHAINS_PER_PRIMARY_ASSET, chainText, linkRoleLabel, primaryAssetsReached, type PrimaryAssetReached } from "./decision-primary-assets";
+import { CHAINS_PER_PRIMARY_ASSET, chainText, linkRoleLabel, noPrimaryAssetReached, primaryAssetsReached, type PrimaryAssetReached } from "./decision-primary-assets";
 
 const SUPPORTING_PAGE_SIZE = 10;
 
@@ -155,9 +155,12 @@ export function PrimaryAssetCards({ signalId, decision }: { signalId: string; de
   const { t_i18n } = useFormatter();
   const reached = primaryAssetsReached(decision);
   if (reached.length === 0) {
-    if (decision?.reconcile?.inventory_links_read === true)
-      return <p className="content-caption text-default-secondary" data-testid="ctem-primary-assets-none">{t_i18n("None: no inventory link reaches a primary asset")}</p>;
-    return null;
+    const none = noPrimaryAssetReached(decision, t_i18n);
+    return none ? (
+      <p className="content-caption text-default-secondary" data-testid="ctem-primary-assets-none">
+        {none}
+      </p>
+    ) : null;
   }
   return (
     <ul className="flex min-w-0 flex-col gap-2" aria-label={t_i18n("Primary assets reached")} data-testid="ctem-primary-asset-cards">

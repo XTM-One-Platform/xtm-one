@@ -68,6 +68,8 @@ describe("primary assets reached", () => {
   it("says none was reached once the links were read, nothing when they were not", () => {
     const removed: CtemDecisionRecord = { reconcile: { primary_assets: [], inventory_links_read: true } };
     expect(primaryAssetsRow(removed, t)).toEqual(["None: no inventory link reaches a primary asset"]);
+    // #6614: another asset of the same name has the link, so "no inventory link" would contradict the reason.
+    expect(primaryAssetsRow({ ...removed, reason_code: "asset_name_shared" }, t)).toEqual(["None counted: several assets share this name"]);
     expect(primaryAssetsRow({ reconcile: {} }, t)).toEqual([]);
     expect(primaryAssetsRow(null, t)).toEqual([]);
   });

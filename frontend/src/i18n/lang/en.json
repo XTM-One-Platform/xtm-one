@@ -20071,6 +20071,7 @@
   "{threshold}, scope default": "{threshold}, scope default",
   "{threshold}, set by the prioritization policy": "{threshold}, set by the prioritization policy",
   "None: no inventory link reaches a primary asset": "None: no inventory link reaches a primary asset",
+  "None counted: several assets share this name": "None counted: several assets share this name",
   "group {group}": "group {group}",
   "Primary assets named": "Primary assets named",
   "{primary} (role: {roles})": "{primary} (role: {roles})",
