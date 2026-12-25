@@ -42,8 +42,9 @@ administrator asks to apply the mapping to history (``restart_walk`` with
 *rewrite*), from a first day on when they name one (#6349: after a cost
 department is set on an agent or a fleet, re-attribute the window since);
 otherwise a mapping change never rewrites history. A rewrite resolves the
-department of a stamped trace again by ``attribution.place_departments`` - its
-attribution stands -, the rollup of a day with traces by its rebuild, and a
+department of a stamped trace again by ``attribution.place_departments`` - the
+owner of its agent at the time of the trace, never the owner of today (#6650);
+its attribution stands -, the rollup of a day with traces by its rebuild, and a
 purged day's rollup rows by the rule a rollup row can answer alone
 (:func:`_rollup_departments`). The last
 :data:`_RECHECK_DAYS` days are walked on every run: a replica still on the
@@ -69,13 +70,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.department import TraceAttributionBackfill
 from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats, LLMTrace
+from app.services.agent_ownership import accountable_owners
 from app.services.departments import DepartmentMap, load_department_map, resolve_user_departments
 from app.services.tracing.attribution import (
-    BASIS_AGENT,
-    BASIS_FLEET,
     BASIS_OWNER,
     BASIS_PERSON,
     TraceRefs,
+    cost_departments,
     place_departments,
     stamp_traces,
 )
@@ -233,6 +234,7 @@ async def _stamp_day_traces(
                 LLMTrace.conversation_id,
                 LLMTrace.attribution,
                 LLMTrace.attributed_user_id,
+                LLMTrace.started_at,
             )
             .where(
                 LLMTrace.source.in_(LLM_TRACE_SOURCES),
@@ -250,7 +252,14 @@ async def _stamp_day_traces(
             break
         last_id = rows[-1].id
         unstamped = {
-            row.id: TraceRefs(row.user_id, row.agent_id, row.assignment_run_id, _parent_id(row), row.conversation_id)
+            row.id: TraceRefs(
+                row.user_id,
+                row.agent_id,
+                row.assignment_run_id,
+                _parent_id(row),
+                row.conversation_id,
+                row.started_at,
+            )
             for row in rows
             if row.attribution is None
         }
@@ -261,7 +270,12 @@ async def _stamp_day_traces(
             db,
             {
                 row.id: TraceRefs(
-                    row.user_id, row.agent_id, row.assignment_run_id, _parent_id(row), row.conversation_id
+                    row.user_id,
+                    row.agent_id,
+                    row.assignment_run_id,
+                    _parent_id(row),
+                    row.conversation_id,
+                    row.started_at,
                 )
                 for row in attributed
             },
@@ -381,10 +395,10 @@ async def _stamp_day_rollup(db: AsyncSession, day: date, mapping: DepartmentMap,
             stamps[row.id] = _attribute(row, agents.get(row.agent_id))
         elif not (rewrite or (walked and row.department_id is None and not row.department_backfilled)):
             continue
-        if stamps[row.id].attributed_user_id is not None:
+        if stamps[row.id].attributed_user_id is not None or row.agent_id is not None:
             unresolved.append(row)
     if mapping.configured and unresolved:
-        await _rollup_departments(db, unresolved, stamps, agents, mapping)
+        await _rollup_departments(db, day, unresolved, stamps, agents, mapping)
     changed = await _write_rollup_stamps(db, rows, stamps)
     await db.commit()
     return changed
@@ -396,15 +410,13 @@ _UNATTENDED_SOURCES: tuple[str, ...] = ("assignment",)
 
 
 async def _rollup_agents(db: AsyncSession, rows: Sequence[Any]) -> dict[uuid.UUID, Any]:
-    """The agents *rows* name that still exist: owner, name and cost department."""
+    """The agents *rows* name that still exist: owner and name."""
     from app.models.agent import Agent
 
     agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None}, key=str)
     if not agent_ids:
         return {}
-    found = await db.execute(
-        select(Agent.id, Agent.user_id, Agent.name, Agent.cost_department_id).where(Agent.id.in_(agent_ids))
-    )
+    found = await db.execute(select(Agent.id, Agent.user_id, Agent.name).where(Agent.id.in_(agent_ids)))
     return {agent.id: agent for agent in found.all()}
 
 
@@ -427,56 +439,50 @@ def _attribute(row: Any, agent: Any | None) -> _RollupStamp:
 
 async def _rollup_departments(
     db: AsyncSession,
+    day: date,
     rows: Sequence[Any],
     stamps: dict[uuid.UUID, _RollupStamp],
     agents: dict[uuid.UUID, Any],
     mapping: DepartmentMap,
 ) -> None:
-    """Resolve, in *stamps*, the department of the attributed rollup *rows*.
+    """Resolve, in *stamps*, the department of the rollup *rows* of *day*.
 
     By the rule a rollup row can answer alone: it names its agent, its source,
-    its person and its attribution, not its run. A row attributed to its
-    agent's owner, or an assignment row whose person is that owner, counts for
-    the agent's cost department, else its home fleet's (#6349); every other
-    row for its person's department. On a day the purge emptied, a run a person
-    started by hand therefore reads as unattended.
+    its person and its attribution, not its run nor its time. A row counts for
+    the accountable owner of its agent (``agent_ownership``, the rule of the
+    trace stamp) as the day began: a transfer during the day leaves that day
+    with the former owner. A row of a built-in agent attributed to the row's
+    owner, or an assignment row whose person is that owner, counts for the
+    cost department (``attribution.cost_departments``), and every other row
+    for its person's. On a day the purge emptied, a run a person started by
+    hand therefore reads as unattended.
     """
-    from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
-
-    fleets: dict[uuid.UUID, uuid.UUID] = {}
-    if agents:
-        fleets = {
-            row.agent_id: row.cost_department_id
-            for row in (
-                await db.execute(
-                    select(FleetMember.agent_id, Fleet.cost_department_id)
-                    .join(Fleet, Fleet.id == FleetMember.fleet_id)
-                    .where(
-                        FleetMember.agent_id.in_(sorted(agents, key=str)),
-                        FleetMember.role == FLEET_ROLE_MEMBER,
-                        Fleet.cost_department_id.is_not(None),
-                    )
-                )
-            ).all()
-        }
-    people = await resolve_user_departments(db, [stamps[row.id].attributed_user_id for row in rows], mapping)
+    start, _end = _day_bounds(day)
+    owners = await accountable_owners(db, {row.id: (row.agent_id, start) for row in rows if row.agent_id is not None})
+    cost = await cost_departments(db, sorted(agents, key=str))
+    people = await resolve_user_departments(
+        db,
+        [person for row in rows if (person := owners.get(row.id) or stamps[row.id].attributed_user_id) is not None],
+        mapping,
+    )
     for row in rows:
         stamp = stamps[row.id]
-        department_id, basis = people.get(stamp.attributed_user_id), BASIS_PERSON
-        agent = agents.get(row.agent_id)
-        unattended = stamp.attribution == "agent_owner" or (
-            row.source in _UNATTENDED_SOURCES
-            and agent is not None
-            and agent.user_id is not None
-            and stamp.attributed_user_id == agent.user_id
-        )
-        if unattended:
-            if agent is not None and agent.cost_department_id is not None:
-                department_id, basis = agent.cost_department_id, BASIS_AGENT
-            elif fleets.get(row.agent_id) is not None:
-                department_id, basis = fleets[row.agent_id], BASIS_FLEET
-            else:
-                basis = BASIS_OWNER
+        owner = owners.get(row.id)
+        if owner is not None:
+            department_id, basis = people.get(owner), BASIS_OWNER
+        elif stamp.attributed_user_id is None:
+            continue
+        else:
+            department_id, basis = people.get(stamp.attributed_user_id), BASIS_PERSON
+            agent = agents.get(row.agent_id)
+            unattended = stamp.attribution == "agent_owner" or (
+                row.source in _UNATTENDED_SOURCES
+                and agent is not None
+                and agent.user_id is not None
+                and stamp.attributed_user_id == agent.user_id
+            )
+            if unattended:
+                department_id, basis = cost.get(row.agent_id, (department_id, BASIS_OWNER))
         stamps[row.id] = replace(stamp, department_id=department_id, department_basis=basis, department_backfilled=True)
 
 

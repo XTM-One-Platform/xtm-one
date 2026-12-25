@@ -14722,7 +14722,7 @@ def build_agent_builder_tool(
                     "organization_context_mode": {"enum": ["inherit", "always", "off"]},
                     "cost_department": {
                         "type": "string",
-                        "description": "Admin: department of unattended usage; 'none' clears.",
+                        "description": "Admin: applied to built-in agents only; 'none' clears.",
                     },
                     "builtin_tool_ids": {
                         "type": "string",

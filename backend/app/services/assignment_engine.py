@@ -5594,10 +5594,9 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
-        # The agentic charge of the run goes to the agent's owner when the
-        # agent is shared with the person it acts for (#4093,
-        # ``quota.quota_payer``); every charge, record and credit below names
-        # that payer, the run itself still acts as ``effective_user_id``.
+        # The agentic charge of the run goes to the agent's owner (#4093,
+        # #6650, ``quota.quota_payer``); every charge, record and credit below
+        # names that payer, the run itself still acts as ``effective_user_id``.
         from app.services.quota import quota_payer
 
         quota_user_id = quota_payer(agent, effective_user_id)
@@ -5662,6 +5661,7 @@ async def execute_assignment_run(
                     check_agentic_quota,
                     increment_agentic_usage,
                     quota_fail_closed,
+                    quota_refusal_text,
                     quota_store_outage,
                 )
 
@@ -5704,7 +5704,8 @@ async def execute_assignment_run(
                 # quota-exhausted agent fed by webhooks flooded the queue that
                 # way. Nothing was charged, nothing ran.
                 run.status = "skipped"
-                run.error = f"{QUOTA_SKIP_PREFIX} {qe}"
+                # The run's reader may not be its payer: no figure of someone else's quota.
+                run.error = f"{QUOTA_SKIP_PREFIX} {quota_refusal_text(qe, quota_user_id, effective_user_id)}"
                 run.result_summary = run.error
                 run.completed_at = datetime.now(UTC)
                 _record_failure_cause(run, FailureCause.PLATFORM_QUOTA_EXCEEDED)

@@ -1259,15 +1259,16 @@ async def _run_opensandbox(
         QuotaCheckUnavailableError,
         QuotaExceededError,
         enforce_combined_sandbox_quota,
+        quota_refusal_text,
     )
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)
-    except QuotaExceededError:
+    except QuotaExceededError as exc:
         return {
             "stdout": "",
             "stderr": "",
-            "error": QUOTA_EXCEEDED_MESSAGE,
+            "error": quota_refusal_text(exc, effective_quota_user_id, user_id, own=QUOTA_EXCEEDED_MESSAGE),
             "images": [],
             "output_files": [],
             "mounted": [],

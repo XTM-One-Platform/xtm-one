@@ -1707,12 +1707,15 @@ async def _run_js_tool_opensandbox(
         QuotaCheckUnavailableError,
         QuotaExceededError,
         enforce_combined_sandbox_quota,
+        quota_refusal_text,
     )
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)
     except QuotaExceededError as exc:
-        raise RuntimeError(QUOTA_EXCEEDED_MESSAGE) from exc
+        raise RuntimeError(
+            quota_refusal_text(exc, effective_quota_user_id, user_id, own=QUOTA_EXCEEDED_MESSAGE)
+        ) from exc
     except QuotaCheckUnavailableError as exc:
         raise RuntimeError(QUOTA_UNAVAILABLE_MESSAGE) from exc
     finally:
@@ -1866,12 +1869,15 @@ async def execute_python_tool_opensandbox(
         QuotaCheckUnavailableError,
         QuotaExceededError,
         enforce_combined_sandbox_quota,
+        quota_refusal_text,
     )
 
     try:
         await enforce_combined_sandbox_quota(effective_quota_user_id)
     except QuotaExceededError as exc:
-        raise RuntimeError(QUOTA_EXCEEDED_MESSAGE) from exc
+        raise RuntimeError(
+            quota_refusal_text(exc, effective_quota_user_id, user_id, own=QUOTA_EXCEEDED_MESSAGE)
+        ) from exc
     except QuotaCheckUnavailableError as exc:
         raise RuntimeError(QUOTA_UNAVAILABLE_MESSAGE) from exc
 

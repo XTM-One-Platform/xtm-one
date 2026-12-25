@@ -359,6 +359,7 @@ async def run_deep_investigation_turn(
         QuotaExceededError,
         check_agentic_quota,
         increment_agentic_usage,
+        quota_refusal_text,
         refund_agentic_usage,
     )
 
@@ -430,7 +431,7 @@ async def run_deep_investigation_turn(
         # enforce a quota, where every refusal would be reported as agentic
         # work performed. No source was queried and no run was written.
         await _give_back(usage=False)
-        return str(exc)
+        return quota_refusal_text(exc, payer, user_id)
     except (EmptySubjectError, EmptySelectionError, TooManyDomainsError) as exc:
         # Unreachable via this entry point — hoisted above the meter — but
         # kept: `run_deep_investigation_chat` owns these refusals and a future
