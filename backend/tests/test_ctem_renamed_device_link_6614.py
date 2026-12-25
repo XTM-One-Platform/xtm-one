@@ -315,7 +315,20 @@ async def test_a_renamed_patched_windows_device_opens_no_case_on_a_bare_windows_
     decision = _decide(
         await _load(*records), "lapt-new", "defender-1", software=["Windows"], fixed_versions=[FIX], kev=True
     )
-    assert decision.outcome != "case"
+    assert _code(decision) == ("to_validate", "version_not_verified")
+    assert decision.record["reason_params"] == {"assets": 1, "kind": "fixed_build"}
+    records[1].fields = _os("10.0.17763.9000")
+    unpatched = _decide(
+        await _load(*records), "lapt-new", "defender-1", software=["Windows"], fixed_versions=[FIX], kev=True
+    )
+    assert _code(unpatched) == ("case", "in_scope"), "below the fix, the same device opens a case"
+
+
+async def test_a_shared_name_never_lends_the_link_on_a_bare_os_name() -> None:
+    """#6610 keeps the primary asset of the device a finding names, never that of its namesake."""
+    index = await _load(*_renamed(link="lapt-old"), _other())
+    decision = _decide(index, "lapt-old", "defender-2", software=["mac_os"], kev=True)
+    assert _code(decision) == ("to_validate", "asset_name_shared")
 
 
 async def test_the_statements_do_not_follow_the_number_of_assets() -> None:
