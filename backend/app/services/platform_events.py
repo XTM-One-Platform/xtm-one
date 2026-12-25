@@ -1582,7 +1582,8 @@ def in_scope(sub: Subscription, payload: Mapping[str, Any]) -> bool:
     if sub.scope_all or is_platform_wide(payload) or is_viewer_checked(payload):
         return True
     # A personal object (a work item filed by a user) reaches only that user's
-    # assignments: naming another user's agent as its owner does not wake it.
+    # assignments: naming another user's agent as its owner does not wake it,
+    # unless a grant lets that person hand it the item (:func:`handed_agents`).
     owners = personal_owners(payload)
     if owners and owners != {str(sub.user_id)}:
         return False
@@ -1593,13 +1594,66 @@ def in_scope(sub: Subscription, payload: Mapping[str, Any]) -> bool:
     return str(sub.agent_id) in participants
 
 
-def mismatch_reason(sub: Subscription, name: str, payload: Mapping[str, Any]) -> str | None:
-    """Why *sub* does not take event *name*, ``None`` when it does."""
+def is_handed(sub: Subscription, handed: Mapping[str, str]) -> bool:
+    """Whether *sub* listens for an agent the work item was handed to (:func:`handed_agents`).
+
+    *handed* maps each such agent to its owner: only the automations of that
+    owner, run as them, hear it. Under ``scope: fleet`` the agent may be any
+    home member of the subscriber's fleet the same person owns.
+    """
+    if sub.run_as_user_id and sub.run_as_user_id != sub.user_id:
+        return False
+    listening = sub.fleet_agent_ids or {str(sub.agent_id)}
+    return any(handed.get(agent) == str(sub.user_id) for agent in listening)
+
+
+async def handed_agents(payload: Mapping[str, Any]) -> dict[str, str]:
+    """``{agent: its owner}`` of the participants another person's work item was handed to.
+
+    The item carries the person who filed it, so its events reached that
+    person's automations alone: an agent of a connected fleet with another
+    owner could claim the item from its inbox and never heard a note or its
+    completion. The grants are the ones that let that agent read the item
+    (``work_item.agents_reached_by_hand_off``). Empty for any other event, and
+    when they cannot be read: refused, never leaked.
+    """
+    person = safe_uuid(payload.get("user_id"))
+    if payload.get("object_type") != "work_item" or person is None:
+        return {}
+    from app.core.database import async_session
+    from app.services.work_item import agents_reached_by_hand_off
+
+    participants = [a for a in map(safe_uuid, payload.get("participant_agent_ids") or ()) if a is not None]
+    try:
+        async with async_session() as db:
+            return await agents_reached_by_hand_off(
+                db,
+                user_id=person,
+                created_by_agent_id=safe_uuid(payload.get("created_by_agent_id")),
+                agent_ids=participants,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Platform event: the agents work item %s was handed to are unreadable: %s",
+            payload.get("object_id"),
+            format_exception_message(exc),
+        )
+        return {}
+
+
+def mismatch_reason(
+    sub: Subscription, name: str, payload: Mapping[str, Any], *, scope_checked: bool = True
+) -> str | None:
+    """Why *sub* does not take event *name*, ``None`` when it does.
+
+    *scope_checked* false leaves the scope to the caller (the dispatcher, which
+    also admits an agent the item was handed to).
+    """
     from app.services.integration_event_filters import payload_filter_reason
 
     if name not in sub.events:
         return "not subscribed to this event"
-    if not in_scope(sub, payload):
+    if scope_checked and not in_scope(sub, payload):
         return "outside the assignment's scope"
     return payload_filter_reason(payload, sub.filter)
 
@@ -2029,13 +2083,18 @@ async def _dispatch_assignments(
     outcomes: list[str] = []
     readable: dict[str, set[str]] = {}
     object_readers: dict[str, bool] = {}
+    handed: dict[str, str] | None = None
     for sub, assignment, agent in subs:
         if only is not None and str(sub.assignment_id) != only:
             continue
-        if mismatch_reason(sub, name, payload) is not None:
+        if mismatch_reason(sub, name, payload, scope_checked=False) is not None:
             continue
-        if not await can_read_workspace(sub, payload, readable):
-            continue
+        if not (in_scope(sub, payload) and await can_read_workspace(sub, payload, readable)):
+            # Read once per event, and only when a subscriber depends on it.
+            if handed is None:
+                handed = await handed_agents(payload)
+            if not is_handed(sub, handed):
+                continue
         if not await can_read_object(sub, payload, object_readers):
             continue
         # An assignment never wakes on the end of one of its own runs: a

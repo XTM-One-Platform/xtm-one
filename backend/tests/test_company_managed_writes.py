@@ -243,6 +243,9 @@ _NOT_WRITER_GATED = {
         # The attachment resolver of read_file_content: the items visible
         # to the caller that attach a file, read under the same clause.
         "work_items_attaching",
+        # The agents an item was handed to (#6651): a read for the platform
+        # events, under the grants of ``_handed_to_clause``.
+        "agents_reached_by_hand_off",
         "list_work_items",
         # The graph view's blockers outside the filter (#968), read under
         # the visibility clause of ``list_work_items``.

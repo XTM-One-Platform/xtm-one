@@ -165,6 +165,7 @@ from app.api.v1.schemas.fleet import (
     FleetSpecGenerateResponse,
     FleetSpecPlanResponse,
     FleetTransfer,
+    FleetTransferImpactOut,
     FleetTransferResponse,
     FleetUpdate,
 )
@@ -239,8 +240,11 @@ from app.services.fleets import (
     exposed_agent_ids,
     fleet_boundary_violations,
     fleet_members,
+    home_agent_ids,
     move_member,
     normalize_accepted_handover_types,
+    refresh_handovers_of_agents,
+    refresh_handovers_of_fleet,
     remove_member,
     resolve_organization_scope,
     set_exposed_agents,
@@ -623,8 +627,9 @@ async def update_fleet(
         fleet.color = body.color
     if "skills" in fields:
         fleet.skills = [s.model_dump() for s in body.skills] if body.skills is not None else None
-    if body.is_archived is not None:
+    if body.is_archived is not None and body.is_archived != fleet.is_archived:
         fleet.is_archived = body.is_archived
+        await refresh_handovers_of_fleet(db, fleet.id)
     # Hide the activity from non-admins (#11624): an administrator's switch.
     if body.hide_activity_from_non_admins is not None:
         if not user.is_admin:
@@ -729,7 +734,10 @@ async def delete_fleet(
     fleet = await _manageable_fleet(db, user, fleet_id, action="delete")
     _ensure_writable(fleet)
     members = await fleet_members(db, fleet.id)
+    home_ids = await home_agent_ids(db, [fleet.id])
     await db.delete(fleet)
+    await db.flush()
+    await refresh_handovers_of_agents(db, home_ids)
     await log_audit(
         db,
         user=user,
@@ -1709,22 +1717,35 @@ async def transfer_fleet_endpoint(
     ``include_agents`` moves the home members the former owner owns with it;
     ``keep_access`` leaves the former owner a ``config`` grant. A ``config``
     grantee, a non-admin on a company-managed fleet, a built-in fleet: 403.
+    ``check_only`` answers what the transfer would stop and changes nothing.
     """
     from app.services.fleet_transfer import transfer_fleet
+    from app.services.fleet_transfer_check import check_fleet_transfer
 
     user_group_ids = await get_user_group_ids(db, user.id)
     fleet = await get_manageable_entity(
         db, Fleet, user, fleet_id, action="transfer", entity_label=_LABEL, user_group_ids=user_group_ids, lock=True
     )
-    result = await transfer_fleet(
-        db,
-        actor=user,
-        fleet=fleet,
-        new_owner_id=body.user_id,
-        keep_access=body.keep_access,
-        include_agents=body.include_agents,
-        request=request,
-    )
+    if body.check_only:
+        result = await check_fleet_transfer(
+            db,
+            actor=user,
+            fleet=fleet,
+            new_owner_id=body.user_id,
+            keep_access=body.keep_access,
+            include_agents=body.include_agents,
+        )
+    else:
+        result = await transfer_fleet(
+            db,
+            actor=user,
+            fleet=fleet,
+            new_owner_id=body.user_id,
+            keep_access=body.keep_access,
+            include_agents=body.include_agents,
+            request=request,
+        )
+    # After a check, nothing is left to write: its savepoint was rolled back.
     await db.commit()
     await db.refresh(fleet)
     return FleetTransferResponse(
@@ -1733,6 +1754,7 @@ async def transfer_fleet_endpoint(
         agents_transferred=result.agents_transferred,
         agents_kept=result.agents_kept,
         warnings=result.warnings,
+        impact=FleetTransferImpactOut.model_validate(result.impact) if result.impact else None,
     )
 
 

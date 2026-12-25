@@ -790,9 +790,37 @@ def build_fleet_tools(
             )
         return lines
 
-    async def _get_fleet(fleet_id: str) -> str:
+    async def _transfer_check(db: AsyncSession, user: User, fleet: Fleet, new_owner_id: str) -> str:
+        """What giving *fleet* to *new_owner_id* would stop; nothing is transferred."""
+        from fastapi import HTTPException
+
+        from app.api.v1.helpers import agent_tool_admin_bypass
+        from app.services.fleet_transfer_check import check_fleet_transfer, impact_lines
+
+        if fleet.user_id != user.id and not agent_tool_admin_bypass(user):
+            raise _RefusedError("Only the fleet's owner or an administrator can check its transfer.")
+        name = fleet.name
+        try:
+            result = await check_fleet_transfer(
+                db, actor=user, fleet=fleet, new_owner_id=new_owner_id, keep_access=False, include_agents=True
+            )
+        except HTTPException as refusal:
+            raise _RefusedError(f"{refusal.detail}. Nothing was transferred.") from refusal
+        if result.impact is None:
+            return f"Fleet **{name}** already belongs to this person."
+        lines = [
+            f"Transfer check of fleet **{name}**, former owner's access not kept. Nothing was transferred.",
+            f"Agents that would move: {', '.join(result.agents_transferred) or 'none'}.",
+            f"Agents that would stay with their owner: {', '.join(result.agents_kept) or 'none'}.",
+            *impact_lines(result.impact),
+        ]
+        return "\n  • ".join(lines)
+
+    async def _get_fleet(fleet_id: str, transfer_check_user_id: str = "") -> str:
         async def _action(db: AsyncSession, user: User) -> str:
             fleet = await _visible_fleet(db, user, _one_id(fleet_id, "fleet_id"))
+            if transfer_check_user_id:
+                return await _transfer_check(db, user, fleet, str(transfer_check_user_id))
             text = await _describe(db, user, fleet, headline=f"Fleet **{fleet.name}**")
             state = await _automation_state(db, user, fleet)
             return "\n".join([text, *_automation_lines(state), *await _suggestion_lines(db, user, fleet)])
@@ -933,6 +961,7 @@ def build_fleet_tools(
         from app.services.fleets import (
             FleetActionRefusedError,
             check_scope_organizations,
+            refresh_handovers_of_fleet,
             set_fleet_health_check,
             set_member_defaults,
             set_orchestrator,
@@ -1049,6 +1078,7 @@ def build_fleet_tools(
                 raise _RefusedError(err)
             if provided:
                 fleet.is_archived = bool(value)
+                await refresh_handovers_of_fleet(db, fleet.id)
                 changed.append("is_archived")
             if member_defaults is not None:
                 if not isinstance(member_defaults, dict):
@@ -1443,14 +1473,17 @@ def build_fleet_tools(
     # ── delete_fleet
 
     async def _delete_fleet(fleet_id: str) -> str:
-        from app.services.fleets import fleet_members
+        from app.services.fleets import fleet_members, home_agent_ids, refresh_handovers_of_agents
 
         async def _action(db: AsyncSession, user: User) -> str:
             fleet = await _manageable_fleet(db, user, _one_id(fleet_id, "fleet_id"), action="delete")
+            home_ids = await home_agent_ids(db, [fleet.id])
             rows = await fleet_members(db, fleet.id)
             name_, id_ = fleet.name, fleet.id
             await _audit(db, user, fleet, "delete", f"Deleted fleet '{fleet.name}'", rows_removed=len(rows))
             await db.delete(fleet)
+            await db.flush()
+            await refresh_handovers_of_agents(db, home_ids)
             return (
                 f"Fleet **{name_}** (`{id_}`) deleted. Its {len(rows)} member and connected row(s) are gone; "
                 "no agent and not the workspace were deleted."
@@ -2465,7 +2498,17 @@ def build_fleet_tools(
                 "Get one fleet: workspace, orchestrator, home members (id, whom each reports to), "
                 "connected agents, exposure, page, automations badge with each one off and why."
             ),
-            input_schema={"type": "object", "properties": {"fleet_id": fleet_ref}, "required": ["fleet_id"]},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "fleet_id": fleet_ref,
+                    "transfer_check_user_id": {
+                        "type": "string",
+                        "description": "User id: only answer what giving it to them stops.",
+                    },
+                },
+                "required": ["fleet_id"],
+            },
             source=_source(),
         ),
         ToolDefinition(
@@ -2652,10 +2695,10 @@ def build_fleet_tools(
                 "type": "object",
                 "properties": {
                     "fleet_id": fleet_ref,
-                    "agent_id": {"type": "string", "description": "The home member to move (agent id)."},
+                    "agent_id": {"type": "string", "description": "The home member."},
                     "parent_agent_id": {
                         "type": "string",
-                        "description": "The home member it reports to (agent id); empty or null for top level.",
+                        "description": "A home member; empty or null for top level.",
                     },
                     "role_label": {
                         "type": "string",
@@ -2676,10 +2719,10 @@ def build_fleet_tools(
                 "type": "object",
                 "properties": {
                     "fleet_id": fleet_ref,
-                    "agent_id": {"type": "string", "description": "The home member to move (agent id)."},
+                    "agent_id": {"type": "string", "description": "The home member."},
                     "target_fleet_id": {
                         "type": "string",
-                        "description": "The fleet it joins, as list_fleets shows it.",
+                        "description": "The fleet it joins.",
                     },
                 },
                 "required": ["fleet_id", "agent_id", "target_fleet_id"],
