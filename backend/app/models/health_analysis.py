@@ -16,10 +16,12 @@ Neither table is the agentic quota: nothing here is read by ``services/quota.py`
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Numeric, String, Text, func
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -93,3 +95,24 @@ class HealthModuleAnalystSpend(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=func.now(), onupdate=_now
     )
+
+
+class HealthModuleAnalystHold(Base):
+    """One reservation of the Module Analyst's ledger: a model call in flight (#6606, dev-docs section 12.5).
+
+    The ``reserved_*`` columns of :class:`HealthModuleAnalystSpend` are the sum of the live rows
+    here. A hold ends when its call is booked, when its run ended or at :attr:`expires_at`, so a
+    worker that dies during a call never lowers the ceiling for the rest of the month.
+    """
+
+    __tablename__ = "health_module_analyst_holds"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    #: The assignment run making the call; no foreign key: a deleted run ends its holds.
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    #: The ledger rows it is held on (``D:YYYY-MM-DD`` and ``M:YYYY-MM``).
+    day: Mapped[str] = mapped_column(String(12), nullable=False)
+    month: Mapped[str] = mapped_column(String(12), nullable=False)
+    tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(_COST, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

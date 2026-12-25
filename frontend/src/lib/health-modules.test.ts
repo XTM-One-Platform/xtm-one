@@ -74,10 +74,10 @@ describe("Platform Health overview cards (#101 S8)", () => {
 
 /**
  * The evidence keys a check writes through a dict built elsewhere (the quota usage rows, the
- * OpenCTI broker snapshot, an OpenAEV healthcheck's status counts, a certificate refused, the
+ * OpenCTI broker snapshot, a connector's last start, an OpenAEV healthcheck's status counts, a certificate refused, the
  * engine's out-of-scope close-out): the literal scan below cannot see them.
  */
-const INDIRECT_EVIDENCE_KEYS = ["period", "used", "limit", "consumers", "queue_messages", "ERROR", "WARNING", "error", "expires_at", "in_scope"];
+const INDIRECT_EVIDENCE_KEYS = ["period", "used", "limit", "consumers", "queue_messages", "ERROR", "WARNING", "error", "expires_at", "in_scope", "last_started_at"];
 
 /** The check ids, categories and evidence keys the backend checks record (backend/app/services/health/*_checks.py). */
 function backendChecks(): { ids: Set<string>; categories: Set<string>; evidenceKeys: Set<string> } {

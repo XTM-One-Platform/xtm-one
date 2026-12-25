@@ -52,6 +52,16 @@ const VERDICT_BADGE: Record<HealthCheckVerdict, "success" | "warning" | "destruc
   not_run: "outline",
 };
 
+/** Why a round left checks out, by the code the server recorded (`stopped_by`). @i18n-keys */
+const STOPPED_LABELS = {
+  cycle_ceiling_reached: "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}",
+  ceiling_reached: "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}",
+  ceiling_not_set: "{count, plural, one {# check was not run: a ceiling is not set.} other {# checks were not run: a ceiling is not set.}}",
+  no_price: "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}",
+  budget_reached: "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}",
+  round_ended: "{count, plural, one {# check has no verdict: the round ended before it.} other {# checks have no verdict: the round ended before them.}}",
+} as const;
+
 /** Failed first, then warnings, not run, passed: what needs a look leads the list. */
 const VERDICT_ORDER: HealthCheckVerdict[] = ["fail", "warn", "not_run", "pass"];
 
@@ -102,7 +112,9 @@ export function checkRoundTotals(reports: HealthModuleCheckReport[]): CheckRound
 function CheckRow({ module, check }: { module: HealthModule; check: HealthModuleCheckEntry }) {
   const { t_i18n } = useFormatter();
   const verdict = VERDICT_LABELS[check.verdict] ? check.verdict : "not_run";
-  const detail = verdict === "not_run" ? check.reason : check.recommendation;
+  // What stopped the round is said once above the list, never on each check it left out.
+  const reason = check.stopped_by ? null : check.reason;
+  const detail = verdict === "not_run" ? reason : check.recommendation;
   return (
     <li className="space-y-0.5" data-testid="health-check-row">
       <div className="flex min-w-0 items-center gap-2">
@@ -116,10 +128,26 @@ function CheckRow({ module, check }: { module: HealthModule; check: HealthModule
   );
 }
 
+/** Why the round left checks out, once for all of them. */
+function StoppedLine({ checks }: { checks: HealthModuleCheckEntry[] }) {
+  const { t_i18n } = useFormatter();
+  const stopped = checks.filter((check) => check.stopped_by);
+  if (!stopped.length) return null;
+  const code = stopped[0].stopped_by as keyof typeof STOPPED_LABELS;
+  return (
+    <li className="content-compact text-default-secondary" data-testid="health-checks-stopped">
+      {t_i18n(STOPPED_LABELS[code] ?? STOPPED_LABELS.budget_reached, { count: stopped.length })}
+    </li>
+  );
+}
+
 /** The checks of one registration's round; the heading (name and round end) only when the module has several. */
 function CheckGroup({ module, group, name }: { module: HealthModule; group: CheckRoundGroup; name: string | null }) {
   const { t_i18n } = useFormatter();
-  const rows = group.checks.map((check, index) => <CheckRow key={`${check.id}-${index}`} module={module} check={check} />);
+  const rows = [
+    <StoppedLine key="stopped" checks={group.checks} />,
+    ...group.checks.map((check, index) => <CheckRow key={`${check.id}-${index}`} module={module} check={check} />),
+  ];
   if (name === null) return <>{rows}</>;
   return (
     <li className="space-y-1.5" data-testid="health-check-group">

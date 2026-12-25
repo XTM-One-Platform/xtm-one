@@ -400,7 +400,8 @@ first (a later slice).
 Built in S5 (`services/health/opencti_checks.py`, one result per registered OpenCTI,
 subject `{registration_id}`, connectors `{registration_id, connector_id}`):
 `opencti.heartbeat` (critical, `is_healthy`, 15 min), `opencti.connector_stale` (warning,
-active connector silent 30 min), `opencti.connector_errors` (warning, > 10 works in error),
+active connector silent 30 min), `opencti.connector_restarting` (warning, 6 starts or more in
+the last hour, below), `opencti.connector_errors` (warning, > 10 works in error),
 `opencti.queue_depth` (warning, > 100,000), `opencti.queue_consumers` (critical, messages
 waiting with no consumer), `opencti.search_engine` (yellow warning, red critical),
 `opencti.search_disk` (warning, > 85 %), `opencti.ingestion_lag` (warning, > 15 min). Every
@@ -409,6 +410,20 @@ the snapshot does not carry records nothing; each check closes out the subjects 
 reads. The (E) thresholds are `HealthSettings.opencti` (S10b), read once per pass. Owed:
 connector version, feeds, playbooks, retention and coverage (their snapshot keys come with
 the OpenCTI push PR), and the version and licence row (read from the registration).
+
+`opencti.connector_restarting` (#6612): a connector that crashes at every start registers each
+time, and a registration is a heartbeat, so `opencti.connector_stale` passes. The check reads
+`starts_last_hour` and fails from 6 (`CONNECTOR_RESTARTING_STARTS`, a constant, not a setting:
+a crash loop under a 5-minute back-off gives about 12, an upgrade or a few manual restarts stay
+below). It judges every connector that carries the key, `active` or not, since OpenCTI says
+`active` only once a connector has pinged. Both connector findings may be open on one connector.
+OpenCTI sends the key for every `active` connector, 0 included, and leaves it out for a
+connector stopped or declared run and terminate, whose finding closes out. An `active` connector
+without it means the starts were not read (an older OpenCTI, a failed read), as does a missing or
+stale snapshot: the findings of that registration the pass did not judge stand
+(`connector_starts_not_read`), never a pass. Known limits: a connector that exits after each run
+without declaring `CONNECTOR_RUN_AND_TERMINATE` reads as a crash loop (the recommendation says
+so), and the starts of several replicas sharing one connector id add up.
 
 ### 4.4 OpenAEV (XTM One mode, automatic)
 
@@ -490,7 +505,9 @@ stored per registration (`platform_health_snapshots`, one row, replaced). Module
 OpenCTI, OpenAEV and OpenCRQ are opened on team approval (skill section 16).
 
 Built in S5 (`services/health/snapshots.py`): format version 1 reads `connectors` (id,
-name, active, updated_at, works_in_error, queue_messages; 500 at most), `rabbitmq`
+name, active, updated_at, works_in_error, queue_messages, and since #6612 the optional
+starts_last_hour, the registrations of the last 60 minutes, and last_started_at, the latest
+one; 500 at most), `rabbitmq`
 (queue_messages, consumers), `search_engine` (status green/yellow/red, disk_used_percent)
 and `ingestion_lag_seconds`; other keys are dropped, numbers clamped, strings cut. A
 snapshot of another version, over 256 KB or that does not read is ignored and logged, never
@@ -804,6 +821,11 @@ open cycle per target, the partial unique index of `concierge_cycles` extended t
 - A registration that is not active (unregistered, heartbeat missed: `opencti.heartbeat`
   and its equivalents critical) gets no cycle: there is nothing to read; the finding
   already says so.
+- **A round a ceiling cut (#6606).** When a registration's newest round of the UTC day was
+  stopped by a ceiling with checks not run, no automatic round starts on it again that day,
+  whatever its trigger was: the next UTC day's covers it
+  (`check_reports.cut_registrations`). A round refused before its start is not taken: it
+  stays due and is tried on the next pass (`RETRY_REFUSALS`).
 
 ### 12.3 What it reads (read-only, by allow-list)
 
@@ -890,14 +912,28 @@ How, so the exception cannot leak:
   next turn: its estimated input plus the output cap), on day and month rows of
   `health_module_analyst_spend` locked month then day, the `health_analysis_spend`
   pattern; real usage replaces the reservation after the call, a failed call books its
-  reserved worst case. Over any ceiling the turn is refused, the run stops with what it
-  has written, and the cycle digest and the page say so (#6570): the run ends `completed`
+  reserved worst case. Over any ceiling the turn is refused, the run stops with the
+  verdicts it stored (13.6), and the cycle digest and the page say so (#6570): the run ends `completed`
   with `stop_reason` `budget_exhausted`, the refusal's code is kept on its open cycle
   (`module_analyst_ceiling.note_refusal`), and `cycles._checker_end` closes the cycle
   `budget_reached` with that code (`cycle_ceiling_reached` or `ceiling_reached`), whether
   or not the report was stored before the refusal. A ceiling not set (`ceiling_not_set`)
   or a model with no price (`no_price`) refuses the same way but is not a ceiling reached:
   the cycle closes `completed` with that code and its digest reads `partial`.
+- **A reservation has an owner and an end (#6606).** Each one is a row of
+  `health_module_analyst_holds` (its run, its periods, its amount, an expiry of 35 minutes,
+  longer than a round's 1,800-second run). Every time the ledger is locked, the holds that
+  expired or whose run ended are deleted and `reserved_*` is summed again from the rest, so
+  a worker that dies during a call does not lower the ceiling for the rest of the month. A
+  run taken up by another process releases what the dead one held at its first call.
+- **Waiting for another round (#6606).** A call that fits what is spent and is only over a
+  ceiling because of other calls in flight waits for them: 5 seconds between two looks, no
+  session and no lock held meanwhile, 300 seconds at most over the whole run, then the
+  refusal above. A call that does not fit what is spent is refused at once.
+- **Before a round starts**, `cycles.start_cycle` refuses it (`ceiling_reached`,
+  `ceiling_not_set`) only when what is really spent leaves no room for its smallest call
+  (`module_analyst_ceiling.refusal_before_start`); another round's reservation never counts
+  there. No cycle is left open.
 - It does not touch the fleet budget of `budget.py` (caps of the other members) either:
   one ceiling, one ledger, no double count.
 
@@ -1260,8 +1296,18 @@ source (13.4 scope).
   id, cycle id, started and finished, counts (passed, warn, failed, not run), and one entry
   per check (id, verdict, evidence: tool, arguments, object ids, values, read time, the
   recommendation on warn and fail). Written by a new health tool `record_module_check_report`
-  (checker only, inside its own cycle on its own registration, one report per cycle, a
-  second call replaces it), the guard of `record_finding_recommendation`.
+  (checker only, inside its own cycle on its own registration), the guard of
+  `record_finding_recommendation`.
+- **Verdicts are stored as they are reached (#6606).** One report per cycle, merged by
+  check id under a row lock: the newest verdict on a check wins. The prompt and the skill
+  ask for the call in the same turn as the next reads, so it costs no model call of its
+  own. Once the cycle is closed, `cycles.settle_cycles` calls
+  `check_reports.complete_report`: the server, with no model call, adds each check of the
+  module's playbook that was never reported as `not_run`, with `stopped_by` (the ceiling's
+  code, or `round_ended`) and its reason. A round a ceiling stopped before its first verdict
+  still gets its report, every check `not_run`; a round that failed or timed out gets it
+  completed when it had stored a verdict. When the playbook cannot be read, what was
+  reported is kept and no id is invented.
 - **Agentic findings.** Each warn or fail opens or refreshes a finding
   `<module>.agentic.<check>` through `record_agentic_finding` (severity warning or
   critical), carrying the evidence and the recommendation; a check that passes resolves
@@ -1269,9 +1315,12 @@ source (13.4 scope).
   that was `not_run`). Agentic findings count in the module score like any other.
 - **Read.** The cycle digest of a checker carries a `check_report` section (counts and the
   checks not passed with their finding id; a round that stored none is skipped work
-  `check_report`/`not_recorded`). `GET /api/v1/health/modules/{module}/checks`
-  (administrators) answers the latest report per registration of the module, stored rows
-  only, so it is readable with AI off.
+  `check_report`/`not_recorded`, one that ended by itself with checks missing, or whose
+  check list could not be read, `check_report`/`incomplete`). `GET
+  /api/v1/health/modules/{module}/checks` (administrators) answers the latest report per
+  registration of the module, stored rows only, so it is readable with AI off. A round
+  still running is in neither that route nor the weekly digest: the previous report stays
+  until the cycle closes.
 - **Recommendations on declared findings** (12.4) stay: after the checks, the checker
   reads the module's open deterministic findings and attaches a recommendation to each one
   the checks explain.

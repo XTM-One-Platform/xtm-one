@@ -78,11 +78,25 @@ export interface CanonicalAssetDetail extends CanonicalAssetSummary {
   records: AssetSourceRecord[];
   /** The asset groups any of its records belongs to (#1556), by name. */
   groups?: { id: string; name: string; source: string }[];
+  /** The stored links to the primary assets it supports (#1591, #6623), one per path and source; absent on an older API. */
+  primary_assets?: AssetPrimaryAssetLink[];
   software: { items: AssetSoftware[]; total: number; offset: number; limit: number };
   /** The cryptographic components the discovery sources stored on it (#3976 slice 5), the quantum-vulnerable first. */
   crypto?: AssetCrypto;
   /** The asset owner and the device user (#5583), each linked to the inventory identity of the same name; absent on an older API. */
   people?: Partial<Record<"asset_owner" | "device_user", AssetPerson>>;
+}
+
+/** One stored link from an asset to a primary asset it supports. */
+export interface AssetPrimaryAssetLink {
+  /** The primary asset's link key (`primaryAssetLinkKey`), never its display name. */
+  primary_asset: string;
+  /** What is linked: the asset itself, or the asset group it belongs to. */
+  through: string;
+  through_kind: string;
+  /** Where the link comes from: `manual`, `rule`, `opencrq`. */
+  source: string;
+  roles: string[];
 }
 
 /** An inventory identity (an Entra or Okta user or group) a person's text matches (#5583). */
@@ -597,9 +611,22 @@ export interface PrimaryAssetLinkCount {
   rule: number;
 }
 
-/** The key a primary asset's links are counted under: its name, whitespace collapsed and lower-cased (the API's key). */
+/** The length the API cuts a primary asset's link key at (`primary_asset_key`), in characters, not UTF-16 units. */
+const PRIMARY_ASSET_KEY_CHARS = 200;
+
+/**
+ * A name as the API compares it: whitespace collapsed and case folded (Python's `casefold`), so "Straße" and "STRASSE"
+ * are one name. Folded character by character: `toLowerCase` on a whole word writes a last sigma its own way.
+ */
+export function foldName(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean).join(" ");
+  // The dotless i is its own letter: upper-casing it would make it an "i".
+  return Array.from(words, (c) => (c === "ı" ? c : c.toLowerCase().toUpperCase().toLowerCase())).join("");
+}
+
+/** The key a primary asset's links are stored and counted under (the API's `primary_asset_key`): its folded name, cut. */
 export function primaryAssetLinkKey(name: string): string {
-  return name.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  return Array.from(foldName(name)).slice(0, PRIMARY_ASSET_KEY_CHARS).join("");
 }
 
 /**

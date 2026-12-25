@@ -17599,6 +17599,8 @@ export interface HealthModuleCheckEntry {
   reason: string | null;
   evidence: HealthAnalystEvidence[];
   finding_id: string | null;
+  /** Set on a check the server recorded as not run: the code of what stopped the round (#6606). */
+  stopped_by?: string | null;
 }
 
 /** The latest check round of one registration of a module (#101 S15c, section 13.6). */

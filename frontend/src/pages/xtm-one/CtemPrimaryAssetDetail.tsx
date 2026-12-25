@@ -23,7 +23,7 @@ import { AssetSection, Fact } from "./ctem/AssetOverview";
 import { CasePriorityChip, CaseStateChip } from "./ctem/cases-shared";
 import { INVENTORY_PATH, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
 import { SourceLogo } from "./ctem/inventory-icons";
-import { linkRoleLabel } from "./ctem/loop/decision-primary-assets";
+import { linkReachLabel, linkRolesText, linkSourceLabel } from "./ctem/primary-asset-links";
 
 /** The supporting asset table opens at 25 rows, the platform's page size; the picker changes it. */
 const SUPPORTERS_PAGE_SIZE = 25;
@@ -136,10 +136,6 @@ export default function CtemPrimaryAssetDetail() {
       ]
     : [];
 
-  const reachLabel = (s: PrimaryAssetSupporter) =>
-    s.through_kind === "asset_group" ? t_i18n("Through the asset group {group}", { group: s.through }) : t_i18n("Linked directly");
-  const linkSource = (source: string) => (source === "rule" ? t_i18n("Rule") : sourceLabel(t_i18n, source));
-  const rolesText = (s: PrimaryAssetSupporter) => [...new Set(s.roles.filter(Boolean).map((role) => linkRoleLabel(role, t_i18n)))].join(", ");
   const needsText = (s: PrimaryAssetSupporter) =>
     Object.entries(s.inherited_needs)
       .map(([need, level]) => {
@@ -166,13 +162,13 @@ export default function CtemPrimaryAssetDetail() {
     {
       key: "through",
       header: "Reaches it",
-      cell: (s) => <TruncatedText text={reachLabel(s)} className="max-w-[32rem]" />,
+      cell: (s) => <TruncatedText text={linkReachLabel(t_i18n, s)} className="max-w-[32rem]" />,
       csv: (s) => (s.through_kind === "asset_group" ? `asset_group:${s.through}` : "asset"),
     },
     {
       key: "roles",
       header: "Roles",
-      cell: (s) => orNone(rolesText(s), "max-w-[12rem]"),
+      cell: (s) => orNone(linkRolesText(t_i18n, s.roles), "max-w-[12rem]"),
       csv: (s) => s.roles.join("; "),
       hideable: true,
     },
@@ -203,7 +199,7 @@ export default function CtemPrimaryAssetDetail() {
       cell: (s) => (
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <SourceLogo source={s.source} />
-          <TruncatedText text={linkSource(s.source)} className="max-w-[8rem]" />
+          <TruncatedText text={linkSourceLabel(t_i18n, s.source)} className="max-w-[8rem]" />
         </span>
       ),
       csv: (s) => s.source,
@@ -223,7 +219,7 @@ export default function CtemPrimaryAssetDetail() {
     {
       key: "source",
       label: "Link source",
-      options: Object.keys(counts?.source ?? {}).map((value) => ({ value, label: linkSource(value) })),
+      options: Object.keys(counts?.source ?? {}).map((value) => ({ value, label: linkSourceLabel(t_i18n, value) })),
     },
   ];
 

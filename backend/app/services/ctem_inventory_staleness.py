@@ -89,10 +89,6 @@ def _lifecycle_ended(record: Any) -> bool:
     return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
 
 
-#: Device ids that name no machine (an unjoined Entra device answers the null GUID).
-_NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000"})
-
-
 @dataclass(frozen=True)
 class LiveRecord:
     """Another record of the same device seen within the threshold (#5625)."""
@@ -104,12 +100,12 @@ class LiveRecord:
 
 def device_key(record: Any) -> str:
     """The normalised ``device_id`` *record* carries (its ``fields``), or ``""`` when it names none (#5625)."""
-    from app.services.inventory.asset_identity import normalize_identifier
+    from app.services.inventory.asset_identity import NO_DEVICE_IDS, normalize_identifier
 
     fields = getattr(record, "fields", None)
     value = fields.get("device_id") if isinstance(fields, dict) else None
     key = normalize_identifier("device_id", value) if isinstance(value, str) else ""
-    return "" if key in _NO_DEVICE_IDS else key
+    return "" if key in NO_DEVICE_IDS else key
 
 
 def live_twin(record: Any, live: Mapping[str, LiveRecord] | None, limit: datetime) -> LiveRecord | None:

@@ -11,10 +11,11 @@ not there. This evaluation records one ``blind_spot`` signal per such device:
 - ``sensor_silent``: an EDR record belongs to it, but none was seen within the profile's
   ``attack_surface.stale_after_days`` (the threshold of the inventory evaluation);
 - ``merge_candidate`` (#6395): no EDR record belongs to the device's canonical asset, but one of its
-  ``possible_matches`` (a strong-key match a more reliable key refused, or a shared IP on the same name)
-  holds an EDR sensor active within the threshold. One endpoint kept as two assets (an Intune record and
-  a Defender record with different Entra device ids) is a reconciliation question, never a blind spot:
-  "not merged" is not "not covered".
+  ``possible_matches`` (a strong-key match the identity engine refused, or a shared IP or MAC address on the
+  same name) holds an EDR sensor active within the threshold; or (#6616) its own EDR record is silent and a
+  possible match on its serial or device id holds the active record that replaced it (a re-enrolled laptop).
+  One endpoint kept as two assets (an Intune record and a Defender record with different Entra device ids)
+  is a reconciliation question, never a blind spot: "not merged" is not "not covered".
 
 It runs with the daily inventory evaluation (``ctem_inventory_staleness``), once the
 inventory was evaluated whole, and only when at least one EDR source holds records: an
@@ -62,6 +63,9 @@ _IDENTITY_FIELDS: tuple[str, ...] = ("hostname", "fqdn", "serial", "device_id")
 MERGE_CANDIDATE = "merge_candidate"
 #: #6395: possible-match kinds that only count with the same name on both assets (shared, recycled, translated).
 _NAME_BOUND_KINDS: frozenset[str] = frozenset({"ip", "name"})
+#: #6616: how long an EDR's old record of a device may still check in once its new one is in the inventory (a
+#: sync's delay); longer than that, the two records are two machines sharing an id (a clone), not one replaced.
+REPLACED_WITHIN = timedelta(days=1)
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -134,6 +138,32 @@ def active_match(matches: Any, limit: datetime) -> dict[str, Any] | None:
     return best
 
 
+def replacing_match(matches: Any, limit: datetime) -> dict[str, Any] | None:
+    """#6616 (pure): the possible match whose active sensor replaced the device's own silent one, else ``None``.
+
+    Only a serial or a device id names the same machine here, never a MAC address, a name or an IP, and only a
+    sensor with a dated activity since *limit*. ``shared`` holds, per EDR source listing both assets, ``(the
+    device's own latest check-in, when the match's record entered the inventory)``: records that reported side
+    by side are two live machines cloned with one id, and the silent one stays a silent sensor. An own record
+    with no check-in date proves nothing, so it does too.
+    """
+    from app.services.inventory.asset_identity import DEVICE_ID_KINDS
+
+    def replaced(own: datetime | None, since: datetime | None) -> bool:
+        return own is not None and since is not None and own < limit and own <= since + REPLACED_WITHIN
+
+    return active_match(
+        [
+            m
+            for m in matches or ()
+            if m.get("kind") in DEVICE_ID_KINDS
+            and isinstance(m.get("sensor"), datetime)
+            and all(replaced(_aware(own), _aware(since)) for own, since in m.get("shared") or ())
+        ],
+        limit,
+    )
+
+
 def merge_evidence(record: Any, match: dict[str, Any]) -> dict[str, Any]:
     """#6395: what a ``merge_candidate`` finding names: both assets and the key that matched them."""
     seen = _aware(match.get("sensor"))
@@ -163,9 +193,11 @@ def findings(
     A device mapped to ``SILENT`` checks in with a silent sensor of unknown last activity (#5617).
     *matches* (#6395) maps a device key to its possible matches holding an EDR record
     (``{asset_id, kind, value, sensor}``): a device with no sensor of its own whose match has an active
-    sensor raises ``merge_candidate``, never ``no_sensor``.
+    sensor raises ``merge_candidate``, never ``no_sensor``; one whose own sensor is silent raises it only
+    for a :func:`replacing_match` (#6616), else ``sensor_silent``.
     """
     limit = now - timedelta(days=stale_days)
+    evidence: dict[str, Any]
     judged = done if done is not None else set()
     out: list[tuple[Any, str, dict[str, Any]]] = []
     for record in records:
@@ -191,10 +223,18 @@ def findings(
                 continue
             out.append((record, "no_sensor", {"sensors": list(EDR_SOURCES)}))
             continue
+        if (quiet or (seen is not None and seen < limit)) and record.asset_id:
+            match = replacing_match((matches or {}).get(key), limit)
+            if match is not None:
+                # #6616: the silent record is the device's old enrolment, its sensor reports under the new one.
+                own_seen = seen.isoformat() if seen is not None else None
+                evidence = {**merge_evidence(record, match), "own_sensor_last_seen_at": own_seen}
+                out.append((record, MERGE_CANDIDATE, evidence))
+                continue
         if quiet:
             # #5617: the EDR still sees the device check in, but its sensor sends no activity.
             check_in = _aware(getattr(record, "last_seen_at", None))
-            evidence: dict[str, Any] = {"sensor_status": "silent"}
+            evidence = {"sensor_status": "silent"}
             if check_in is not None:
                 evidence["check_in_at"] = check_in.isoformat()
             out.append((record, "sensor_silent", evidence))
@@ -427,17 +467,82 @@ async def _settled(
     return out
 
 
+async def _record_names(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, set[str]]:
+    """#6616: every name and hostname the records of each of *asset_ids* go by, normalised as identity does."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.asset_identity import host_names
+
+    out: dict[uuid.UUID, set[str]] = {}
+    if not asset_ids:
+        return out
+    rows = await db.execute(
+        select(Rec.asset_id, Rec.name, Rec.fields["hostname"]).where(
+            Rec.organization_id == organization_id, Rec.asset_id.in_(sorted(asset_ids))
+        )
+    )
+    for asset_id, name, hostname in rows.all():
+        out.setdefault(asset_id, set()).update(host_names(name, hostname))
+    return out
+
+
+async def replacing_sensors(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
+) -> dict[str, list[dict[str, Any]]]:
+    """#6616: the :func:`match_sensors` of *asset_ids* (devices with an EDR record of their own) on a serial or a
+    device id, each with ``shared``, what :func:`replacing_match` tells an old enrolment from a clone by."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.asset_identity import DEVICE_ID_KINDS
+
+    found = {
+        key: kept
+        for key, matches in (await match_sensors(db, organization_id, asset_ids)).items()
+        if (kept := [m for m in matches if m["kind"] in DEVICE_ID_KINDS])
+    }
+    if not found:
+        return {}
+    ids = {key.removeprefix("asset:") for key in found} | {m["asset_id"] for kept in found.values() for m in kept}
+    rows = await db.execute(
+        select(Rec.asset_id, func.lower(Rec.source), Rec.last_seen_at, Rec.created_at).where(
+            Rec.organization_id == organization_id,
+            Rec.asset_id.in_([uuid.UUID(i) for i in sorted(ids)]),
+            func.lower(Rec.source).in_(EDR_SOURCES),
+        )
+    )
+    check_in: dict[tuple[str, str], datetime | None] = {}
+    since: dict[tuple[str, str], datetime] = {}
+    for asset_id, source, seen, created in rows.all():
+        held = (str(asset_id), str(source))
+        dates = [d for d in (check_in.get(held), _aware(seen)) if d is not None]
+        check_in[held] = max(dates) if dates else None
+        since[held] = min(since.get(held, created), created)
+    for key, kept in found.items():
+        own = key.removeprefix("asset:")
+        for match in kept:
+            match["shared"] = [
+                (check_in[(own, source)], since[(match["asset_id"], source)])
+                for source in EDR_SOURCES
+                if (own, source) in check_in and (match["asset_id"], source) in since
+            ]
+    return found
+
+
 async def match_sensors(
     db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
 ) -> dict[str, list[dict[str, Any]]]:
     """#6395: ``asset:<id>`` -> the possible matches of *asset_ids* that hold an EDR record, each
     ``{asset_id, kind, value, sensor}`` (``sensor``: the latest sensor activity, ``SILENT`` or ``None``).
 
-    A strong-key match a more reliable key refused (a hostname vetoed by two device ids) counts alone; a
-    shared IP (or a name hint) counts only when both assets carry the same name, never on a shared address.
+    A strong-key match the identity engine refused (a hostname vetoed by two device ids, a serial one source
+    lists twice) counts alone; a shared IP (or a name hint) counts only when both assets carry the same name,
+    never on a shared address. A shared MAC address (#6616), whatever refused it, counts only when a record of
+    each asset goes by one same name: two laptops behind one dock share its address, and an asset holding a
+    renamed laptop's old and new records shows only one of its names.
     """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetRecord
+    from app.services.inventory.asset_identity import NO_DEVICE_IDS
 
     if not asset_ids:
         return {}
@@ -453,6 +558,8 @@ async def match_sensors(
     wanted: set[str] = set()
     for asset_id, name, possible in rows:
         kept = [h for h in (possible or []) if isinstance(h, dict) and h.get("with") and h.get("kind")]
+        # A store an older release built may still name unrelated machines on the null device id (#6616).
+        kept = [h for h in kept if h.get("value") not in NO_DEVICE_IDS]
         if kept:
             hints[asset_id] = (str(name or ""), kept)
             wanted.update(str(h["with"]) for h in kept)
@@ -481,6 +588,15 @@ async def match_sensors(
         )
     ).all()
     latest, silent = latest_activity(edr)
+    on_mac = {
+        asset_id: [other[0] for h in kept if h["kind"] == "mac" and (other := by_key.get(str(h["with"])))]
+        for asset_id, (_name, kept) in hints.items()
+    }
+    names = await _record_names(
+        db,
+        organization_id,
+        {a for own, others in on_mac.items() for other in others if other in latest for a in (own, other)},
+    )
     out: dict[str, list[dict[str, Any]]] = {}
     for asset_id, (name, kept) in hints.items():
         for hint in kept:
@@ -490,6 +606,8 @@ async def match_sensors(
             kind = str(hint["kind"])
             if kind in _NAME_BOUND_KINDS and not (name and name == other[1]):
                 continue  # a shared address (or name hint) alone is no proof of one machine
+            if kind == "mac" and not (names.get(asset_id, set()) & names.get(other[0], set())):
+                continue  # #6616: two machines behind one dock or adapter
             sensor = SILENT if other[0] in silent else latest[other[0]]
             item = {"asset_id": str(other[0]), "kind": kind, "value": str(hint.get("value") or ""), "sensor": sensor}
             out.setdefault(f"asset:{asset_id}", []).append(item)
@@ -505,6 +623,20 @@ def _unsensored(records: list[Any], sensor_seen: dict[str, datetime | None]) -> 
             if r.asset_id and str(r.source or "").lower() not in EDR_SOURCES and device_key(r) not in sensor_seen
         }
     )
+
+
+def _silenced(records: list[Any], sensor_seen: dict[str, datetime | None], limit: datetime) -> list[uuid.UUID]:
+    """#6616: the canonical assets of *records* whose own EDR sensor is silent since before *limit*."""
+    out: set[uuid.UUID] = set()
+    for record in records:
+        value = sensor_seen.get(device_key(record))
+        if (
+            record.asset_id
+            and value is not None
+            and (value is SILENT or active_match([{"sensor": value}], limit) is None)
+        ):
+            out.add(record.asset_id)
+    return list(out)
 
 
 async def evaluate(
@@ -551,6 +683,8 @@ async def evaluate(
         counts["devices"] += len(page)
         seen = await _sensor_seen(db, organization_id, page)
         matches = await match_sensors(db, organization_id, _unsensored(page, seen))
+        if silenced := _silenced(page, seen, at - timedelta(days=stale_days)):
+            matches = {**matches, **await replacing_sensors(db, organization_id, silenced)}
         found = findings(page, seen, now=at, stale_days=stale_days, done=done, matches=matches)
         # #6397: a device a person retired or closed not_relevant, unseen since, is not raised again.
         settled = await _settled(db, organization_id, found)
@@ -574,7 +708,7 @@ async def evaluate(
                 counts[settled[key]] += 1
                 continue
             if f"{PATH}:{PROVIDER}:{detail}:{key}" in refused:
-                counts["silent_everywhere" if detail == "sensor_silent" else "no_sensor_offline"] += 1
+                counts["no_sensor_offline" if detail == "no_sensor" else "silent_everywhere"] += 1
                 continue
             counts[detail] += 1
             signal, created = await ctem_signals.record_signal(

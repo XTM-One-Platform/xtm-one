@@ -316,7 +316,8 @@ FLEET_ASSIGNMENTS: Final[tuple[FleetAssignmentSpec, ...]] = (
                 "(`target_id`, a platform registration), in order, through your read tools only: record each "
                 "check's verdict with the evidence you read, report a check whose tool you do not hold as not run "
                 "with its reason, and attach a recommendation to each open finding the evidence explains. Store "
-                "every verdict in one record_module_check_report call before you end. Never "
+                "the verdicts with record_module_check_report as you reach them, in the same turn as your next "
+                "reads, never in a turn of their own while reads remain; every check is stored before you end. Never "
                 f"write to the module. {_REPORT}"
             ),
             timeout_seconds=1800,

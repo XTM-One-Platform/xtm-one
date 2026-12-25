@@ -221,6 +221,7 @@ async def _check_report(db: AsyncSession, w: Window) -> dict[str, Any] | None:
     ``recorded`` is false when the run stored none, which the digest lists as skipped work.
     """
     from app.models.health_module_analyst import HealthModuleCheckReport
+    from app.services.health.check_reports import STOPPED_BY_KEY, STOPPED_ROUND_ENDED, playbook_check_ids
 
     if w.target_type != "module" or w.cycle_id is None:
         return None
@@ -236,6 +237,10 @@ async def _check_report(db: AsyncSession, w: Window) -> dict[str, Any] | None:
         "warned": int(row.warned),
         "failed": int(row.failed),
         "not_run": int(row.not_run),
+        # The round ended by itself before every verdict, or the check list could not be read, so
+        # the checks never reported are not listed.
+        "incomplete": not playbook_check_ids(row.module)
+        or any(entry.get(STOPPED_BY_KEY) == STOPPED_ROUND_ENDED for entry in (row.checks or [])),
         "not_passed": [
             {"id": entry.get("id"), "verdict": entry.get("verdict"), "finding_id": entry.get("finding_id")}
             for entry in (row.checks or [])
@@ -416,6 +421,8 @@ async def build_digest(db: AsyncSession, cycle: HealthCycle) -> CycleDigest:
             digest.skipped.append({"what": "experiments", "reason": status, "count": int(count)})
     if digest.check_report is not None and not digest.check_report.get("recorded"):
         digest.skipped.append({"what": "check_report", "reason": "not_recorded"})
+    if digest.check_report is not None and digest.check_report.get("incomplete"):
+        digest.skipped.append({"what": "check_report", "reason": "incomplete"})
     unmeasured = ((digest.proposals or {}).get("by_verdict") or {}).get("unmeasured")
     if unmeasured:
         digest.skipped.append({"what": "measurement", "reason": "unmeasured", "count": int(unmeasured)})

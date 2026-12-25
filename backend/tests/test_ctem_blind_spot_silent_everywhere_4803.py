@@ -392,6 +392,9 @@ async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeyp
     async def _none(*_a: Any, **_k: Any) -> None:
         return None
 
+    async def _no_matches(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {}
+
     class _CommitDb:
         async def commit(self) -> None:
             return None
@@ -399,6 +402,7 @@ async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeyp
     monkeypatch.setattr(coverage, "_edr_present", _present)
     monkeypatch.setattr(coverage, "_read_devices", _devices)
     monkeypatch.setattr(coverage, "_sensor_seen", _seen)
+    monkeypatch.setattr(coverage, "match_sensors", _no_matches)
     monkeypatch.setattr(rescope, "refused_premises", _refused)
     monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _none)
