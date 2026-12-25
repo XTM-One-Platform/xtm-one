@@ -146,6 +146,8 @@ def _service_texts() -> dict[str, str]:
     return {
         "quota_exceeded": agent_chat.QUOTA_EXCEEDED_MESSAGE,
         "quota_exceeded/quota": quota.QUOTA_EXCEEDED_MESSAGE,
+        "owner_quota_exceeded": quota.OWNER_QUOTA_EXCEEDED_MESSAGE,
+        "platform_quota_exceeded": quota.PLATFORM_QUOTA_EXCEEDED_MESSAGE,
         "quota_unavailable": quota.QUOTA_UNAVAILABLE_MESSAGE,
         "accountless_quota_exceeded": quota.ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE,
         "accountless_quota_unavailable": quota.ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE,

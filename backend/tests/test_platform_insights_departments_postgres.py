@@ -76,6 +76,8 @@ AGENTS = {
     "helpdesk": ("Helpdesk", "u01", False),
     "sales": ("Sales Copilot", "u13", False),
     "finance": ("Finance Bot", "u25", False),
+    # An agent's usage counts for its owner's department (#6650): this owner has none.
+    "desk": ("Desk Assistant", "u33", False),
     "researcher": ("Old Researcher", "u02", True),
     "writer": ("Legacy Writer", "u14", True),
 }
@@ -120,7 +122,7 @@ def _traces(people: dict[str, User], agents: dict[str, uuid.UUID], runs: dict[st
             name = f"u{index:02d}"
             if (index + days_ago // 6) % 4:
                 continue
-            agent = "sales" if 13 <= index < 25 else "finance" if 25 <= index < 33 else "helpdesk"
+            agent = "helpdesk" if index < 13 else "sales" if index < 25 else "finance" if index < 33 else "desk"
             trace_id = uuid.uuid4()
             parent_id = parent_id or trace_id
             yield (
@@ -195,7 +197,7 @@ def _traces(people: dict[str, User], agents: dict[str, uuid.UUID], runs: dict[st
                 {
                     "id": uuid.uuid4(),
                     "user_id": people["u33"].id,
-                    "agent_id": agents["helpdesk"],
+                    "agent_id": agents["desk"],
                     "source": "agent-chat",
                     "model": UNPRICED_MODEL,
                     "cost": None,

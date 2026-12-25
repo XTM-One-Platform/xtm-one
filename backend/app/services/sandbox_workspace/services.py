@@ -487,6 +487,7 @@ async def start_service(
         QuotaExceededError,
         enforce_combined_sandbox_quota,
         increment_sandbox_usage,
+        quota_refusal_text,
     )
     from app.services.sandbox_workspace.commands import IGNORED_PATTERNS
 
@@ -530,8 +531,9 @@ async def start_service(
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     try:
         await enforce_combined_sandbox_quota(effective_quota_user)
-    except QuotaExceededError:
-        return ServiceOutcome(text=QUOTA_EXCEEDED_MESSAGE, refused=True)
+    except QuotaExceededError as exc:
+        text = quota_refusal_text(exc, effective_quota_user, user_id, own=QUOTA_EXCEEDED_MESSAGE)
+        return ServiceOutcome(text=text, refused=True)
     except QuotaCheckUnavailableError:
         return ServiceOutcome(text=QUOTA_UNAVAILABLE_MESSAGE, refused=True)
 
