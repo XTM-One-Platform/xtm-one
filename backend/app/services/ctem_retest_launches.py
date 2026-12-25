@@ -210,7 +210,8 @@ async def case_launch_refusal(correlation_key: object, payload: Mapping[str, Any
     A launch of a case's own validation scenario is a case launch (#4934) and runs only the injects
     the case's re-run gate approved (#5431); a desk approval never widens that set. A card naming an
     inject outside it would spend a person's approval on a launch the guard refuses, so it is refused
-    at filing with the case's own path: a re-run gate of the case scoped to those injects.
+    at filing with the case's own path: a re-run gate of the case scoped to those injects. A gate that
+    approved no launch refuses every inject (#6101).
     """
     from app.services import ctem_copy_simulation as copies
 
@@ -222,6 +223,9 @@ async def case_launch_refusal(correlation_key: object, payload: Mapping[str, Any
     if not cases:
         return None
     case_id = cases[0]
+    nothing = await copies.nothing_approved_refusal(case_id, scenario, await copies.case_gate(case_id), injects)
+    if nothing:
+        return f"{nothing} Nothing was filed."
     approved = await copies.approved_injects(case_id)
     if approved is None:
         return None

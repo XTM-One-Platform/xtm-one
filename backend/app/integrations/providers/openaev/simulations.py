@@ -1648,6 +1648,7 @@ def register(
                     case_gate,
                     filed_activations,
                     gate_reference,
+                    nothing_approved_refusal,
                     safety_fingerprints,
                     waiting_gate_refusal,
                 )
@@ -1657,6 +1658,10 @@ def register(
                 waiting = waiting_gate_refusal(case_ref, gate)
                 if waiting:
                     return prefix + waiting
+                # #6101: an answered gate that approved no launch never reads as "no limit".
+                nothing = await nothing_approved_refusal(case_ref, scenario_id, gate, chosen)
+                if nothing:
+                    return f"{prefix}{nothing} Nothing was changed or launched."
                 # #5431: the answered validation gate's approved set binds what a case launch runs.
                 approved = await approved_injects(case_ref)
                 ok, case_note, restore, delays, redisable, expected = await _complete_in_place(
