@@ -165,6 +165,7 @@ from app.api.v1.schemas.fleet import (
     FleetSpecGenerateResponse,
     FleetSpecPlanResponse,
     FleetTransfer,
+    FleetTransferImpactOut,
     FleetTransferResponse,
     FleetUpdate,
 )
@@ -1713,22 +1714,35 @@ async def transfer_fleet_endpoint(
     ``include_agents`` moves the home members the former owner owns with it;
     ``keep_access`` leaves the former owner a ``config`` grant. A ``config``
     grantee, a non-admin on a company-managed fleet, a built-in fleet: 403.
+    ``check_only`` answers what the transfer would stop and changes nothing.
     """
     from app.services.fleet_transfer import transfer_fleet
+    from app.services.fleet_transfer_check import check_fleet_transfer
 
     user_group_ids = await get_user_group_ids(db, user.id)
     fleet = await get_manageable_entity(
         db, Fleet, user, fleet_id, action="transfer", entity_label=_LABEL, user_group_ids=user_group_ids, lock=True
     )
-    result = await transfer_fleet(
-        db,
-        actor=user,
-        fleet=fleet,
-        new_owner_id=body.user_id,
-        keep_access=body.keep_access,
-        include_agents=body.include_agents,
-        request=request,
-    )
+    if body.check_only:
+        result = await check_fleet_transfer(
+            db,
+            actor=user,
+            fleet=fleet,
+            new_owner_id=body.user_id,
+            keep_access=body.keep_access,
+            include_agents=body.include_agents,
+        )
+    else:
+        result = await transfer_fleet(
+            db,
+            actor=user,
+            fleet=fleet,
+            new_owner_id=body.user_id,
+            keep_access=body.keep_access,
+            include_agents=body.include_agents,
+            request=request,
+        )
+    # After a check, nothing is left to write: its savepoint was rolled back.
     await db.commit()
     await db.refresh(fleet)
     return FleetTransferResponse(
@@ -1737,6 +1751,7 @@ async def transfer_fleet_endpoint(
         agents_transferred=result.agents_transferred,
         agents_kept=result.agents_kept,
         warnings=result.warnings,
+        impact=FleetTransferImpactOut.model_validate(result.impact) if result.impact else None,
     )
 
 

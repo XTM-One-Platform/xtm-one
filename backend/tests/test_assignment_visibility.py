@@ -303,6 +303,10 @@ _SERVICES = _APP_ROOT / "services"
 # that is not a read offered to a caller with no account. Anything else is
 # routed through ``caller_visible_filter`` / ``assignment_visible_filter``.
 _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
+    ("services/fleet_transfer_check.py", "_left_behind"): (
+        "counts the personal rows a fleet transfer leaves with the former owner (#6651); a company-managed "
+        "row stays readable, so it is left out; lists nothing to a caller"
+    ),
     ("services/builtin_tools/fleets.py", "_set_fleet_company_managed"): (
         "the creation rule of a company-managed fleet (#398): names the personal home members of a "
         "fleet the administrator already manages; lists nothing to a caller"
