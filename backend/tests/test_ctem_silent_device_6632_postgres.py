@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import event, select, update
+from sqlalchemy import delete, event, select, update
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.config import settings
@@ -96,9 +96,9 @@ class World:
         return case.id
 
     async def finding(self, key: str = KEY) -> ExposureFinding:
-        return (
-            await self.session.execute(select(ExposureFinding).where(ExposureFinding.external_id == key))
-        ).scalar_one()
+        found = await self.session.execute(select(ExposureFinding).where(ExposureFinding.external_id == key))
+        finding: ExposureFinding = found.scalar_one()
+        return finding
 
     async def member(self) -> bool:
         return bool((await self.session.execute(select(CtemCaseIssue.open))).scalar_one())
@@ -300,7 +300,7 @@ async def test_a_key_with_no_finding_of_its_own_follows_the_same_rule(world: Wor
     await world.open_case()
     seen = START + timedelta(hours=1)
     await world.session.execute(update(CtemSignal).values(last_seen_at=seen))
-    await world.session.execute(ExposureFinding.__table__.delete())
+    await world.session.execute(delete(ExposureFinding))
     await world.session.commit()
     done = await world.read(START + DAY, [], _activity("Inactive", START))
     assert (done["closed"], done["held"]) == (0, 1) and await world.member()
