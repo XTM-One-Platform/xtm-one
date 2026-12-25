@@ -32,6 +32,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
+from app.services.ctem_primary_assets import asset_primary_assets, primary_asset_key, primary_asset_supporters
 from app.services.inventory import query as q
 from app.services.inventory.query import group_source_id  # the real one: conftest stubs q's
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -248,6 +249,64 @@ async def test_get_and_lookup_answer_one_asset_by_id_prefix_or_name() -> None:
 
         detail = await q.get_software(session, org, "vendor0 product0000", installations_limit=3)
         assert detail is not None and len(detail["installations"]["items"]) == 3
+
+
+async def test_an_asset_and_its_primary_asset_name_each_other_whatever_the_link() -> None:
+    """#6623: the two pages read one set of links, so membership holds in both directions."""
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="C", role="primary", relationship=None)
+        session.add(org)
+        await session.flush()
+        assets: dict[str, uuid.UUID] = {}
+        records: dict[str, uuid.UUID] = {}
+        for name in ("by-rule", "by-opencrq", "by-hand", "by-group", "removed", "unlinked"):
+            asset = OrganizationAsset(
+                id=uuid.uuid4(), organization_id=org.id, canonical_key=name, name=name, name_key=name, fields={}
+            )
+            session.add(asset)
+            await session.flush()
+            record = OrganizationAssetRecord(
+                organization_id=org.id, source="manual", external_id=name, asset_id=asset.id, name=name, name_key=name
+            )
+            session.add(record)
+            await session.flush()
+            assets[name], records[name] = asset.id, record.id
+        group = OrganizationAssetGroup(
+            organization_id=org.id, source="manual", external_id="g", name="DMZ", name_key="dmz"
+        )
+        session.add(group)
+        await session.flush()
+        session.add(OrganizationAssetGroupMember(group_id=group.id, record_id=records["by-group"]))
+        name = "Straße  Payroll"
+        key = primary_asset_key(name)
+        for source, record in (("rule", "by-rule"), ("opencrq", "by-opencrq"), ("manual", "by-hand")):
+            session.add(
+                OrganizationPrimaryAssetLink(
+                    organization_id=org.id, primary_asset_key=key, record_id=records[record], source=source
+                )
+            )
+        session.add(
+            OrganizationPrimaryAssetLink(
+                organization_id=org.id, primary_asset_key=key, record_id=records["removed"], source="rule", removed=True
+            )
+        )
+        session.add(OrganizationPrimaryAssetLink(organization_id=org.id, primary_asset_key=key, group_id=group.id))
+        await session.commit()
+
+        supporters = await primary_asset_supporters(session, org.id, name)
+        listed = {item["asset_id"] for item in supporters["items"]}
+        linked = {}
+        for asset_name, asset_id in assets.items():
+            links = await asset_primary_assets(session, org.id, asset_id)
+            if links:
+                linked[asset_name] = links
+        assert listed == {str(assets[asset_name]) for asset_name in linked}
+        assert {n: [(e["primary_asset"], e["through_kind"], e["source"]) for e in v] for n, v in linked.items()} == {
+            "by-rule": [("strasse payroll", "asset", "rule")],
+            "by-opencrq": [("strasse payroll", "asset", "opencrq")],
+            "by-hand": [("strasse payroll", "asset", "manual")],
+            "by-group": [("strasse payroll", "asset_group", "manual")],
+        }
 
 
 async def test_group_by_source_totals_the_distinct_assets_not_the_overlapping_buckets() -> None:
