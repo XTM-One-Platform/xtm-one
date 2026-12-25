@@ -29,7 +29,9 @@ the trace's user, else its run's, its parent's, its conversation's or its
 agent owner's) unless ``attribution: raw``; what nobody is behind is the
 ``unattributed`` block, by reason. A department is the one stored with the
 usage when it was written (``departments.py``): department rows never
-overlap and add up to the total. A group is its members TODAY and a person in
+overlap and add up to the total. An owner is the accountable owner of the
+agent on the day of the usage (``agent_ownership.py``, #6650), read whatever
+the attribution: who used the agent stays the user dimension. A group is its members TODAY and a person in
 several groups counts in each (``overlapping_membership``). Costs the platform
 hides (``OBSERVABILITY_COST_DATA_ENABLED=false``) are served as null, never as
 zero.
@@ -62,6 +64,7 @@ from app.models.group import GROUP_KINDS, Group, GroupMember
 from app.models.llm_trace import LLMDailyStats, LLMTrace
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
+from app.services.agent_ownership import OwnerIndex, load_owner_index
 from app.services.departments import (
     UNASSIGNED_KEY,
     UNATTRIBUTED_KEY,
@@ -107,7 +110,7 @@ METRICS: tuple[str, ...] = (
     "cost_per_trace",
     "cost_per_1k_tokens",
 )
-DIMENSIONS: tuple[str, ...] = ("department", "group", "user", "agent", "model", "source", "attribution_basis")
+DIMENSIONS: tuple[str, ...] = ("department", "group", "user", "agent", "owner", "model", "source", "attribution_basis")
 TIME_BUCKETS: tuple[str, ...] = ("day", "week", "month", "release")
 GROUP_BYS: tuple[str, ...] = (*DIMENSIONS, *TIME_BUCKETS)
 #: ``latency`` is the median of the latency histograms: computed as a total and by these only.
@@ -166,9 +169,14 @@ BASIS_LABELS: dict[str, str] = {
 }
 
 NO_AGENT_LABEL = "(no agent: General Assistant, proxy, platform calls)"
+NO_OWNER_LABEL = "(no accountable owner: General Assistant, built-in agents, calls that name no agent)"
 NO_MODEL_LABEL = "(no model)"
 UNGROUPED_LABEL = "(in no group)"
 
+OWNER_NOTE = (
+    "An owner is the one the agent had as the day of the usage began: a transfer moves later usage only. Who used "
+    "the agent is the user dimension."
+)
 STALE_NOTE = (
     "The daily aggregation is stale (last run more than 48 hours ago): days without a rollup are "
     "read live, but say the figures may move once the aggregation catches up."
@@ -497,6 +505,15 @@ async def _parse(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) ->
         # manager, their teams' members', as they are today.
         reach = _uuids(scope.usage_reach())
         listed = frozenset(scope.group_ids) | scope.managed_group_ids
+    by_owner = "owner" in (group_by, split_by)
+    if by_owner:
+        caveats.append(OWNER_NOTE)
+    # A rollup day is read whole: from the start of the first day either window reads.
+    owners = (
+        await load_owner_index(db, min(prev_start, start) - timedelta(days=1))
+        if by_owner or not scope.platform
+        else OwnerIndex()
+    )
 
     selection = Selection(
         attribution=attribution,
@@ -506,6 +523,9 @@ async def _parse(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) ->
         exclude_user_ids=excluded_people,
         exclude_department_keys=frozenset(key for key, _label in excluded_departments),
         reach=reach,
+        # The agents they own, whoever used them: the owner answers for that cost.
+        owner_reach=None if scope.platform else scope.user.id,
+        owners=owners,
     )
     filters = _Filters(
         period=period,
@@ -558,6 +578,7 @@ _SQL_KEY = {
     "group": "person",
     "user": "person",
     "agent": "agent",
+    "owner": "owner",
     "model": "model",
     "source": "source",
     "attribution_basis": "attribution_basis",
@@ -770,13 +791,14 @@ async def _labels(db: AsyncSession, dim: str, values: list[Any], memberships: _M
     if dim == "department":
         names = (await load_department_map(db, fresh=True)).names
         return {value: department_label(value, names) for value in values}
-    if dim == "user":
+    if dim in {"user", "owner"}:
+        nobody = UNATTRIBUTED_KEY if dim == "user" else NO_OWNER_LABEL
         ids = [parsed for value in values if value and (parsed := safe_uuid(value)) is not None]
         emails: dict[str, str] = {}
         for index in range(0, len(ids), 5000):
             rows = await db.execute(select(User.id, User.email).where(User.id.in_(ids[index : index + 5000])))
             emails.update({str(user_id): email for user_id, email in rows.all()})
-        return {value: (emails.get(value) or value) if value else UNATTRIBUTED_KEY for value in values}
+        return {value: (emails.get(value) or value) if value else nobody for value in values}
     if dim == "group":
         return {value: memberships.names.get(value, value) for value in values}
     if dim == "model":
@@ -1130,7 +1152,7 @@ async def query_platform_analytics(
         return await _export_to_file(db, scope, request, export_sink)
     caveats = request.caveats
     result: dict[str, Any] = {
-        **scope.header(),
+        **scope.usage_header(),
         "metric": request.metric,
         "group_by": request.group_by,
         "split_by": request.split_by,
@@ -1310,7 +1332,8 @@ async def _latency_rows(db: AsyncSession, scope: InsightScope, request: _Request
     if selection.attribution != "raw" and (selection.user_ids is not None or selection.reach is not None):
         request.caveats.append(
             "Latency (the median) reads the people's own traces: their assignment runs, sub-agents and agents' "
-            "webhooks are left out. Metric duration (the average) counts the usage attributed to them."
+            "webhooks are left out, and so is what other people did with the agents they own. Metric duration (the "
+            "average) counts them."
         )
     people = selection.user_ids
     if selection.reach is not None:
@@ -1411,7 +1434,7 @@ async def _export_to_file(
     filename = export_filename(request.group_by, request.split_by)
     payload = rows_to_csv(header, rows)
     result: dict[str, Any] = {
-        **scope.header(),
+        **scope.usage_header(),
         "export": "csv",
         "filename": filename,
         "row_count": len(rows),

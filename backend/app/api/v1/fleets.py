@@ -175,6 +175,7 @@ from app.models.fleet import FLEET_DEFAULT_ICON, FLEET_ROLE_CONNECTED, FLEET_ROL
 from app.models.general_assistant_config import clamp_max_iterations
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.services.agent_ownership import fleets_with_cost_department
 from app.services.audit import log_audit
 from app.services.capabilities import require_capability
 from app.services.delegation import list_delegations
@@ -383,6 +384,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
             )
         ).all()
     }
+    cost_applied = await fleets_with_cost_department(db, ids)
     exposed_rows = (
         (
             await db.execute(
@@ -424,6 +426,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
             is_company_managed=bool(f.is_company_managed),
             hide_activity_from_non_admins=bool(getattr(f, "hide_activity_from_non_admins", False)),
             cost_department_id=str(f.cost_department_id) if getattr(f, "cost_department_id", None) else None,
+            cost_department_not_applied=None if f.id in cost_applied else "no_builtin_member",
             is_builtin=bool(f.is_builtin),
             shared_group_ids=f.shared_group_ids,
             shared_group_permissions=f.shared_group_permissions,

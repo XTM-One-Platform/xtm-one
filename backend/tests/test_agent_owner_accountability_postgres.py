@@ -278,6 +278,107 @@ async def test_a_deleted_agent_counts_for_its_last_owner() -> None:
         assert _placed(row) == (tenant.departments["Finance"], BASIS_OWNER)
 
 
+async def _transfer(tenant: Tenant, agent: Agent, old: User, new: User, at: datetime) -> None:
+    async with tenant.sessions() as session:
+        await session.execute(update(Agent).where(Agent.id == agent.id).values(user_id=new.id))
+        session.add(
+            AuditLog(
+                user_id=tenant.admin.id,
+                user_email=tenant.admin.email,
+                action="transfer_ownership",
+                entity_type="agent",
+                entity_id=agent.id,
+                summary="moved",
+                details={"old_owner_id": str(old.id), "new_owner_id": str(new.id)},
+                created_at=at,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("period", ["7d", "30d"], ids=["live traces", "rollup and live"])
+async def test_the_owner_dimension_and_the_owners_view_follow_the_owner_of_the_day(period: str) -> None:
+    async with _tenant() as tenant:
+        people = await _people(tenant)
+        agent = await _agent(tenant, people.legal, is_company_managed=True)
+        gone = uuid.uuid4()
+        async with tenant.sessions() as session:
+            session.add(AgentTombstone(agent_id=gone, name="Old desk", user_id=people.finance.id))
+            await session.commit()
+        moved_at = datetime.now(UTC) - timedelta(days=3)
+        used = {"agent_id": agent.id, "user_id": tenant.owner.id, "source": "agent-chat"}
+        await _flush(
+            tenant,
+            _trace(moved_at - timedelta(days=2), **used),
+            _trace(moved_at - timedelta(days=1), **used),
+            _trace(moved_at + timedelta(days=1), **used),
+            _trace(moved_at, source="agent-chat", agent_id=gone, user_id=tenant.owner.id),
+            # Nobody is accountable: a built-in agent and the General Assistant.
+            _trace(moved_at, source="agent-chat", agent_id=tenant.agents["legal"], user_id=tenant.owner.id),
+            _trace(moved_at, source="general-chat", user_id=people.legal.id),
+        )
+        await _transfer(tenant, agent, people.legal, people.finance, moved_at)
+        rolled = 0
+        if period == "30d":
+            async with tenant.sessions() as session:
+                session.add(
+                    _rollup_row(tenant, date.today() - timedelta(days=20), attribution="user", trace_count=4, **used)
+                )
+                await session.commit()
+            rolled = 4
+
+        result = await _call(tenant.admin, metric="traces", group_by="owner", period=period)
+        by_owner = {row["dimension_id"]: row["value"] for row in result["rows"]}
+        assert by_owner == {str(people.legal.id): 2 + rolled, str(people.finance.id): 2, None: 2}
+        assert result["totals"]["trace_count"] == sum(by_owner.values())
+        assert people.legal.email in _by_label(result)
+        # Who used it is the user dimension, unchanged.
+        by_user = await _call(tenant.admin, metric="traces", group_by="user", period=period)
+        assert _by_label(by_user) == {tenant.owner.email: 5 + rolled, people.legal.email: 1}
+
+        # An owner who is no administrator: the agents they owned, whoever used them, and their own usage.
+        mine = await _call(people.finance, metric="traces", group_by="user", period=period)
+        assert _by_label(mine) == {tenant.owner.email: 2}
+        assert "agents you own" in mine["scope_note"]
+        former = await _call(people.legal, metric="traces", group_by="agent", period=period)
+        assert former["totals"]["trace_count"] == 3 + rolled
+        own = await _call(people.legal, metric="traces", user_ids=[people.legal.email], period=period)
+        assert own["totals"]["trace_count"] == 1
+        # Somebody who owns nothing and used nothing sees none of it.
+        nobody = await _call(people.nowhere, metric="traces", period=period)
+        assert nobody["totals"]["trace_count"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_cost_of_an_owned_agent_and_its_unpriced_traces_reach_its_owner() -> None:
+    async with _tenant() as tenant:
+        people = await _people(tenant)
+        agent = await _agent(tenant, people.finance)
+        now = datetime.now(UTC) - timedelta(minutes=5)
+        await _flush(tenant, _trace(now, source="agent-chat", agent_id=agent.id, user_id=people.legal.id, model="m"))
+        result = await _call(people.finance, metric="cost", group_by="agent", split_by="owner", period="7d")
+        [row] = result["rows"]
+        assert (row["bucket"], row["dimension"]) == ("Shared desk", people.finance.email)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_cost_department_is_applied_to_a_fleet_with_a_built_in_member_only() -> None:
+    from app.models.fleet import Fleet, FleetMember
+    from app.services.agent_ownership import fleets_with_cost_department
+
+    async with _tenant() as tenant, tenant.sessions() as session:
+        fleet = (await session.execute(select(Fleet))).scalar_one()
+        assert await fleets_with_cost_department(session, [fleet.id]) == {fleet.id}
+        await session.execute(
+            update(FleetMember).where(FleetMember.fleet_id == fleet.id).values(agent_id=tenant.agents["plain"])
+        )
+        assert await fleets_with_cost_department(session, [fleet.id]) == set()
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_the_audit_purge_keeps_the_owner_transfers_of_agents() -> None:

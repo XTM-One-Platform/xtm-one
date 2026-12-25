@@ -386,6 +386,10 @@ class AgentResponse(BaseModel):
     #: The department its unattended usage counts for in LLM analytics (#6349). Applied
     #: to a built-in agent only: any other agent counts for its owner's (#6650).
     cost_department_id: str | None = None
+    #: Why a cost department is not applied to this agent, the value kept all the
+    #: same: ``owner_accountable``, its owner's department carries its whole cost
+    #: (#6650). Null on an agent it applies to.
+    cost_department_not_applied: Literal["owner_accountable"] | None = None
     #: A built-in's organization notes, appended after its persona (#914).
     customer_notes: str | None = None
     #: The customer-layer fields set on a built-in, kept across seed runs (#914).

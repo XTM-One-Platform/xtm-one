@@ -1097,6 +1097,14 @@ def build_fleet_tools(
                     **position_change,
                 )
             headline = f"Fleet **{fleet.name}** updated."
+            if "cost_department_id" in changed and fleet.cost_department_id:
+                from app.services.agent_ownership import fleets_with_cost_department
+
+                if fleet.id not in await fleets_with_cost_department(db, [fleet.id]):
+                    headline += (
+                        " The cost department is kept but not applied: no home member is a built-in agent, and any "
+                        "other agent counts for its owner's department."
+                    )
             if "is_company_managed" in changed:
                 # Read back from the row as flushed.
                 headline += " Company-managed." if fleet.is_company_managed else " Personal again."

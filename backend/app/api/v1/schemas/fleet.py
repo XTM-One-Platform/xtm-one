@@ -119,8 +119,9 @@ class FleetUpdate(BaseModel):
     autonomy_level: Literal["full_gates", "medium", "low", "autonomous"] | None = None
     #: Admin only (#11624): hide the members' and the workspace's activity from non-admins.
     hide_activity_from_non_admins: bool | None = None
-    #: Admin only (#6349): the department (id or exact name) the members' unattended
-    #: usage counts for when the agent names none; "" or null in the body clears it.
+    #: Admin only (#6349): the department (id or exact name) the built-in members'
+    #: unattended usage counts for when the agent names none; "" or null in the body
+    #: clears it. Any other member counts for its owner's (#6650).
     cost_department_id: str | None = None
     #: The weekly health check: ``default`` (the seeded one), ``off``, or the id
     #: of an assignment of a home member that is the fleet's own check.
@@ -390,6 +391,10 @@ class FleetResponse(BaseModel):
     #: The department the built-in members' unattended usage counts for (#6349); any
     #: other member counts for its owner's (#6650).
     cost_department_id: str | None = None
+    #: Why a cost department is not applied to this fleet, the value kept all the
+    #: same: ``no_builtin_member``, the cost of each home member counts for its
+    #: owner's department (#6650). Null on a fleet it applies to.
+    cost_department_not_applied: Literal["no_builtin_member"] | None = None
     #: Seeded by the platform (``BUILTIN_FLEETS``): read-only except archiving
     #: and the run defaults (``services.fleets.BUILTIN_FLEET_WRITABLE_FIELDS``).
     is_builtin: bool = False

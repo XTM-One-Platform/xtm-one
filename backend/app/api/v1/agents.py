@@ -201,6 +201,7 @@ from app.services.agent_config_versioning import (
 from app.services.agent_config_versioning import (
     resolve_author_names as resolve_config_author_names,
 )
+from app.services.agent_ownership import accountable_owner
 from app.services.agent_template_skills import template_default_skill_ids
 from app.services.agentschema import (
     AGENTSCHEMA_FORMAT,
@@ -4517,6 +4518,7 @@ def _to_response(
         is_company_managed=a.is_company_managed,
         hide_activity_from_non_admins=bool(getattr(a, "hide_activity_from_non_admins", False)),
         cost_department_id=str(a.cost_department_id) if getattr(a, "cost_department_id", None) else None,
+        cost_department_not_applied="owner_accountable" if accountable_owner(a) is not None else None,
         customer_notes=getattr(a, "customer_notes", None),
         customer_fields=list(getattr(a, "customer_fields", None) or []) or None,
         is_public_catalog=a.is_public_catalog,

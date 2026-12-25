@@ -20,7 +20,9 @@ objects, their own usage, their own groups. A group manager's slice also
 reaches the LLM ANALYTICS of the groups they manage (the ``team`` scope:
 ``services/group_managers.py``, administrators left out), which pass
 ``team=True`` to the resolvers; traces, sessions, objects, adoption and the
-audit log stay their own (``InsightScope.without_team``). The people
+audit log stay their own (``InsightScope.without_team``). The LLM analytics of
+anyone's slice also cover the agents they own, whoever uses them: the owner is
+accountable for that cost (#6650, ``usage_header``). The people
 and groups a call names are resolved here too
 (``resolve_users``, ``resolve_groups``), by id or by email / exact name, and
 refused when the slice does not reach them.
@@ -56,6 +58,10 @@ PERIODS = ANALYTICS_PERIODS
 COST_MASKED_NOTE = (
     "Cost data is hidden on this platform (OBSERVABILITY_COST_DATA_ENABLED is off): every cost is "
     "served as null. Do not present it as zero."
+)
+OWNED_AGENTS_NOTE = (
+    " These figures also hold the whole usage of the agents you own, whoever used them, for the days you owned "
+    "them: name yourself in user_ids for your own usage alone."
 )
 CURRENT_MEMBERSHIP_NOTE = (
     "Groups are read as they are NOW: a trace counts for the groups its user belongs to today, not "
@@ -119,6 +125,10 @@ class InsightScope:
 
     def header(self) -> dict[str, str]:
         return {"scope": self.label, "scope_note": self.note}
+
+    def usage_header(self) -> dict[str, str]:
+        """The header of an LLM analytics read, which also reaches the agents the caller owns."""
+        return {"scope": self.label, "scope_note": self.note + ("" if self.platform else OWNED_AGENTS_NOTE)}
 
 
 async def load_scope(db: AsyncSession, user_id: str, *, direct: bool = False) -> InsightScope:
