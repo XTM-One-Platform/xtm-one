@@ -143,14 +143,36 @@ async def test_a_pass_resolves_the_open_finding_in_the_same_cycle() -> None:
     assert ids == [row.id]
 
 
-async def test_not_run_leaves_the_finding_as_it_is() -> None:
-    db = _Session([_row("jobs_state", STATUS_OPEN)])
+async def test_a_pass_resolves_a_dismissed_finding_and_ends_its_dismissal() -> None:
+    """#6611: the dismissal ends with the cause, so the next warn or fail is a new episode."""
+    db = _Session([_row("jobs_state", STATUS_DISMISSED, dismissal={"reason": "known", "until": None})])
+    session = cast(AsyncSession, db)
+    passed = clean_checks([{"id": "jobs_state", "verdict": "pass"}])
+    _ids, tally = await apply_verdicts(session, module="opencrq", registration_id=REG, verdicts=passed, now=NOW)
+    assert tally == {"opened": 0, "refreshed": 0, "resolved": 1}
+    row = db.rows[_key("jobs_state")]
+    assert (row.status, row.resolved_at, row.dismissal) == (STATUS_RESOLVED, NOW, None)
+
+    later = NOW + timedelta(hours=6)
+    failed = clean_checks([{"id": "jobs_state", "verdict": "fail", "recommendation": "r"}])
+    _ids, tally = await apply_verdicts(session, module="opencrq", registration_id=REG, verdicts=failed, now=later)
+    assert tally["opened"] == 1
+    assert (row.status, row.opened_at, row.alerted_at) == (STATUS_OPEN, later, None)
+
+
+@pytest.mark.parametrize("status", [STATUS_OPEN, STATUS_DISMISSED])
+async def test_not_run_leaves_the_finding_as_it_is(status: str) -> None:
+    dismissal = {"reason": "known", "until": None} if status == STATUS_DISMISSED else None
+    db = _Session([_row("jobs_state", status, dismissal=dismissal)])
+    # Its evidence is months old: no round read it since, so nothing says the cause is gone.
+    db.rows[_key("jobs_state")].last_seen = NOW - timedelta(days=90)
     verdicts = clean_checks([{"id": "jobs_state", "verdict": "not_run", "reason": "read failed"}])
     _ids, tally = await apply_verdicts(
         cast(AsyncSession, db), module="opencrq", registration_id=REG, verdicts=verdicts, now=NOW
     )
     assert tally == {"opened": 0, "refreshed": 0, "resolved": 0}
-    assert db.rows[_key("jobs_state")].status == STATUS_OPEN
+    row = db.rows[_key("jobs_state")]
+    assert (row.status, row.dismissal) == (status, dismissal)
 
 
 async def test_a_live_dismissal_is_refreshed_never_reopened() -> None:

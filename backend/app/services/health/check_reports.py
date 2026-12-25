@@ -21,10 +21,10 @@ registration:
 
 * ``warn`` opens or refreshes it as a warning, ``fail`` as a critical, at once: the
   round already is the confirming read, so the engine's two-read rule does not apply;
-* ``pass`` resolves an open one in the same cycle;
-* ``not_run`` leaves it as it is (the 7-day expiry of section 12.4 covers it).
+* ``pass`` resolves an open or a dismissed one in the same cycle and ends its dismissal;
+* ``not_run`` leaves it as it is, however old: only a ``pass`` resolves it.
 
-A dismissal still live is respected: the row is refreshed, never reopened.
+A dismissal still live is respected by a failing verdict: the row is refreshed, never reopened.
 
 Every agentic finding and every report entry records the check logic that produced it
 (:func:`check_logic_version`: the running build and a hash of the module checker's
@@ -283,8 +283,9 @@ async def apply_verdicts(
         row = await db.get(HealthCheckFinding, key)
         severity = SEVERITY_BY_VERDICT.get(v.verdict)
         if severity is None:
-            if v.verdict == "pass" and row is not None and row.status == STATUS_OPEN:
-                row.status, row.resolved_at, row.pass_streak = STATUS_RESOLVED, now, 0
+            if v.verdict == "pass" and row is not None and row.status in (STATUS_OPEN, STATUS_DISMISSED):
+                row.status, row.resolved_at, row.dismissal = STATUS_RESOLVED, now, None
+                row.pass_streak, row.fail_streak = 0, 0
                 tally["resolved"] += 1
             finding_ids.append(row.id if row is not None else None)
             continue

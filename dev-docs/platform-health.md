@@ -231,7 +231,11 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
   (`OPEN_AFTER_FAILS` = 2, `fail_streak`; before, the row is `pending`: not scored, not
   listed, never alerted, deleted by a passing read); auto-resolve when the check passes
   twice in a row; dismiss with a reason and an expiry, reusing the
-  `fleet_health_dismissals` pattern.
+  `fleet_health_dismissals` pattern. A dismissed finding resolves on the same two passing
+  reads, counted from the dismissal, whatever its duration: the dismissal is cleared, so a
+  later failure opens, scores and alerts as a new episode (#6611). While the check keeps
+  failing it stays dismissed until the expiry. A restore keeps the evidence and its date
+  (`last_seen`) and counts the passing reads again.
 - **Restart grace.** A failing `availability` read during a restart is marked `in_grace`
   and never opens a finding (it still refreshes one already open): the XTM One checks for
   `STARTUP_GRACE` (10 minutes) after the process starts (`PROCESS_STARTED_AT`), a
@@ -405,8 +409,12 @@ active connector silent 30 min), `opencti.connector_errors` (warning, > 10 works
 waiting with no consumer), `opencti.search_engine` (yellow warning, red critical),
 `opencti.search_disk` (warning, > 85 %), `opencti.ingestion_lag` (warning, > 15 min). Every
 check but the heartbeat reads the latest snapshot only while it is fresh (15 min), and a key
-the snapshot does not carry records nothing; each check closes out the subjects it no longer
-reads. The (E) thresholds are `HealthSettings.opencti` (S10b), read once per pass. Owed:
+the snapshot does not carry records nothing. Not read is never a pass (#6611): a stale or
+missing snapshot, a missing key or a connector without the value answers a `not_read` result,
+and the findings it covers, open or dismissed, stay as they are; `opencti_checks.not_read` is
+shared with the OpenAEV and OpenCRQ checks. Each check closes out the subjects gone from what
+it read: a deleted registration, a connector removed or stopped. The (E) thresholds are
+`HealthSettings.opencti` (S10b), read once per pass. Owed:
 connector version, feeds, playbooks, retention and coverage (their snapshot keys come with
 the OpenCTI push PR), and the version and licence row (read from the registration).
 
@@ -851,8 +859,9 @@ Only inside XTM One, never to a module:
   (`record_results`) under check id `<module>.agentic.<slug>`, `source` `module_analyst`,
   category from the section 3 list, tagged agentic on the page. It follows the engine's
   life (dedupe, dismiss with expiry); since no deterministic pass re-checks it, the
-  analyst's next cycle on that registration resolves it when it no longer sees the cause,
-  and it auto-expires after 7 days without a confirming cycle.
+  analyst's next cycle on that registration resolves it when it no longer sees the cause.
+  It never expires by age: a check that was `not_run`, or a round that did not happen,
+  leaves it as it is, and the page shows the date of its last failure (`last_seen`, #6611).
 - **Proposals.** A change the analyst recommends inside XTM One (a threshold, a check to
   switch off) goes through the existing improvement proposals with administrator approval.
   A change inside the module is a recommendation text only: the analyst has no path to
@@ -1265,8 +1274,9 @@ source (13.4 scope).
 - **Agentic findings.** Each warn or fail opens or refreshes a finding
   `<module>.agentic.<check>` through `record_agentic_finding` (severity warning or
   critical), carrying the evidence and the recommendation; a check that passes resolves
-  its open agentic finding in the same cycle (no 7-day wait, which stays only for a check
-  that was `not_run`). Agentic findings count in the module score like any other.
+  its open or dismissed agentic finding in the same cycle, its dismissal ended (#6611); a
+  check that was `not_run` leaves its finding as it is, however old, and only a pass
+  resolves it. Agentic findings count in the module score like any other.
 - **Read.** The cycle digest of a checker carries a `check_report` section (counts and the
   checks not passed with their finding id; a round that stored none is skipped work
   `check_report`/`not_recorded`). `GET /api/v1/health/modules/{module}/checks`

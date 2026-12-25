@@ -25065,6 +25065,7 @@
   "Re-running": "Re-running",
   "Could not re-run this run: {reason}": "Could not re-run this run: {reason}",
   "Ended {time}": "Ended {time}",
+  "Last failure seen: {date}": "Last failure seen: {date}",
   "Partner task": "Partner task",
   "External reference": "External reference",
   "This work item could not be shown.": "This work item could not be shown.",

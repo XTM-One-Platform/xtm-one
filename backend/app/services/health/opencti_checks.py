@@ -34,7 +34,10 @@ the latest snapshot the platform pushed with its registration
 (:mod:`app.services.health.snapshots`), and only while that snapshot is fresh
 (:data:`SNAPSHOT_FRESH_FOR`): a platform that stopped sending, or a release that
 sends none, records nothing beyond the heartbeat. A key the snapshot does not
-carry records nothing for its check.
+carry records nothing for its check. Nothing read is never a pass (#6611): the
+check answers a ``not_read`` result (:func:`not_read`) and the findings already
+there, open or dismissed, stay as they are; a deleted registration or a
+connector gone from the list still closes out.
 
 The thresholds marked (E) are the defaults of
 :class:`app.services.health.settings.HealthOpenCTIThresholds`; an administrator
@@ -109,6 +112,19 @@ def _subject(registration: Any) -> dict[str, str]:
     return {"registration_id": str(registration.id)}
 
 
+def not_read(check_id: str, module: str, registration: Any, **subject: str) -> CheckResult:
+    """What *check_id* answers when the snapshot tells nothing about a registration, or one of its subjects (#6611)."""
+    return CheckResult(
+        check_id=check_id,
+        module=module,
+        category="availability",
+        severity="info",
+        failing=False,
+        subject={**_subject(registration), **subject},
+        not_read=True,
+    )
+
+
 async def restarting_registrations(
     db: AsyncSession, now: datetime, platform_identifier: str = PLATFORM_IDENTIFIER
 ) -> frozenset[str]:
@@ -174,11 +190,14 @@ def connector_stale(
 ) -> list[CheckResult]:
     connectors = _connectors(snapshot)
     if connectors is None:
-        return []
+        return [not_read("opencti.connector_stale", MODULE, registration)]
     stale_after = timedelta(minutes=limits.connector_stale_minutes)
     results = []
     for connector in connectors:
-        if connector.get("active") is not True or "updated_at" not in connector:
+        if connector.get("active") is False:  # stopped on purpose: out of the check's scope
+            continue
+        if "active" not in connector or "updated_at" not in connector:
+            results.append(not_read("opencti.connector_stale", MODULE, registration, connector_id=connector["id"]))
             continue
         updated = datetime.fromisoformat(connector["updated_at"])
         results.append(
@@ -204,7 +223,7 @@ def connector_errors(
 ) -> list[CheckResult]:
     connectors = _connectors(snapshot)
     if connectors is None:
-        return []
+        return [not_read("opencti.connector_errors", MODULE, registration)]
     return [
         _result(
             "opencti.connector_errors",
@@ -219,8 +238,9 @@ def connector_errors(
             },
             recommendation="Open the connector's works in OpenCTI and fix the cause of the errors.",
         )
-        for connector in connectors
         if "works_in_error" in connector
+        else not_read("opencti.connector_errors", MODULE, registration, connector_id=connector["id"])
+        for connector in connectors
     ]
 
 
@@ -229,7 +249,7 @@ def queue_depth(
 ) -> list[CheckResult]:
     queue = (snapshot or {}).get("rabbitmq") or {}
     if "queue_messages" not in queue:
-        return []
+        return [not_read("opencti.queue_depth", MODULE, registration)]
     return [
         _result(
             "opencti.queue_depth",
@@ -252,7 +272,7 @@ def queue_consumers(
 ) -> list[CheckResult]:
     queue = (snapshot or {}).get("rabbitmq") or {}
     if "consumers" not in queue or "queue_messages" not in queue:
-        return []
+        return [not_read("opencti.queue_consumers", MODULE, registration)]
     return [
         _result(
             "opencti.queue_consumers",
@@ -271,7 +291,7 @@ def search_engine(
 ) -> list[CheckResult]:
     status = ((snapshot or {}).get("search_engine") or {}).get("status")
     if status is None:
-        return []
+        return [not_read("opencti.search_engine", MODULE, registration)]
     return [
         _result(
             "opencti.search_engine",
@@ -290,7 +310,7 @@ def search_disk(
 ) -> list[CheckResult]:
     used = ((snapshot or {}).get("search_engine") or {}).get("disk_used_percent")
     if used is None:
-        return []
+        return [not_read("opencti.search_disk", MODULE, registration)]
     return [
         _result(
             "opencti.search_disk",
@@ -313,7 +333,7 @@ def ingestion_lag(
 ) -> list[CheckResult]:
     lag = (snapshot or {}).get("ingestion_lag_seconds")
     if lag is None:
-        return []
+        return [not_read("opencti.ingestion_lag", MODULE, registration)]
     return [
         _result(
             "opencti.ingestion_lag",

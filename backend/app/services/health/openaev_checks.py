@@ -30,7 +30,7 @@ The heartbeat reads ``PlatformRegistration.is_healthy``. Every other check reads
 the latest fresh snapshot (same rule as the OpenCTI checks,
 :mod:`app.services.health.opencti_checks`): a release that sends none records
 nothing beyond the heartbeat, and a key the snapshot does not carry records
-nothing for its check.
+nothing for its check; the findings already there stay as they are (#6611).
 
 The thresholds marked (E) are the defaults of
 :class:`app.services.health.settings.HealthOpenAEVThresholds`; an administrator
@@ -56,7 +56,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.docs_links import docs_url
 from app.services.health.engine import Check, CheckResult, close_out, register_check
-from app.services.health.opencti_checks import _registrations, with_restart_grace
+from app.services.health.opencti_checks import _registrations, not_read, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.settings import HealthOpenAEVThresholds, load_health_settings
 from app.services.health.snapshots import tenant_evidence, tenant_subject
@@ -119,7 +119,7 @@ def healthcheck(
 ) -> list[CheckResult]:
     """One result per healthcheck type OpenAEV reports, its most severe status wins."""
     if snapshot is None or "healthchecks" not in snapshot:
-        return []
+        return [not_read("openaev.healthcheck", MODULE, registration)]
     by_type: dict[str, dict[str, int]] = {}
     for row in snapshot["healthchecks"]:
         counts = by_type.setdefault(row["type"], {})
@@ -145,11 +145,13 @@ def integration_silent(
     registration: Any, snapshot: dict[str, Any] | None, now: datetime, limits: HealthOpenAEVThresholds = DEFAULTS
 ) -> list[CheckResult]:
     if snapshot is None or "integrations" not in snapshot:
-        return []
+        return [not_read("openaev.integration_silent", MODULE, registration)]
     silent_after = timedelta(minutes=limits.integration_silent_minutes)
     results = []
     for integration in snapshot["integrations"]:
+        subject = {**tenant_subject(integration), "integration_id": integration["id"]}
         if "updated_at" not in integration:
+            results.append(not_read("openaev.integration_silent", MODULE, registration, **subject))
             continue
         updated = datetime.fromisoformat(integration["updated_at"])
         results.append(
@@ -158,7 +160,7 @@ def integration_silent(
                 "warning",
                 "availability",
                 now - updated > silent_after,
-                {**_subject(registration), **tenant_subject(integration), "integration_id": integration["id"]},
+                {**_subject(registration), **subject},
                 evidence={
                     "values": {
                         **tenant_evidence(integration),
@@ -183,7 +185,7 @@ def agents_offline(
     rows: list[dict[str, Any]] = list(agents.get("tenants") or [])
     if not rows:
         if "total" not in agents or "offline" not in agents:
-            return []
+            return [not_read("openaev.agents_offline", MODULE, registration)]
         rows = [agents]
     return [
         _result(
