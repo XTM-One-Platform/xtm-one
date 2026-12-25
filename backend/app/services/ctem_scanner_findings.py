@@ -38,6 +38,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem_code_findings import FindingSpec
+from app.services.exposure_finding_holds import DeviceActivity, activity_of
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,9 @@ class ScannerRead:
     records: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: #5219: the rows the source answered (export rows, findings), said on the source's last run.
     rows: int = 0
+    #: #6632: per asset id, its last data, on a source that stops listing the findings of a silent device; ``None``:
+    #: the source is not known to, and a finding it no longer lists is fixed.
+    activity: dict[str, DeviceActivity] | None = None
 
 
 def versions_from_output(output: str) -> tuple[str, str]:
@@ -1103,6 +1107,8 @@ async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
             return result
         rows = [mde.defender_machine_row(m) for m in machines]
         identity = {r["external_id"]: r for r in rows if r["external_id"]}
+        # #6632: Defender stops listing the vulnerabilities of a device silent for up to 30 days, never the device.
+        result.activity = {machine: activity_of(row) for machine, row in identity.items()}
         del machines, rows
         # #5403: the export streamed page by page, each page mapped to findings then dropped: the read holds one
         # raw page and the findings, never the whole raw export beside them (OOM-killed on a 2 GiB worker).
@@ -1313,6 +1319,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             resume_after=resume,
             # #5403: written to the layer and routed chunk by chunk, each chunk's findings released once routed.
             consume=True,
+            activity=read.activity,
         )
         del findings
         if done.get("error"):

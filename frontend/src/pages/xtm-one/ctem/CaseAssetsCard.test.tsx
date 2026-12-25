@@ -153,6 +153,36 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     });
   });
 
+  it("says a finding its source stopped listing is not proven fixed, never open nor fixed", () => {
+    const held = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, silent_since: "2026-11-24T15:48:00Z" };
+    const mac = row("mac-01", "not_proven", { sources: [held], state_at: held.silent_since });
+    const by = { source: "Microsoft Defender XDR" };
+    const on = () => "24 Nov 2026";
+    expect(stateReason(mac, provider, on)).toEqual({
+      key: "{source} no longer lists it and the device has been silent since {date}: not proven fixed",
+      values: { ...by, date: "24 Nov 2026" },
+    });
+    const back = { ...held, silent_since: null, returned_at: "2027-01-10T08:00:00Z" };
+    expect(stateReason({ ...mac, sources: [back] }, provider, on).key).toMatch(/has not assessed the device since it came back on/);
+    expect(stateReason({ ...mac, sources: [{ ...held, silent_since: null }] }, provider, on)).toEqual({
+      key: "{source} no longer lists it, but the device sent no newer data: not proven fixed",
+      values: by,
+    });
+    const safari = { product: "Safari", sources: [held], installed_version: "26.1", fixed_version: null, state: "not_proven" as const };
+    expect(stateReason({ ...mac, sources: [], other_products: [safari] }, provider, on).values).toEqual({ ...by, product: "Safari" });
+
+    draw(table([mac, row("ok-01", "fixed")]));
+    expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("aria-label"))).toEqual(["Fix not proven (asset state)", "Fixed (asset state)"]);
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing.getAttribute("data-closable")).toBe("false");
+    expect(closing.textContent).toContain("No device is left to fix, but 1 device is not proven fixed: a person decides.");
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Have those devices report again/);
+    fireEvent.click(screen.getAllByTestId("ctem-case-asset-state")[0]);
+    const panel = screen.getByTestId("ctem-case-asset-drawer");
+    expect(within(panel).getByText("No longer listed (finding)")).toBeTruthy();
+    expect(panel.textContent).not.toMatch(/reports it (open|fixed)/);
+  });
+
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {
     draw(table([row("lapt-fili-0022", "exposed")]));
     fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
@@ -261,7 +291,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       ],
       { ids_only: { count: 1, providers: [DEFENDER] } },
     );
-    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
+    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, notProven: 0, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
     draw(t);
     const closing = screen.getByTestId("ctem-case-asset-closing");
     expect(closing.getAttribute("data-closable")).toBe("false");

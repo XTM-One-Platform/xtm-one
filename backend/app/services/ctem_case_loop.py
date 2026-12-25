@@ -4774,6 +4774,7 @@ async def reopen_signal_members(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     note: str | None = None,
+    source_closed_only: bool = False,
 ) -> int:
     """The source reopened its object: reopen the closed case members of its signals (#4363).
 
@@ -4783,7 +4784,9 @@ async def reopen_signal_members(
     (:func:`_closed_by_source`) reopens to ``ctem_case_status.reopen_target`` and
     raises ``ctem_case.reopened``; any other closed case (accepted risk, a person's
     resolve) keeps its state, the member counting under ``open_at_source_count``. A
-    member already open writes nothing. How many members reopened. The caller commits.
+    member already open writes nothing. *source_closed_only* (#6632, a sync that lists the object again): a member
+    whose newest close is not a source close (a person's, another module's) stays closed. How many members
+    reopened. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
         return 0
@@ -4803,6 +4806,7 @@ async def reopen_signal_members(
         .all()
     )
     from app.services import ctem_case_issue_fold as issue_fold
+    from app.services.ctem_source_reopen import closed_by_source
 
     reopened = 0
     for signal in signals:
@@ -4816,6 +4820,8 @@ async def reopen_signal_members(
             continue
         case = await locked_case(db, case_id)
         if case is None:
+            continue
+        if source_closed_only and not await closed_by_source(db, member):
             continue
         member.open = True
         reopened += 1

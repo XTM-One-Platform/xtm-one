@@ -167,6 +167,13 @@ class ExposureFinding(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #6632: since when its source no longer lists it with no proof of a fix (``exposure_finding_holds``): the state
+    #: stays ``open``. Null: listed at the last read, or fixed.
+    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #6632: on a held finding, the device's last contact; null when the source gives no usable date.
+    silent_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #6632: on a held finding, the first data of a device back from silence that its source has not assessed yet.
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The last time a path routed it or a destination took it; null: never used.
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #5204: the canonical inventory asset it is on (``organization_assets.id``, no foreign key: see above).

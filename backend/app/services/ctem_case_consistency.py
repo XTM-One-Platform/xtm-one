@@ -36,6 +36,7 @@ ROW_CONTRADICTIONS = (
     "no_reason",
     "exposed_without_input",
     "closed_over_open_source",
+    "fixed_over_unproven",
     "counted_affected_when_not",
     "not_read_beside_version",
     "fix_not_a_version",
@@ -104,6 +105,12 @@ def row_contradictions(row: Mapping[str, Any]) -> list[str]:
         at = str(row.get("state_at") or "")
         if not at or any(str(s.get("last_seen") or "") > at for s in open_sources):
             out.append("closed_over_open_source")
+    held = [s for s in row.get("sources") or () if s.get("state") == "not_proven"]
+    if state in {"fixed", "not_affected"} and held:
+        # #6632: only a reading after the source's last listing proves a fix of a finding it stopped listing.
+        at = str(row.get("state_at") or "")
+        if not at or any(str(s.get("last_seen") or "") > at for s in held):
+            out.append("fixed_over_unproven")
     if state in _DONE and row.get("affected"):
         out.append("counted_affected_when_not")
     if row.get("version_status") == "not_read" and row.get("running_versions"):
@@ -127,14 +134,14 @@ def open_at_source_of(rows: Iterable[Mapping[str, Any]]) -> int:
 def contradicts_check(row: Mapping[str, Any], check: Mapping[str, Any] | None) -> bool:
     """Whether *row* contradicts *check*, the newest check of the case that speaks for its asset (pure, #6581).
 
-    A risk accepted, an open source, another product still open or a version read has its own rule and is
-    left to it, except that a proven exposure is never shown as anything but exposed by a row nothing else
-    speaks for. A row no check settles never reads exposed, mitigated or cleared on its own.
+    A risk accepted, an open source, a finding not proven fixed (#6632), another product still open or a version
+    read has its own rule and is left to it, except that a proven exposure is never shown as anything but exposed
+    by a row nothing else speaks for. A row no check settles never reads exposed, mitigated or cleared on its own.
     """
     state = row.get("state")
     version_told = row.get("version_status") in {"below_fixed", "fixed", "not_affected"}
     if (
-        state == "accepted"
+        state in {"accepted", "not_proven"}
         or _open(row.get("sources") or ())
         or _sub_open(row)
         or version_told

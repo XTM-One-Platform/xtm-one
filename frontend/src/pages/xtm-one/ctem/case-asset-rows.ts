@@ -23,6 +23,7 @@ import type { HotTone } from "@/components/ui/tone-badge";
 /** The one state of a row, its plain label (#6338). @i18n-keys */
 export const ROW_STATE_LABEL = {
   exposed: "Exposed (asset state)",
+  not_proven: "Fix not proven (asset state)",
   fix_unknown: "Fix unknown (asset state)",
   to_check: "To check (asset state)",
   no_data: "No data (asset state)",
@@ -36,18 +37,20 @@ export const ROW_STATE_LABEL = {
 /** Worst first: the order the table sorts and the filter lists. */
 export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = {
   exposed: 0,
-  fix_unknown: 1,
-  to_check: 2,
-  no_data: 3,
-  mitigated: 4,
-  accepted: 5,
-  fixed: 6,
-  not_exposed: 7,
-  not_affected: 8,
+  not_proven: 1,
+  fix_unknown: 2,
+  to_check: 3,
+  no_data: 4,
+  mitigated: 5,
+  accepted: 6,
+  fixed: 7,
+  not_exposed: 8,
+  not_affected: 9,
 };
 
 export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
   exposed: "orange",
+  not_proven: "yellow",
   fix_unknown: "yellow",
   to_check: "yellow",
   no_data: "neutral",
@@ -61,12 +64,22 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 /** The per-source states as the tooltip and the drawer name them. @i18n-keys */
 export const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
+  not_proven: "No longer listed (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
 
-/** Open first, then a source that could not be read, then Fixed. */
-const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, unread: 1, fixed: 2 };
+export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
+
+/** Open first, then a finding not proven fixed, then a source that could not be read, then Fixed. */
+const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, unread: 2, fixed: 3 };
+
+/** What the sources of another product say of it, as a source state. */
+export const OTHER_PRODUCT_SOURCE_STATE = {
+  exposed: "open",
+  not_proven: "not_proven",
+  fixed: "fixed",
+} as const satisfies Record<CtemCaseAssetOtherProduct["state"], CtemCaseAssetSourceState>;
 
 /** A row's sources, the open ones first: the first is the one the badge and its tooltip lead with. */
 export function sourcesByState(sources: readonly CtemCaseAssetSource[]): CtemCaseAssetSource[] {
@@ -84,10 +97,23 @@ function isBefore(a: string | null | undefined, b: string | null | undefined): b
   return Boolean(a && b && a < b);
 }
 
-/** The device's other products, the ones still reported open first. */
+/** The device's other products, the ones still reported open first, then the ones not proven fixed. */
 export function otherProductsByState(row: CtemCaseAssetRow): CtemCaseAssetOtherProduct[] {
-  const others = row.other_products ?? [];
-  return [...others.filter((o) => o.state === "exposed"), ...others.filter((o) => o.state !== "exposed")];
+  const rank = (o: CtemCaseAssetOtherProduct) => SOURCE_STATE_RANK[OTHER_PRODUCT_SOURCE_STATE[o.state]];
+  return [...(row.other_products ?? [])].sort((a, b) => rank(a) - rank(b));
+}
+
+/** The finding a "Fix not proven" row rests on (#6632), the case product's first, and the other product it is about. */
+export function unprovenFinding(row: CtemCaseAssetRow): { source: CtemCaseAssetSource; product: string | null } | null {
+  if (row.state !== "not_proven") return null;
+  const held = (sources: readonly CtemCaseAssetSource[]) => sources.find((s) => s.state === "not_proven");
+  const own = held(row.sources);
+  if (own) return { source: own, product: null };
+  for (const other of otherProductsByState(row)) {
+    const source = held(other.sources);
+    if (source) return { source, product: other.product };
+  }
+  return null;
 }
 
 /**
@@ -183,6 +209,10 @@ export const STATE_REASON = {
   sourceOpen: "{source} reports it open",
   otherOpen: "{product} is still reported open on this device",
   otherOpenAnon: "Another product is still reported open on this device",
+  notProvenSilent: "{source} no longer lists it and the device has been silent since {date}: not proven fixed",
+  notProvenBack: "{source} no longer lists it, but has not assessed the device since it came back on {date}: not proven fixed",
+  notProven: "{source} no longer lists it, but the device sent no newer data: not proven fixed",
+  notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
   belowFix: "Runs a version below the fix",
   retestFixed: "{source} read {version}, at or above the fix",
   retestFixedAnon: "A retest read {version}, at or above the fix",
@@ -252,6 +282,14 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
       return { key: STATE_REASON.belowFix };
+    case "not_proven": {
+      const held = unprovenFinding(row);
+      const by = { source: source(held?.source.provider ?? "") };
+      if (held?.product) return { key: STATE_REASON.notProvenOther, values: { ...by, product: held.product } };
+      if (held?.source.returned_at) return { key: STATE_REASON.notProvenBack, values: { ...by, date: date(held.source.returned_at) } };
+      if (held?.source.silent_since) return { key: STATE_REASON.notProvenSilent, values: { ...by, date: date(held.source.silent_since) } };
+      return { key: STATE_REASON.notProven, values: by };
+    }
     case "fixed":
       if (retest?.status === "fixed")
         return retestBy
@@ -324,6 +362,8 @@ export interface ClosingCounts {
   below: number;
   /** Exposed rows a source still reports open (on the case product or another one). */
   bySource: number;
+  /** Rows a source stopped listing with no proof of a fix (#6632). */
+  notProven: number;
   fixUnknown: number;
   /** Rows with no data, plus the devices named by an id only. */
   noData: number;
@@ -335,6 +375,7 @@ export interface ClosingCounts {
 export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
   let below = 0;
   let bySource = 0;
+  let notProven = 0;
   let fixUnknown = 0;
   let noData = table.ids_only?.count ?? 0;
   const fixes = new Set<string>();
@@ -348,10 +389,11 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
         below += 1;
         if (row.fixed_version) fixes.add(row.fixed_version);
       }
-    } else if (row.state === "fix_unknown") fixUnknown += 1;
+    } else if (row.state === "not_proven") notProven += 1;
+    else if (row.state === "fix_unknown") fixUnknown += 1;
     else if (row.state === "no_data") noData += 1;
   }
-  return { below, bySource, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
+  return { below, bySource, notProven, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
 }
 
 /**

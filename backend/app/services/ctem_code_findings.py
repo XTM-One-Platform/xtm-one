@@ -25,8 +25,9 @@ Defender Vulnerability Management export with the devices: each CVE on a
 device is a path 1 signal (``new_vulnerability``, lens ``inside``, subject the
 CVE) with the device in ``evidence.assets`` and the version Defender measured
 in ``installed_version``; a CVE a device read whole no longer lists closes its
-case members. It is the ``defender:sync`` source of the signal sources dialog:
-an administrator who takes it off the path stops it. Nothing is written to Defender.
+case members once the device sent newer data (#6632). It is the ``defender:sync``
+source of the signal sources dialog: an administrator who takes it off the path
+stops it. Nothing is written to Defender.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.exposure_finding_holds import DeviceActivity
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +334,7 @@ async def _write_layer(
     integration_id: str | None,
     layer_committed: bool,
     totals: dict[str, Any],
+    activity: Mapping[str, DeviceActivity] | None = None,
 ) -> dict[str, str]:
     """#5403: one chunk of a read written to the findings layer (#4642); each external id's finding key.
 
@@ -349,6 +353,7 @@ async def _write_layer(
         "rows": rows,
         "close_gone": totals["skipped"] == 0,
         "written_before": totals["written"],
+        "activity": activity,
     }
     layer = (
         await exposure_findings.record_committed(**args)
@@ -376,6 +381,7 @@ async def record_findings(
     on_batch: Callable[[int], Awaitable[None]] | None = None,
     resume_after: datetime | None = None,
     consume: bool = False,
+    activity: Mapping[str, DeviceActivity] | None = None,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -407,13 +413,19 @@ async def record_findings(
     whole, :func:`asset_chunks`): a chunk's layer rows are built, written, its findings routed, then released.
     *consume* (the caller hands its own mapping over): each chunk's assets are also taken out of *findings* once
     routed, so the findings read are released as the routing goes, never held until its end.
+
+    #6632: *activity* is what the read says of each device's last data, for a source that drops the findings of a
+    silent device (Defender): a gone finding it does not prove gone closes nothing (counted ``held``), one decision
+    with the layer's (``exposure_finding_holds``). For every source, a member a source close closed reopens once its
+    finding is listed again, or held (``ctem_source_reopen``, counted ``reopened``): asked after the routing, from
+    every key the read lists, so a read continued from a cut one misses none.
     """
     from app.core.config import settings
 
     counts: dict[str, Any] = {"recorded": 0, "closed": 0}
     if settings.is_copilot_like or not findings:
         return counts
-    from app.services import ctem_case_loop, ctem_scope_gate_store
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_source_reopen, exposure_finding_holds
     from app.services.organizations import get_primary
 
     try:
@@ -460,6 +472,7 @@ async def record_findings(
                     integration_id=integration_id,
                     layer_committed=layer_committed,
                     totals=totals,
+                    activity=activity,
                 )
                 if route:
                     routed = await _route(
@@ -504,7 +517,33 @@ async def record_findings(
         if batched:
             counts["routed"] = routed
         stored = await _stored_ids(db, organization_id, projects, spec.provider)
-        for key in sorted(gone_ids(stored, current, projects)):
+        gone = gone_ids(stored, current, projects)
+        held_back: set[str] = set()
+        if activity is not None and gone:
+            held_back = await exposure_finding_holds.held_ids(
+                db,
+                gone,
+                organization_id=organization_id,
+                provider=spec.provider,
+                integration_id=integration_id,
+                activity=activity,
+            )
+            if held_back:
+                counts["held"] = len(held_back)
+        listed = stored & current
+        if listed or held_back:
+            # Before the closes: a finding listed again must count as open for the member it was folded into.
+            reopened = await ctem_source_reopen.reopen_listed(
+                db,
+                organization_id=organization_id,
+                provider=spec.provider,
+                listed=listed,
+                held=held_back,
+                events=pending,
+            )
+            if reopened:
+                counts["reopened"] = reopened
+        for key in sorted(gone - held_back):
             rows = (software or {}).get(key.split(":", 1)[0])
             held = await _still_pinned(db, organization_id, spec.provider, key, rows) if rows else None
             if held is not None:

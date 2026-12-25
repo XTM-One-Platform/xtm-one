@@ -40,6 +40,7 @@ from typing import Any
 from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, or_, select, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.exposure_finding_holds import DeviceActivity, settle_device
 from app.services.software_names import display_software
 
 logger = logging.getLogger(__name__)
@@ -897,6 +898,8 @@ def source_in_demand(source_key: str, *, routed: bool) -> bool:
 class RecordResult:
     written: int = 0
     fixed: int = 0
+    #: #6632: gone findings newly held, their fix not proven.
+    held: int = 0
     skipped: int = 0
     #: Assets whose write failed (#5136): rolled back alone, counted, never the whole read.
     errors: int = 0
@@ -928,6 +931,7 @@ async def record(
     close_gone: bool = True,
     now: datetime | None = None,
     written_before: int = 0,
+    activity: Mapping[str, DeviceActivity] | None = None,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -939,6 +943,9 @@ async def record(
 
     #5403: *written_before* is what the earlier chunks of the same read wrote (a read written chunk by chunk,
     ``ctem_code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
+
+    #6632: with *activity* (what the read says of each asset's last data), a gone finding is marked fixed only when
+    ``exposure_finding_holds.settle`` proves it gone; else it is held, open. Without it, gone is fixed as before.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -961,6 +968,10 @@ async def record(
         "first_seen_at": at,
         "last_seen_at": at,
         "fixed_at": None,
+        # #6632: listed again, so no longer held.
+        "held_at": None,
+        "silent_since": None,
+        "returned_at": None,
         "created_at": at,
         "updated_at": at,
     }
@@ -987,19 +998,26 @@ async def record(
                     await db.execute(stmt)
                 if close_gone and result.skipped == 0:
                     seen = [row.finding_key for row in unique]
-                    gone = await db.execute(
-                        update(ExposureFinding)
-                        .where(
-                            ExposureFinding.organization_id == organization_id,
-                            ExposureFinding.source_provider == provider,
-                            ExposureFinding.integration_id == iid,
-                            ExposureFinding.asset_key == asset,
-                            ExposureFinding.state == "open",
-                            ExposureFinding.finding_key.not_in(seen) if seen else true(),
-                        )
-                        .values(state="fixed", fixed_at=at, updated_at=at)
+                    unlisted = (
+                        ExposureFinding.organization_id == organization_id,
+                        ExposureFinding.source_provider == provider,
+                        ExposureFinding.integration_id == iid,
+                        ExposureFinding.asset_key == asset,
+                        ExposureFinding.finding_key.not_in(seen) if seen else true(),
                     )
-                    result.fixed += int(getattr(gone, "rowcount", 0) or 0)
+                    if activity is not None:
+                        fixed, held = await settle_device(
+                            db, unlisted, activity.get(asset), list_empty=not unique, now=at
+                        )
+                        result.fixed += fixed
+                        result.held += held
+                    else:
+                        gone = await db.execute(
+                            update(ExposureFinding)
+                            .where(*unlisted, ExposureFinding.state == "open")
+                            .values(state="fixed", fixed_at=at, updated_at=at)
+                        )
+                        result.fixed += int(getattr(gone, "rowcount", 0) or 0)
         except Exception as exc:  # one asset never discards the read (#5136)
             result.errors += 1
             result.error = result.error or f"{type(exc).__name__}: {str(exc)[:200]}"
@@ -1044,10 +1062,11 @@ async def record(
             now=at,
         )
     logger.info(
-        "exposure findings of a %s read: %d written, %d fixed, %d skipped, %d asset(s) in error",
+        "exposure findings of a %s read: %d written, %d fixed, %d newly held, %d skipped, %d asset(s) in error",
         provider,
         result.written,
         result.fixed,
+        result.held,
         result.skipped,
         result.errors,
     )
@@ -1170,7 +1189,7 @@ async def mark_fixed_at_source(
                     ExposureFinding.external_id.in_(ids),
                     ExposureFinding.state == "open",
                 )
-                .values(state="fixed", fixed_at=at, updated_at=at)
+                .values(state="fixed", fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
             )
         return int(getattr(done, "rowcount", 0) or 0)
     except Exception:
@@ -1385,6 +1404,10 @@ def to_dict(row: Any) -> dict[str, Any]:
     return out
 
 
+#: #6632: the dates of a held finding (``exposure_finding_holds``).
+HOLD_KEYS = ("held_at", "silent_since", "returned_at")
+
+
 def _row_dict(row: Any) -> dict[str, Any]:
     return {
         "id": str(row.id),
@@ -1419,6 +1442,8 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
         "fixed_at": row.fixed_at.isoformat() if row.fixed_at else None,
+        # #6632: not listed by its source any more, with no proof of a fix (the state stays open).
+        **{key: at.isoformat() if (at := getattr(row, key, None)) else None for key in HOLD_KEYS},
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
     }
 
