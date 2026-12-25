@@ -933,6 +933,7 @@ def build_fleet_tools(
         from app.services.fleets import (
             FleetActionRefusedError,
             check_scope_organizations,
+            refresh_handovers_of_fleet,
             set_fleet_health_check,
             set_member_defaults,
             set_orchestrator,
@@ -1049,6 +1050,7 @@ def build_fleet_tools(
                 raise _RefusedError(err)
             if provided:
                 fleet.is_archived = bool(value)
+                await refresh_handovers_of_fleet(db, fleet.id)
                 changed.append("is_archived")
             if member_defaults is not None:
                 if not isinstance(member_defaults, dict):
@@ -1435,14 +1437,17 @@ def build_fleet_tools(
     # ── delete_fleet
 
     async def _delete_fleet(fleet_id: str) -> str:
-        from app.services.fleets import fleet_members
+        from app.services.fleets import fleet_members, home_agent_ids, refresh_handovers_of_agents
 
         async def _action(db: AsyncSession, user: User) -> str:
             fleet = await _manageable_fleet(db, user, _one_id(fleet_id, "fleet_id"), action="delete")
+            home_ids = await home_agent_ids(db, [fleet.id])
             rows = await fleet_members(db, fleet.id)
             name_, id_ = fleet.name, fleet.id
             await _audit(db, user, fleet, "delete", f"Deleted fleet '{fleet.name}'", rows_removed=len(rows))
             await db.delete(fleet)
+            await db.flush()
+            await refresh_handovers_of_agents(db, home_ids)
             return (
                 f"Fleet **{name_}** (`{id_}`) deleted. Its {len(rows)} member and connected row(s) are gone; "
                 "no agent and not the workspace were deleted."

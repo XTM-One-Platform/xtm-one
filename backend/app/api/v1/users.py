@@ -1252,6 +1252,8 @@ async def delete_user(
     user_name = user.full_name
 
     from app.a2a.tasks import lock_tasks_before_deletion
+    from app.models.fleet import Fleet
+    from app.services.fleets import home_agent_ids, refresh_handovers_of_agents
 
     # Before the first write (the reassignment below updates runs): the A2A tasks
     # the cascade reaches are the first rows every other writer of a task and
@@ -1278,6 +1280,9 @@ async def delete_user(
     # that now belong to the admin (and survive the delete) keep their memory.
     agent_result = await db.execute(select(Agent.id).where(Agent.user_id == uid))
     agent_ids = [str(row[0]) for row in agent_result.all()]
+    # The agents of other people at home in a fleet the cascade deletes: its connections go with it.
+    fleet_ids = (await db.execute(select(Fleet.id).where(Fleet.user_id == uid))).scalars().all()
+    released_agent_ids = await home_agent_ids(db, fleet_ids) if fleet_ids else []
 
     # Audit BEFORE delete (the user row is about to be removed)
     await log_audit(
@@ -1296,6 +1301,9 @@ async def delete_user(
     await lock_tasks_before_deletion(db, user_id=uid)
     # Delete the user — PostgreSQL ON DELETE CASCADE handles all child rows
     await db.delete(user)
+    if released_agent_ids:
+        await db.flush()
+        await refresh_handovers_of_agents(db, released_agent_ids)
     # Commit before responding, not on ``get_db`` teardown (after the response
     # is sent): a caller re-creating this address right away would otherwise
     # still find the old row and be refused with a 409.
