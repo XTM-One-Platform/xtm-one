@@ -1299,7 +1299,7 @@ async def render_shared(
     edited is left as it is, with one comment, which lists the steps of the cases new on the ticket alone
     (#6608). A failed write is logged, retried next sync.
     #6608: a rendering of an earlier format is written once more for the same cases when one of them has
-    approved steps (:func:`_settled`).
+    approved steps, and one kept for its lines is compared once with the ticket's history (:func:`_settled`).
     """
     write = getattr(adapter, "rewrite_body", None)
     if write is None or str(ticket.get("status") or "open") not in ("open", "in_progress"):
@@ -2625,29 +2625,37 @@ KEPT_CHECK = "history"
 _CHECKED: dict[str, Any] = {"body_format": BODY_FORMAT, "kept_check": KEPT_CHECK}
 
 
+def _compare_again(record: Mapping[str, Any]) -> bool:
+    """Whether a description kept for the lines it holds was never compared with the ticket's history (pure, #6608)."""
+    return record.get("body_kept") == ownership.KEPT_DROPS and record.get("kept_check") != KEPT_CHECK
+
+
 def _format_due(record: Mapping[str, Any]) -> bool:
     """Whether the description of a sync *record* was never written in, nor checked against, the current format (pure).
 
     One a person edited stays theirs. One kept for the lines it holds is compared once more: before #6608 the
     Fix line of some remediation kinds, then the former title and assets of the case, were taken for a person's.
     """
-    kept = record.get("body_kept")
-    if kept == ownership.KEPT_DROPS and record.get("kept_check") != KEPT_CHECK:
+    if _compare_again(record):
         return True
-    return record.get("body_format") != BODY_FORMAT and kept in (None, "", ownership.KEPT_DROPS)
+    return record.get("body_format") != BODY_FORMAT and record.get("body_kept") in (None, "", ownership.KEPT_DROPS)
 
 
 def _settled(plans: Sequence[tuple[Mapping[str, Any], Sequence[str]]]) -> bool:
     """Whether a description of an earlier format stays as it is (pure, #6608), from each record and its approved steps.
 
-    With no approved steps: a #5688 text is already right, and a kept one stays kept. With some: only when a
-    comment has since carried another plan than the recorded one, which a rewrite would bring back.
+    A kept one stays when a comment has since carried another plan than the recorded one, which a rewrite would
+    contradict. Else, with no approved steps, a #5688 text is already right, and a kept one stays once it was
+    compared with the ticket's history.
     """
-    if not any(steps for _record, steps in plans):
-        return all(r.get("body_kept") or r.get("body_format") == BODY_FORMAT_5688 for r, _steps in plans)
-    return any(
+    if any(
         r.get("body_kept") and r.get("comment_plan") and r["comment_plan"] != ownership.body_digest("\n".join(steps))
         for r, steps in plans
+    ):
+        return True
+    return not any(steps for _record, steps in plans) and all(
+        not _compare_again(r) and (r.get("body_kept") or r.get("body_format") == BODY_FORMAT_5688)
+        for r, _steps in plans
     )
 
 

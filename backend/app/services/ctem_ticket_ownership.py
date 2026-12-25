@@ -188,6 +188,8 @@ _CASE_PART = re.compile(r"(?:why|affected assets(?:, by owner)?):?")
 _OTHER_PART = re.compile(r"(?:evidence|steps|done when|links|remediation steps \(approved at mobilize\)):?|-{3,}")
 #: The same facts on one line each, in the format before #5688.
 _CASE_FACTS = ("ctem case: ", _ASSETS_LABEL)
+#: The heading of one case on a ticket several cases share: its linked title, without the marker in a Jira text.
+_CASE_HEADING = re.compile(r"(?:#{1,6}\s+)?Case: " + _LINK.pattern)
 
 
 def without_case_facts(text: str) -> str:
@@ -199,7 +201,9 @@ def without_case_facts(text: str) -> str:
     inside = False
     for line in (text or "").split("\n"):
         plain = _plain(line)
-        if _CASE_PART.fullmatch(plain) or _OTHER_PART.fullmatch(plain):
+        if _CASE_HEADING.fullmatch(line.strip()):
+            inside = False
+        elif _CASE_PART.fullmatch(plain) or _OTHER_PART.fullmatch(plain):
             inside = bool(_CASE_PART.fullmatch(plain))
         elif not inside and not plain.startswith(_CASE_FACTS):
             kept.append(line)

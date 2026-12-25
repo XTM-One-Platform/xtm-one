@@ -20,7 +20,13 @@ from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
-from tests.test_ctem_ticket_approved_steps_only_6608 import LOCATE, _before_6608, _only_the_steps, _stale
+from tests.test_ctem_ticket_approved_steps_only_6608 import (
+    LOCATE,
+    _before_6608,
+    _only_the_steps,
+    _shared_before,
+    _stale,
+)
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     APPROVED,
     BASE,
@@ -58,11 +64,11 @@ class History(Tracker):
         self.edited = True
 
 
-async def _without_digest(case: CtemCase, tracker: Tracker, *, kept: bool = False) -> str:
+async def _without_digest(case: CtemCase, tracker: Tracker, *, kept: bool = False, steps: list[str] = LOCATE) -> str:
     """A ticket opened before #6448 in the #5688 format; *kept*: as the first #6608 build left it."""
-    APPROVED[case.id] = LOCATE
-    await _created(case, tracker, LOCATE)
-    tracker.body = _before_6608(tracker.body, case)
+    APPROVED[case.id] = steps
+    await _created(case, tracker, steps)
+    tracker.body = _before_6608(tracker.body, case, steps=bool(steps))
     record = _record(case)
     record.pop("body_digest")
     record["body_format"] = tk.BODY_FORMAT_5688
@@ -110,6 +116,81 @@ async def test_an_unedited_ticket_of_a_changed_case_is_corrected_once(
     assert str(case.title) in tracker.body and ("web-3" in tracker.body) is (what != "renamed")
     record = _record(case)
     assert not record.get("body_kept") and record["body_digest"] == ownership.body_digest(tracker.body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("what", ["renamed", "assets", "both"])
+async def test_a_kept_ticket_without_approved_steps_is_compared_once_more(
+    sync: Sync,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+    edited: bool,
+) -> None:
+    case, tracker = _stale(), History(edited=edited)
+    old = await _without_digest(case, tracker, kept=True, steps=[])
+    _change(case, what, monkeypatch)
+    await _three_passes(sync, case, tracker)
+    assert tracker.asked == 1 and tracker.comments == []
+    record = _record(case)
+    assert record["kept_check"] == tk.KEPT_CHECK
+    if edited:
+        assert tracker.body == old and tracker.writes == [] and record["body_kept"] == ownership.KEPT_DROPS
+        return
+    assert tracker.writes == ["body"] and not record.get("body_kept")
+    assert str(case.title) in tracker.body and ("web-3" in tracker.body) is (what != "renamed")
+    assert record["body_digest"] == ownership.body_digest(tracker.body)
+
+
+@pytest.mark.asyncio
+async def test_a_kept_ticket_whose_steps_are_in_a_comment_alone_keeps_its_text(sync: Sync) -> None:  # noqa: F811
+    case, tracker = _stale(), History()
+    old = await _without_digest(case, tracker, kept=True, steps=[])
+    _record(case)["comment_plan"] = ownership.body_digest("\n".join(LOCATE))
+    case.title = "Locate three Macs"
+    await _three_passes(sync, case, tracker)
+    assert tracker.body == old and tracker.writes == [] and tracker.comments == [] and tracker.asked == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edited", [False, True])
+async def test_a_kept_shared_ticket_without_approved_steps_is_compared_once_more(edited: bool) -> None:
+    first, second = _stale(), _stale("Retire mac-8", created_at=NOW + timedelta(minutes=1))
+    tracker, db = History(), cast(AsyncSession, Session(first, second))
+    await _shared_before(first, second, tracker, [])
+    tracker.edited = edited
+    old = tracker.body = tracker.body.replace(str(first.title), "Locate the lost Mac")
+    for case in (first, second):
+        _record(case).pop("body_digest")
+        _record(case).update(body_format=tk.BODY_FORMAT, body_kept=ownership.KEPT_DROPS)
+    for case in (second, first, second):
+        await tk.sync_case(db, case, cast(Any, tracker), SYNC, integration="jira", base_url=BASE, now=NOW)
+    assert tracker.asked == 1 and tracker.comments == []
+    if edited:
+        assert tracker.body == old and tracker.writes == []
+        assert all(_record(case)["kept_check"] == tk.KEPT_CHECK for case in (first, second))
+        return
+    assert tracker.writes == ["update:None", "body"] and str(first.title) in tracker.body
+    assert "Locate the lost Mac" not in tracker.body
+    assert not _record(first).get("body_kept") and not _record(second).get("body_kept")
+
+
+@pytest.mark.parametrize("marker", ["## ", ""])
+def test_the_heading_of_a_shared_case_is_a_case_fact_and_a_step_is_not(marker: str) -> None:
+    heading = f"{marker}Case: [Locate the lost Mac]({BASE}/ctem/cases/1)"
+    steps = ["1. Case: [Open it](https://tracker.example/1)", "Case: ask Ana first"]
+    assert ownership.without_case_facts("\n".join([heading, *steps])).split("\n") == steps
+
+
+@pytest.mark.asyncio
+async def test_a_kept_ticket_without_approved_steps_that_loses_no_line_is_corrected(sync: Sync) -> None:  # noqa: F811
+    case = _stale()
+    _legacy(case)
+    _record(case)["body_kept"] = ownership.KEPT_DROPS
+    tracker = History(_old_body(case), labels=("xtm-ctem", tk.correlation_of(case)))
+    await _three_passes(sync, case, tracker)
+    assert tracker.writes == ["body"] and tracker.comments == [] and tracker.asked == 0
+    assert not _record(case).get("body_kept")
 
 
 @pytest.mark.asyncio
