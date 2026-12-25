@@ -1971,7 +1971,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_close_decision as close_decision
 
                 decided_in_words_by: str | None = None
+                applied_decision: str | None = None
                 resolving = str(state or "").strip() == "resolved"
+                not_relevant = resolving and str(resolution_kind or "").strip() == rules.NOT_RELEVANT
                 owes_retest = str(resolution_kind or "").strip() not in (rules.NOT_RELEVANT, rules.DISMISSED)
                 if (
                     not accepting
@@ -1980,10 +1982,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 ):
                     from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
 
-                    closer, in_words, decided = await answered_close(db, case, decision_item_id)
+                    closer, in_words, decided = await answered_close(
+                        db, case, decision_item_id, not_relevant=not_relevant
+                    )
+                    applied_decision = str(decided.id)
                     if closer and (in_words or resolving):
-                        # #6601: an older close never survives a newer answer that declined it.
-                        superseded = await close_decision.superseded_refusal(db, case, decided) if owes_retest else None
+                        # #6601, #6646: an older close never survives a newer answer that declined it.
+                        superseded = None
+                        if owes_retest:
+                            superseded = await close_decision.superseded_refusal(db, case, decided)
+                        elif not_relevant:
+                            superseded = await close_decision.not_relevant_superseded(db, case, decided, before)
                         if superseded:
                             raise rules.CaseRuleError(superseded)
                         decided_in_words_by = closer
@@ -2074,6 +2083,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     relevance=relevance,
                     exposure_read=exposure_read,
                     decided_in_words_by=decided_in_words_by,
+                    decision_item_id=applied_decision,
                     closed_by_level=level_by,
                     close_held=close_held,
                     events=owner_events,

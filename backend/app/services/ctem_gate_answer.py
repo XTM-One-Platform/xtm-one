@@ -855,12 +855,15 @@ async def person_answered_decision(
     return person, item, decision, gate, option, label, words
 
 
-async def answered_close(db: AsyncSession, case: Any, decision_item_id: object) -> tuple[str | None, bool, Any]:
+async def answered_close(
+    db: AsyncSession, case: Any, decision_item_id: object, *, not_relevant: bool = False
+) -> tuple[str | None, bool, Any]:
     """``(person, in_words, item)`` of the decision of *case* an agent applies a close from (#6279, #6506).
 
     *person* is the id of the person who decided the close: in their own words (the agent read them by meaning),
     *in_words*, or by choosing the close option of the card (``ctem_cases.chooses_close``; on the
-    ``ctem.close_without_retest`` card an approval is the close, ``approves_close``, #6601). ``None`` when they
+    ``ctem.close_without_retest`` card an approval is the close, ``approves_close``, #6601; for a *not_relevant*
+    close, so is one on the ``ctem.scoping.not_relevant`` card, ``approves_not_relevant``, #6646). ``None`` when they
     chose another option on a card the platform reads by itself (:func:`accept_card_key`): the decision then
     supports nothing and the close stands on its own evidence, as before. On any other card, an option that is
     not the close refuses it, naming the option. Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_CLOSE`). Reads only.
@@ -871,8 +874,14 @@ async def answered_close(db: AsyncSession, case: Any, decision_item_id: object) 
         db, case, decision_item_id, template=NO_ANSWERED_CLOSE
     )
     in_words = not option.strip()
-    approved = gate == rules.CLOSE_WITHOUT_RETEST_GATE and rules.approves_close(option, label)
-    if in_words or approved or rules.chooses_close(option, label):
+    if not_relevant:
+        from app.services.ctem_close_decision import reads_not_relevant
+
+        chosen_close = reads_not_relevant(gate, option, label)
+    else:
+        approved = gate == rules.CLOSE_WITHOUT_RETEST_GATE and rules.approves_close(option, label)
+        chosen_close = approved or rules.chooses_close(option, label)
+    if in_words or chosen_close:
         return str(person), in_words, item
     if accept_card_key(item.correlation_key) is None:
         chosen = str(label or option).strip()

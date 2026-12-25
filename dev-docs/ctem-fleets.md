@@ -1856,6 +1856,10 @@ Medium, Low and Full autonomous; its decision is keyed
 `ctem:scoping-not-relevant:<case>`. Existing fleets gain the row at the next
 boot (the catalog is rewritten from code, pins of the other rows kept); a
 decision already waiting under `ctem:close-without-retest:` keeps working.
+Whatever the level, an agent never closes as not relevant a case scoped proven
+affected, not settled below the bar or whose exposure a check proved, unless a
+person's decision chose that close on the current facts (#6415, #6646,
+`ctem-cases.md`, "An agent's not-relevant close").
 
 The end-of-loop close (#6601) runs alone at Low and Full autonomous, or on a
 `run` pin, and only to `resolved`. The platform computes it for the fleet that

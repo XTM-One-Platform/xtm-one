@@ -5,8 +5,8 @@ The scorer flags a threat not relevant with ``below_bar_settled``: false when a 
 the score to the bar. The seeded procedure says such a case goes to no close until each evidence request is
 answered, and a ``proven affected`` verdict is never a not-relevant close; nothing enforced either, and agents
 closed both kinds ``resolved`` / ``not_relevant``. The relevance record now keeps the flag, the case read
-serves it, and ``update_case`` refuses an agent's close on either, unless a person answered a gate of the case.
-A person's own close stays allowed.
+serves it, and ``update_case`` refuses an agent's close on either, unless a person decided this close (#6646,
+``test_ctem_not_relevant_close_decision_6646``). A person's own close stays allowed.
 """
 
 from __future__ import annotations
@@ -40,10 +40,6 @@ def _scoping(at: datetime, verdict: str, **figures: Any) -> list[Any]:
         _row("note", at, reason=f"Verdict scoping: {verdict}."),
         _row(loop.RELEVANCE_KIND, at, evidence=json.dumps(loop.relevance_record(figures))),
     ]
-
-
-def _answered_gate(at: datetime) -> Any:
-    return _row("gate", at, from_value="ctem.scoping.not_relevant", to_value="answered", evidence="close")
 
 
 class _Db:
@@ -107,9 +103,12 @@ async def test_an_agent_close_on_an_unsettled_score_is_refused_with_the_guidance
     assert "ctem.scoping.not_relevant" in str(refused.value)
 
 
-async def test_the_same_close_after_a_person_answered_the_scoping_gate_is_accepted() -> None:
-    case = await _close([*_scoping(_T0, "unproven", **_UNSETTLED), _answered_gate(_T0 + timedelta(minutes=5))])
-    assert (case.state, case.resolution_kind) == ("resolved", "not_relevant")
+async def test_the_same_close_needs_the_decision_a_person_answered() -> None:
+    """Changed by #6646: the answer is read on its decision item, with what it chose and when."""
+    at = _T0 + timedelta(minutes=5)
+    gate = _row("gate", at, from_value="ctem.scoping.not_relevant", to_value="answered", evidence="close")
+    with pytest.raises(rules.CaseRuleError, match="no decision of this case answered by a person"):
+        await _close([*_scoping(_T0, "unproven", **_UNSETTLED), gate])
 
 
 async def test_an_agent_close_on_a_proven_affected_case_is_refused() -> None:
@@ -177,21 +176,19 @@ def test_the_refusal_is_pure_and_names_nothing_without_a_scoping() -> None:
     assert rules.not_relevant_close_refusal({"verdict": "unproven", "below_bar_settled": False})
 
 
-def test_check_transition_lets_a_person_and_an_answered_gate_through() -> None:
-    unsettled = {"verdict": "unproven", "score": 45, "bar": 50, "below_bar_settled": False}
-    common = {
+def test_check_transition_holds_an_agent_with_the_reason_given_never_a_person() -> None:
+    common: dict[str, Any] = {
         "current": "analyzing",
         "target": "resolved",
         "owner_user_id": None,
         "evidence": "e",
         "now": NOW,
         "resolution_kind": "not_relevant",
-        "scoping": unsettled,
     }
-    rules.check_transition(actor_kind="user", **common)
-    rules.check_transition(actor_kind="agent", gate_answered=True, **common)
-    with pytest.raises(rules.CaseRuleError):
-        rules.check_transition(actor_kind="agent", **common)
+    rules.check_transition(actor_kind="user", not_relevant_held="proven affected", **common)
+    rules.check_transition(actor_kind="agent", **common)
+    with pytest.raises(rules.CaseRuleError, match=r"^proven affected$"):
+        rules.check_transition(actor_kind="agent", not_relevant_held="proven affected", **common)
 
 
 def test_the_relevance_record_keeps_the_flag_and_checks_it() -> None:

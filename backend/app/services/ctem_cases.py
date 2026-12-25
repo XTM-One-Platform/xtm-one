@@ -156,6 +156,46 @@ def approves_close(option: object, label: object = None) -> bool:
     return _CLOSE_APPROVED.search(texts[1] or texts[0]) is not None
 
 
+#: On the ``ctem.scoping.not_relevant`` card alone, an approval of the verdict it proposes is the close (#6646):
+#: "Approve: not relevant", "Yes, not relevant", "Not relevant to us". "Not relevant enough, ask the owner" is not.
+_NOT_RELEVANT_APPROVED = re.compile(
+    r"^(?:[a-z0-9][.):] )?(?:"
+    r"(?:approved?|accept(?:ed)?|confirm(?:ed)?|agreed?|yes|ok(?:ay)?)[ ,.:;]+"
+    r"(?:(?:and|to|the|this|that|it|is|as|case|threat|verdict|mark|close|closing)[ ,.:;]+)*not relevant"
+    r"(?: (?:to|for|in) [a-z0-9 ]+| here| now)?(?=$|[,.:;(])"
+    r"|(?:(?:it|this|(?:the|this) (?:case|threat)) is )?not relevant(?: (?:to|for|in) [a-z0-9 ]+| here)"
+    r"(?:$|[,.:;] ?(?:close\b|no action)))"
+)
+#: An answer that keeps the case open on that card, read before any approval (#6646): "Keep open", "Reject: keep the
+#: case in analysis". "Reject and close" is the platform's own close.
+_CASE_KEPT = re.compile(
+    r"^(?:[a-z0-9][.):] )?(?:keep|leave|hold|wait|ask|reopen|declined?|refused?|disagree|not (?:now|yet|sure)"
+    r"|no\b(?! action)|reject(?:ed)?\b(?!(?: and|[,:;])* (?:close|dismiss)))\b"
+    r"|(?<!not )\b(?:keep|leave)\b(?: \w+){0,4}? (?:open|analysis|analy[sz]ing|scoping)\b"
+)
+_REJECT_CLOSES = re.compile(r"^(?:[a-z0-9][.):] )?reject(?: and|[,:;])* (?:close|dismiss)")
+
+
+def approves_not_relevant(option: object, label: object = None) -> bool:
+    """Whether the option chosen on the ``ctem.scoping.not_relevant`` card closes the case as not relevant (#6646). Pure.
+
+    The whole reading of that card, beside :func:`approves_close` for the close-without-re-test one: a refusal in
+    the key or the label first, then the close itself (:func:`chooses_close`) or an approval of the verdict the card
+    proposes. The *label* is what the person read; the key counts when the card gave none.
+    """
+    key, read = (_OPTION_SEPARATORS.sub(" ", str(value or "").strip().lower()) for value in (option, label))
+    texts = [read] if _REJECT_CLOSES.search(read) else [key, read]
+    if any(p.search(t) for t in texts for p in (_CLOSE_REFUSED, _CASE_KEPT)):
+        return False
+    if closes_case(key) or closes_case(read):
+        return True
+    if any(_CLOSE_PUT_OFF.search(t) for t in texts):
+        return False
+    if chooses_close(option, label) or approves_close(option, label):
+        return True
+    return not any(_CLOSE_TEST_FIRST.search(t) for t in texts) and bool(_NOT_RELEVANT_APPROVED.search(read or key))
+
+
 class CaseRuleError(ValueError):
     """A transition or an edit the state rules refuse; the message says why."""
 
@@ -824,32 +864,30 @@ SCOPING_PROVEN_AFFECTED = "proven affected"
 NOT_RELEVANT_INSTEAD = (
     "Keep the case in analysis with an evidence request for each fact no source could read, or file a scoping "
     "decision for a person (ctem.scoping.not_relevant pinned to wait, or a decision offering accept risk, close "
-    "or keep open). Nothing was written."
+    "or keep open). A person's accept is applied as accepted_risk with its decision_item_id, never as not relevant"
 )
 
 
 def not_relevant_close_refusal(scoping: Mapping[str, Any] | None) -> str | None:
-    """Why an agent's ``resolved`` / ``not_relevant`` close is refused by the newest scoping (#6415), else ``None``.
+    """Why the newest scoping holds an agent's ``resolved`` / ``not_relevant`` close (#6415), else ``None``.
 
     *scoping* is ``{verdict, score, bar, below_bar_settled}`` of the case's newest ``Verdict scoping:`` note
     and its relevance record. Refused when the verdict is ``proven affected``, or when the relevance
     record says the score is not settled below the bar (``below_bar_settled`` false: a fact no source read
-    could lift it to the bar). No scoping, or a record without the flag, refuses nothing. Pure.
+    could lift it to the bar). No scoping, or a record without the flag, refuses nothing here: a proven exposure
+    still does (``ctem_not_relevant_close``, #6646). What lifts it and what to do instead are the caller's. Pure.
     """
     if not scoping:
         return None
     if scoping.get("verdict") == SCOPING_PROVEN_AFFECTED:
-        return (
-            "the newest scoping verdict on this case is proven affected: an agent does not close it as not "
-            f"relevant. {NOT_RELEVANT_INSTEAD}"
-        )
+        return "the newest scoping verdict on this case is proven affected: an agent does not close it as not relevant"
     if scoping.get("below_bar_settled") is False:
         figures = ""
         if scoping.get("score") is not None and scoping.get("bar") is not None:
             figures = f" (score {scoping['score']} against a bar of {scoping['bar']})"
         return (
             f"the newest scoping is below the relevance bar but not settled{figures}: a fact no source read "
-            f"could lift it to the bar, so an agent does not close it as not relevant. {NOT_RELEVANT_INSTEAD}"
+            "could lift it to the bar, so an agent does not close it as not relevant"
         )
     return None
 
@@ -872,8 +910,7 @@ def check_transition(
     dismissal_answered: bool = False,
     trigger_path: str | None = None,
     acceptance_answered: bool = False,
-    scoping: Mapping[str, Any] | None = None,
-    gate_answered: bool = False,
+    not_relevant_held: str | None = None,
     close_held: str = "",
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
@@ -900,9 +937,10 @@ def check_transition(
     with the close (:func:`ends_validation_plan`).
     ``accepted_risk`` is a person's decision (#6001): a person's own move, or an agent applying a gate
     decision of the case a person answered with an accept (*acceptance_answered*), never an agent on its
-    own initiative. An agent's ``not_relevant`` close is refused while the newest *scoping*
-    (:func:`not_relevant_close_refusal`) is proven affected or not settled below the bar (#6415), unless a
-    person answered a gate of the case (*gate_answered*); a person's own close stays allowed.
+    own initiative. An agent's ``not_relevant`` close is refused with *not_relevant_held*, the reason
+    ``ctem_not_relevant_close.held`` gives (#6415, #6646): the newest scoping is proven affected or not settled
+    below the bar, or a check proved the exposure, and no person decided this close; a person's own close stays
+    allowed.
     The same answered accept edits the reason and the review date of a case already in
     ``accepted_risk`` (``accepted_risk`` to ``accepted_risk``, #5966); any other move to the current state
     is refused.
@@ -934,10 +972,8 @@ def check_transition(
     decided = actor_kind == "user" or close_without_retest_answered
     held = f"; {close_held}" if close_held else ""
     scoping_close = target == "resolved" and resolution_kind == NOT_RELEVANT
-    if scoping_close and actor_kind == "agent" and not gate_answered:
-        refusal = not_relevant_close_refusal(scoping)
-        if refusal:
-            raise CaseRuleError(refusal)
+    if scoping_close and actor_kind == "agent" and not_relevant_held:
+        raise CaseRuleError(not_relevant_held)
     if (
         target in ("resolved", "mitigated_watching")
         and validation_plan

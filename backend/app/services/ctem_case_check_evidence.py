@@ -125,6 +125,49 @@ def reading_of(entry: Mapping[str, Any], kind: Any) -> str | None:
     return TEST_FAILED if _is_test(entry) and str(kind or "") not in TEST_KINDS else FAILED
 
 
+def proves_exposure(entry: Mapping[str, Any]) -> bool:
+    """Whether *entry* failed and proves the exposure itself, whatever the kind of the case (#6646).
+
+    A detection or behaviour test (``evidence_type`` ``validation``) says a control missed, never that the threat
+    applies. An entry that states no type proves it when it is a provider's re-scan, a check its writer marked
+    conclusive or found a weakness with, or one that ran against the host (``source_mode`` ``active``).
+    """
+    from app.services.ctem_case_loop import ACTIVE_SOURCE, RESCAN_KIND, VALIDATION_EVIDENCE
+
+    if entry.get("result") != "failed" or entry.get("conclusive") is False:
+        return False
+    evidence = entry.get("evidence_type")
+    if evidence:
+        return bool(evidence != VALIDATION_EVIDENCE)
+    return (
+        entry.get("kind") == RESCAN_KIND
+        or entry.get("conclusive") is True
+        or entry.get("weakness") is True
+        or entry.get("source_mode") == ACTIVE_SOURCE
+    )
+
+
+def open_exposure(validations: Any) -> list[Mapping[str, Any]]:
+    """The checks that proved the exposure since the last conclusive pass, first to newest; empty when none holds.
+
+    The evidence's own time orders them, as in :func:`check_of`. A pass of a mitigation leaves the exposure there.
+    """
+    from app.services.ctem_cases import passing
+
+    found: list[Mapping[str, Any]] = []
+    newest: Any = None
+    for entry in validations or ():
+        if not isinstance(entry, Mapping):
+            continue
+        clears = passing(dict(entry)) and not entry.get("mitigation_only")
+        at = entry.get("observed_at") or entry.get("at")
+        if not (clears or proves_exposure(entry)) or is_before(at, newest):
+            continue
+        newest = at
+        found = [] if clears else [*found, entry]
+    return found
+
+
 def _named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """``(inventory ids, folded names)`` of the assets *entry* says it ran on."""
     ids: set[str] = set()
