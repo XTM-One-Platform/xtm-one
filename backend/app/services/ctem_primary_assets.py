@@ -27,13 +27,21 @@ import uuid
 import weakref
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from functools import lru_cache, partial
 from typing import Any
 
-from sqlalchemy import String, any_, bindparam, literal, select, union
+from sqlalchemy import any_, bindparam, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.ctem_fixed_version import (
+    MACOS_BELOW_FIX,
+    MACOS_FIXED,
+    macos_device_status,
+    macos_status,
+    macos_versions,
+    names_macos,
+)
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
 SOURCE_ORDER: tuple[str, ...] = ("manual", "rule", "opencrq")
@@ -1260,11 +1268,7 @@ class Reacher:
     """An inventory asset that reaches at least one primary asset, with what it runs."""
 
     name: str
-    #: #6614: the names, external ids and hostnames of every record of the merged asset, not only the linked one.
     keys: set[str] = field(default_factory=set)
-    #: #6614: its external ids, device ids, serials and MACs: they tell it from another asset of the same name
-    #: (:meth:`PrimaryAssetIndex.named`), and never reach it on their own.
-    identifiers: set[str] = field(default_factory=set)
     #: product key -> product label (installed software, the asset's own list, the OS family).
     products: dict[str, str] = field(default_factory=dict)
     #: #2628: the OS family the device reports (empty: unknown); software built for another never matches it.
@@ -1291,7 +1295,6 @@ class Reacher:
         row = (
             self.name,
             sorted(self.keys),
-            sorted(self.identifiers),
             sorted(self.products.items()),
             self.os_family,
             sorted(self.versioned),
@@ -1305,30 +1308,6 @@ class Reacher:
             ),
         )
         return hashlib.blake2b(repr(row).encode(), digest_size=16).digest()
-
-
-@dataclass(frozen=True)
-class Namesake:
-    """#6614: an inventory asset out of the index's reachers that holds a name of one of them."""
-
-    name: str
-    keys: frozenset[str]
-    identifiers: frozenset[str] = frozenset()
-    #: Whether it reaches a primary asset the index was not read for (an index narrowed to one primary asset).
-    linked: bool = False
-
-    def digest(self) -> bytes:
-        """A digest of what the namesake holds, in no read order, never equal to a :meth:`Reacher.digest`."""
-        row = ("namesake", self.name, sorted(self.keys), sorted(self.identifiers), self.linked)
-        return hashlib.blake2b(repr(row).encode(), digest_size=16).digest()
-
-
-@dataclass(frozen=True)
-class SharedName:
-    """#6614: a name several assets hold that lends the link of none (:meth:`PrimaryAssetIndex.named`)."""
-
-    assets: int
-    primary_asset_keys: tuple[str, ...]
 
 
 #: #6299: the references (or case members) one index keeps the matching of, per cache: an unchanged index is shared
@@ -1353,8 +1332,6 @@ class PrimaryAssetIndex:
 
     loaded: bool = False
     reachers: list[Reacher] = field(default_factory=list)
-    #: #6614: the assets that reach nothing and share a name with a reacher: such a name lends no link by itself.
-    namesakes: list[Namesake] = field(default_factory=list)
     truncated: bool = False
     #: #6247: why the index could not be read (a statement timeout, a session that did not open), else
     #: None. An unread index reaches nothing, and the case list says so instead of a silent empty reach.
@@ -1365,10 +1342,6 @@ class PrimaryAssetIndex:
     #: #4409 fifth reopen: subject key -> indexes of the reachers holding it, built once (the reachers are set once).
     _by_key: dict[str, list[int]] | None = field(default=None, repr=False)
     _all_keys: frozenset[str] | None = field(default=None, repr=False)
-    #: #6614: :meth:`_shared`, built once.
-    _shared_holders: tuple[dict[str, tuple[int, ...]], dict[str, tuple[int, ...]]] | None = field(
-        default=None, repr=False
-    )
     #: #4152: (profile names, software, asset keys) -> what a case member reaches, kept with the index so a
     #: view build that reads an unchanged index answers its members from the last build's matching.
     member_reach: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = field(default_factory=dict, repr=False)
@@ -1379,13 +1352,13 @@ class PrimaryAssetIndex:
         """#4152: a digest of what the index holds, in no read order, so two reads of unchanged links,
         records and installed software answer the same one (the matching caches stay valid across them)."""
         if self._fingerprint is None:
-            self._fingerprint = self._digest_of([r.digest() for r in self.reachers])
+            self._fingerprint = self._digest_of(r.digest() for r in self.reachers)
         return self._fingerprint
 
-    def _digest_of(self, rows: list[bytes]) -> str:
-        """:meth:`fingerprint` of the reachers whose :meth:`Reacher.digest` are *rows*, and of the namesakes."""
+    def _digest_of(self, rows: Iterable[bytes]) -> str:
+        """:meth:`fingerprint` of the reachers whose :meth:`Reacher.digest` are *rows*."""
         digest = hashlib.blake2b(repr((self.loaded, self.truncated)).encode(), digest_size=16)
-        for row in sorted([*rows, *(n.digest() for n in self.namesakes)]):
+        for row in sorted(rows):
             digest.update(row)
         return digest.hexdigest()
 
@@ -1414,57 +1387,6 @@ class PrimaryAssetIndex:
                     by_key.setdefault(k, []).append(i)
             self._by_key = by_key
         return {i for k in keys for i in self._by_key.get(k, ())}
-
-    def _shared(self) -> tuple[dict[str, tuple[int, ...]], dict[str, tuple[int, ...]]]:
-        """#6614: ``(shared, marks)``, built once: the keys several assets hold, and who holds each key or identifier
-        of the assets that share one. An asset is its position, the reachers first, then the namesakes."""
-        if self._shared_holders is None:
-            assets: list[Reacher | Namesake] = [*self.reachers, *self.namesakes]
-            by_key: dict[str, list[int]] = {}
-            for i, asset in enumerate(assets):
-                for k in asset.keys:
-                    by_key.setdefault(k, []).append(i)
-            shared = {k: tuple(held) for k, held in by_key.items() if len(held) > 1}
-            sharing = {i for held in shared.values() for i in held}
-            marks: dict[str, list[int]] = {}
-            for i, asset in enumerate(assets if sharing else []):
-                for k in {*asset.keys, *asset.identifiers}:
-                    marks.setdefault(k, []).append(i)
-            self._shared_holders = (shared, {k: tuple(h) for k, h in marks.items() if sharing.intersection(h)})
-        return self._shared_holders
-
-    def named(self, keys: Iterable[str] | None) -> tuple[frozenset[int], dict[str, SharedName]]:
-        """The reachers *keys* name, by index, and the shared names that name none of theirs (#6614, pure).
-
-        A key one asset holds names it. A key several assets hold is ambiguous: it names the one the other keys
-        name with certainty (the one rule of the host join, #6596: ``ctem_case_assets.settle_ambiguous``), and
-        when they single out none it names its holders only if every one of them reaches a primary asset.
-        """
-        wanted = {k for k in keys or () if k}
-        holding = self._holding(wanted)
-        shared, marks = self._shared() if holding else ({}, {})
-        contested = wanted & shared.keys()
-        if not contested:
-            return frozenset(holding), {}
-        from app.services.ctem_case_assets import settle_ambiguous
-
-        sure = {k: (str(marks[k][0]), k) for k in wanted if len(marks.get(k, ())) == 1}
-        own = {int(asset) for asset, _ in sure.values()}
-        settled = settle_ambiguous(sorted(wanted), sure, {k: [(str(i), k) for i in shared[k]] for k in contested})
-        linked = len(self.reachers)
-        named = {i for i in holding if (wanted - contested) & self.reachers[i].keys}
-        for k in contested:
-            hits = {int(settled[k][0])} if k in settled else own.intersection(shared[k])
-            if not hits and all(i < linked or self.namesakes[i - linked].linked for i in shared[k]):
-                hits = set(shared[k])
-            named |= {i for i in hits if i < linked}
-        lent: dict[str, SharedName] = {}
-        for k in sorted(contested):
-            left_out = [i for i in shared[k] if i < linked]
-            if left_out and not named.intersection(left_out):
-                keys_of = {link.primary_asset_key for i in left_out for link, _, _ in self.reachers[i].links}
-                lent[k] = SharedName(len(shared[k]), tuple(sorted(keys_of)))
-        return frozenset(named), lent
 
     def _running(self, ref: str, *, titles_by_word: bool = True) -> frozenset[int]:
         """Indexes of the reachers running software *ref*, cached per reference.
@@ -1555,9 +1477,7 @@ class PrimaryAssetIndex:
         out: list[tuple[Reacher, str]] = []
         # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
         # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
-        # #6614: a name several assets share names the one the other keys single out, never another's link.
-        by_name = self.named(wanted)[0]
-        candidates = set(by_name)
+        candidates = self._holding(wanted)
         # #5890: a CVE of an OS component reaches no repository by name (an SBOM package is no OS).
         os_only = os_only_refs(software)
         # #4671: the references each reacher runs, in reference order, read once: the loop below asked
@@ -1572,7 +1492,7 @@ class PrimaryAssetIndex:
                 runs.setdefault(i, []).append(n)
         for i in sorted(candidates):
             reacher = self.reachers[i]
-            if keys_only and i not in by_name:
+            if keys_only and not wanted & reacher.keys:
                 continue
             named = family = ""
             for n in runs.get(i, ()):
@@ -1595,7 +1515,7 @@ class PrimaryAssetIndex:
                     named = ref
                     break
             matched = named or family
-            if matched or i in by_name:
+            if matched or wanted & reacher.keys:
                 out.append((reacher, matched))
         return out
 
@@ -1609,6 +1529,7 @@ class PrimaryAssetIndex:
         titles_by_word: bool = True,
         cves: Sequence[str] | None = None,
         running_versions: Sequence[str] | None = None,
+        macos_fixes: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1630,6 +1551,9 @@ class PrimaryAssetIndex:
         #6558: ``software``, ``reference``, ``match`` and ``asset`` are the installed row and the asset the version
         verdict comes from (:meth:`_cited_label`), never the first one met. *running_versions* (what the signal says
         runs) only chooses the row to cite when several match: it never verifies a hop.
+        #6609: a reference to macOS is compared on the device's OS version with *macos_fixes*, the fixes of macOS
+        alone (``None``: *fixed_version*; empty: none is known). A Mac at or above the fix of its release line
+        gives a hop ``version_not_affected``; a Windows device at its fix still gives none (#4282).
         """
         if not self.reachers:
             return []
@@ -1638,37 +1562,45 @@ class PrimaryAssetIndex:
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
-        named_assets = {id(self.reachers[i]) for i in self.named(keys)[0]}
+        named_keys = {k for k in (keys or []) if k}
+        only_macos = all(names_macos(ref) for ref in software)
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
+            macos = names_macos(matched)
+            fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
             if (
                 family
-                and id(reacher) not in named_assets
-                and family_build_basis(reacher, matched, fixed_version=fixed_version) == BUILD_FIXED
+                and not macos
+                and not named_keys & reacher.keys
+                and family_build_basis(reacher, matched, fixed_version=fixes) == BUILD_FIXED
             ):
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
             # #6075: a row that does not carry the reference's product (one shared word, as ``Console`` for a
             # multi-word CPE) gives no version verdict (:func:`proven_rows`); #6558: nor does it stop another row's.
             # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
-            basis, proven = (
-                proven_rows(reacher, matched, fixed_version=fixed_version) if matched not in generic else ("", [])
-            )
+            # #6609: macOS named beside its CPE is one reference: the OS version decides both.
+            versionable = macos or matched not in generic
+            basis, proven = proven_rows(reacher, matched, fixed_version=fixes) if versionable else ("", [])
             if family:
                 label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             else:
                 seen = [*(running_versions or ()), *(v for c in cve_ids for v in reacher.cve_versions.get(c, ()))]
                 label = self._cited_label(reacher, matched, proven, seen, titles_by_word=titles_by_word) or matched
-            if not basis and not family and matched not in generic:
-                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixed_version)
+            fixed_os = macos and running_version_not_affected(reacher, matched, fixed_version=fixes)
+            # #6609: a finding verifies an OS reference too, unless the device's own version says it is fixed. It names
+            # no product, so for macOS only when the CVE names nothing else (Safari 26.5.2 is no macOS version).
+            if not basis and versionable and not fixed_os and (only_macos or not macos):
+                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
             verified = bool(basis)
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
-            not_affected = (
-                not verified
-                and not family
+            not_affected = not verified and (
+                (fixed_os and not named_keys & reacher.keys)
+                if macos
+                else not family
                 and matched not in generic
-                and running_version_not_affected(reacher, matched, fixed_version=fixed_version)
+                and running_version_not_affected(reacher, matched, fixed_version=fixes)
             )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
             family_only = family and not verified
@@ -1754,6 +1686,8 @@ class PrimaryAssetIndex:
         keys_only: bool = False,
         titles_by_word: bool = True,
         fixed_version: str | Sequence[str] | None = None,
+        cves: Sequence[str] | None = None,
+        macos_fixes: Sequence[str] | None = None,
     ) -> dict[str, dict[str, int]]:
         """Per primary asset key, how many inventory assets reach it: ``{assets, direct, via_group}``.
 
@@ -1763,21 +1697,34 @@ class PrimaryAssetIndex:
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
         #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
         counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
+        #6609: a Mac at or above the fix of its line counts in ``not_affected``, the hop :meth:`reach` marks so.
+        *cves* and *macos_fixes* as :meth:`reach`.
         """
+        cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
+        only_macos = all(names_macos(ref) for ref in software)
+        named_keys = {k for k in (keys or []) if k}
         out: dict[str, dict[str, int]] = {}
-        named_assets = {id(self.reachers[i]) for i in self.named(keys)[0]}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family_only = bool(matched) and is_family_word(matched)
-            if family_only and fixed_version and id(reacher) not in named_assets:
-                build = family_build_basis(reacher, matched, fixed_version=fixed_version)
-                if build == BUILD_FIXED:
+            macos = names_macos(matched)
+            fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
+            named = bool(named_keys & reacher.keys)
+            if family_only and fixes and not named:
+                build = family_build_basis(reacher, matched, fixed_version=fixes)
+                if not build and (not macos or only_macos):
+                    build = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
+                if build == BUILD_FIXED and not macos:
                     continue
                 family_only = build != "below_fix"
+            fixed = macos and not named and running_version_not_affected(reacher, matched, fixed_version=fixes)
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:
                 kinds.setdefault(link.primary_asset_key, set()).add(kind)
             for primary_asset_key, seen in kinds.items():
                 row = out.setdefault(primary_asset_key, {"assets": 0, "direct": 0, "via_group": 0})
+                if fixed:
+                    row["not_affected"] = row.get("not_affected", 0) + 1
+                    continue
                 if family_only:
                     row["family_only"] = row.get("family_only", 0) + 1
                     continue
@@ -1886,15 +1833,27 @@ def os_builds_of(fields: dict[str, Any]) -> set[str]:
 
     A bare build number (Defender's ``osBuild`` ``17763``) or a release name (``1809``) carries no
     revision, so it is never compared with a fix such as ``10.0.17763.9487``.
+    #6609: a macOS record reports its ``os_version`` as it is written (``27.0.1 (26A434)``, ``Tahoe 26.5``).
     """
     out: set[str] = set()
+    macos = device_platform(_field_text(fields.get("os_family"))) == "macOS"
     for name in _OS_BUILD_FIELDS:
-        value = fields.get(name)
-        if isinstance(value, dict):
-            value = value.get("value")
-        if value not in (None, ""):
-            out.update(_OS_BUILD.findall(str(value)))
+        text = _field_text(fields.get(name))
+        if not text:
+            continue
+        if macos:
+            if name == "os_version":
+                out.update(macos_versions([text]))
+        else:
+            out.update(_OS_BUILD.findall(text))
     return out
+
+
+def _field_text(value: Any) -> str:
+    """The text of a record field, written alone or with its source (``{value, source}``)."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    return str(value if value is not None else "").strip()
 
 
 def _release_line(version: str) -> tuple[str, ...]:
@@ -1912,7 +1871,12 @@ def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Seque
     """
     from app.services.ctem_fixed_version import compare_versions
 
-    if not ref or not is_family_word(ref) or not reacher.os_builds:
+    if not ref or not is_family_word(ref):
+        return ""
+    if names_macos(ref):
+        # #6609: the release line of macOS is its major number, never the three numbers of a Windows build.
+        return macos_basis(reacher, ref, fixed_version=fixed_version)
+    if not reacher.os_builds:
         return ""
     fixes = _fix_list(fixed_version)
     compared = False
@@ -1929,6 +1893,28 @@ def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Seque
     return BUILD_FIXED if compared else ""
 
 
+def macos_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How a reference to macOS (``macOS``, its CPE) stands on the OS version *reacher* reports (#6609).
+
+    The versions its records and its macOS software rows report are compared with the CVE's fix of the same
+    major number: ``below_fix``, :data:`BUILD_FIXED`, or ``""`` when nothing is known (no version read, no fix
+    of its line, an incomplete version the missing number of which decides). With no such fix, an exact affected
+    version of the reference the device runs is ``exact``.
+    """
+    running = set(reacher.os_builds)
+    for label in reacher.versioned:
+        if names_macos(label):
+            running |= reacher.versions.get(label, set())
+    status = macos_device_status(running, _fix_list(fixed_version))
+    if status:
+        return "below_fix" if status == MACOS_BELOW_FIX else BUILD_FIXED
+    bounds = reference_versions(ref)
+    if not bounds or not all(op in {"=", "=="} for op, _ in bounds):
+        return ""
+    runs = any(all(_satisfies(v, op, version) for op, version in bounds) for v in macos_versions(running))
+    return "exact" if runs else ""
+
+
 def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
     """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162).
 
@@ -1943,7 +1929,11 @@ def proven_rows(
     """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
 
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
+    #6609: nor for macOS itself, named by a CPE or not: the device's OS version decides.
     """
+    if names_macos(ref):
+        basis = macos_basis(reacher, ref, fixed_version=fixed_version)
+        return (basis if basis != BUILD_FIXED else ""), []
     if ref and is_family_word(ref):
         basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
         return (basis if basis == "below_fix" else ""), []
@@ -1969,19 +1959,24 @@ def proven_rows(
 
 
 def finding_version_basis(
-    reacher: Reacher, cves: Iterable[str], *, fixed_version: str | Sequence[str] | None = None
+    reacher: Reacher, cves: Iterable[str], *, fixed_version: str | Sequence[str] | None = None, ref: str = ""
 ) -> str:
     """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
 
     The running version a Defender (or another endpoint source's) vulnerability finding read on the device for
     the same CVE is compared with the CVE's fix as :func:`below_fix` does for an installed row. A version at or
     above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
+    #6609: *ref* an operating system compares the OS version of the finding with the fix of its release line.
     """
     if not reacher.cve_versions or not _fix_list(fixed_version):
         return ""
+    macos, family = names_macos(ref), is_family_word(ref)
     for cve in cves:
         versions = reacher.cve_versions.get(cve)
-        if versions and below_fix(versions, fixed_version):
+        if versions and family and not macos:
+            # A bare family compares full OS builds only: the finding may be on another product of the CVE.
+            versions = {v for v in versions if _OS_BUILD.fullmatch(v)}
+        if versions and below_fix(versions, fixed_version, os_lines=family, macos=macos):
             return "below_fix"
     return ""
 
@@ -1995,8 +1990,10 @@ def running_version_not_affected(
     reports installed versions, and each of them compares with the reference's range or the CVE's fix
     and is outside it (at or above the fix of its branch). A label run with no version read, a version
     that does not compare, a bare family or generic reference, or no fix and no range: ``False``
-    (unknown, never not affected).
+    (unknown, never not affected). #6609: a macOS reference is read on the device's OS version.
     """
+    if names_macos(ref):
+        return macos_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
     if not ref or is_family_word(ref) or is_generic_word(ref):
         return False
     labels = [
@@ -2035,6 +2032,9 @@ def versions_not_affected(
     versions = [str(v).strip() for v in installed if str(v or "").strip()]
     if not versions:
         return False
+    if names_macos(ref) and _fix_list(fixed_version):
+        # #6609: at or above the fix of its own major number; a version on a line no fix names is unknown.
+        return macos_device_status(versions, _fix_list(fixed_version)) == MACOS_FIXED
     bounds = reference_versions(ref)
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
         for v in versions:
@@ -2144,7 +2144,14 @@ def version_basis(
     from_fix = bounds is None
     # #5792: an OS reference compares an OS build only with the fix of its own release line.
     lines = os_reference_lines(ref)
-    os_lines = lines is not None
+    macos = names_macos(ref)
+    os_lines = lines is not None or macos
+    if macos and installed is not None:
+        # #6609: a version at or above the fix of its line is fixed, whatever release the reference names.
+        known = _fix_list(fixed_version)
+        installed = [v for v in macos_versions(installed) if macos_status(v, known) != MACOS_FIXED]
+        if not installed:
+            return ""
     if bounds is None:
         fixes = _fix_list(fixed_version)
         if not fixes:
@@ -2155,7 +2162,7 @@ def version_basis(
             # #5792: an OS build is compared with the fix of its own release line, even a single fix.
             if installed is None:
                 return "unread"
-            return "below_fix" if below_fix(installed, fixes, os_lines=os_lines) else ""
+            return "below_fix" if below_fix(installed, fixes, os_lines=os_lines, macos=macos) else ""
         bounds = (("<", fixes[0]),)
     if installed is None:
         return "unread"
@@ -2170,7 +2177,7 @@ def version_basis(
     # #3162: the hop says so (``below_fix``), never as a match of the old reference's version.
     # #5792: an OS reference that names a release line (``10.0.17763.0``, ``Version 1809``) does say
     # something: a build on another line does not run the referenced release, so it is never compared.
-    if exact and below_fix(_on_lines(installed, lines), fixed_version, os_lines=os_lines):
+    if exact and below_fix(_on_lines(installed, lines), fixed_version, os_lines=os_lines, macos=macos):
         return "below_fix"
     return ""
 
@@ -2251,18 +2258,27 @@ def _on_lines(installed: Iterable[str], lines: set[tuple[str, ...]] | None) -> l
     return [v for v in versions if not _OS_BUILD.fullmatch(v.strip()) or _release_line(v) in lines]
 
 
-def below_fix(installed: Iterable[str], fixed_version: str | Sequence[str] | None, *, os_lines: bool = False) -> bool:
+def below_fix(
+    installed: Iterable[str],
+    fixed_version: str | Sequence[str] | None,
+    *,
+    os_lines: bool = False,
+    macos: bool = False,
+) -> bool:
     """Whether one *installed* version is below the CVE's fix (#2747), each branch on its own fix (#2777).
 
     #5792 *os_lines* (an OS reference): an OS build (four dotted numbers) is compared only with the fix of
     its own three-number release line (``10.0.17763.6000`` with ``10.0.17763.7000``); a build on a line no
     fix names (``10.0.19045.5371``) is not below the fix. Other versions keep the branch rule.
+    #6609 *macos* (a macOS reference): each version is compared with the fix of its own major number.
     """
     from app.services.ctem_fixed_version import compare_versions
 
     fixes = _fix_list(fixed_version)
     if not fixes:
         return False
+    if macos:
+        return macos_device_status(installed, fixes) == MACOS_BELOW_FIX
     if os_lines:
         builds = [str(v).strip() for v in installed]
         others = [v for v in builds if not _OS_BUILD.fullmatch(v)]
@@ -2443,7 +2459,6 @@ async def load_index(
     # inbox's recordings, waiting on that loop, ran past their 5 s budget and were left for a retry.
     by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
     if asset_ids:
-        await _read_asset_names(db, organization_id, index, by_asset, asset_ids, narrow=primary_asset_key is not None)
         soft = OrganizationAssetSoftware
         # #6247: ONE array parameter, never an IN list of one bind per asset: on ctem.one the list held
         # about 2,470 ids and the read hit the primary's statement timeout (57014). The array is read
@@ -2535,194 +2550,6 @@ def _reachers_of_records(
             if entry not in holder.links:
                 holder.links.append(entry)
     return by_asset, asset_ids
-
-
-#: #6614: the assets one read takes at most as holders of the names of the assets that reach a primary asset
-#: (more: said in ``truncated``).
-MAX_NAME_HOLDERS = 50000
-
-
-async def _read_asset_names(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    index: PrimaryAssetIndex,
-    by_asset: dict[Any, Reacher],
-    asset_ids: list[uuid.UUID],
-    *,
-    narrow: bool = False,
-) -> None:
-    """#6614: every name of the merged assets *asset_ids*, and the other assets that hold one of them.
-
-    A link sits on one record of a merged asset; a renamed device's other records carry its other names. At most
-    three statements whatever the number of assets, each with one array parameter (#6247): the records of the
-    assets, the assets holding one of their names (``ix_organization_asset_records_org_name`` and
-    ``ix_organization_asset_identifiers_key``), and the records of those that reach no primary asset.
-    *narrow*: the index holds the links of one primary asset alone, so a fourth statement says which of the others
-    reach another one, and a shared name is read as the whole index reads it.
-    """
-    from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
-
-    rows = await _asset_record_rows(db, organization_id, asset_ids)
-    names = await run_in_cpu_lane(partial(_add_asset_records, by_asset, rows), lane="bulk")
-    if not names:
-        return
-    rec, ident = OrganizationAssetRecord, OrganizationAssetIdentifier
-    wanted = bindparam("asset_names", names, type_=ARRAY(String))
-    holders = (
-        await db.execute(
-            union(
-                select(rec.asset_id).where(
-                    rec.organization_id == organization_id, rec.name_key == any_(wanted), rec.asset_id.is_not(None)
-                ),
-                select(rec.asset_id)
-                .join(ident, ident.record_id == rec.id)
-                .where(
-                    ident.organization_id == organization_id,
-                    ident.kind.in_(("fqdn", "hostname")),
-                    ident.value == any_(wanted),
-                    rec.asset_id.is_not(None),
-                ),
-            ).limit(MAX_NAME_HOLDERS + 1)
-        )
-    ).all()
-    if len(holders) > MAX_NAME_HOLDERS:
-        index.truncated, holders = True, holders[:MAX_NAME_HOLDERS]
-    others = [asset_id for (asset_id,) in holders if asset_id not in by_asset]
-    if others:
-        rows = await _asset_record_rows(db, organization_id, others)
-        linked = await _linked_assets(db, organization_id, others) if narrow else set()
-        index.namesakes = await run_in_cpu_lane(partial(_namesakes_of, rows, linked), lane="bulk")
-
-
-async def _linked_assets(db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """#6614: the assets of *asset_ids* a live link reaches, directly or through an asset group."""
-    from app.models.organization_asset_record import (
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-        OrganizationPrimaryAssetLink,
-    )
-
-    rec, member, link = OrganizationAssetRecord, OrganizationAssetGroupMember, OrganizationPrimaryAssetLink
-    live = (link.organization_id == organization_id, link.removed.is_(False))
-    among = rec.asset_id == any_(_ids_param("namesake_asset_ids", asset_ids))
-    rows = await db.execute(
-        union(
-            select(rec.asset_id).join(link, link.record_id == rec.id).where(*live, among),
-            select(rec.asset_id)
-            .join(member, member.record_id == rec.id)
-            .join(link, link.group_id == member.group_id)
-            .where(*live, among),
-        )
-    )
-    return {asset_id for (asset_id,) in rows.all()}
-
-
-async def _asset_record_rows(db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]) -> list[Any]:
-    """#6614: what names and dates every record of the merged assets *asset_ids*, never its whole ``fields``."""
-    from app.models.organization_asset import OrganizationAsset
-    from app.models.organization_asset_record import OrganizationAssetRecord
-
-    rec, asset = OrganizationAssetRecord, OrganizationAsset
-    return list(
-        (
-            await db.execute(
-                select(
-                    rec.asset_id,
-                    asset.name.label("asset_name"),
-                    rec.name,
-                    rec.external_id,
-                    rec.last_seen_at,
-                    *(rec.fields[name].label(name) for name in _NAMING_FIELDS),
-                )
-                .join(asset, asset.id == rec.asset_id)
-                .where(
-                    rec.organization_id == organization_id,
-                    rec.asset_id == any_(_ids_param("named_asset_ids", asset_ids)),
-                )
-            )
-        ).all()
-    )
-
-
-#: #6614: the fields :func:`_asset_record_rows` reads, in the order of its rows.
-_NAMING_FIELDS: tuple[str, ...] = ("hostname", "device_id", "serial", "mac", "os_family", *_OS_BUILD_FIELDS)
-
-
-def _record_names(row: Any) -> tuple[set[str], set[str]]:
-    """``(names, identifiers)`` of one row of :func:`_asset_record_rows` (#6614, pure).
-
-    The names are the record's name and hostname. The identifiers are those that tell two assets of one name
-    apart: its external id, directory device id, serial and MAC addresses, folded as the gate folds evidence.
-    """
-    from app.services.inventory.asset_identity import normalize_identifier
-
-    macs = row.mac if isinstance(row.mac, (list, tuple)) else [row.mac]
-    found = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in macs) if m}
-    return (
-        {_key(row.name), _key(row.hostname)} - {""},
-        ({_key(row.external_id), _key(row.device_id), _key(row.serial)} - {""}) | found,
-    )
-
-
-def _add_asset_records(by_asset: dict[Any, Reacher], rows: list[Any]) -> list[str]:
-    """#6614: every record of a merged asset read into its reacher, in place; answers the names they hold.
-
-    The keys are those of every record, the name is the merged asset's current one. The OS build is that of the
-    most recently seen record that reports one (the records seen at that same moment together), and an OS family
-    the linked records lack is read the same way. Links and installed software are left as they are.
-    """
-    oldest = datetime.min.replace(tzinfo=UTC)
-    names: set[str] = set()
-    renamed: set[uuid.UUID] = set()
-    built: dict[uuid.UUID, datetime] = {}
-    for row in sorted(rows, key=lambda r: (r.last_seen_at or oldest, str(r.external_id)), reverse=True):
-        holder = by_asset.get(row.asset_id)
-        if holder is None:
-            continue
-        own, identifiers = _record_names(row)
-        names |= own
-        holder.keys |= own | ({_key(row.external_id)} - {""})
-        holder.identifiers |= identifiers
-        if row.asset_name and row.asset_id not in renamed:
-            renamed.add(row.asset_id)
-            holder.name = str(row.asset_name)
-            holder.links = list(
-                dict.fromkeys((k, kind, holder.name if kind == "asset" else t) for k, kind, t in holder.links)
-            )
-        if holder.repository:
-            continue
-        family = str(row.os_family or "").strip()
-        if family and not holder.os_family:
-            holder.os_family = family
-            holder.products.setdefault(_key(family), family)
-        seen, builds = row.last_seen_at or oldest, os_builds_of({f: getattr(row, f) for f in _OS_BUILD_FIELDS})
-        if builds and row.asset_id not in built:
-            built[row.asset_id], holder.os_builds = seen, builds
-        elif builds and built[row.asset_id] == seen:
-            holder.os_builds |= builds
-    return sorted(names | _short_hostnames(names))
-
-
-def _short_hostnames(names: Iterable[str]) -> set[str]:
-    """#6614: *names* as the inventory's identifiers store a hostname (``lapt-1`` of ``lapt-1.corp.example``)."""
-    from app.services.inventory.asset_identity import normalize_identifier
-
-    return {normalize_identifier("hostname", n) for n in names} - {""}
-
-
-def _namesakes_of(rows: list[Any], linked: set[uuid.UUID]) -> list[Namesake]:
-    """#6614: the :class:`Namesake` of each asset of *rows*, in no read order. Pure."""
-    found: dict[uuid.UUID, tuple[str, set[str], set[str]]] = {}
-    for row in rows:
-        _name, keys, identifiers = found.setdefault(row.asset_id, (str(row.asset_name or row.name), set(), set()))
-        own, ids = _record_names(row)
-        keys |= own | _short_hostnames([_key(row.hostname)]) | ({_key(row.external_id)} - {""})
-        identifiers |= ids
-    return [
-        Namesake(name, frozenset(keys), frozenset(ids), asset_id in linked)
-        for asset_id, (name, keys, ids) in found.items()
-    ]
 
 
 def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
