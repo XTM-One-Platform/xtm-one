@@ -25,6 +25,9 @@ call; the store of later slices persists what it answers.
    hostname alone. A pair an administrator split is never a possible match. An administrator's merge
    wins over the keys. Every canonical thing says why it was merged
    ("merged on serial") and the order of the records never changes the answer.
+   One exception to "one source, two ids, two things" (#6627, :func:`replacement_chain`): the records an
+   EDR lists in turn under one device id, each one's last report at or before the next one's first, are
+   one computer it recorded again.
 2. **Fields** (:func:`resolve_fields`): each field keeps its value per
    source; the value shown follows a per-field precedence of source classes
    (:data:`DEFAULT_PRECEDENCE`, customisable). A local field (an enrichment a
@@ -46,7 +49,7 @@ import re
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from itertools import islice
+from itertools import islice, pairwise
 from typing import Any
 
 from app.services.organization.profile import HAND_SOURCES, PLATFORM_SOURCES
@@ -78,6 +81,11 @@ DEVICE_ID_KINDS: tuple[str, ...] = ("serial", "device_id")
 MACHINE_KINDS: tuple[str, ...] = (*DEVICE_ID_KINDS, "mac")
 #: Device ids that name no machine (an unjoined Entra device answers the null GUID): never a possible match.
 NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000"})
+#: The link an OpenAEV asset holds to the EDR record it was read from (#6627): the EDR's machine id. Never a merge
+#: key: it only brings the asset along when that EDR record is part of a :func:`replacement_chain`.
+EDR_REFERENCE = "edr_reference"
+#: Kinds two records of one replacement chain may not differ on (#6627): different values are two machines.
+CHAIN_VETO_KINDS: tuple[str, ...] = ("serial", "cloud_resource_id")
 #: Most possible matches one thing names per shared value (#5458, #6616): a VPN adapter's fixed MAC address or a
 #: name can sit on thousands of machines.
 MAX_VALUE_MATCHES = 10
@@ -95,6 +103,7 @@ KIND_LABELS: dict[str, str] = {
     "hostname": "hostname",
     "ip": "IP address",
     "external_reference": "external reference",
+    EDR_REFERENCE: "EDR record",
     "name": "name",
     "cpe": "CPE",
     "product": "vendor and product",
@@ -253,6 +262,12 @@ def _plain(value: str) -> str:
     return value.strip().lower()
 
 
+def _device_id(value: str) -> str:
+    """A device id, or ``""`` for the all-zero one (#6627): an unjoined device answers it, so it names no machine."""
+    key = _plain(value)
+    return "" if not key.strip("0-{}") else key
+
+
 _NORMALIZERS: dict[str, Callable[[str], str]] = {
     "serial": _serial,
     "mac": _mac,
@@ -260,6 +275,7 @@ _NORMALIZERS: dict[str, Callable[[str], str]] = {
     "hostname": _hostname,
     "ip": _ip,
     "repository": _repository,
+    "device_id": _device_id,
 }
 
 
@@ -302,6 +318,8 @@ class SourceRecord:
     fields: dict[str, Any] = field(default_factory=dict)
     software: list[dict[str, Any]] = field(default_factory=list)
     last_seen: datetime | None = None
+    #: When the source first saw it (#6627), ``None`` when the source does not say.
+    first_seen: datetime | None = None
 
     def __post_init__(self) -> None:
         self.source = (self.source or "").strip().lower() or "manual"
@@ -404,6 +422,53 @@ def _picked_matches(
     return out
 
 
+def _in_turn(records: Iterable[SourceRecord]) -> list[tuple[datetime, datetime, SourceRecord]]:
+    """``(first seen, last seen, record)`` in the order their source saw them; missing or contradicting dates: left out."""
+    dated = [
+        (r.first_seen, r.last_seen, r) for r in records if r.first_seen and r.last_seen and r.first_seen <= r.last_seen
+    ]
+    return sorted(dated, key=lambda d: (d[0], d[1], d[2].external_id))
+
+
+def is_edr(source: str) -> bool:
+    """Whether *source* is an EDR (:data:`BUILTIN_SOURCE_CLASSES`)."""
+    return source in EDR_SOURCES
+
+
+def replacement_chain(records: Sequence[SourceRecord]) -> bool:
+    """Whether *records*, all of one EDR and one device id, are one computer recorded again and again (#6627, pure).
+
+    Compared together: every record has its first and last report, and each one's last is at or before the next
+    one's first. A missing date or any overlap (two live clones of one image) answers ``False``.
+    """
+    chain = _in_turn(records)
+    return len(chain) == len(records) > 1 and all(last <= first for (_f, last, _r), (first, _l, _n) in pairwise(chain))
+
+
+def replaced_refs(records: Sequence[SourceRecord]) -> set[RecordRef]:
+    """Of the records of ONE thing, those a later record replaced (#6627, pure).
+
+    An EDR record whose last report is at or before the first report of another record of the same EDR, and the
+    OpenAEV asset that references such a record. Read on the thing as it is, so an administrator's merge of
+    records that followed each other answers the same as a chain. Their software and state are out of date, and
+    their fields only stand where no current record says anything.
+    """
+    by_source: dict[str, list[SourceRecord]] = {}
+    for record in records:
+        if is_edr(record.source):
+            by_source.setdefault(record.source, []).append(record)
+    out: set[RecordRef] = set()
+    for listed in by_source.values():
+        chain = _in_turn(listed)
+        for n, (_first, last, record) in enumerate(chain):
+            if any(last <= later for later, _l, _r in chain[n + 1 :]):
+                out.add(record.ref)
+    if not out:
+        return out
+    gone = {normalize_identifier(EDR_REFERENCE, ref.external_id) for ref in out}
+    return out | {r.ref for r in records if r.source == "openaev" and r.keys(EDR_REFERENCE) & gone}
+
+
 def canonical_id(refs: Iterable[RecordRef]) -> str:
     """A stable id for a set of records: the same records give the same id, whatever their order."""
     first = min(refs, key=lambda r: (r.source, r.external_id))
@@ -440,6 +505,37 @@ class _Groups:
         return ra
 
 
+def _chains(records: Sequence[SourceRecord], ordered: Sequence[int]) -> list[tuple[str, list[int], dict[int, str]]]:
+    """Per device id an EDR recorded in turn (#6627): the id, every record holding it, the OpenAEV assets linked to it.
+
+    Every EDR that lists the id more than once must list it in turn: live clones seen by any of them leave the
+    id alone. Linear in the records.
+    """
+    holders: dict[str, list[int]] = {}
+    linked: dict[str, list[int]] = {}
+    for i in ordered:
+        for value in records[i].keys("device_id"):
+            holders.setdefault(value, []).append(i)
+        if records[i].source == "openaev":
+            for value in records[i].keys(EDR_REFERENCE):
+                linked.setdefault(value, []).append(i)
+    out: list[tuple[str, list[int], dict[int, str]]] = []
+    for value, held in sorted(holders.items()):
+        by_edr: dict[str, list[int]] = {}
+        for i in held:
+            if is_edr(records[i].source):
+                by_edr.setdefault(records[i].source, []).append(i)
+        repeated = [listed for listed in by_edr.values() if len(listed) > 1]
+        if not repeated or not all(replacement_chain([records[i] for i in listed]) for listed in repeated):
+            continue
+        references: dict[int, str] = {}
+        for n in (n for listed in repeated for n in listed):
+            key = normalize_identifier(EDR_REFERENCE, records[n].external_id)
+            references.update({i: key for i in linked.get(key, ()) if i not in held})
+        out.append((value, held, references))
+    return out
+
+
 def match_records(
     records: Sequence[SourceRecord],
     *,
@@ -454,7 +550,7 @@ def match_records(
     """
     weak = [k for k in weak_kinds if k not in key_order]
     ordered = sorted(range(len(records)), key=lambda i: (records[i].source, records[i].external_id))
-    groups = _Groups(records, [*key_order, *weak])
+    groups = _Groups(records, [*dict.fromkeys([*key_order, *weak, *CHAIN_VETO_KINDS])])
     index_of = {records[i].ref: i for i in ordered}
     position = {i: n for n, i in enumerate(ordered)}
     decisions = decisions or Decisions()
@@ -475,6 +571,11 @@ def match_records(
         left = [records[i].ref for i in groups.members[ra]]
         right = [records[i].ref for i in groups.members[rb]]
         return any(frozenset((x, y)) in decisions.splits for x in left for y in right)
+
+    def differ(ra: int, rb: int) -> bool:
+        """Whether the groups *ra* and *rb* hold different serials or cloud resource ids (#6627)."""
+        mine, theirs = groups.keys[ra], groups.keys[rb]
+        return any(mine[k] and theirs[k] and not (mine[k] & theirs[k]) for k in CHAIN_VETO_KINDS)
 
     def same_source(ra: int, rb: int) -> bool:
         """Whether one source lists the groups *ra* and *rb* under two different ids."""
@@ -515,6 +616,18 @@ def match_records(
         for i in present[1:]:
             if groups.find(i) != groups.find(present[0]):
                 join(present[0], i, "manual", "")
+
+    for value, held, linked in _chains(records, ordered) if "device_id" in key_order else ():
+        members = sorted({groups.find(i) for i in (*held, *linked)}, key=lambda root: position[first(root)])
+        pairs = [(a, b) for n, a in enumerate(members) for b in members[n + 1 :]]
+        if any(split(a, b) or differ(a, b) for a, b in pairs):
+            continue  # an administrator, a serial or a cloud resource id says they are two
+        for i in held[1:]:
+            if groups.find(i) != groups.find(held[0]):
+                join(held[0], i, "device_id", value)
+        for i, reference in linked.items():
+            if groups.find(i) != groups.find(held[0]):
+                join(held[0], i, EDR_REFERENCE, reference)
 
     for rank, kind in enumerate(key_order):
         owner: dict[str, int] = {}
@@ -659,8 +772,14 @@ SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset(
     {"environment", "group", "description", "business_service", "asset_owner"}
 )
+#: What a record says of its own state (#6627): a replaced record's is never the thing's.
+STATE_FIELDS: frozenset[str] = frozenset({"status", "sensor_status", "sensor_active_at", "first_seen", "last_seen"})
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
+
+
+#: The sources ranked as an EDR.
+EDR_SOURCES: tuple[str, ...] = tuple(sorted(s for s, cls in BUILTIN_SOURCE_CLASSES.items() if cls == "edr"))
 
 
 def source_class(source: str, classes: Mapping[str, str] | None = None) -> str:
@@ -721,8 +840,10 @@ def resolve_fields(
     record carries a value, from the other records, where a person's local
     enrichment of a synced row is kept (#1134, #1367). Ties go to the
     most recently seen record, then to the source name, so the answer never
-    depends on the records' order.
+    depends on the records' order. A record another one replaced (:func:`replaced_refs`, #6627)
+    only gives a value no current record knows, and never its state (:data:`STATE_FIELDS`).
     """
+    replaced = replaced_refs(records)
     table = {**DEFAULT_PRECEDENCE, **(precedence or {})}
     local = set(local_fields)
     # The subcategory is resolved first: its default precedence may differ (a code repository, #2703).
@@ -742,6 +863,8 @@ def resolve_fields(
             {"source": r.source, "external_id": r.external_id, "value": r.fields[name]}
             for r in sorted(offers, key=lambda r: (r.source, r.external_id))
         ]
+        if name in STATE_FIELDS:
+            offers = [r for r in offers if r.ref not in replaced]
         known = [r for r in offers if r.fields[name] not in _EMPTY]
         pool = known or offers
         if not pool:
@@ -749,6 +872,7 @@ def resolve_fields(
         best = min(
             pool,
             key=lambda r: (
+                r.ref in replaced,
                 _rank(r.source, order, source_classes),
                 -(r.last_seen.timestamp() if r.last_seen else 0.0),
                 r.source,
@@ -990,6 +1114,7 @@ def _asset_ids(row: Mapping[str, Any]) -> dict[str, list[str]]:
     # else its record carries no key and never merges with the same machine of another source.
     ids = {kind: [v for v in _as_list(row.get(kind)) if v.strip()] for kind in IDENTIFIER_KINDS}
     ids["repository"] = _repository_ids(row)
+    ids[EDR_REFERENCE] = [v for v in _as_list(row.get(EDR_REFERENCE)) if v.strip()]
     if not ids["hostname"] and row.get("name"):
         ids["hostname"] = [str(row["name"])]
     return with_hostname_fqdns(ids)
@@ -1070,6 +1195,7 @@ def section_record(section: str, row: Mapping[str, Any], *, index: int = 0) -> S
         fields=fields,
         software=software,
         last_seen=_row_last_seen(row.get("last_seen")),
+        first_seen=_row_last_seen(row.get("first_seen")),
     )
 
 
@@ -1101,7 +1227,13 @@ def splits_on_rematch(
     if len(records) < 2:
         return False
     fresh = [
-        SourceRecord(source=r.source, external_id=r.external_id, identifiers=with_hostname_fqdns(r.identifiers))
+        SourceRecord(
+            source=r.source,
+            external_id=r.external_id,
+            identifiers=with_hostname_fqdns(r.identifiers),
+            last_seen=r.last_seen,
+            first_seen=r.first_seen,
+        )
         for r in records
     ]
     return len(match_records(fresh, key_order=key_order, decisions=decisions)) > 1
