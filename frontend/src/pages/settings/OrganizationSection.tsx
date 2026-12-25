@@ -15,7 +15,7 @@
  * form spans the tabs: each tab carries its completeness and its unsaved,
  * drafted and invalid markers.
  */
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Building2, Coins, Package, Pencil, Plus, Server, Shield } from "lucide-react";
@@ -182,15 +182,12 @@ export type OrganizationEmbed = {
 
 /**
  * A tooltip trigger in a primary assets cell: a tab stop of its own outside a routed row, none inside one, where the
- * row (it opens the primary asset's page, #1980 S2) is the one stop (data-table gate 10, #12070).
+ * row (it opens the primary asset's page, #1980 S2) is the one stop (data-table gate 10, #12070). It passes on what
+ * `Tip` gives its child (the handlers and the ref): without them the tooltip never opens (#6629).
  */
-function RowAwareTipTrigger({ className, role, ariaLabel, children }: { className: string; role?: string; ariaLabel?: string; children: ReactNode }) {
+function RowAwareTipTrigger(props: ComponentProps<"span">) {
   const tabIndex = useTriggerTabIndex();
-  return (
-    <span tabIndex={tabIndex} role={role} aria-label={ariaLabel} className={className}>
-      {children}
-    </span>
-  );
+  return <span {...props} tabIndex={tabIndex} />;
 }
 
 export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {}) {
