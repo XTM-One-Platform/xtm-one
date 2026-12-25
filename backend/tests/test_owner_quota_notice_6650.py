@@ -159,6 +159,20 @@ async def test_the_next_window_and_a_reset_tell_again(world: Any) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_daily_quota_names_the_day_it_is_back(world: Any) -> None:
+    world.config = {"default": LIMIT, "period": "daily"}
+    world.now = datetime(2026, 11, 3, 19, 57, 12, 345678, tzinfo=UTC)
+    await _charge(world, LIMIT, agent=next(iter(world.agents)))
+    assert [
+        "until 2026-11-04 (UTC)" in world.sent[0].summary,
+        "resets on 2026-11-04 (UTC)" in world.sent[1].summary,
+    ] == [
+        True,
+        True,
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_shared_pool_no_limit_or_a_person_with_no_agent_sends_nothing(world: Any) -> None:
     await _charge(world, LIMIT, user=uuid.uuid4())
     world.config = {"default": LIMIT, "period": "monthly", "global": True}

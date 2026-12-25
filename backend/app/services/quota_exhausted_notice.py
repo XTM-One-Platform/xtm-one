@@ -189,7 +189,8 @@ async def notify_owner_quota_level(
             agents = await _top_agents(redis, owned, owner, period_key)
             now = _utcnow()
             left = seconds_until_period_reset(period, now)
-            resets = (now + timedelta(seconds=left)).strftime("%Y-%m-%d")
+            # Whole seconds, rounded down: one more lands on the day the quota is back, not the eve.
+            resets = (now + timedelta(seconds=left + 1)).strftime("%Y-%m-%d")
             when = _PERIOD_WORDS.get(period, _PERIOD_WORDS["monthly"])
             spent = f"{used:,} of {limit:,} actions {when}"
             most = ", ".join(f"{name} ({count:,})" for name, count in agents)
