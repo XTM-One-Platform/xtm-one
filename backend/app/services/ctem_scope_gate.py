@@ -776,9 +776,6 @@ class Resolution:
     #: #6136: the bare repository names (no owner part, an Aikido issue detail) that more than one non-fork
     #: ``code_repository`` asset carries, each with the ``owner/name`` candidates: never a match.
     ambiguous_repositories: list[dict[str, Any]] = field(default_factory=list)
-    #: #6614: the asset names of the evidence several inventory assets share, where only an asset the evidence does
-    #: not single out is linked to a primary asset: ``{name, assets, primary_asset_keys}``. Never a reach.
-    shared_names: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def resolved(self) -> bool:
@@ -989,22 +986,61 @@ def version_inferred(evidence: Any) -> bool:
 NO_VERSION_BASIS = "none"
 
 
+#: #6622: the ``version_basis`` values that say the running version was read (:func:`_plain_words`); any other one
+#: counts as not read. ``read`` is what the evidence contract implies; the last ones are the bases a hop answers.
+READ_VERSION_BASES: frozenset[str] = frozenset(
+    {"read", "verified", "confirmed", "observed", "measured", "exact", "range", "below fix", "release named"}
+)
+#: #6622: the words a value opens with when it says that no version was read (``unknown``, ``not read``, ``N/A``).
+_NOT_READ = re.compile(
+    r"(?:unknown|unread|unverified|undetermined|unavailable|unspecified|not|no|none|null|n ?a|tbd|pending|missing"
+    r"|inferred|deduced|assumed|estimated|guess(?:ed)?)\b"
+)
+
+
+def _plain_words(value: Any) -> str:
+    """*value* in lower case, its separators read as spaces: ``not_read`` is ``not read``, ``N/A`` is ``n a`` (pure)."""
+    return " ".join(re.sub(r"[\W_]+", " ", str(value or "").lower()).split())
+
+
+def states_version(value: Any) -> bool:
+    """Whether *value* (one or a list) states a version somebody read, never a placeholder (pure, #6622).
+
+    A version holds a digit and does not open by saying it is unknown (``unknown (fix 7.1.0)``).
+    """
+    values = value if isinstance(value, list) else [value]
+    return any(
+        isinstance(v, (str, int, float))
+        and not isinstance(v, bool)
+        and any(c.isdigit() for c in str(v))
+        and not _NOT_READ.match(_plain_words(v))
+        for v in values
+    )
+
+
 def has_version_fact(evidence: Any) -> bool:
     """Whether *evidence* states a version fact of the reached assets (pure, #5986).
 
     A ``running_version`` or ``installed_version``, a ``fixes`` entry with ``running_versions``, or a
-    ``version_basis`` that says the version was read (any value outside :data:`INFERRED_VERSION_BASES`).
+    ``version_basis`` that says the version was read (:data:`READ_VERSION_BASES`).
     A ``fixed_version`` alone says what fixes the CVE, never what runs.
+
+    #6622: a placeholder (``unknown``, ``not read``, ``N/A``) is no version (:func:`states_version`), and a
+    ``version_basis`` saying the version was not read is believed over the version beside it.
     """
     if not isinstance(evidence, dict):
         return False
-    if any(str(evidence.get(key) or "").strip() for key in ("running_version", "installed_version")):
+    basis = _plain_words(evidence.get("version_basis"))
+    if _NOT_READ.match(basis):
+        return False
+    if any(states_version(evidence.get(key)) for key in ("running_version", "installed_version")):
         return True
     fixes = evidence.get("fixes")
-    if isinstance(fixes, list) and any(isinstance(f, dict) and f.get("running_versions") for f in fixes):
+    if isinstance(fixes, list) and any(
+        isinstance(f, dict) and states_version(f.get("running_versions")) for f in fixes
+    ):
         return True
-    basis = str(evidence.get("version_basis") or "").strip().lower()
-    return bool(basis) and basis not in INFERRED_VERSION_BASES
+    return basis in READ_VERSION_BASES
 
 
 def evidence_running_versions(evidence: Any) -> list[str]:
@@ -1464,7 +1500,6 @@ def resolve(
             cves=cves,
             macos_fixes=macos,
         )
-        out.shared_names = _shared_names(facts, keys, evidence_keys, primary_assets)
     if out.products and not narrow:
         # #4671: an asset already listed is found by its name, id and hostname first, then compared:
         # ``asset not in out.assets`` compared every listed asset field by field, 10 million pydantic
@@ -1480,25 +1515,6 @@ def resolve(
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
-
-
-def _shared_names(
-    facts: SignalFacts, keys: list[str], evidence_keys: set[str], primary_assets: PrimaryAssetIndex
-) -> list[dict[str, Any]]:
-    """#6614: the asset names of the evidence that lend no link, in the evidence's own spelling (pure).
-
-    ``PrimaryAssetIndex.named`` reads every key of the signal, so a device id beside a shared name settles it.
-    """
-    lent = {k: held for k, held in primary_assets.named(keys)[1].items() if k in evidence_keys}
-    if not lent:
-        return []
-    spelled: dict[str, str] = {}
-    for value in [*_evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS), facts.subject_ref]:
-        spelled.setdefault(stable_key(value), str(value).strip())
-    return [
-        {"name": spelled.get(k, k), "assets": held.assets, "primary_asset_keys": list(held.primary_asset_keys)}
-        for k, held in lent.items()
-    ]
 
 
 def _asset_bucket(asset: Any) -> tuple[str, str, str]:
@@ -1905,7 +1921,7 @@ def _primary_assets_of(
     names |= {g.lower() for g in resolution.groups}
     named = {n.lower() for n in resolution.named_primary_assets}
     # #2680: a hop reached only by a bare OS family reference is a possible exposure, never a
-    # running product: it sets no scope criticality.
+    # running product: it sets no scope criticality. #6610: a device the evidence names is not one.
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
@@ -1922,17 +1938,13 @@ def _primary_assets_of(
     return out
 
 
-def _shared_name_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
-    """#6614: the criticality of each primary asset only a shared asset name would reach (pure).
+def _fixed_build_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
+    """The criticality of each primary asset a named device already at the CVE's fix reaches (#6610, pure).
 
-    It sets no scope criticality; it only says whether the signal waits for a person instead of the watchlist.
+    Such a hop (``fixed_build``) sets no scope criticality; it only says why the signal waits for a person.
     """
-    linked = {str(k) for shared in resolution.shared_names for k in shared["primary_asset_keys"]}
+    linked = {str(h["primary_asset_key"]) for h in resolution.primary_assets if h.get("fixed_build")}
     return [p.criticality for p in profile.primary_assets if " ".join(p.name.split()).casefold()[:200] in linked]
-
-
-#: #6614: a name several assets share, where only an asset the signal does not single out has a primary asset.
-ASSET_NAME_SHARED_CODE = "asset_name_shared"
 
 
 def _threshold_source(policy: Any) -> str:
@@ -2381,20 +2393,6 @@ def decide(
             record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
 
-    if resolution.shared_names:
-        record["reconcile"]["shared_asset_names"] = resolution.shared_names
-
-    def shared_name_hold() -> Decision:
-        """#6614: the link of another asset of the same name is never lent, nor is it hidden: a person validates."""
-        shared = resolution.shared_names[0]
-        return done(
-            "to_validate",
-            f"asset name shared: {shared['name']} is the name of {shared['assets']} inventory assets, and the signal "
-            "does not identify the one linked to a primary asset",
-            code=ASSET_NAME_SHARED_CODE,
-            params={"name": str(shared["name"]), "assets": int(shared["assets"])},
-        )
-
     if contradicted:
         others = [c for c in contradicted if c != "this signal"]
         code = "contradicted_by_signals" if others else "contradicted_by_evidence"
@@ -2499,9 +2497,6 @@ def decide(
                 "no primary asset depends on this organization",
                 code="no_dependency",
             )
-        if resolution.shared_names:
-            # #6614: the inventory holds the name, several times: never "not in the inventory".
-            return shared_name_hold()
         # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
         unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
         # #6136: a bare repository name two inventory repositories carry is named with its candidates.
@@ -2790,14 +2785,27 @@ def decide(
                 "no internet-facing asset, and the policy requires internet exposure",
                 code="internet_exposure_required",
             )
-    # #6614: whether only the primary asset of another asset of the same name would pass the rules below.
-    lent = _shared_name_criticalities(profile, resolution)
-    shared_name_only = (
-        bool(lent)
-        and _rank(_highest([*(c for _, c in pa_rows), *lent])) >= _rank(policy.min_primary_asset_criticality)
-        and _rank(_highest([criticality, *lent])) >= _rank(threshold)
+    # #6610: whether only the primary assets of named devices already at the fix would pass the rules below.
+    fixed_build = _fixed_build_criticalities(profile, resolution)
+    fixed_build_only = (
+        bool(fixed_build)
+        and _rank(_highest([*(c for _, c in pa_rows), *fixed_build])) >= _rank(policy.min_primary_asset_criticality)
+        and _rank(_highest([criticality, *fixed_build])) >= _rank(threshold)
         and (bool(held) or not policy.require_risk_scenario)
     )
+
+    def fixed_build_hold() -> Decision:
+        """#6610: the source says the device is affected, its reported OS version says it is fixed: a person validates."""
+        return done(
+            "to_validate",
+            "version not verified: the source names the device, whose reported OS version is at or above the CVE's fix",
+            code="version_not_verified",
+            params={
+                "assets": len({h["asset"] for h in resolution.primary_assets if h.get("fixed_build")}),
+                "kind": "fixed_build",
+            },
+        )
+
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
         basis = _primary_asset_basis(sources, best)
@@ -2820,8 +2828,8 @@ def decide(
             pa_check["from"] = "owned_domain"
             pa_check["domains"] = list(resolution.domains)
         checks.append(pa_check)
-        if not passed and shared_name_only:
-            return shared_name_hold()
+        if not passed and fixed_build_only:
+            return fixed_build_hold()
         if not passed:
             return done(
                 "watchlist",
@@ -2842,8 +2850,8 @@ def decide(
                 params={"note": scenarios.note},
             )
     if not criticality:
-        if shared_name_only:
-            return shared_name_hold()
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality unknown, below the scope threshold {threshold}",
@@ -2851,8 +2859,8 @@ def decide(
             params={"threshold": threshold},
         )
     if _rank(criticality) < _rank(threshold):
-        if shared_name_only:
-            return shared_name_hold()
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality {criticality} below the scope threshold {threshold}",

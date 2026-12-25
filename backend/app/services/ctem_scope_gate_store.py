@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select, text, union_all, update
+from sqlalchemy import func, inspect, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
@@ -3299,6 +3299,13 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 _EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
+async def _reread_expired(db: AsyncSession, row: Any) -> None:
+    """#6622: *row* read again when the savepoint just rolled back expired it, so its state can still be read."""
+    state = inspect(row, raiseerr=False)
+    if state is not None and state.expired_attributes:
+        await db.refresh(row)
+
+
 async def _decide_and_open(
     db: AsyncSession,
     row: CtemSignal,
@@ -3316,6 +3323,8 @@ async def _decide_and_open(
     from app.services import ctem_case_loop
 
     started = time.monotonic()
+    # Read now: a savepoint rolled back on a database error expires the row (#6622).
+    row_id = getattr(row, "id", "?")
     try:
         async with db.begin_nested():
             await evaluate(db, row, remote_reads=remote)
@@ -3324,18 +3333,20 @@ async def _decide_and_open(
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
-            getattr(row, "id", "?"),
+            row_id,
             exc_info=True,
         )
+        await _reread_expired(db, row)
         try:
             async with db.begin_nested():
                 await evaluate(db, row, remote_reads=False)
         except Exception:
             logger.warning(
                 "CTEM scope gate not run on signal %s; it stays new for the scheduled recheck",
-                getattr(row, "id", "?"),
+                row_id,
                 exc_info=True,
             )
+            await _reread_expired(db, row)
             recorded(None)
             return pending
     verdict = signals.verdict_of(row.state)
@@ -3350,7 +3361,8 @@ async def _decide_and_open(
         timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
         pending.items.clear()
-        logger.warning("CTEM case not opened for signal %s; the sweep retries", getattr(row, "id", "?"), exc_info=True)
+        logger.warning("CTEM case not opened for signal %s; the sweep retries", row_id, exc_info=True)
+        await _reread_expired(db, row)
     recorded(verdict)
     return pending
 
@@ -4771,8 +4783,8 @@ async def recheck_held(
 
     Run after a primary-asset link sync or an endpoint software change completes:
     a signal held by ``primary_asset_below_policy``, ``criticality_unknown`` or
-    ``below_scope_threshold`` (or waiting on ``asset_name_shared``, #6614) whose decision predates the change is
-    decided again, *batch* per call, oldest first. Idempotent: a decided signal's
+    ``below_scope_threshold`` whose decision predates the change is decided
+    again, *batch* per call, oldest first. Idempotent: a decided signal's
     ``updated_at`` moves past *since*, so the next call skips it. A signal the
     gate confirms waits for the case sweep (one case per fix key). The caller commits.
     *prefetched*: a caller deciding inside a savepoint ran :func:`prefetch_held` before it (#2781).
@@ -5507,19 +5519,13 @@ async def count_source_unmatched(db: AsyncSession, *, organization_id: uuid.UUID
 
 def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
     """The selection of :func:`recheck_held`, shared with its count (#4206)."""
-    from sqlalchemy import and_, or_
-
     # The held reasons are filtered in SQL before the limit: watchlist rows held for
     # another reason never take the batch from the scope-held ones (#1591 S3 review).
-    reason = CtemSignal.decision["reason_code"].as_string()
     return (
         CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "watchlist",
         CtemSignal.updated_at < since,
-        or_(
-            and_(CtemSignal.state == "watchlist", reason.in_(HELD_BY_SCOPE)),
-            # #6614: a link moved, or assets of one name merged, can settle which of them the signal names.
-            and_(CtemSignal.state == "to_validate", reason == gate.ASSET_NAME_SHARED_CODE),
-        ),
+        CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
         # #6360: a signal a rollback retracted is decided again by a new sighting only, never by a sync.
         not_rolled_back(),
     )
