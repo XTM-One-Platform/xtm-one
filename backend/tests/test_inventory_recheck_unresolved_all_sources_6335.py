@@ -207,7 +207,7 @@ async def test_the_sync_passes_its_written_products_and_own_source(monkeypatch: 
         seen.update(products=products, **kw)
         return {"case": 1}
 
-    async def _unmatched(_db: Any, _source: str) -> dict[str, int]:
+    async def _unmatched(_db: Any, _source: str, **_kw: Any) -> dict[str, int]:
         return {}
 
     async def _track(_name: str, _settings: Any, work: Any) -> Any:
@@ -230,5 +230,6 @@ async def test_the_sync_passes_its_written_products_and_own_source(monkeypatch: 
         versions=[],
         written=[CHROME],
     )
-    assert seen == {"products": [], "written": [CHROME], "exclude_source": "defender"}
+    assert (seen["products"], seen["written"], seen["exclude_source"]) == ([], [CHROME], "defender")
+    assert seen["stored"] is None  # nothing owed: the products of the read alone
     assert result["signal_recheck"]["versions"] == {"case": 1}

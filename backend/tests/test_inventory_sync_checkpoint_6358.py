@@ -234,6 +234,65 @@ async def test_the_next_run_drains_the_recheck_a_cut_left(run_stubs: dict[str, A
     assert sync.last_result["phases"]["read_seconds"] >= 0
 
 
+VERSION_DEBT = {
+    "since": "2026-12-20T05:17:00+00:00",
+    "after": ["2026-12-01T00:00:00+00:00", str(uuid.UUID(int=7))],
+    "again": False,
+}
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_changed_no_software_takes_the_version_recheck_owed(
+    monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis
+) -> None:
+    """#6607: the flag clears only once the candidates ran out."""
+    from app.services import ctem_scope_gate_store
+
+    seen: list[Any] = []
+    ends = False
+
+    async def stored_products(_db: Any, *, source: str, **_kw: Any) -> tuple[list[str], list[str]]:
+        assert source == "defender"
+        return ["Google Chrome"], ["Google Chrome", "macOS"]
+
+    async def recheck(_db: Any, *, matcher: Any, **_kw: Any) -> dict[str, int]:
+        seen.append((matcher.after, matcher.products, matcher.written))
+        matcher.exhausted, matcher.unfinished = ends, not ends
+        return {}
+
+    monkeypatch.setattr(ctem_scope_gate_store, "stored_products", stored_products)
+    monkeypatch.setattr(ctem_scope_gate_store, "recheck_version_unverified", recheck)
+    sync = _sync(last_result={"version_recheck_pending": dict(VERSION_DEBT)})
+    assert await osync.run_due_syncs(cast(Any, _Db(sync, overdue_rows=[])), now=NOW) == 1
+    after = (datetime(2026, 12, 1, tzinfo=UTC), uuid.UUID(int=7))
+    assert seen[0] == (after, ["Google Chrome"], ["Google Chrome", "macOS"])
+    assert "software_changed" not in sync.last_result
+    assert sync.last_result["version_recheck_pending"] == VERSION_DEBT
+
+    ends = True
+    sync.next_run_at = NOW
+    assert await osync.run_due_syncs(cast(Any, _Db(sync, overdue_rows=[])), now=NOW) == 1
+    assert "version_recheck_pending" not in sync.last_result
+
+
+@pytest.mark.asyncio
+async def test_a_provider_error_keeps_the_version_recheck_owed(
+    monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis
+) -> None:
+    from app.services.inventory import platform_import as imp
+
+    async def failed_read(_db: Any, **_kw: Any) -> tuple[SimpleNamespace, None]:
+        plan = _plan()
+        plan.error = "Defender answered 500"
+        return plan, None
+
+    monkeypatch.setattr(imp, "preview_import", failed_read)
+    sync = _sync(last_result={"version_recheck_pending": dict(VERSION_DEBT)})
+    assert await osync.run_due_syncs(cast(Any, _Db(sync, overdue_rows=[])), now=NOW) == 1
+    assert sync.last_result["error"] == "Defender answered 500"
+    assert sync.last_result["version_recheck_pending"] == VERSION_DEBT
+
+
 @pytest.mark.asyncio
 async def test_the_signal_side_stops_on_its_wall_budget_and_stays_owed(
     monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis

@@ -75,6 +75,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.
+  The source, version and held rechecks due in a run share its 240 s
+  (`RECHECK_WALL_SECONDS`, #6607): each gets an equal part of the time left when
+  it starts, and the time one leaves unused goes to those that were cut. The held
+  and version rechecks stay owed the same way (`held_recheck_pending`,
+  `version_recheck_pending`) when they are cut by the time or the round cap, fail
+  or are interrupted, and the pass then reads `partial`. `version_recheck_pending`
+  holds a position, never a list of products: `since` (the signals decided before
+  it are to decide), `after` (the last candidate read) and `again` (software was
+  written while it was owed). The next run takes it even when it changed no
+  software, on the products of its source in the stored inventory (the operating
+  systems of its devices included) and those of its own read, from that position;
+  when the candidates run out and `again` is set, it goes over them once more from
+  the oldest. A frequent read therefore never sends it back before it reached the
+  end.
   A run cut under the recheck (#4329: a worker shutdown cancels it, its
   connection closes inside a savepoint) ends there instead of logging a recheck
   warning: its writes roll back, the sync row records `interrupted: true`,
