@@ -719,6 +719,20 @@ async def reads_with_access(
     return out
 
 
+def remediating_products(relations: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    """#6609: the ``(product, version)`` of each Software in *relations* that names both, each once (pure)."""
+    from app.services.ctem_fixed_version import parse_version
+
+    out: list[tuple[str, str]] = []
+    for rel in relations:
+        node = (rel or {}).get("from") or {}
+        name = " ".join(str(node.get("name") or "").split())[:200]
+        version = str(node.get("version") or "").strip()[:100]
+        if name and version and parse_version(version) is not None and (name, version) not in out:
+            out.append((name, version))
+    return tuple(out)
+
+
 def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
     """#2829: the versions of the Software in *relations* (``remediates``), each once, in order (pure)."""
     from app.services.ctem_fixed_version import parse_version
@@ -806,14 +820,19 @@ def _relations(data: Any) -> list[dict[str, Any]]:
     return [(e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []]
 
 
+#: What :func:`read_cve_fixes` answers: the versions, their source and, for a Software, the products they are of.
+type CveFixes = tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]
+
+
 async def read_cve_fixes(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
-) -> tuple[tuple[str, ...], str] | None:
+) -> CveFixes | None:
     """#2829: ``(fixed versions, source)`` OpenCTI holds on *cves*; ``None`` when OpenCTI fails.
 
     The Software versions that ``remediates`` the vulnerabilities first (one per release
     branch when several, #2777), else the versions a Course of Action names; the source
-    says which (``opencti_remediates``, ``course_of_action``, ``none`` when neither).
+    says which (``opencti_remediates``, ``course_of_action``, ``none`` when neither). #6609: the Software
+    answer carries a third part, the ``(product, version)`` pairs, so a fix keeps the product it is of.
     """
     from app.integrations.providers.opencti._common import _graphql
     from app.services.ctem_metrics_collector import _fg
@@ -841,9 +860,10 @@ async def read_cve_fixes(
     if err:
         logger.info("CTEM scope gate: OpenCTI remediating software unavailable: %s", err)
         return None
-    versions = remediating_versions(_relations(data))
+    relations = _relations(data)
+    versions = remediating_versions(relations)
     if versions:
-        return tuple(versions), FIX_SOURCE_REMEDIATES
+        return tuple(versions), FIX_SOURCE_REMEDIATES, remediating_products(relations)
     data, err = await _graphql(client, base_url, headers, _OCTI_CVE_FIX_COURSES, {"to": ids, "first": MAX_RELATIONS})
     if err:
         logger.info("CTEM scope gate: OpenCTI courses of action unavailable: %s", err)
@@ -902,7 +922,7 @@ async def cve_scores(
 
 async def cve_fixes(
     db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
-) -> tuple[tuple[tuple[str, ...], str], str]:
+) -> tuple[CveFixes, str]:
     """#2829: ``((fixed versions, source), how the read went)`` for *cves*, read with *reader*'s own access.
 
     *release* as :func:`cve_software`.

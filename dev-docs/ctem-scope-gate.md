@@ -270,6 +270,21 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   device with no full build, or on a line no fix names, stays family-only and
   unverified (`version_not_verified`). The rule bump makes the lookup retry pass
   decide the held backlog again.
+- macOS against the fix (#6609, version rule 6609): the release line of macOS is
+  its major number (`10.x` before macOS 11). A reference to macOS itself (the bare
+  family or its CPE, `names_macos`) compares the `os_version` of each device
+  (`27.0.1 (26A434)`, Defender's `Tahoe 26.5`) with the fix of that major: `26.5.2`
+  with `26.7.2`, never with `27.2` or `15.8.4`. Below it the hop is `below_fix`; at
+  or above it the hop stays, marked `version_not_affected`, and the device counts in
+  `not_affected` of the totals. A major no fix names, or a named version whose missing
+  number would decide (`Tahoe 26.7` against `26.7.2`), is unknown. The case versions
+  (`FixResolver`) and the CPE path use the same functions (`ctem_fixed_version`).
+  Only the fixes of macOS are compared (`macos_fixes`): one CVE often covers iOS,
+  Safari and macOS on the same major number, so a fix that names no product counts
+  only when macOS is the signal's only product. With none, the upper bounds of the
+  macOS entries of `evidence.software_versions` are read. A sync that changes
+  `os_version` alone rechecks the parked signals naming that OS
+  (`version_recheck_products`).
 
 ## 2. Reconcile
 
@@ -349,7 +364,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `reach(..., fixed_version=...)`. The decision records
    `reconcile.fixed_versions`, `reconcile.fixed_version_source` (`evidence`,
    `opencti_remediates`, `course_of_action`, `none`) and `reconcile.fix_lookup`
-   (`null` when not taken). With no fix known anywhere the signal stays
+   (`null` when not needed). A fix the decision needs that no cache holds, on a
+   pass that takes no remote read, is `not read` (#6609): the decision is
+   incomplete, so a re-sighting keeps the verdict taken with the fix, and a
+   sighting that changed a gate field makes the signal due for a decision with
+   its reads. With no fix known anywhere the signal stays
    `version_not_verified` as before; a fix read that failed marks the held
    decision `incomplete` and `recheck_lookup_failed` retries it, and a
    `version_not_verified` decision with no `fixed_version_source` (taken by a

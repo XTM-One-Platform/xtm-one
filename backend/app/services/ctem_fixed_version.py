@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 
 #: Reason recorded on a member OpenCTI does not relate to the declared version.
@@ -244,6 +245,108 @@ def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
     lines = release_lines(known)
     own = [f for f in known if lines[f] == head[: len(lines[f])]]
     return max(own, key=lambda f: parse_version(f) or ()) if own else None
+
+
+#: #6609: the marketing names of macOS releases an OpenCTI Software or a Defender label may carry.
+_MACOS_RELEASES = (
+    "tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina|mojave|high sierra|sierra|el capitan|yosemite|mavericks"
+)
+_MACOS_WORDS = r"(?:apple\s+)?(?:mac\s?os(?:\s+x)?|os\s+x)"
+#: #6609: a reference naming macOS itself: a release name, a version or a closing range may follow, no other word
+#: (``macOS Server`` and ``Safari for macOS`` are other products).
+_MACOS_PRODUCT = re.compile(rf"{_MACOS_WORDS}(?:\s+(?:{_MACOS_RELEASES}))?(?:\s+\d+(?:\.\d+)*)?(?:\s*[(\[<>=].*)?")
+#: #6609: ``26.5.2``, ``27.0.1 (26A434)`` (Intune), ``Tahoe 26.5`` (Defender), ``macOS 26.5.2``.
+_MACOS_VERSION = re.compile(
+    rf"(?:{_MACOS_WORDS}\s+)?(?P<name>[a-z]+(?:\s[a-z]+)?\s+)?(?P<version>\d+(?:\.\d+){{0,3}})(?:\s*\([^()]*\))?"
+)
+#: #6609: what :func:`macos_status` answers for a version below the fix of its release line, or at or above it.
+MACOS_BELOW_FIX = "below_fix"
+MACOS_FIXED = "fixed"
+
+
+@lru_cache(maxsize=65536)
+def names_macos(product: str | None) -> bool:
+    """Whether *product* (a name or a CPE) is macOS itself, whatever its version (pure, #6609)."""
+    text = str(product or "").strip().lower()
+    if text.startswith("cpe:"):
+        parts = text.removeprefix("cpe:2.3:").removeprefix("cpe:/").split(":")
+        return parts[:2] == ["o", "apple"] and len(parts) > 2 and parts[2] in {"macos", "mac_os", "mac_os_x"}
+    return _MACOS_PRODUCT.fullmatch(" ".join(text.replace("_", " ").split())) is not None
+
+
+@lru_cache(maxsize=4096)
+def macos_version(value: str | None) -> tuple[str, bool] | None:
+    """``(dotted version, whether it is complete)`` of a reported macOS version, ``None`` when unreadable (pure, #6609).
+
+    The build in brackets is left out: ``26.7 (25G56)`` is 26.7, never 26.7.25. A named form of fewer than three
+    numbers (Defender's ``Tahoe 26.7``) and a bare major leave numbers out: they are not complete.
+    """
+    match = _MACOS_VERSION.fullmatch(" ".join(str(value or "").lower().split()))
+    if match is None:
+        return None
+    version = match["version"]
+    numbers = version.count(".") + 1
+    return version, numbers >= 3 or (numbers == 2 and not match["name"])
+
+
+def _macos_line(version: str) -> tuple[int, ...]:
+    """The release line of a dotted macOS version: its major number, ``10.x`` for the releases before macOS 11."""
+    parts = tuple(int(p) for p in version.split("."))
+    return parts[:2] if parts[0] == 10 else parts[:1]
+
+
+def macos_line_fix(version: str | None, fixes: Iterable[str]) -> str | None:
+    """The fix of *fixes* on the release line of a macOS *version*, ``None`` when no fix names it (pure, #6609).
+
+    ``26.5.2`` takes ``26.7.2``, never ``27.2`` nor ``15.8.4``. Several fixes of one line (several CVEs) are all
+    needed: the highest one.
+    """
+    read = macos_version(version)
+    if read is None:
+        return None
+    line = _macos_line(read[0])
+    own = {f: known[0] for f in fixes if (known := macos_version(f)) is not None and _macos_line(known[0]) == line}
+    return max(own, key=lambda f: parse_version(own[f]) or ()) if own else None
+
+
+def macos_status(version: str | None, fixes: Iterable[str]) -> str:
+    """How a reported macOS *version* stands on the fix of its release line (pure, #6609).
+
+    :data:`MACOS_BELOW_FIX`, :data:`MACOS_FIXED`, or ``""`` when it is not known: an unreadable version, a line
+    no fix names, or an incomplete version whose missing number would change the answer (``Tahoe 26.7``
+    against ``26.7.2``).
+    """
+    read = macos_version(version)
+    fix = macos_line_fix(version, fixes)
+    known = macos_version(fix) if fix is not None else None
+    if read is None or known is None:
+        return ""
+    number, complete = read
+    if (compare_versions(number, known[0]) or 0) >= 0:
+        return MACOS_FIXED
+    if complete:
+        return MACOS_BELOW_FIX
+    # The numbers left out may be anything: below only when they cannot reach the fix.
+    given = [int(p) for p in number.split(".")]
+    return MACOS_BELOW_FIX if given < [int(p) for p in known[0].split(".")][: len(given)] else ""
+
+
+def macos_versions(versions: Iterable[str]) -> list[str]:
+    """The readable macOS *versions* one device reports, the incomplete ones left out when a complete one is known."""
+    read = [(v, known[1]) for v in versions if (known := macos_version(v)) is not None]
+    return [v for v, complete in read if complete] or [v for v, _complete in read]
+
+
+def macos_device_status(versions: Iterable[str], fixes: Iterable[str]) -> str:
+    """:func:`macos_status` of a device over every version its sources report (pure, #6609).
+
+    One version below its fix is below; fixed only when every version is at or above its fix; else ``""``.
+    """
+    known = list(fixes)
+    states = {macos_status(v, known) for v in macos_versions(versions)}
+    if MACOS_BELOW_FIX in states:
+        return MACOS_BELOW_FIX
+    return MACOS_FIXED if states == {MACOS_FIXED} else ""
 
 
 def fixes_of_product(value: Any) -> list[str]:
