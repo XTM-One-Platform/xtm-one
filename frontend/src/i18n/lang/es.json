@@ -20075,6 +20075,7 @@
   "{threshold}, scope default": "{threshold}, valor por defecto del alcance",
   "{threshold}, set by the prioritization policy": "{threshold}, fijado por la política de priorización",
   "None: no inventory link reaches a primary asset": "Ninguno: ningún vínculo del inventario alcanza un activo primario",
+  "None counted: several assets share this name": "Ninguno contabilizado: varios activos comparten este nombre",
   "group {group}": "grupo {group}",
   "Primary assets named": "Activos primarios nombrados",
   "{primary} (role: {roles})": "{primary} (rol: {roles})",
@@ -25228,5 +25229,7 @@
   "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}": "{count, plural, one {# comprobación sin ejecutar: se alcanzó un límite.} other {# comprobaciones sin ejecutar: se alcanzó un límite.}}",
   "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}": "{count, plural, one {# comprobación sin ejecutar: se alcanzó el límite por ciclo.} other {# comprobaciones sin ejecutar: se alcanzó el límite por ciclo.}}",
   "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}": "{count, plural, one {# comprobación sin ejecutar: se alcanzó el límite diario o mensual.} other {# comprobaciones sin ejecutar: se alcanzó el límite diario o mensual.}}",
-  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# comprobación sin ejecutar: el modelo no tiene precio.} other {# comprobaciones sin ejecutar: el modelo no tiene precio.}}"
+  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, one {# comprobación sin ejecutar: el modelo no tiene precio.} other {# comprobaciones sin ejecutar: el modelo no tiene precio.}}",
+  "Decided again once your inventory or a new sighting tells these assets apart": "Se decide de nuevo cuando su inventario o un nuevo avistamiento distinga estos activos",
+  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{assets, plural, one {# activo se llama} other {# activos se llaman}} {name}, y la señal no indica si se trata del vinculado a un activo primario"
 }
