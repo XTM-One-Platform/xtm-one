@@ -20,6 +20,8 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.ctem_case import REMEDIATION_KINDS
+
 #: ``sync.origin`` of a ticket the sync opened itself.
 CREATED = "created"
 #: ``sync.origin`` of a ticket written elsewhere and linked to the case (relink, adopt, recorded by hand).
@@ -81,6 +83,29 @@ def body_digest(text: str) -> str:
 
 # --- What a new text would drop ------------------------------------------------------------
 
+#: How a remediation kind reads on a ticket (#5688); any other kind is humanised by :func:`humanize`.
+REMEDIATION_WORDS = {
+    "upgrade": "Upgrade",
+    "patch": "Apply the patch",
+    "config": "Change the configuration",
+    "course_of_action": "Apply the course of action",
+    "manual": "Manual fix",
+    "restore_control": "Restore the control",
+    "restore_coverage": "Restore the coverage",
+}
+
+
+def humanize(value: object) -> str:
+    """A machine value in words (#5688): ``control_decay`` reads ``Control decay`` (pure)."""
+    text = " ".join(str(value or "").replace("_", " ").split())
+    return text[:1].upper() + text[1:]
+
+
+def fix_words(kind: object) -> str:
+    """The words of a remediation *kind* on the Fix line of a ticket (pure)."""
+    return REMEDIATION_WORDS.get(str(kind or ""), humanize(kind))
+
+
 _LINK = re.compile(r"\[((?:\\.|[^\]\\\n])+)\]\(\S+?\)")
 _ESCAPED = re.compile(r"\\([\[\]\\])")
 _MARKER = re.compile(r"^(?:#{1,6}|[-*\u2022]|\d{1,4}[.)])\s+")
@@ -88,11 +113,8 @@ _ASSETS_LABEL = "affected assets: "
 _MORE = re.compile(r"\s*\(\+\d+ more\)$")
 _SEVERITY = r"severity: (?:p\d|not set)(?: \([^)]*\))?"
 _DUE = r"due \(sla\): \d{4}-\d\d-\d\d(?: \(breached\))?"
-_KINDS = (
-    r"upgrade|patch|config|course_of_action|manual|restore_control|restore_coverage|close_exposure"
-    r"|apply the patch|change the configuration|apply the course of action|manual fix|restore the control"
-    r"|restore the coverage|close exposure"
-)
+#: Every kind the model knows, as a Fix line named it before #5688 (the raw kind) and names it since (#6608).
+_KINDS = "|".join(re.escape(words.casefold()) for kind in REMEDIATION_KINDS for words in (kind, fix_words(kind)))
 #: The lines the sync itself writes, in the current format and in the one before #5688, whatever their values.
 _OWN_LINES = tuple(
     re.compile(pattern)
@@ -105,7 +127,10 @@ _OWN_LINES = tuple(
         r"trigger: [a-z_]+",
         _SEVERITY + r"(?: \| " + _DUE + r")? \| trigger: [a-z ]+",
         r"fix: (?:" + _KINDS + r")(?: to \S+)?",
+        r"target version: \S+",
         r"the fix is applied on every affected asset; xtm one re-tests it and closes the case\.",
+        r"the approved steps are done; xtm one then checks the case again\.",
+        r"the approved steps are on the case\.",
         r"(?:case and loop trace|open the case in xtm one)(?:: \S+)?",
         r"\(?the remaining steps are on the case\.\)?",
         r"and \d+ more \(listed on the case\)|\d+ more assets in the attached csv \(\d+ in all\)\.",
