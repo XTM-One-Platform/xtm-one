@@ -177,8 +177,7 @@ async def test_spend_limits_carry_the_module_analyst_row_with_its_spend(monkeypa
             await module_analyst_budget.book(
                 db,
                 now=NOW,
-                reserved_tokens=0,
-                reserved_cost=Decimal(0),
+                hold_id=uuid.uuid4(),
                 spent_tokens=22_600,
                 spent_cost=Decimal("0.108"),
             )

@@ -290,14 +290,17 @@ async def _record_module_check_report(
     from sqlalchemy import select
 
     from app.models.health_cycle import HealthCycleRun
-    from app.models.health_module_analyst import HealthModuleCheckReport
     from app.services.health.access import WRITE_REFUSED
     from app.services.health.check_reports import (
+        MAX_CHECKS,
         CheckReportError,
         apply_verdicts,
         check_logic_version,
         clean_checks,
-        counts,
+        locked_report,
+        merge_entries,
+        playbook_check_ids,
+        write_entries,
     )
 
     # The module checker's own write, inside its own cycle (section 13.6).
@@ -322,30 +325,30 @@ async def _record_module_check_report(
         raise RefusalError(_NOT_IN_CYCLE_REPORT)
     module = await _module_registration(db, cycle.target_id)
     now = datetime.now(UTC)
-    started = _parse_time(started_at)
+    # One report per cycle, merged by check id: the newest verdict on a check wins (#6606).
+    row, created = await locked_report(db, cycle_id=reader.cycle_id, registration_id=cycle.target_id, module=module)
+    stored = list(row.checks or [])
+    if len({str(entry.get("id")) for entry in stored} | {v.check for v in verdicts}) > MAX_CHECKS:
+        await db.rollback()
+        raise RefusalError(f"Error: a report holds at most {MAX_CHECKS} checks.")
     finding_ids, findings = await apply_verdicts(
         db, module=module, registration_id=cycle.target_id, verdicts=verdicts, now=now
     )
     logic = check_logic_version(module)
-    entries = [v.as_entry(fid, logic) for v, fid in zip(verdicts, finding_ids, strict=True)]
-    tally = counts(verdicts)
-    row = (
-        await db.execute(select(HealthModuleCheckReport).where(HealthModuleCheckReport.cycle_id == reader.cycle_id))
-    ).scalar_one_or_none()
-    created = row is None
-    if row is None:
-        row = HealthModuleCheckReport(registration_id=cycle.target_id, cycle_id=reader.cycle_id, module=module)
-        db.add(row)
-    # One report per cycle: a second call replaces it.
-    row.started_at, row.finished_at, row.checks = started, now, entries
-    row.passed, row.warned, row.failed, row.not_run = (
-        tally["passed"],
-        tally["warned"],
-        tally["failed"],
-        tally["not_run"],
-    )
+    entries = merge_entries(stored, [v.as_entry(fid, logic) for v, fid in zip(verdicts, finding_ids, strict=True)])
+    tally = write_entries(row, entries)
+    row.started_at, row.finished_at = row.started_at or _parse_time(started_at), now
     await db.commit()
-    return json.dumps({"report_id": str(row.id), "created": created, **tally, "findings": findings})
+    reported = {str(entry.get("id")) for entry in entries}
+    return json.dumps(
+        {
+            "report_id": str(row.id),
+            "created": created,
+            **tally,
+            "findings": findings,
+            "not_reported": [check for check in playbook_check_ids(module) if check not in reported],
+        }
+    )
 
 
 def _parse_time(value: str) -> Any:
@@ -424,8 +427,8 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="record_module_check_report",
             description=(
-                "End your round: every playbook check with its verdict and evidence; recommendation on warn and "
-                "fail, reason on not_run. Warn or fail opens its agentic finding, pass resolves it."
+                "Store verdicts as reached, in the same turn as your next reads; the newest per check wins. "
+                "Recommendation on warn/fail, reason on not_run. Warn/fail opens its finding, pass resolves it."
             ),
             input_schema={
                 "type": "object",

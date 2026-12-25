@@ -29,6 +29,7 @@ from app.services.builtin_tools.health_orchestrator import _cycle_item
 from app.services.health import cycles
 from app.services.health import module_analyst_budget as mab
 from app.services.health import module_analyst_ceiling as mac
+from app.services.health.check_reports import playbook_check_ids
 from app.services.health.settings import HealthModuleAnalystSettings
 from tests.health_support import health_database, make_user
 
@@ -106,8 +107,8 @@ async def _ended_round(
                         module="opencti",
                         started_at=now,
                         finished_at=now,
-                        checks=[{"id": "platform_errors", "verdict": "pass"}],
-                        passed=1,
+                        checks=[{"id": check, "verdict": "pass"} for check in playbook_check_ids("opencti")],
+                        passed=len(playbook_check_ids("opencti")),
                         warned=0,
                         failed=0,
                         not_run=0,
@@ -143,9 +144,10 @@ async def test_a_round_stopped_by_its_ceiling_reads_budget_reached(
     monkeypatch: pytest.MonkeyPatch, code: str, report: bool
 ) -> None:
     # A report stored before the refused call stays recorded: the ceiling is said all the same (12.5).
+    # A round stopped before its first verdict gets its report from the server (#6606).
     cycle, item, card = await _ended_round(monkeypatch, report=report, refusal=code)
     assert (cycle.status, cycle.stop_reason) == ("budget_reached", code)
-    assert (card.status, card.report_recorded) == ("budget_reached", report)
+    assert (card.status, card.report_recorded) == ("budget_reached", True)
     assert item["status"] == card.status
     assert {"what": "budget", "reason": code} in item["digest"]["skipped"]
 

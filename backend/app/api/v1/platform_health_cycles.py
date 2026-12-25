@@ -356,10 +356,12 @@ async def list_module_check_reports(
     """The latest check report per registration of *module* (section 13.6, administrators).
 
     Stored rows only, no model: readable with AI off. A registration whose checker never
-    stored a report is absent; a module of another mode answers 404.
+    stored a report is absent, a round still running keeps the previous report; a module of
+    another mode answers 404.
     """
     from app.api.v1.platform_health_findings import ANALYST_MODULES, present_modules
     from app.models.health_module_analyst import HealthModuleCheckReport
+    from app.services.health.check_reports import open_cycle_ids
     from app.services.health.run_as import run_as_state
 
     if module not in ANALYST_MODULES or module not in present_modules():
@@ -368,7 +370,10 @@ async def list_module_check_reports(
     rows = (
         await db.execute(
             select(HealthModuleCheckReport)
-            .where(HealthModuleCheckReport.module == module)
+            .where(
+                HealthModuleCheckReport.module == module,
+                HealthModuleCheckReport.cycle_id.not_in(open_cycle_ids()),
+            )
             .order_by(HealthModuleCheckReport.registration_id, HealthModuleCheckReport.finished_at.desc())
             .distinct(HealthModuleCheckReport.registration_id)
         )

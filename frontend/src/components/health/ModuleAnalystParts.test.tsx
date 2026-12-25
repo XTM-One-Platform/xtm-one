@@ -128,6 +128,8 @@ describe("ModuleAnalystBlock", () => {
     expect(investigateRefusalKey("module_analyst_off")).toContain("Module Analyst is off");
     expect(investigateRefusalKey("no_registration")).toContain("No active registration");
     expect(investigateRefusalKey("cycle_open")).toBe("{name} is already working on this target.");
+    expect(investigateRefusalKey("ceiling_reached")).toBe("The spend limit of the module checks is reached for today or this month.");
+    expect(investigateRefusalKey("ceiling_not_set")).toBe("A spend limit of the module checks is not set.");
     expect(investigateRefusalKey("unknown_code")).toBe("{name} could not start this work.");
   });
 });

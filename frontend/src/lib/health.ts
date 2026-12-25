@@ -164,6 +164,8 @@ const REFUSAL_LABELS = {
   transient: "{name} could not check its budget. Try again shortly.",
   cycle_budget_reached: "{name}'s budget per cycle is reached.",
   month_budget_reached: "{name}'s monthly budget is reached.",
+  ceiling_reached: "The spend limit of the module checks is reached for today or this month.",
+  ceiling_not_set: "A spend limit of the module checks is not set.",
   start_failed: "{name} could not start this work.",
 } as const;
 
