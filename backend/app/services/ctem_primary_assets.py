@@ -1474,6 +1474,8 @@ class PrimaryAssetIndex:
         wanted = {k for k in (keys or []) if k}
         tails = tail_refs(software)
         refs = [(ref, is_family_word(ref)) for ref in software if ref and ref not in tails]
+        # #6610: the references when each is a bare OS family; beside a product, an unmatched device may run either.
+        os_refs = [ref for ref, _is_family in refs] if all(is_family for _ref, is_family in refs) else []
         out: list[tuple[Reacher, str]] = []
         # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
         # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
@@ -1515,6 +1517,18 @@ class PrimaryAssetIndex:
                     named = ref
                     break
             matched = named or family
+            if not matched and os_refs and wanted & reacher.keys:
+                # #6610: the source writes the OS as ``mac_os``, the record as ``macOS``: the named device runs it.
+                matched = next(
+                    (
+                        ref
+                        for ref in os_refs
+                        if family_reach_allowed(
+                            ref, reacher.os_family, repository=reacher.repository, labels=reacher.products.values()
+                        )
+                    ),
+                    "",
+                )
             if matched or wanted & reacher.keys:
                 out.append((reacher, matched))
         return out
@@ -1542,7 +1556,9 @@ class PrimaryAssetIndex:
         ``version_not_affected`` (#5238) holds when every asset of the chain runs the named product
         only at versions proven outside the CVE (at or above its fix, outside its range).
         ``family_only`` (#2680) holds when every asset of the chain is reached only by a bare OS
-        family reference (``Windows``): a possible exposure, never a running product.
+        family reference (``Windows``): a possible exposure, never a running product. #6610: a device *keys* name is
+        not family-only, unless its reported OS version is at or above the CVE's fix of its line: the source and the
+        inventory then disagree, and the hop carries ``fixed_build`` (absent otherwise) when every asset does.
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
         *titles_by_word* False (#3198, the threat path): a one-word label never reaches a multi-word
         title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
@@ -1568,12 +1584,10 @@ class PrimaryAssetIndex:
             family = bool(matched) and is_family_word(matched)
             macos = names_macos(matched)
             fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
-            if (
-                family
-                and not macos
-                and not named_keys & reacher.keys
-                and family_build_basis(reacher, matched, fixed_version=fixes) == BUILD_FIXED
-            ):
+            named = bool(named_keys & reacher.keys)
+            fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
+            fixed_build = fixed_os and named
+            if fixed_os and not macos and not named:
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
             # #6075: a row that does not carry the reference's product (one shared word, as ``Console`` for a
@@ -1587,7 +1601,6 @@ class PrimaryAssetIndex:
             else:
                 seen = [*(running_versions or ()), *(v for c in cve_ids for v in reacher.cve_versions.get(c, ()))]
                 label = self._cited_label(reacher, matched, proven, seen, titles_by_word=titles_by_word) or matched
-            fixed_os = macos and running_version_not_affected(reacher, matched, fixed_version=fixes)
             # #6609: a finding verifies an OS reference too, unless the device's own version says it is fixed. It names
             # no product, so for macOS only when the CVE names nothing else (Safari 26.5.2 is no macOS version).
             if not basis and versionable and not fixed_os and (only_macos or not macos):
@@ -1596,14 +1609,17 @@ class PrimaryAssetIndex:
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = not verified and (
-                (fixed_os and not named_keys & reacher.keys)
+                (fixed_os and not named)
                 if macos
                 else not family
                 and matched not in generic
                 and running_version_not_affected(reacher, matched, fixed_version=fixes)
             )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
-            family_only = family and not verified
+            # #6610: nor is a device the evidence names reached by the family word: the source names it, so its link to
+            # a primary asset stands, version unproven. Not when its own OS is at or above the fix (``fixed_build``),
+            # however the source writes the OS (macOS or its CPE).
+            family_only = not verified and (fixed_build or (family and not named))
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 hop = {
@@ -1625,16 +1641,21 @@ class PrimaryAssetIndex:
                     "roles": list(link.roles),
                     "via": link.via,
                 }
+                if fixed_build:
+                    hop["fixed_build"] = True
                 held = found.get(key)
                 if held is None:
                     found[key] = hop
                     continue
                 # #5238: a chain is not affected only when every asset it reaches is.
                 every_not_affected = held["version_not_affected"] and not_affected
+                every_fixed_build = bool(held.get("fixed_build")) and fixed_build
                 if _better_hop(hop, held):
                     # #6558: the whole hop is taken, so the asset and row cited are the ones the verdict comes from.
                     found[key] = held = hop
                 held["version_not_affected"] = every_not_affected
+                if not every_fixed_build:
+                    held.pop("fixed_build", None)
         rank = {s: n for n, s in enumerate(SOURCE_ORDER)}
         return sorted(
             found.values(), key=lambda h: (h["primary_asset_key"], rank.get(h["source"], 9), h["through"], h["asset"])
@@ -1699,24 +1720,30 @@ class PrimaryAssetIndex:
         counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
         #6609: a Mac at or above the fix of its line counts in ``not_affected``, the hop :meth:`reach` marks so.
         *cves* and *macos_fixes* as :meth:`reach`.
+        #6610: a device *keys* name counts in ``assets``, or in ``family_only`` when its OS is at or above the fix.
         """
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         only_macos = all(names_macos(ref) for ref in software)
         named_keys = {k for k in (keys or []) if k}
         out: dict[str, dict[str, int]] = {}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
-            family_only = bool(matched) and is_family_word(matched)
+            family = bool(matched) and is_family_word(matched)
             macos = names_macos(matched)
             fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
             named = bool(named_keys & reacher.keys)
-            if family_only and fixes and not named:
+            fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
+            if fixed_os and not macos and not named:
+                continue
+            if named:
+                family_only = fixed_os
+            elif family:
                 build = family_build_basis(reacher, matched, fixed_version=fixes)
                 if not build and (not macos or only_macos):
                     build = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
-                if build == BUILD_FIXED and not macos:
-                    continue
                 family_only = build != "below_fix"
-            fixed = macos and not named and running_version_not_affected(reacher, matched, fixed_version=fixes)
+            else:
+                family_only = False
+            fixed = fixed_os and not named
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:
                 kinds.setdefault(link.primary_asset_key, set()).add(kind)
@@ -1859,6 +1886,16 @@ def _field_text(value: Any) -> str:
 def _release_line(version: str) -> tuple[str, ...]:
     """The release line of an OS build: its first three numbers (``10.0.17763`` of ``10.0.17763.9487``)."""
     return tuple(_release_tokens(version)[:3])
+
+
+def os_at_fix(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:
+    """Whether *ref* is an operating system and *reacher* reports it at or above the CVE's fix of its line.
+
+    A bare OS family (#4282), or macOS named by its word or its CPE (#6609).
+    """
+    if names_macos(ref):
+        return macos_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
+    return family_build_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
 
 
 def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
