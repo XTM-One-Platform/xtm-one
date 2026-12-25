@@ -385,6 +385,7 @@ async def add_home_member(
     except IntegrityError:
         # A concurrent add on another replica won the home-fleet index.
         raise FleetActionRefusedError(409, f"'{agent.name}' was just added to another fleet.") from None
+    await _refresh_home_change(db, fleet.id, agent.id)
     return row
 
 
@@ -657,6 +658,7 @@ async def add_connected(
     )
     db.add(row)
     await db.flush()
+    await refresh_handovers_of_fleet(db, fleet.id)
     return row
 
 
@@ -742,6 +744,10 @@ async def remove_member(db: AsyncSession, fleet: Fleet, member_id: uuid.UUID) ->
         fleet.orchestrator_agent_id = None
     await db.delete(row)
     await db.flush()
+    if row.role == FLEET_ROLE_CONNECTED:
+        await refresh_handovers_of_fleet(db, fleet.id)
+    elif row.agent_id is not None:
+        await _refresh_home_change(db, fleet.id, row.agent_id)
     return row
 
 
@@ -797,6 +803,7 @@ async def move_member(
         await db.delete(row)
         await db.flush()
         moved = await add_home_member(db, target, agent)
+        await _refresh_home_change(db, source.id, agent.id)
     if was_orchestrator:
         source.orchestrator_agent_id = None
         await db.flush()
@@ -2086,6 +2093,35 @@ async def refresh_handovers_of_agents(db: AsyncSession, agent_ids: Iterable[uuid
     return await refresh_deprecated_handovers(db, holder_ids=ids, target_ids=ids) if ids else 0
 
 
+async def home_agent_ids(db: AsyncSession, fleet_ids: Iterable[uuid.UUID]) -> list[uuid.UUID]:
+    """The home member agents of *fleet_ids*: read before a deletion takes the rows."""
+    rows = await db.execute(
+        select(FleetMember.agent_id).where(
+            FleetMember.fleet_id.in_(list(fleet_ids)),
+            FleetMember.role == FLEET_ROLE_MEMBER,
+            FleetMember.agent_id.is_not(None),
+        )
+    )
+    return [agent_id for agent_id in rows.scalars().all() if agent_id is not None]
+
+
+async def refresh_handovers_of_fleet(db: AsyncSession, fleet_id: uuid.UUID) -> int:
+    """The connections or the life of a fleet changed: the handovers of its home members are judged again."""
+    return await refresh_handovers_of_agents(db, await home_agent_ids(db, [fleet_id]))
+
+
+async def _refresh_home_change(db: AsyncSession, fleet_id: uuid.UUID, agent_id: uuid.UUID) -> None:
+    """*agent_id* joined or left *fleet_id*: its handovers are judged again when a connection names the fleet."""
+    from sqlalchemy import or_
+
+    linked = select(FleetMember.id).where(
+        FleetMember.role == FLEET_ROLE_CONNECTED,
+        or_(FleetMember.fleet_id == fleet_id, FleetMember.target_fleet_id == fleet_id),
+    )
+    if (await db.execute(linked.limit(1))).first() is not None:
+        await refresh_handovers_of_agents(db, [agent_id])
+
+
 async def refresh_handovers_of_members(db: AsyncSession, user_ids: Iterable[uuid.UUID]) -> int:
     """People whose groups or role changed: the handovers of the agents they own are judged again."""
     ids = [i for i in user_ids if i]
@@ -2163,13 +2199,55 @@ async def deprecated_handover_targets(db: AsyncSession, agent: Agent, viewer_id:
     return sorted(lapsed, key=lambda item: (item["name"] is None, (item["name"] or "").lower(), item["id"]))
 
 
+def _listed_by_the_targets_fleet(source: Any, target: Any) -> Any:
+    """SQL: the home fleet of the agent *target* lists *source*, or its home fleet, as connected.
+
+    The target's side alone: whoever manages its fleet named the other side,
+    and takes it back by removing the link. A link on the holder's fleet
+    grants nothing, or connecting to a fleet would keep an agent that is no
+    longer shared. Both fleets are live.
+    """
+    from sqlalchemy import or_
+    from sqlalchemy.orm import aliased
+
+    link, target_home, source_home = aliased(FleetMember), aliased(FleetMember), aliased(FleetMember)
+    target_fleet, source_fleet = aliased(Fleet), aliased(Fleet)
+    same_side = (
+        select(source_home.fleet_id)
+        .join(source_fleet, source_fleet.id == source_home.fleet_id)
+        .where(
+            source_home.agent_id == source.id,
+            source_home.role == FLEET_ROLE_MEMBER,
+            source_fleet.is_archived.is_(False),
+        )
+        .correlate_except(source_home, source_fleet)
+    )
+    return (
+        select(link.id)
+        .join(target_home, target_home.fleet_id == link.fleet_id)
+        .join(target_fleet, target_fleet.id == link.fleet_id)
+        .where(
+            target_home.agent_id == target.id,
+            target_home.role == FLEET_ROLE_MEMBER,
+            target_fleet.is_archived.is_(False),
+            link.role == FLEET_ROLE_CONNECTED,
+            or_(link.agent_id == source.id, link.target_fleet_id.in_(same_side)),
+        )
+        .correlate_except(link, target_home, target_fleet)
+        .exists()
+    )
+
+
 def handover_holder_reach_clause(source: Any, target: Any) -> Any:
     """SQL: the agent *source* reaches the agent *target* it hands over to.
 
     What :func:`refresh_deprecated_handovers` judges a configured handover
     by. A personal source reaches it while its owner may open the target
     (``visible_to_user_column_clause``: an administrator reaches every
-    agent): the owner lends what they hold. A company-managed source is
+    agent): the owner lends what they hold. It also reaches it while the
+    target's own fleet lists it as connected
+    (:func:`_listed_by_the_targets_fleet`), so the handovers between two
+    connected fleets survive a change of owner. A company-managed source is
     edited by administrators only, so its owner's reach takes nothing from
     it: it reaches a target that is company-managed too, the rule
     ``validate_company_managed_bindings`` applies when the handover is
@@ -2183,7 +2261,7 @@ def handover_holder_reach_clause(source: Any, target: Any) -> Any:
         and_(source.is_company_managed.is_(True), target.is_company_managed.is_(True)),
         and_(
             source.is_company_managed.isnot(True),
-            visible_to_user_column_clause(target, source.user_id),
+            or_(visible_to_user_column_clause(target, source.user_id), _listed_by_the_targets_fleet(source, target)),
         ),
     )
 
