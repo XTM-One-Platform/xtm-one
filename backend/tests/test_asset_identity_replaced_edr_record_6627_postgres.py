@@ -186,7 +186,7 @@ async def test_owner_and_findings_follow_a_join_and_a_later_split(owned: str, re
         assert await _owner(session, after[owned][1]) == person and await _owner(session, after[other][1]) is None
         await links.link_pending(session)
         found = await session.execute(select(ExposureFinding.asset_key, ExposureFinding.asset_id))
-        assert dict(found.all()) == {e: a for e, (a, _k) in after.items()}
+        assert {key: asset_id for key, asset_id in found.all()} == {e: a for e, (a, _k) in after.items()}
         # A sync and a rebuild keep the administrator's answer.
         await _sync(session, org, [{**LIVE, "last_seen": _at(0)}])
         await records.rebuild_from_records(session, org)

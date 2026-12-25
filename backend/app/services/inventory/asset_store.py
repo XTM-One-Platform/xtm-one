@@ -1050,21 +1050,18 @@ async def has_unjoined_chain(db: AsyncSession, organization_id: uuid.UUID) -> bo
         return False
     held: set[uuid.UUID] = set()
     for start in range(0, len(values), WRITE_CHUNK):
-        held |= set(
-            (
-                await db.execute(
-                    select(Rec.asset_id)
-                    .join(Ident, Ident.record_id == Rec.id)
-                    .where(
-                        Ident.organization_id == organization_id,
-                        Ident.kind == "device_id",
-                        Ident.value.in_(values[start : start + WRITE_CHUNK]),
-                        Rec.asset_id.is_not(None),
-                    )
-                    .distinct()
-                )
-            ).scalars()
+        found_ids = await db.execute(
+            select(Rec.asset_id)
+            .join(Ident, Ident.record_id == Rec.id)
+            .where(
+                Ident.organization_id == organization_id,
+                Ident.kind == "device_id",
+                Ident.value.in_(values[start : start + WRITE_CHUNK]),
+                Rec.asset_id.is_not(None),
+            )
+            .distinct()
         )
+        held |= {asset_id for asset_id in found_ids.scalars() if asset_id is not None}
     asset_of: dict[identity.RecordRef, uuid.UUID] = {}
     records: list[identity.SourceRecord] = []
     ordered = sorted(held)
