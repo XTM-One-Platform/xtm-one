@@ -3,6 +3,7 @@
  * summary read whole on focus and on hover, a longer summary expanded in the row, and
  * "Mark as read" beside the button.
  */
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -104,6 +105,19 @@ describe("NotificationBellRow", () => {
     expect(onOpen).not.toHaveBeenCalled();
     fireEvent.click(entry());
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the keyboard on the entry once Mark as read is gone", async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [unread, setUnread] = useState(true);
+      return <NotificationBellRow icon={null} item={item({ unread })} onOpen={() => {}} onMarkRead={() => setUnread(false)} />;
+    }
+    renderWithProviders(<Row />);
+    act(() => screen.getByRole("button", { name: "Mark as read" }).focus());
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+    expect(document.activeElement).toBe(entry());
   });
 
   it("offers no Mark as read on an entry already read or a decision still waiting", () => {

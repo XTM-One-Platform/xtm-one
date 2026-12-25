@@ -8,8 +8,8 @@
  * inside the row instead. "Show more" and "Mark as read" are the button's
  * siblings, never nested in it, and neither opens the entry.
  */
-import { useId, useState, type ReactNode } from "react";
-import { Icon } from "@filigran/design-system";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { Icon, IconButton } from "@filigran/design-system";
 
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -38,6 +38,7 @@ export function NotificationBellRow({
   const isPinned = isWaitingDecision(item) && item.unread;
   const unread = isPinned || item.unread;
   const canMarkRead = unread && !isPinned;
+  const entryRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const summaryId = useId();
   // Longer than a tooltip may hold (reminders, sign-in failures): read in the row.
@@ -51,6 +52,7 @@ export function NotificationBellRow({
       )}
     >
       <button
+        ref={entryRef}
         type="button"
         className="block w-full px-4 py-3 text-left rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
         onClick={onOpen}
@@ -64,7 +66,7 @@ export function NotificationBellRow({
               className={cn("content-compact", isPinned ? "font-semibold text-feedback-warning-primary" : unread ? "font-semibold" : "font-medium text-default-secondary")}
             />
           </span>
-          <span className={cn("flex items-center gap-1 shrink-0", canMarkRead && "group-hover:mr-5 group-focus-within:mr-5")}>
+          <span className={cn("flex items-center gap-1 shrink-0", canMarkRead && "group-hover:mr-6 group-focus-within:mr-6")}>
             {isPinned && <span className="content-caption font-medium text-feedback-warning-primary mr-1">{t_i18n("Action needed")}</span>}
             <span className="content-caption text-default-secondary">{formatTimeAgo(intl, item.created_at)}</span>
           </span>
@@ -75,7 +77,7 @@ export function NotificationBellRow({
         )}
       </button>
       {expandable && (
-        <div className="px-4 pb-3 -mt-2">
+        <div className="px-4 pb-2 -mt-3">
           {expanded && (
             <p id={summaryId} className={cn("content-caption whitespace-pre-line break-words", summaryTone)}>
               {item.summary}
@@ -85,7 +87,7 @@ export function NotificationBellRow({
             type="button"
             aria-expanded={expanded}
             aria-controls={expanded ? summaryId : undefined}
-            className="content-caption text-accent hover:underline rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+            className="min-h-6 content-caption text-accent hover:underline rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? t_i18n("Show less") : t_i18n("Show more")}
@@ -95,14 +97,20 @@ export function NotificationBellRow({
       {canMarkRead && (
         <Tip content={t_i18n("Mark as read")}>
           {/* Always in the tab order, drawn on hover and on focus; no pointer target while it is not drawn. */}
-          <button
+          <IconButton
             type="button"
+            variant="default"
+            priority="tertiary"
+            size="sm"
             aria-label={t_i18n("Mark as read")}
-            className="absolute right-4 top-3.5 flex h-4 w-4 items-center justify-center rounded-sm opacity-0 pointer-events-none hover:bg-elevation-hover group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
-            onClick={onMarkRead}
-          >
-            <Icon name="check" size={16} className="text-default-secondary" aria-hidden />
-          </button>
+            className="absolute right-3 top-2.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+            onClick={(event) => {
+              // This button goes with the unread state: a keyboard user keeps their place on the entry.
+              if (event.detail === 0) entryRef.current?.focus();
+              onMarkRead();
+            }}
+            icon={<Icon name="check" size={16} aria-hidden />}
+          />
         </Tip>
       )}
     </div>
