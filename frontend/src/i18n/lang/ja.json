@@ -25065,6 +25065,7 @@
   "Re-running": "再実行中",
   "Could not re-run this run: {reason}": "この実行を再実行できませんでした: {reason}",
   "Ended {time}": "終了 {time}",
+  "Last failure seen: {date}": "最後に検出された異常：{date}",
   "Partner task": "パートナータスク",
   "External reference": "外部参照",
   "This work item could not be shown.": "この作業項目を表示できません。",
