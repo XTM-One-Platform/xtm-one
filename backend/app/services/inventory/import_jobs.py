@@ -480,6 +480,7 @@ async def _record_on_sync(db: AsyncSession, job: dict[str, Any], counts: dict[st
     if not raw:
         return
     from app.models.organization_profile import OrganizationContextSync
+    from app.services.inventory.sync import OWED_FIELDS
 
     try:
         sync = await db.get(OrganizationContextSync, uuid.UUID(raw))
@@ -488,7 +489,10 @@ async def _record_on_sync(db: AsyncSession, job: dict[str, Any], counts: dict[st
     if sync is None:
         return
     sync.last_run_at = datetime.now(UTC)
+    previous = sync.last_result if isinstance(sync.last_result, dict) else {}
     sync.last_result = {
+        # #6607: an import takes no recheck: those the last run left owed wait for the next scheduled one.
+        **{key: previous[key] for key in OWED_FIELDS if previous.get(key)},
         "added": counts.get("new", 0),
         "updated": counts.get("updated", 0),
         "removed": counts.get("removed", 0),

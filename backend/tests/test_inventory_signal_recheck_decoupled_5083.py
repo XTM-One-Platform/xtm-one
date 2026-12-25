@@ -147,10 +147,10 @@ async def test_the_inventory_result_carries_no_recheck_warning(monkeypatch: pyte
         tracked.append((name, outcome))
         return outcome
 
-    async def unmatched(_db: Any, _source: str) -> dict[str, Any]:
+    async def unmatched(_db: Any, _source: str, **_kw: Any) -> dict[str, Any]:
         return {"to_validate": 5000, "truncated": True, "remaining": 45}
 
-    async def held(_db: Any) -> dict[str, Any]:
+    async def held(_db: Any, **_kw: Any) -> dict[str, Any]:
         return {"error": "statement timeout"}
 
     async def discard(_db: Any, left_out: dict[str, str]) -> dict[str, Any]:
@@ -165,6 +165,8 @@ async def test_the_inventory_result_carries_no_recheck_warning(monkeypatch: pyte
     await osync._signal_recheck(cast(AsyncSession, _Db()), _sync(), plan, result, {}, held=True, source=True)
     assert "warning" not in result and "recheck_truncated" not in result and "recheck_remaining" not in result
     assert result["source_recheck_pending"] is True
+    # #6607: a failed held recheck is owed even when no earlier run owed it.
+    assert result["held_recheck_pending"] is True
     signal = result["signal_recheck"]
     assert signal["left_out_discarded"] == 5045
     assert signal["stopped"] is True and signal["remaining"] == 45

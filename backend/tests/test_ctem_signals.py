@@ -700,6 +700,18 @@ async def test_note_event_never_raises_and_stays_off_in_copilot(monkeypatch):
 # ── a fake store shared by the API and tool tests ─────────────────────────
 
 
+def _summary(row: CtemSignal) -> dict[str, Any]:
+    """What ``list_signals(bulk=True)`` reads in SQL for one row, read here from the row itself."""
+    decision = row.decision or {}
+    refs = (decision.get("reconcile") or {}).get("software_refs") or []
+    return {
+        **{key: decision.get(key) for key in ("reason_code", "outcome", "reason_params", "decided_at")},
+        **{f"evidence_{key}": (row.evidence or {}).get(key) for key in signals.ROUTING_FACT_KEYS},
+        "software_ref": refs[0] if refs else None,
+        "software_refs": len(refs),
+    }
+
+
 class _Store:
     """``record_signal`` / ``list_signals`` / ``get_signal`` over a dict, keyed like the table."""
 
@@ -771,6 +783,9 @@ class _Store:
         ]
         counts = {s: sum(1 for r in rows if r.state == s) for s in SIGNAL_STATES}
         page = [r for r in rows if not state or r.state == state]
+        if _kw.get("bulk"):
+            # The SQL read of these values is checked in test_ctem_signals_compact_4225_postgres.py.
+            return [signals.to_compact(r, _summary(r)) for r in page], len(page), counts
         return page, len(page), counts
 
     async def get(self, _db, signal_id, *, organization_id, recorded_by):
@@ -1362,7 +1377,44 @@ async def test_a_compact_list_answers_short_rows_with_the_routing_facts_and_no_e
         "software_named": True,
         "pir_flagged": False,
     }
+    assert row["software"] == {"first": "nginx", "names": 1}
     assert len(json.dumps(row)) < 600 < len(json.dumps(full["signals"][0]))
+
+
+def test_a_compact_decision_is_bounded_whatever_wrote_its_params() -> None:
+    """#4225: long strings and lists are cut and marked, ordinary params travel whole."""
+    ordinary = {"reason_code": "in_scope", "outcome": "confirmed", "reason_params": {"asset": "web-1", "count": 2}}
+    assert signals._compact_decision(ordinary) == ordinary
+    assert signals._compact_decision({}) is None
+    params = {"hosts": [f"host-{i}" for i in range(300)], "note": "n" * 5000, "deep": {"rows": [["x" * 900] * 9] * 9}}
+    short = signals._compact_decision({**ordinary, "reason_params": {**params, "count": 2}})
+    assert short is not None and short["reason_params_cut"] is True
+    assert short["reason_params"]["hosts"] == ["host-0", "host-1", "host-2", "… +297"]
+    assert short["reason_params"]["note"] == "n" * 59 + "…"
+    # An entry over the whole budget is left out, a later small one is still kept.
+    assert "deep" not in short["reason_params"] and short["reason_params"]["count"] == 2
+    assert len(json.dumps(short, ensure_ascii=False)) < 400
+
+
+@pytest.mark.parametrize(
+    ("summary", "software"),
+    [
+        ({"evidence_software": ["nginx", "nginx ", "curl"]}, {"first": "nginx", "names": 2}),
+        ({"evidence_software": "nginx"}, {"first": "nginx", "names": 1}),
+        # The delivery names one product, the CVE has many: the count says so.
+        (
+            {"evidence_software": ["nginx"], "software_ref": "nginx", "software_refs": 300},
+            {"first": "nginx", "names": 300},
+        ),
+        ({"software_ref": "s" * 90, "software_refs": 300}, {"first": "s" * 59 + "…", "names": 300}),
+        ({"evidence_software": [], "software_refs": 0}, None),
+        ({}, None),
+    ],
+)
+def test_the_compact_software_is_the_first_name_and_how_many(
+    summary: dict[str, Any], software: dict[str, Any] | None
+) -> None:
+    assert signals._compact_software(summary) == software
 
 
 async def test_fields_keep_only_the_named_keys_and_an_unknown_one_is_refused_with_the_valid_list(tools):

@@ -1283,13 +1283,27 @@ anything but a CVE id is refused.
 
 `list_ctem_signals` takes `compact` and `fields` for a bulk read (#4225).
 `compact=true` answers one short row per signal (`ctem_signals.to_compact`,
-keys `COMPACT_SIGNAL_KEYS`: `id`, `trigger_path`, `state`, `decision`,
-`case_id`, `subject_label`, `last_seen_at`, `seen_count` and `facts`, the
-`routing_facts` of the evidence) and never the evidence; `fields` keeps only
-the named top-level keys of the shape asked for (`SIGNAL_KEYS` for the full
-shape), an unknown key refused with the valid list. `total`, `counts` and the
-`scope` block are the same as the full read; a `signal_id` read and a call
-without these arguments keep the full `to_dict` shape.
+keys `COMPACT_SIGNAL_KEYS`), read in SQL (`list_signals(bulk=True)`) so neither
+the evidence nor the decision record is loaded:
+
+- `id`, `trigger_path`, `state`, `case_id`, `subject_label`, `last_seen_at`,
+  `seen_count`, and `facts`, the `routing_facts` of the evidence.
+- `decision`: the short decision of the Signals table (`reason_code`,
+  `outcome`, `decided_at`, `reason_params`, `incomplete` and the two OpenCTI
+  lookup states), bounded whatever wrote it. A string over 60 characters ends
+  with `…`, a list keeps 3 items then `… +N`, and `reason_params` holds at
+  most 200 characters; `reason_params_cut: true` says something was cut.
+  `inputs`, `scope` and the `reconcile` lists are read with `signal_id`.
+- `software`: `{first, names}`, `null` when the signal names none. `first` is
+  the evidence's first `software`, else the gate's first `software_refs` entry
+  (a CVE's or a threat's software read from OpenCTI is in the decision, not in
+  the evidence); `names` is how many it names, the longer of the two lists.
+
+`fields` keeps only the named top-level keys of the shape asked for
+(`SIGNAL_KEYS` for the full shape), an unknown key refused with the valid
+list. `total`, `counts` and the `scope` block are the same as the full read; a
+`signal_id` read and a call without these arguments keep the full `to_dict`
+shape.
 
 ## 6bis. Signal events and the CTEM signal trigger (#1409)
 

@@ -338,6 +338,8 @@ def os_family_of(product_label: str | None) -> str | None:
 
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
     """The first *width* numeric parts of a dotted *version* (``10.0.26200.9911`` -> ``(10, 0, 26200)``), else ``None``."""
+    if width == 1 and (read := fixed_versions.macos_version(str(version or ""))) is not None:
+        version = read[0]  # #6609: ``Tahoe 26.5`` is on line 26
     parts = str(version or "").strip().split(".")
     if len(parts) < width or not all(p.isdigit() for p in parts[:width]):
         return None
@@ -430,7 +432,11 @@ class FixResolver:
         platform_neutral: bool = False,
         lines: Iterable[str] = (),
         ranges: Iterable[Mapping[str, Any]] = (),
+        product: str | None = None,
     ) -> None:
+        # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
+        # only, the rule the gate decides on, even when the case holds one fix.
+        self.macos = fixed_versions.names_macos(product)
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -521,7 +527,24 @@ class FixResolver:
 
     def line_fix(self, version: str) -> str | None:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
+        if self.macos:
+            return fixed_versions.macos_line_fix(version, self._macos_fixes()) if self.lines else None
         return fixed_versions.fix_for_line(version, self.lines) if self.lines else None
+
+    def _macos_fixes(self) -> list[str]:
+        """The fixes a macOS case compares a version with (#6609): its lines, else its macOS fix, else the generic one."""
+        single = self.by_platform.get(_key("macOS")) if self.by_platform else self.generic
+        return self.lines or ([single] if single else [])
+
+    def _macos_status(self, version: str) -> tuple[str, str | None]:
+        fixes = self._macos_fixes()
+        status = fixed_versions.macos_status(version, fixes)
+        if status:
+            return ("below_fixed" if status == fixed_versions.MACOS_BELOW_FIX else "fixed"), None
+        no_line = (
+            fixed_versions.macos_version(version) is not None and fixed_versions.macos_line_fix(version, fixes) is None
+        )
+        return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if no_line else None
 
     def status(self, version: str, platform: str | None) -> tuple[str, str | None]:
         """``(status, reason)`` of *version* on *platform*; reason only for a fix not known there."""
@@ -534,6 +557,8 @@ class FixResolver:
             target = self.target
             on_target = target is not None and (fixed_versions.compare_versions(version, target) or 0) >= 0
             return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
+        if self.macos:
+            return self._macos_status(version)
         if self.lines:
             line_fix = self.line_fix(version)
             if line_fix is None:
@@ -765,6 +790,7 @@ def running_versions(
         platform_neutral=platform_neutral,
         lines=fixed_lines,
         ranges=fixed_ranges,
+        product=product_label,
     )
     # Per asset, its status (:func:`asset_verdict`): the worst of its versions, or within one
     # reading the highest version's.
@@ -2442,6 +2468,7 @@ def versions_on_assets(
         platform_neutral=platform_neutral,
         lines=fixed_lines,
         ranges=fixed_ranges,
+        product=product_label,
     )
     single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}

@@ -618,10 +618,9 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         unknown = [f for f in kept if f not in valid]
         if unknown:
             return f"Refused: unknown fields {', '.join(map(str, unknown))}; valid fields: {', '.join(valid)}."
-        shape = signals.to_compact if compact else signals.to_dict
 
         def _row(r: Any) -> dict[str, Any]:
-            out = shape(r)
+            out = r if compact else signals.to_dict(r)
             return {k: out[k] for k in kept} if kept else out
 
         since_at = _since(since)
@@ -664,6 +663,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     recorded_by=None if bypass else str(scope),
                     limit=max(1, min(int(limit or 20), 50)),
                     offset=max(0, int(offset or 0)),
+                    bulk=compact,
                 )
                 if not bypass:
                     # A count only, no content: how many the same filters match beyond the person's own.
@@ -827,11 +827,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "signal_id": {"type": "string"},
                     "source_provider": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
-                    "reason_code": {"type": "string", "description": "The gate decision's reason_code."},
+                    "reason_code": {"type": "string", "description": "Gate reason_code."},
                     "cve": {"type": "string"},
                     "compact": {
                         "type": "boolean",
-                        "description": "Short rows: routing facts, no evidence. Not on signal_id.",
+                        "description": "Short decision, facts, software {first, names}. Not on signal_id.",
                     },
                     "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                 },

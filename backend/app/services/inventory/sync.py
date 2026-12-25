@@ -26,7 +26,8 @@ Rules:
   is never recorded as an ordinary failure: it is retried within the hour;
 - #6358: the inventory a run wrote is committed before its signal side (a checkpoint), which frees
   the organization's asset lock and survives a worker stop; the signal side runs under a wall
-  budget (:data:`RECHECK_WALL_SECONDS`) and what it leaves stays owed to the next run; a cut never
+  budget (:data:`RECHECK_WALL_SECONDS`), shared between the rechecks due (#6607), and what it leaves
+  stays owed to the next run (:data:`OWED_FIELDS`); a cut never
   spends the retry budget, and a repeating sync with no finished run for too long is run again
   (:func:`overdue`), at a worker's start too;
 - an audit log entry for each run that changed the profile or failed;
@@ -42,6 +43,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -126,6 +128,8 @@ OVERDUE_AFTER: dict[str, timedelta] = {
 OVERDUE_RETRY = timedelta(minutes=30)
 #: #6358: the fields of a result that say how a run was retried or queued: never carried to a later run.
 _RUN_STATE_FIELDS = ("retry_attempt", "retry_at", "queued_behind_writer")
+#: The fields of a result that say which rechecks its run left owed: kept until a run completes them.
+OWED_FIELDS = ("held_recheck_pending", "source_recheck_pending", "version_recheck_pending")
 #: #6358: when the signal side of the current run must stop (``time.monotonic``), ``None`` outside one.
 _RECHECK_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "inventory_recheck_deadline", default=None
@@ -604,7 +608,124 @@ def recheck_warning(rechecked: Any) -> str | None:
     return f"Held signals not decided again: {error}"[:500] if error else None
 
 
-async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
+@dataclass
+class _Part:
+    """#6607: what one part of a signal side did in this run, kept when it is taken again on unused time."""
+
+    since: datetime | None = None
+    counts: dict[str, Any] = field(default_factory=dict)
+    rounds: int = 0
+    batch: int = field(default_factory=lambda: RECHECK_SYNC_BATCH)
+    #: The held signals confirmed so far, under the opening cap (#6360).
+    opened: int = 0
+    #: The version recheck's matcher: its index and its read position.
+    matcher: Any = None
+    #: Whether the part stopped on its share of the wall budget with rounds left.
+    out_of_time: bool = False
+
+    def begin(self) -> datetime:
+        """Start the part, or go on with it: when this run first took it."""
+        self.since = self.since or datetime.now(UTC)
+        for key in ("truncated", "remaining"):
+            self.counts.pop(key, None)
+        return self.since
+
+
+_PartWork = Callable[[_Part], Awaitable[dict[str, Any]]]
+
+
+async def _share_budget(due: list[tuple[str, _PartWork]]) -> dict[str, dict[str, Any]]:
+    """#6607: run every part due under the wall budget, each with an equal share of what is left when it starts.
+
+    The time a part leaves unused goes to the parts after it, then to the parts their share cut, taken again
+    from where they stopped until the budget is spent: a large backlog never takes the time of the others.
+    """
+    end = _RECHECK_DEADLINE.get()
+    runs = {name: _Part() for name, _work in due}
+    done: dict[str, dict[str, Any]] = {}
+    while due:
+        for index, (name, work) in enumerate(due):
+            runs[name].out_of_time = False
+            if end is None:
+                done[name] = await work(runs[name])
+                continue
+            now = time.monotonic()
+            token = _RECHECK_DEADLINE.set(now + max(0.0, end - now) / (len(due) - index))
+            try:
+                done[name] = await work(runs[name])
+            finally:
+                _RECHECK_DEADLINE.reset(token)
+        if end is None or time.monotonic() >= end:
+            break
+        due = [(name, work) for name, work in due if runs[name].out_of_time]
+    return done
+
+
+@dataclass
+class VersionSweep:
+    """#6607: where a version recheck stands (:func:`_recheck_version_unverified`), kept as ``version_recheck_pending``.
+
+    The candidates that name no product of the read keep their place, so a recheck that started again from the
+    oldest at each run would spend its share on them and never reach the later ones: it goes on after the last
+    one read. A read that writes software meanwhile never moves it back either (an hourly read would restart it
+    for ever): it is taken from the position on, then :meth:`restart` goes over the oldest once more for it.
+    Never a list of products: they are read from the inventory.
+    """
+
+    #: The signals decided before this are to decide; ``None``: before the next run that takes the recheck.
+    since: datetime | None = None
+    #: The last candidate read (``updated_at``, id).
+    after: tuple[datetime, uuid.UUID] | None = None
+    #: When software was written while the recheck was owed (``True``: by the run about to take it).
+    again: datetime | bool = False
+
+    @classmethod
+    def due(cls, previous: dict[str, Any], *, read: bool) -> VersionSweep | None:
+        """The recheck a run has to take: the one *previous* left owed, a new one when it *read* software, or none."""
+        sweep = cls.owed(previous.get("version_recheck_pending"))
+        if sweep is None or sweep.after is None:
+            return cls() if sweep is not None or read else None
+        if read:
+            sweep.again = True
+        return sweep
+
+    @classmethod
+    def owed(cls, value: Any) -> VersionSweep | None:
+        """The recheck written as *value*; one that cannot be read starts from the oldest."""
+        if not value:
+            return None
+        try:
+            since, after, again = value["since"], value["after"], value["again"]
+            return cls(
+                since=datetime.fromisoformat(since) if since else None,
+                after=(datetime.fromisoformat(after[0]), uuid.UUID(after[1])) if after else None,
+                again=datetime.fromisoformat(again) if isinstance(again, str) else bool(again),
+            )
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            return cls()
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "since": self.since.isoformat() if self.since else None,
+            "after": [self.after[0].isoformat(), str(self.after[1])] if self.after else None,
+            "again": self.again.isoformat() if isinstance(self.again, datetime) else self.again,
+        }
+
+    def begin(self, now: datetime) -> None:
+        """The inventory the run wrote is committed: what was waiting for this run is dated *now*."""
+        self.since = self.since or now
+        if self.again is True:
+            self.again = now
+
+    def restart(self) -> bool:
+        """The candidates ran out: whether software written meanwhile sends the recheck back to the oldest."""
+        if not isinstance(self.again, datetime):
+            return False
+        self.since, self.after, self.again = self.again, None, False
+        return True
+
+
+async def _recheck_held_signals(db: AsyncSession, part: _Part | None = None) -> dict[str, Any]:
     """#1591 S3: decide again the watchlist signals held for scope; never fails the sync.
 
     #2629: in batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint, so one
@@ -628,6 +749,7 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
     from app.services import ctem_scope_gate_store
     from app.services.organizations import get_primary
 
+    part = part or _Part()
     try:
         primary = await get_primary(db)
         if primary is None:
@@ -637,17 +759,19 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
         if _cut(exc):
             raise  # #4329: the run was cut under it, never a recheck warning on a dead session
         logger.warning("CTEM held signals not decided again after the sync", exc_info=True)
-        return {"error": format_exception_message(exc)[:300]}
-    since = datetime.now(UTC)
-    counts: dict[str, Any] = {}
-    batch = RECHECK_SYNC_BATCH
-    ended_short = False
+        return {**part.counts, "error": format_exception_message(exc)[:300]}
     # #6360: the confirmations one sync's held recheck makes at most; the rest stay held and owed.
     cap = ctem_scope_gate_store.held_open_cap()
-    budget: int | None = cap if cap > 0 else None
-    for _ in range(RECHECK_MAX_ROUNDS):
+    since = part.begin()
+    counts = part.counts
+    ended_short = False
+    while part.rounds < RECHECK_MAX_ROUNDS:
         if _recheck_out_of_time():
+            part.out_of_time = True
             break  # #6358: the rest is owed to the next run (truncated below)
+        part.rounds += 1
+        batch = part.batch
+        budget = cap - part.opened if cap > 0 else None
         try:
             await ctem_scope_gate_store.prefetch_held(db, organization_id=primary.id, since=since, batch=batch)
             async with db.begin_nested():
@@ -658,17 +782,16 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
             if _cut(exc):
                 raise  # #4329
             if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
-                batch = max(RECHECK_MIN_BATCH, batch // 2)
-                logger.info("CTEM held signals: statement timeout, batch now %d", batch)
+                part.batch = max(RECHECK_MIN_BATCH, batch // 2)
+                logger.info("CTEM held signals: statement timeout, batch now %d", part.batch)
                 continue
             logger.warning("CTEM held signals not decided again after the sync", exc_info=True)
             return {**counts, "error": format_exception_message(exc)[:300]}
         capped = int(decided.pop("capped", 0) or 0)
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
-        if budget is not None:
-            budget -= ctem_scope_gate_store.openings(decided)
-        if capped or (budget is not None and budget <= 0):
+        part.opened += ctem_scope_gate_store.openings(decided)
+        if capped or (cap > 0 and part.opened >= cap):
             # #6360: the opening cap is reached: the signals left stay held, the recheck stays owed.
             counts["open_cap"] = cap
             break
@@ -786,6 +909,7 @@ async def _signal_recheck(
     source: bool,
     versions: list[str] | None = None,
     written: list[str] | None = None,
+    sweep: VersionSweep | None = None,
 ) -> None:
     """#5083: the signal side of an inventory run, on its own tracked pass (:data:`SIGNAL_RECHECK_NAME`).
 
@@ -793,12 +917,42 @@ async def _signal_recheck(
     source parked ``version_not_verified`` on one of them are decided again (:func:`_recheck_version_unverified`).
     #6335: *written*, every product that read wrote: the ``subject_unresolved`` signals of any source naming
     one of them are decided again in the same pass (the sync's own source left out when *source* took it).
+    #6607: *sweep*, where the version recheck starts or goes on; each part due has its share of the wall budget
+    (:func:`_share_budget`), so a large backlog of one never leaves another without time.
 
     Its outcome goes to ``result["signal_recheck"]`` and to the pass outcomes, never to the inventory's
     ``warning`` or counters: a recheck backlog or failure never turns an inventory sync orange. What it
-    could not finish stays owed (``held_recheck_pending``, ``source_recheck_pending``) for the next run.
+    could not finish stays owed (``held_recheck_pending``, ``source_recheck_pending``,
+    ``version_recheck_pending``) for the next run, and the pass reads ``partial`` (``stopped``) when a part
+    was cut or failed.
     """
     from app.services import ctem_pass_runs
+
+    owed = bool(previous.get("version_recheck_pending"))
+    if sweep is None and (versions or written):
+        sweep = VersionSweep()
+    own_source = str(sync.source or "")
+
+    async def _source(part: _Part) -> dict[str, Any]:
+        # #3509: the unmatched signals this source recorded before its assets reached the inventory.
+        return await _recheck_source_unmatched(db, own_source, part=part)
+
+    async def _versions(part: _Part) -> dict[str, Any]:
+        # #5700: a running version an endpoint read wrote can prove a CVE signal of any source parked for want of it.
+        # #6335: a product it wrote can resolve the subject of a signal of any source parked subject_unresolved.
+        return await _recheck_version_unverified(
+            db,
+            list(versions or ()),
+            written=list(written or ()),
+            exclude_source=own_source if source else None,
+            sweep=sweep,
+            stored=own_source if owed else None,
+            part=part,
+        )
+
+    async def _held(part: _Part) -> dict[str, Any]:
+        # #1591 S3: a link or a device's software changed: the watchlist signals held for scope are decided again.
+        return await _recheck_held_signals(db, part=part)
 
     async def _work() -> dict[str, Any]:
         outcome: dict[str, Any] = {"sync": f"{sync.section} from {sync.source}"}
@@ -808,47 +962,32 @@ async def _signal_recheck(
                 outcome["left_out_discarded"] = discarded["discarded"]
             if discarded.get("error"):
                 outcome["left_out_error"] = discarded["error"]
-        if held:
-            # #1591 S3: a link or a device's software changed: the watchlist signals held for scope are decided again.
-            rechecked = await _recheck_held_signals(db)
-            outcome["held"] = rechecked
-            if recheck_truncated(rechecked):
-                result["held_recheck_pending"] = True
-            elif recheck_warning(rechecked) and previous.get("held_recheck_pending"):
-                result["held_recheck_pending"] = True  # a failed recheck never clears what an earlier cap owed
+        due: list[tuple[str, _PartWork]] = []
         if source:
-            # #3509: the unmatched signals this source recorded before its assets reached the inventory.
-            unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
-            outcome["source"] = unmatched
-            if unmatched.get("error") or recheck_truncated(unmatched):
-                result["source_recheck_pending"] = True
-        if versions or written:
-            # #5700: a running version an endpoint read wrote can prove a CVE signal of any source parked for want of it.
-            # #6335: a product it wrote can resolve the subject of a signal of any source parked subject_unresolved.
-            outcome["versions"] = await _recheck_version_unverified(
-                db,
-                list(versions or ()),
-                written=list(written or ()),
-                exclude_source=str(sync.source or "") if source else None,
-            )
-        remaining = sum(
-            int(part.get("remaining") or 0)
-            for part in (outcome.get("held"), outcome.get("source"))
-            if isinstance(part, dict)
-        )
-        if any(recheck_truncated(outcome.get(k)) for k in ("held", "source")):
-            outcome["stopped"] = True
-            if remaining:
-                outcome["remaining"] = remaining
-        errors = [
-            str(part.get("error"))
-            for part in (outcome.get("held"), outcome.get("source"), outcome.get("versions"))
-            if isinstance(part, dict) and part.get("error")
-        ]
+            due.append(("source", _source))
+        if sweep is not None:
+            due.append(("versions", _versions))
+        if held:
+            due.append(("held", _held))
+        done = await _share_budget(due)
+        outcome.update(done)
+        left = {name for name, part in done.items() if part.get("error") or recheck_truncated(part)}
+        if "held" in left:
+            result["held_recheck_pending"] = True
+        if "source" in left:
+            result["source_recheck_pending"] = True
+        if "versions" in left and sweep is not None:
+            result["version_recheck_pending"] = sweep.as_json()
+        remaining = sum(int(part.get("remaining") or 0) for part in done.values())
+        if remaining:
+            outcome["remaining"] = remaining
+        errors = [str(part["error"]) for part in done.values() if part.get("error")]
         if outcome.get("left_out_error"):
             errors.append(str(outcome["left_out_error"]))
         if errors:
             outcome["error"] = "; ".join(errors)[:500]
+        if left or errors:
+            outcome["stopped"] = True  # read ``partial``, never ``completed`` (#6607)
         return outcome
 
     settings = {
@@ -858,6 +997,7 @@ async def _signal_recheck(
         "source": source,
         "versions": len(versions or ()),
         "written": len(written or ()),
+        "versions_owed": owed,
     }
     # #6358: one wall budget for the whole signal side, read by every recheck loop.
     token = _RECHECK_DEADLINE.set(time.monotonic() + RECHECK_WALL_SECONDS)
@@ -868,7 +1008,13 @@ async def _signal_recheck(
 
 
 async def _checkpoint(
-    db: AsyncSession, sync: OrganizationContextSync, result: dict[str, Any], *, held: bool, source: bool
+    db: AsyncSession,
+    sync: OrganizationContextSync,
+    result: dict[str, Any],
+    *,
+    held: bool,
+    source: bool,
+    versions: VersionSweep | None = None,
 ) -> None:
     """#6358: commit the inventory a run wrote before its signal side.
 
@@ -876,7 +1022,7 @@ async def _checkpoint(
     lock is free for every other writer while the recheck runs (it was held for hours, and every other
     sync failed busy behind it), and a worker stop during the recheck no longer rolls the inventory
     back. The row records the run as finished with its recheck owed, so a cut recheck is taken by the
-    next run (``held_recheck_pending``, ``source_recheck_pending``).
+    next run (``held_recheck_pending``, ``source_recheck_pending``, #6607 ``version_recheck_pending``).
     """
     if not _session_usable(db):
         return
@@ -884,25 +1030,32 @@ async def _checkpoint(
     staged = {k: v for k, v in result.items() if k not in _RUN_STATE_FIELDS}
     staged["inventory_committed_at"] = at.isoformat()
     staged["ended_at"] = at.isoformat()
-    staged["recheck_owed"] = {"held": held, "source": source}
+    staged["recheck_owed"] = {"held": held, "source": source, "versions": versions is not None}
     if held:
         staged["held_recheck_pending"] = True
     if source:
         staged["source_recheck_pending"] = True
+    if versions is not None:
+        staged["version_recheck_pending"] = versions.as_json()
     sync.last_run_at = at
     sync.last_result = staged
     await db.commit()
     result["inventory_committed_at"] = staged["inventory_committed_at"]
-    result["recheck_owed"] = {"held": held, "source": source}
+    result["recheck_owed"] = dict(staged["recheck_owed"])
 
 
 def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
-    """#5700: the products an endpoint read wrote with a running version, ``[]`` when it wrote none (pure)."""
+    """#5700: the products an endpoint read wrote with a running version, ``[]`` when it wrote none (pure).
+
+    #6609: and the OS family of the devices whose ``os_version`` it changed, with no software change at all: a Mac
+    that updates is no longer below the fix of a parked macOS CVE.
+    """
     from app.services.ctem_scope_gate_store import versioned_products
 
-    if getattr(plan, "error", None) or not result.get("software_changed"):
+    if getattr(plan, "error", None):
         return []
-    return versioned_products(getattr(plan, "software", None))
+    products = versioned_products(getattr(plan, "software", None)) if result.get("software_changed") else []
+    return list(dict.fromkeys([*products, *sorted(getattr(plan, "os_changed", None) or ())]))
 
 
 def written_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
@@ -917,15 +1070,18 @@ def written_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
 def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
     """#3509: mark *result* as still owing the source recheck when this run could not complete it.
 
-    #4206: a held-signal recheck the previous run left on the round cap stays owed as well.
+    #4206: a held-signal recheck the previous run left on the round cap stays owed as well, and #6607 a version
+    recheck, at the position it reached.
     """
     if section == "assets" and source_recheck_due(result, previous):
         result["source_recheck_pending"] = True
     if previous.get("held_recheck_pending"):
         result["held_recheck_pending"] = True
+    if previous.get("version_recheck_pending"):
+        result["version_recheck_pending"] = previous["version_recheck_pending"]
 
 
-async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
+async def _recheck_source_unmatched(db: AsyncSession, source: str, part: _Part | None = None) -> dict[str, Any]:
     """#3509: decide again the unmatched signals of *source* after its asset sync wrote; never fails the sync.
 
     In batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint (select, reads and decisions),
@@ -944,6 +1100,7 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
 
     if not source:
         return {}
+    part = part or _Part()
     await db.flush()
     try:
         async with db.begin_nested():
@@ -952,16 +1109,18 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
         if _cut(exc):
             raise  # #4329
         logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
-        return {"error": format_exception_message(exc)[:300]}
+        return {**part.counts, "error": format_exception_message(exc)[:300]}
     if primary is None:
         return {}
-    since = datetime.now(UTC)
-    counts: dict[str, Any] = {}
-    batch = RECHECK_SYNC_BATCH
+    since = part.begin()
+    counts = part.counts
     ended_short = False
-    for _ in range(RECHECK_MAX_ROUNDS):
+    while part.rounds < RECHECK_MAX_ROUNDS:
         if _recheck_out_of_time():
+            part.out_of_time = True
             break  # #6358: the rest is owed to the next run (truncated below)
+        part.rounds += 1
+        batch = part.batch
         try:
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_source_unmatched(
@@ -973,8 +1132,8 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
                 # ends here and is retried, never carried on to its audit and commit on a dead session.
                 raise
             if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
-                batch = max(RECHECK_MIN_BATCH, batch // 2)
-                logger.info("CTEM unmatched signals of %s: statement timeout, batch now %d", source, batch)
+                part.batch = max(RECHECK_MIN_BATCH, batch // 2)
+                logger.info("CTEM unmatched signals of %s: statement timeout, batch now %d", source, part.batch)
                 continue
             logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
             return {**counts, "error": format_exception_message(exc)[:300]}
@@ -996,62 +1155,100 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
 
 
 async def _recheck_version_unverified(
-    db: AsyncSession, products: list[str], *, written: list[str] | None = None, exclude_source: str | None = None
+    db: AsyncSession,
+    products: list[str],
+    *,
+    written: list[str] | None = None,
+    exclude_source: str | None = None,
+    sweep: VersionSweep | None = None,
+    stored: str | None = None,
+    part: _Part | None = None,
 ) -> dict[str, Any]:
     """#5700: decide again the ``version_not_verified`` signals naming *products*; never fails the sync.
 
     The batches of :func:`_recheck_source_unmatched`: each in its own savepoint, halved on a statement
     timeout down to :data:`RECHECK_MIN_BATCH`, at most :data:`RECHECK_MAX_ROUNDS` per run (idempotent: a
-    signal decided again moves past *since*; what the cap leaves is taken by the next read of those versions).
+    signal decided again moves past *since*).
     #6118: one :class:`VersionRecheckMatcher` for the run: the product index is built once, each reference
     matched once, and a round reads on after the candidates the round before it read; a round cut by
     the match budget or the scan cap (``matcher.unfinished``) is followed by another, never read as the end.
     #6335: *written* widens the same matcher to the ``subject_unresolved`` signals of any source (but
     *exclude_source*) naming a product the read wrote; same scan, budget, lane and savepoints.
+    #6607: any stop before the candidates ran out (the wall budget, the round cap) answers ``truncated``, and
+    *sweep* holds where the next run goes on. *stored*: the source whose products in the stored inventory are
+    matched too, when an earlier run left the recheck owed.
     """
     from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
     from app.services.organizations import get_primary
 
-    if not products and not written:
+    if not products and not written and not stored:
         return {}
+    part = part or _Part()
+    sweep = sweep or VersionSweep()
     await db.flush()
     try:
         async with db.begin_nested():
             primary = await get_primary(db)
+            if primary is not None and stored and part.matcher is None:
+                running, every = await ctem_scope_gate_store.stored_products(
+                    db, organization_id=primary.id, source=stored
+                )
+                products = list(dict.fromkeys([*products, *running]))
+                written = list(dict.fromkeys([*(written or ()), *every]))
     except Exception as exc:
         if _cut(exc):
             raise  # #4329
         logger.warning("CTEM version_not_verified signals not decided again after the sync", exc_info=True)
-        return {"error": format_exception_message(exc)[:300]}
+        return {**part.counts, "error": format_exception_message(exc)[:300]}
     if primary is None:
         return {}
-    since = datetime.now(UTC)
-    counts: dict[str, Any] = {}
-    batch = RECHECK_SYNC_BATCH
-    matcher = ctem_scope_gate_store.VersionRecheckMatcher(products, written, exclude_source)
-    for _ in range(RECHECK_MAX_ROUNDS):
+    until = part.begin()
+    sweep.begin(until)
+    counts = part.counts
+    if part.matcher is None:
+        if not products and not written:
+            return {}  # the source reports no product any more: nothing to match
+        part.matcher = ctem_scope_gate_store.VersionRecheckMatcher(products, written, exclude_source)
+        part.matcher.after = sweep.after
+    matcher = part.matcher
+    ended = False
+    while part.rounds < RECHECK_MAX_ROUNDS:
         if _recheck_out_of_time():
-            counts["truncated"] = True  # #6358: the wall budget is spent
+            part.out_of_time = True  # #6358: the wall budget is spent
             break
+        part.rounds += 1
+        since = sweep.since or until
         try:
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_version_unverified(
-                    db, organization_id=primary.id, products=products, since=since, batch=batch, matcher=matcher
+                    db,
+                    organization_id=primary.id,
+                    products=matcher.products,
+                    since=since,
+                    until=until if since < until else None,
+                    batch=part.batch,
+                    matcher=matcher,
                 )
         except Exception as exc:
             if _cut(exc):
                 raise  # #4329
-            if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
-                batch = max(RECHECK_MIN_BATCH, batch // 2)
+            if is_statement_timeout(exc) and part.batch > RECHECK_MIN_BATCH:
+                part.batch = max(RECHECK_MIN_BATCH, part.batch // 2)
                 continue
             logger.warning("CTEM version_not_verified signals not decided again after the sync", exc_info=True)
             return {**counts, "error": format_exception_message(exc)[:300]}
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
+        sweep.after = matcher.after
         # #6118: a round the match budget or the scan cap cut before the candidates ran out is no end.
-        if sum(decided.values()) < batch and not matcher.unfinished:
-            break
+        if matcher.exhausted or (sum(decided.values()) < part.batch and not matcher.unfinished):
+            if not sweep.restart():
+                ended = True
+                break
+            matcher.after = None
+    if not ended:
+        counts["truncated"] = True
     return counts
 
 
@@ -1164,6 +1361,10 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         versions = version_recheck_products(plan, result)
         # #6335: every product it wrote: the subject_unresolved signals of any source naming one are decided again.
         written = written_recheck_products(plan, result)
+        # #6607: the version recheck an earlier run left owed is taken even when this run changed no software.
+        sweep = None if plan.error else VersionSweep.due(previous, read=bool(versions or written))
+        if plan.error and previous.get("version_recheck_pending"):
+            result["version_recheck_pending"] = previous["version_recheck_pending"]
         phases["write_seconds"] = round(time.monotonic() - written_from, 1)
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
@@ -1172,16 +1373,25 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             result["software_unread"] = len(plan.software_unread)
             result["software_error"] = plan.software_error[:500]
         audited = False
-        if held_due or source_due or versions or written or _left_out_due(sync, plan):
+        if held_due or source_due or sweep is not None or _left_out_due(sync, plan):
             # #6358: the run's audit entry is flushed before the checkpoint commits it with the inventory:
             # a recheck cut by a worker stop keeps both, never a committed write without its audit entry.
             audited = await _log_run_audit(db, sync, owner, result, trigger=trigger)
             # #6358: the inventory is committed first: the asset lock is freed and a worker stop keeps it.
-            await _checkpoint(db, sync, result, held=held_due, source=source_due)
+            await _checkpoint(db, sync, result, held=held_due, source=source_due, versions=sweep)
             recheck_from = time.monotonic()
             # #5083: the signal side of the run, on its own tracked pass, never on the inventory's status.
             await _signal_recheck(
-                db, sync, plan, result, previous, held=held_due, source=source_due, versions=versions, written=written
+                db,
+                sync,
+                plan,
+                result,
+                previous,
+                held=held_due,
+                source=source_due,
+                versions=versions,
+                written=written,
+                sweep=sweep,
             )
             phases["recheck_seconds"] = round(time.monotonic() - recheck_from, 1)
             result.pop("recheck_owed", None)  # the signal side ended: what it left is in the pending flags
@@ -1509,6 +1719,8 @@ async def _record_failure(
             previous["held_recheck_pending"] = True
         if owed.get("source"):
             previous["source_recheck_pending"] = True
+        if owed.get("versions") and not previous.get("version_recheck_pending"):
+            previous["version_recheck_pending"] = True
         previous.pop("error", None)
         failed.last_result = previous
         failed.next_run_at = next_run(failed, now)

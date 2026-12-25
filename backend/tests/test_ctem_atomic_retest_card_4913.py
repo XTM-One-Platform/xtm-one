@@ -5,6 +5,7 @@ scenario record is not playable; a launch gate on the same case still gets the n
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -102,5 +103,10 @@ async def test_the_gate_passes_the_payload_marker(
 
 
 def test_the_loop_is_told_how_a_retest_is_marked() -> None:
-    rule = ba.CTEM_ONE_OFF_ATOMIC_RULE
-    assert f"{scenario_mod.ATOMIC_SCOPE_KEY} {scenario_mod.ATOMIC_SCOPE}" in rule
+    # #6101: the marker rule is written once per orchestrator, in its persona.
+    assert scenario_mod.ATOMIC_SCOPE_KEY not in ba.CTEM_ONE_OFF_ATOMIC_RULE
+    personas = Path(ba.__file__).parent / "seed_data" / "agent_persona"
+    for slug in ("ctem-threat-response-orchestrator", "ctem-vuln-prioritization-orchestrator"):
+        text = (personas / f"{slug}.md").read_text(encoding="utf-8")
+        rule = next(line for line in text.splitlines() if line.startswith("- Scope of a validation gate"))
+        assert f"`{scenario_mod.ATOMIC_SCOPE_KEY}`" in rule and f"`{scenario_mod.ATOMIC_SCOPE}`" in rule
