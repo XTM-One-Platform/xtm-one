@@ -42,9 +42,12 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
+
+if TYPE_CHECKING:
+    from app.services.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +170,11 @@ def _figure(value: int) -> str:
     return compact_figure(value) or str(value)
 
 
+def _used_of(used: int, limit: int | None, period: str) -> str:
+    """The figures of a notice, one form for all of them: "4K of 5K this year"."""
+    return f"{_figure(used)} of {_figure(limit or 0)} {_PERIOD_WORDS.get(period, _PERIOD_WORDS['monthly'])}"
+
+
 async def notify_owner_quota_level(
     redis: Any,
     user_id: Any,
@@ -198,10 +206,9 @@ async def notify_owner_quota_level(
             left = seconds_until_period_reset(period, now)
             # Whole seconds, rounded down: one more lands on the day the quota is back, not the eve.
             resets = (now + timedelta(seconds=left + 1)).strftime("%Y-%m-%d")
-            when = _PERIOD_WORDS.get(period, _PERIOD_WORDS["monthly"])
             # The bell gives a title and a summary one line each: the figures
             # and the agents come first, the explanation last.
-            spent = f"{_figure(used)} of {_figure(limit or 0)} {when}"
+            spent = _used_of(used, limit, period)
             most = ", ".join(f"{name} ({_figure(count)})" for name, count in agents)
             lead = f"Most used by {most}. " if agents else ""
             tail = "Every use of an agent you own counts, whoever uses it."
@@ -231,7 +238,7 @@ async def notify_owner_quota_level(
 async def notify_quota_exhausted_once(
     assignment: Any,
     agent: Any,
-    error: str,
+    refusal: QuotaExceededError,
     *,
     where: str,
     owner_told: bool = False,
@@ -241,9 +248,10 @@ async def notify_quota_exhausted_once(
 
     *where* says which path met the refusal (``"delivery"``: a webhook or
     integration event dropped before any run; ``"dequeue"``: a queued run
-    skipped). *owner_told*: the quota is the owner's own, and
-    :func:`notify_owner_quota_level` tells them once per window; only the
-    administrators are told here. Never raises.
+    skipped). *refusal* gives the figures, sandbox use included, never its
+    text, which is for logs and run errors. *owner_told*: the quota is the
+    owner's own, and :func:`notify_owner_quota_level` tells them once per
+    window; only the administrators are told here. Never raises.
     """
     agent_id = getattr(agent, "id", None)
     if agent_id is None or not await _first_of_the_day(agent_id, now):
@@ -267,7 +275,8 @@ async def notify_quota_exhausted_once(
                 f"'{assignment_name}' stopped running"
             )
         summary = (
-            f"{error}. Until the quota resets, its {what}. Raise the quota in Settings, or cancel the "
+            f"Quota spent: {_used_of(refusal.current, refusal.limit, refusal.period)}. "
+            f"Until the quota resets, its {what}. Raise the quota in Settings, or cancel the "
             "waiting runs from Operations. This notice is sent once a day per agent."
         )
         async with async_session() as db:

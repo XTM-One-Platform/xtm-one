@@ -11707,7 +11707,7 @@ async def _notify_quota_exhausted(assignment: Any, agent: Any, refusal: QuotaExc
         from app.services.quota_exhausted_notice import notify_quota_exhausted_once
 
         owner_told = not refusal.platform_wide and accountable_owner(agent) is not None
-        await notify_quota_exhausted_once(assignment, agent, str(refusal), where=where, owner_told=owner_told)
+        await notify_quota_exhausted_once(assignment, agent, refusal, where=where, owner_told=owner_told)
     except Exception as exc:
         logger.debug("Quota exhausted notice skipped for assignment %s: %r", getattr(assignment, "id", None), exc)
 
