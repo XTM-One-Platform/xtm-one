@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.services.ctem_fixed_version import names_macos
 from app.services.ctem_primary_assets import (
     PrimaryAssetIndex,
     ProductIndex,
@@ -107,7 +108,9 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: discarded ``version_not_affected``, never held as unverified.
 #: 5700: an endpoint source's finding on the same CVE and asset recording a version below the fix verifies a hop.
 #: 6558: an installed row that does not carry the product no longer stops the version check of another row.
-VERSION_RULE = 6558
+#: 6609: macOS is compared on the device's OS version with the fix of its major number, and a decision taken with
+#: no fix read is never complete: the signals a re-sighting parked without their fix are decided again.
+VERSION_RULE = 6609
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
@@ -204,6 +207,9 @@ class SignalFacts:
     cve_fixes: tuple[str, ...] = ()
     #: #2829: where they came from: ``opencti_remediates`` or ``course_of_action`` (``""`` when none).
     cve_fix_source: str = ""
+    #: #6609: the ``(product, fixed version)`` of each remediating Software OpenCTI names: one CVE often covers
+    #: iOS, Safari and macOS, whose versions share a major number, so macOS takes the fixes of macOS alone.
+    cve_product_fixes: tuple[tuple[str, str], ...] = ()
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
     #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
@@ -931,11 +937,21 @@ def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
     if _verdict(facts.evidence) in PROVING_VERDICTS:
         return 0
     if version_unverified_reach(facts, resolution):
-        return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+        return max(1, reached_assets(resolution))
     if inferred_version_reach(facts, resolution) or unversioned_tool_reach(facts, resolution):
-        totals = sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values())
-        return max(1, len({a.name for a in resolution.assets}), totals)
+        return max(1, len({a.name for a in resolution.assets}), reached_assets(resolution))
     return 0
+
+
+def reached_assets(resolution: Resolution) -> int:
+    """How many inventory assets the hops of *resolution* reached with no version proven (pure).
+
+    #6609: the devices a bare OS family alone reached count too (131 Macs read "1 asset"); the ones proven not
+    affected count only when no other asset was reached, as the assets of a ``version_not_affected`` decision.
+    """
+    rows = resolution.primary_asset_totals.values()
+    open_assets = sum(int(row.get("assets") or 0) + int(row.get("family_only") or 0) for row in rows)
+    return open_assets or sum(int(row.get("not_affected") or 0) for row in rows)
 
 
 #: #4876: the ``version_basis`` values that say the running version was deduced, never read from the host.
@@ -1256,6 +1272,55 @@ def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
     return [], FIX_SOURCE_NONE
 
 
+#: #6609: the upper bound that closes an affected range of ``evidence.software_versions`` (``macOS 0 (<27.2)``).
+_RANGE_FIX = re.compile(r"<\s*(\d[\w.]*)\s*[)\]]?\s*$")
+
+
+def macos_range_fixes(evidence: dict[str, Any]) -> list[str]:
+    """#6609: the fixes the affected ranges of macOS in ``evidence.software_versions`` end at (pure).
+
+    The list mixes the products of the CVE: only the entries naming macOS itself are read.
+    """
+    listed = evidence.get("software_versions")
+    found: list[str] = []
+    for entry in listed if isinstance(listed, (list, tuple)) else ():
+        match = _RANGE_FIX.search(entry) if isinstance(entry, str) and names_macos(entry) else None
+        if match and match[1] not in found:
+            found.append(match[1])
+    return found
+
+
+def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
+    """#6609: the ``(product, fix)`` pairs of the evidence's ``fixed_versions`` mappings; a release branch is no product."""
+    fix = evidence.get("case_fix")
+    out: list[tuple[str, str]] = []
+    for holder in (evidence, fix if isinstance(fix, dict) else {}):
+        many = holder.get("fixed_versions")
+        for product, value in many.items() if isinstance(many, dict) else ():
+            if str(product).strip()[:1].isdigit():
+                continue
+            for version in value if isinstance(value, (list, tuple)) else [value]:
+                if text := str(version or "").strip()[:100]:
+                    out.append((str(product), text))
+    return out
+
+
+def macos_fixes(facts: SignalFacts, software: list[str]) -> list[str]:
+    """#6609: the fixes of macOS itself among the signal's, the only ones a Mac is compared with (pure).
+
+    The fixes whose product is macOS. A fix that names no product counts only when *software*, every reference
+    of the signal, is macOS: on a CVE of several products it may be the one of iOS or Safari, so nothing is
+    known. Without any, the upper bounds of the macOS ranges the evidence lists.
+    """
+    fixes, source = signal_fixes(facts)
+    named = _evidence_product_fixes(facts.evidence) if source == FIX_SOURCE_EVIDENCE else list(facts.cve_product_fixes)
+    own = list(dict.fromkeys(version for product, version in named if names_macos(product)))
+    if not own and software and all(names_macos(ref) for ref in software):
+        others = {version for _product, version in named}
+        own = [version for version in fixes if version not in others]
+    return own or macos_range_fixes(facts.evidence)
+
+
 def resolve(
     profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None = None
 ) -> Resolution:
@@ -1374,6 +1439,8 @@ def resolve(
         # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
         by_word = facts.trigger_path not in THREAT_PATHS
         fixes = signal_fixes(facts)[0] or None
+        cves = matched_cve_ids(facts)
+        macos = macos_fixes(facts, software) if any(names_macos(ref) for ref in refs) else None
         # #5700: the signal's CVEs, so an endpoint finding's running version on the same CVE verifies a hop.
         out.primary_assets = primary_assets.reach(
             refs,
@@ -1381,11 +1448,18 @@ def resolve(
             keys_only=narrow,
             fixed_version=fixes,
             titles_by_word=by_word,
-            cves=matched_cve_ids(facts),
+            cves=cves,
             running_versions=evidence_running_versions(facts.evidence),
+            macos_fixes=macos,
         )
         out.primary_asset_totals = primary_assets.totals(
-            refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
+            refs,
+            keys,
+            keys_only=narrow,
+            titles_by_word=by_word,
+            fixed_version=fixes,
+            cves=cves,
+            macos_fixes=macos,
         )
     if out.products and not narrow:
         # #4671: an asset already listed is found by its name, id and hostname first, then compared:
@@ -1808,7 +1882,7 @@ def _primary_assets_of(
     names |= {g.lower() for g in resolution.groups}
     named = {n.lower() for n in resolution.named_primary_assets}
     # #2680: a hop reached only by a bare OS family reference is a possible exposure, never a
-    # running product: it sets no scope criticality. #6610: a device the evidence names is not one.
+    # running product: it sets no scope criticality.
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
@@ -1823,15 +1897,6 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
-
-
-def _fixed_build_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
-    """The criticality of each primary asset a named device already at the CVE's fix reaches (#6610, pure).
-
-    Such a hop (``fixed_build``) sets no scope criticality; it only says why the signal waits for a person.
-    """
-    linked = {str(h["primary_asset_key"]) for h in resolution.primary_assets if h.get("fixed_build")}
-    return [p.criticality for p in profile.primary_assets if " ".join(p.name.split()).casefold()[:200] in linked]
 
 
 def _threshold_source(policy: Any) -> str:
@@ -2171,6 +2236,9 @@ def decide(
     )
     incomplete = not resolution.resolved and any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
     fixes, fix_source = signal_fixes(facts)
+    if not fixes and (bounds := macos_range_fixes(facts.evidence)):
+        # #6609: the fixes a Mac was compared with, read from the ranges the evidence lists.
+        fixes, fix_source = bounds, FIX_SOURCE_EVIDENCE
     # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
     # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
     unproven_reach = (
@@ -2669,27 +2737,6 @@ def decide(
                 "no internet-facing asset, and the policy requires internet exposure",
                 code="internet_exposure_required",
             )
-    # #6610: whether only the primary assets of named devices already at the fix would pass the rules below.
-    fixed_build = _fixed_build_criticalities(profile, resolution)
-    fixed_build_only = (
-        bool(fixed_build)
-        and _rank(_highest([*(c for _, c in pa_rows), *fixed_build])) >= _rank(policy.min_primary_asset_criticality)
-        and _rank(_highest([criticality, *fixed_build])) >= _rank(threshold)
-        and (bool(held) or not policy.require_risk_scenario)
-    )
-
-    def fixed_build_hold() -> Decision:
-        """#6610: the source says the device is affected, its reported OS build says it is fixed: a person validates."""
-        return done(
-            "to_validate",
-            "version not verified: the source names the device, whose reported OS build is at or above the CVE's fix",
-            code="version_not_verified",
-            params={
-                "assets": len({h["asset"] for h in resolution.primary_assets if h.get("fixed_build")}),
-                "kind": "fixed_build",
-            },
-        )
-
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
         basis = _primary_asset_basis(sources, best)
@@ -2712,8 +2759,6 @@ def decide(
             pa_check["from"] = "owned_domain"
             pa_check["domains"] = list(resolution.domains)
         checks.append(pa_check)
-        if not passed and fixed_build_only:
-            return fixed_build_hold()
         if not passed:
             return done(
                 "watchlist",
@@ -2734,8 +2779,6 @@ def decide(
                 params={"note": scenarios.note},
             )
     if not criticality:
-        if fixed_build_only:
-            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality unknown, below the scope threshold {threshold}",
@@ -2743,8 +2786,6 @@ def decide(
             params={"threshold": threshold},
         )
     if _rank(criticality) < _rank(threshold):
-        if fixed_build_only:
-            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality {criticality} below the scope threshold {threshold}",
