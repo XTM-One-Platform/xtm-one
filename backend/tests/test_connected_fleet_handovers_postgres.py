@@ -20,6 +20,7 @@ from fastapi import Request
 from sqlalchemy import select
 
 from app.api.v1 import fleets as fleets_api
+from app.api.v1.schemas.fleet import FleetUpdate
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.services.fleet_transfer import transfer_fleet
@@ -131,7 +132,7 @@ async def test_archiving_or_deleting_the_fleet_cuts_it_through_the_routes() -> N
         await _give_office_to_bob(world)
         fleet_id = str(world.headquarters.id)
         for archived, expected in ((True, set()), (False, {"Desk"})):
-            body = fleets_api.FleetUpdate(is_archived=archived)
+            body = FleetUpdate(is_archived=archived)
             await fleets_api.update_fleet(fleet_id, body, request, user=world.alice, db=world.session)
             assert await _kept(world) == expected
         await fleets_api.delete_fleet(fleet_id, request, user=world.alice, db=world.session)
