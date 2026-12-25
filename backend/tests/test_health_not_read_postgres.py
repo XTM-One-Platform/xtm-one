@@ -32,7 +32,16 @@ OLD = (T0 - timedelta(days=2)).isoformat()
 #: Per module, a snapshot that fails every check but the heartbeat.
 UNHEALTHY: dict[str, dict[str, Any]] = {
     opencti_checks.MODULE: {
-        "connectors": [{"id": "c1", "name": "C1", "active": True, "updated_at": OLD, "works_in_error": 11}],
+        "connectors": [
+            {
+                "id": "c1",
+                "name": "C1",
+                "active": True,
+                "updated_at": OLD,
+                "works_in_error": 11,
+                "starts_last_hour": 12,
+            }
+        ],
         "rabbitmq": {"queue_messages": 150_000, "consumers": 0},
         "search_engine": {"status": "red", "disk_used_percent": 90},
         "ingestion_lag_seconds": 3600,
@@ -45,7 +54,7 @@ UNHEALTHY: dict[str, dict[str, Any]] = {
     opencrq_checks.MODULE: {"jobs": [{"kind": "risk-quantification", "health": "failing"}]},
 }
 #: The findings each of them opens.
-FINDINGS = {opencti_checks.MODULE: 7, openaev_checks.MODULE: 3, opencrq_checks.MODULE: 1}
+FINDINGS = {opencti_checks.MODULE: 8, openaev_checks.MODULE: 3, opencrq_checks.MODULE: 1}
 MODULES = pytest.mark.parametrize("module", sorted(UNHEALTHY))
 
 
@@ -157,11 +166,10 @@ async def test_a_deleted_registration_closes_its_findings_out(module: str, dismi
 async def test_a_connector_gone_or_stopped_closes_out_and_one_without_its_values_does_not(dismissed: bool) -> None:
     module = opencti_checks.MODULE
     ids = ("gone", "stopped", "unread")
+    failing = {"active": True, "updated_at": OLD, "works_in_error": 11, "starts_last_hour": 12}
     async with _temp_database("hnr_connector") as sessions, sessions() as db:
         _registration, snapshot = await _register(db, module)
-        snapshot.snapshot = _kept(
-            {"connectors": [{"id": i, "name": i, "active": True, "updated_at": OLD, "works_in_error": 11} for i in ids]}
-        )
+        snapshot.snapshot = _kept({"connectors": [{"id": i, "name": i, **failing} for i in ids]})
         await db.flush()
         await _run(db, module, [0])
         if dismissed:
@@ -181,5 +189,9 @@ async def test_a_connector_gone_or_stopped_closes_out_and_one_without_its_values
         assert {(r.check_id, r.subject["connector_id"]): r.status for r in await _findings(db)} == {
             (check, connector): kept if connector == "unread" else STATUS_RESOLVED
             for check in ("opencti.connector_stale", "opencti.connector_errors")
+            for connector in ids
+        } | {
+            # An active connector without its starts: OpenCTI read none, so none of its connectors is judged.
+            ("opencti.connector_restarting", connector): kept
             for connector in ids
         }

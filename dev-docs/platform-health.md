@@ -428,8 +428,9 @@ below). It judges every connector that carries the key, `active` or not, since O
 OpenCTI sends the key for every `active` connector, 0 included, and leaves it out for a
 connector stopped or declared run and terminate, whose finding closes out. An `active` connector
 without it means the starts were not read (an older OpenCTI, a failed read), as does a missing or
-stale snapshot: the findings of that registration the pass did not judge stand
-(`connector_starts_not_read`), never a pass. Known limits: a connector that exits after each run
+stale snapshot: the check then answers `not_read` for the whole registration, since a connector in
+a crash loop is often not `active` and cannot be told from a stopped one, and its findings that no
+start judged stay as they are, open or dismissed. Known limits: a connector that exits after each run
 without declaring `CONNECTOR_RUN_AND_TERMINATE` reads as a crash loop (the recommendation says
 so), and the starts of several replicas sharing one connector id add up.
 
