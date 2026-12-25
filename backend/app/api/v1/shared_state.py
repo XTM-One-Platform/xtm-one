@@ -120,6 +120,7 @@ async def list_shared_state(
         offset=offset,
         sort=sort,
         direction=direction,
+        oversight=user.is_admin,
     )
 
 
@@ -150,6 +151,7 @@ async def count_shared_state(
         is_admin=user.is_admin,
         deletable_only=deletable_only,
         scope=_workspace_scope(workspace, fleet, owner_agent_id),
+        oversight=user.is_admin,
     )
     return {"count": count}
 
@@ -178,6 +180,7 @@ async def shared_state_segment_counts(
             stale_only=stale_only,
             is_admin=user.is_admin,
             scope=_workspace_scope(workspace, fleet, owner_agent_id),
+            oversight=user.is_admin,
         )
 
     return await segment_counts(count)
@@ -211,6 +214,7 @@ async def list_shared_state_owners(
         status=status,
         stale_only=stale_only,
         scope=_workspace_scope(workspace, fleet),
+        oversight=user.is_admin,
     )
     return await work_item_context.describe_owners(counts, viewer=user)
 
@@ -280,7 +284,7 @@ async def get_shared_state(
     state_id: str,
     user: User = Depends(get_current_user),
 ) -> dict:
-    state = await shared_state_service.get_state_by_id(user_id=str(user.id), state_id=state_id)
+    state = await shared_state_service.get_state_by_id(user_id=str(user.id), state_id=state_id, oversight=user.is_admin)
     if state is None:
         raise HTTPException(status_code=404, detail="Shared state not found")
     return state
@@ -307,7 +311,7 @@ async def upsert_shared_state(
             keep_last=body.keep_last,
             unique_by=body.unique_by,
             update=body.update,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -335,7 +339,7 @@ async def resolve_shared_state(
             user_id=str(user.id),
             state_id=state_id,
             note=body.note if body else None,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -353,7 +357,7 @@ async def delete_shared_state(
         deleted = await shared_state_service.delete_state_by_id(
             user_id=str(user.id),
             state_id=state_id,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc

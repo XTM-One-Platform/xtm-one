@@ -353,7 +353,7 @@ async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:
                 item = await db.get(WorkItem, item_id)
                 found = await assess(db, item) if item is not None else None
                 person = uuid.UUID(str(answer[BY_USER_KEY]))
-                writer = person_writer(is_admin=await items._answerer_is_admin(db, person))
+                writer = person_writer(is_admin=await items._answerer_is_admin(db, person), user_id=person)
             if found is None:
                 continue
             row = {

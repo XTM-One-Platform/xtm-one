@@ -99,8 +99,8 @@ async def test_a_refused_cancel_answers_403_with_the_reason_never_not_found() ->
                 status="cancelled",
                 writer=person_writer(is_admin=False),
             )
-            refused = await _write_missed(ids["filed"], SimpleNamespace(id=ids["recipient"]))
-            hidden = await _write_missed(ids["filed"], SimpleNamespace(id=ids["stranger"]))
+            refused = await _write_missed(ids["filed"], SimpleNamespace(id=ids["recipient"], is_admin=False))
+            hidden = await _write_missed(ids["filed"], SimpleNamespace(id=ids["stranger"], is_admin=False))
             by_filer = await wi_service.update_work_item(
                 ids["filed"],
                 user_id=ids["filer"],

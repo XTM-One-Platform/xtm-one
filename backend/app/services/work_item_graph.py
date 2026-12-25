@@ -254,17 +254,24 @@ def build_graph(
     }
 
 
-async def read_graph(*, user_id: str | None, viewer: Any, filters: dict[str, Any]) -> dict[str, Any]:
+async def read_graph(
+    *, user_id: str | None, viewer: Any, filters: dict[str, Any], oversight: bool = False
+) -> dict[str, Any]:
     """The graph of the items *filters* match for *user_id*: three reads, no N+1.
 
     *filters* are ``work_item.list_work_items``' keyword filters (the list's
     route builds them); the graph reads the first :data:`MAX_GRAPH_ITEMS`.
+    *oversight* is the list's: an administrator reads the items of every fleet.
     """
     from app.services import work_item as work_item_service
     from app.services import work_item_context
 
-    items = await work_item_service.list_work_items(user_id=user_id, limit=MAX_GRAPH_ITEMS, offset=0, **filters)
-    blockers = await work_item_service.list_visible_work_items_by_ids(missing_blocker_ids(items), user_id=user_id)
+    items = await work_item_service.list_work_items(
+        user_id=user_id, limit=MAX_GRAPH_ITEMS, offset=0, oversight=oversight, **filters
+    )
+    blockers = await work_item_service.list_visible_work_items_by_ids(
+        missing_blocker_ids(items), user_id=user_id, oversight=oversight
+    )
     described = await work_item_context.describe_work_items([*items, *blockers], viewer=viewer)
     by_id = {d["id"]: d for d in described}
     return build_graph(

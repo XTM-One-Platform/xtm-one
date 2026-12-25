@@ -26,6 +26,8 @@ Administrators keep full oversight of every object on the platform, integrations
 
 The administrator's reading of another person's private rows by role alone stays an audited oversight read (`break_glass`), so the reach is visible after the fact.
 
+The coordination of a fleet follows the fleet, not its owner: an administrator reads the work items and shared state of every fleet (`backend/app/services/fleet_oversight.py`), so transferring a fleet to the person accountable for it never costs its oversight. Their own actions on another person's rows are each audited. An agent acting for an administrator reads them too, unless strict admin access for agent tools is on, and never writes them. A row of no fleet stays private to its owner, and a file attached to an item stays behind `break_glass`.
+
 ## Consequences
 
 - A change to who can see, edit or administer what follows the normal flow (issue, pull request, review) and updates this record and the Visibility section of `AGENTS.md` in the same change.

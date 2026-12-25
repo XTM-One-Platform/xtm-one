@@ -138,9 +138,9 @@ def test_read_graph_reads_three_times_whatever_the_size(monkeypatch):
         assert kwargs["limit"] == work_item_graph.MAX_GRAPH_ITEMS and kwargs["open_only"] is True
         return items
 
-    async def by_ids(ids, *, user_id):
+    async def by_ids(ids, *, user_id, oversight):
         calls.append("blockers")
-        assert ids == ["X"]
+        assert ids == ["X"] and oversight is False
         return blockers
 
     async def describe(rows, *, viewer):
@@ -162,8 +162,8 @@ def test_read_graph_reads_three_times_whatever_the_size(monkeypatch):
 def test_route_forwards_the_list_filters_and_is_declared_before_the_item_route(monkeypatch):
     seen = {}
 
-    async def read_graph(*, user_id, viewer, filters):
-        seen.update(filters, user_id=user_id)
+    async def read_graph(*, user_id, viewer, filters, oversight):
+        seen.update(filters, user_id=user_id, oversight=oversight)
         return {"nodes": [], "edges": [], "truncated": False}
 
     monkeypatch.setattr(work_item_graph, "read_graph", read_graph)
@@ -174,6 +174,6 @@ def test_route_forwards_the_list_filters_and_is_declared_before_the_item_route(m
     response = TestClient(app).get("/work-items/graph", params={"open_only": "true", "search": "deploy", "vis": "mine"})
     assert response.status_code == 200
     assert seen["open_only"] is True and seen["search"] == "deploy" and seen["ownership"] == "mine"
-    assert seen["user_id"] == str(user.id)
+    assert seen["user_id"] == str(user.id) and seen["oversight"] is False
     paths = [r.path for r in work_items_api.router.routes]
     assert paths.index("/graph") < paths.index("/{work_item_id}")

@@ -109,11 +109,18 @@ class CompanyManagedWriter:
     # The one work item the platform started this agent's run for (#6475): the
     # agent may read and write it whatever tiers the person it acts as holds.
     run_item_id: uuid.UUID | None = None
+    # The administrator writing in person: they also write the rows of every
+    # fleet, each write audited (``services/fleet_oversight.py``). Never an agent.
+    administrator_id: uuid.UUID | None = None
 
 
-def person_writer(*, is_admin: bool) -> CompanyManagedWriter:
-    """A person on the REST API: an admin writes company-managed rows."""
-    return CompanyManagedWriter(bool(is_admin), "admins")
+def person_writer(*, is_admin: bool, user_id: str | uuid.UUID | None = None) -> CompanyManagedWriter:
+    """A person on the REST API: an admin writes company-managed rows.
+
+    *user_id* names the person: an administrator then also writes the rows of a
+    fleet another person owns (``fleet_oversight``).
+    """
+    return CompanyManagedWriter(bool(is_admin), "admins", administrator_id=_as_uuid(user_id) if is_admin else None)
 
 
 def agent_writer(

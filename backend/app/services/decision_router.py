@@ -204,7 +204,7 @@ async def _dispatch(
             text=text,
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
             acting_as=acting_as,
-            writer=person_writer(is_admin=bool(getattr(user, "is_admin", False))),
+            writer=person_writer(is_admin=bool(getattr(user, "is_admin", False)), user_id=user.id),
         )
     except (CompanyManagedWriteRefusedError, ScheduledWorkItemError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

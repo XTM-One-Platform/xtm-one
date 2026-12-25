@@ -185,7 +185,7 @@ async def answer_in_conversation(
             option=(option or "").strip() or None,
             text=words,
             answered_by=person_name,
-            writer=person_writer(is_admin=is_admin),
+            writer=person_writer(is_admin=is_admin, user_id=uid),
             in_conversation={"conversation_id": str(cid), "conversation_link": link, "agent": agent_name},
         )
     finally:

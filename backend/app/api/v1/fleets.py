@@ -3113,7 +3113,7 @@ async def get_fleet_health(
     user_group_ids = await get_user_group_ids(db, user.id)
     fleet = await _visible_fleet(db, user, fleet_id, user_group_ids)
     status_, members, in_workspace = await build_fleet_health(
-        db, fleet, user_id=str(user.id), run_scope=run_visible_filter(user.id)
+        db, fleet, user_id=str(user.id), run_scope=run_visible_filter(user.id), oversight=user.is_admin
     )
     names = await _visible_agent_names(db, user, [m.agent_id for m in members], user_group_ids)
     automations = await fleet_automation_counts(db, fleet)
