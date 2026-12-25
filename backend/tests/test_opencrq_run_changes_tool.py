@@ -43,7 +43,7 @@ def _run(run_id: str, at: str) -> dict[str, Any]:
 
 
 def _balance_only() -> dict[str, Any]:
-    """Two runs with identical inputs: the vulnerability moves by Monte Carlo alone."""
+    """No input change listed and no flag: only a figure the engine computed differs."""
     return {
         "before": _run(EARLIER, "2026-12-01T09:00:00.000Z"),
         "after": _run(LATEST, "2026-12-01T10:00:00.000Z"),
@@ -55,7 +55,7 @@ def _balance_only() -> dict[str, Any]:
                 "moment": {"kind": "balance"},
                 "direction": "down",
                 "item": {"kind": "run-figure", "key": "susceptibility", "label": None, "link": None},
-                "sentence": {"key": "run-figure.moved", "parts": {}},
+                "sentence": {"key": "value-changed", "parts": {}},
                 "values": {"format": "share", "before": 0.189, "after": 0.185},
             }
         ],
@@ -71,19 +71,22 @@ def _with_input_change() -> dict[str, Any]:
             "direction": "down",
             "item": {
                 "kind": "control",
-                "key": "control:edr",
+                "key": "d9d1969b-3111-50f8-8a4e-b491f2a7ec3b/coverage",
                 "label": "EDR Endpoint Detection and Response",
                 "link": {"kind": "control", "controlId": "d9d1969b-3111-50f8-8a4e-b491f2a7ec3b"},
             },
-            "sentence": {"key": "control.coverage", "parts": {}},
-            "values": {"format": "text", "before": "L1", "after": "L2"},
+            "sentence": {
+                "key": "coverage-changed",
+                "parts": {"control": "EDR Endpoint Detection and Response", "from": "L1", "to": "L2"},
+            },
+            "values": None,
         },
         {
             "category": "findings-critical",
             "moment": {"kind": "run", "runId": LATEST},
             "direction": "up",
             "item": {"kind": "cve-group", "key": "appeared", "label": None, "link": None},
-            "sentence": {"key": "cve-group.appeared", "parts": {"count": 3}},
+            "sentence": {"key": "cve-group", "parts": {"count": 3}},
             "values": None,
             "group": {
                 "kind": "appeared",
@@ -96,6 +99,64 @@ def _with_input_change() -> dict[str, Any]:
         },
     ]
     return changes
+
+
+def _model_setting(key: str, fmt: str, before: Any, after: Any) -> dict[str, Any]:
+    """A model setting: an input of the run, which OpenCRQ also gives a ``balance`` moment."""
+    return {
+        "category": "model",
+        "moment": {"kind": "balance"},
+        "direction": "none",
+        "item": {"kind": "model-setting", "key": key, "label": None, "link": {"kind": "scenario-tab", "tab": "crq"}},
+        "sentence": {"key": "value-changed", "parts": {}},
+        "values": {"format": fmt, "before": before, "after": after},
+    }
+
+
+def _unattributed() -> dict[str, Any]:
+    """The ALE moves and nothing listed explains it: OpenCRQ also hangs the computed figures on the later run."""
+    changes = _balance_only()
+    changes["events"][0]["moment"] = {"kind": "run", "runId": LATEST}
+    changes["events"].append(
+        {
+            "category": "run-results",
+            "moment": {"kind": "run", "runId": LATEST},
+            "direction": "up",
+            "item": {"kind": "run-figure", "key": "ale", "label": None, "link": {"kind": "scenario-tab", "tab": "crq"}},
+            "sentence": {"key": "unattributed-change", "parts": {}},
+            "values": {"format": "currency", "before": 1000.0, "after": 1500.0},
+        }
+    )
+    return changes
+
+
+def _small_share_move() -> dict[str, Any]:
+    return {
+        "category": "attacker-mixture",
+        "moment": {"kind": "run", "runId": LATEST},
+        "direction": "up",
+        "item": {
+            "kind": "actor-class-share",
+            "key": "cybercrime",
+            "label": None,
+            "link": {"kind": "scenario-tab", "tab": "threat"},
+        },
+        "sentence": {"key": "value-changed", "parts": {}},
+        "values": {"format": "share", "before": 0.40, "after": 0.404},
+    }
+
+
+def _line(out: str, item: str) -> str:
+    """The one event line of an item."""
+    (line,) = [text for text in out.splitlines() if text.startswith("- [") and item in text]
+    return line
+
+
+async def _explained(changes: dict[str, Any]) -> tuple[str, str]:
+    """The answer, and its header: what stands outside the quarantined events."""
+    with _recorded_trpc({"aleChangeExplain.getRunChanges": changes}):
+        out = await _call(risk_scenario_id=SCENARIO, first_run_id=EARLIER, second_run_id=LATEST)
+    return out, out.split("\nEvents (")[0]
 
 
 GROUP_PAGE = {
@@ -174,12 +235,85 @@ async def test_by_default_the_latest_run_is_compared_with_the_one_before_it() ->
     assert f"Second run: {LATEST}" in out
 
 
-async def test_a_move_with_identical_inputs_is_said_to_be_the_monte_carlo_balance_only() -> None:
-    with _recorded_trpc({"aleChangeExplain.getRunChanges": _balance_only()}):
-        out = await _call(risk_scenario_id=SCENARIO, first_run_id=EARLIER, second_run_id=LATEST)
-    assert "every event below is the Monte Carlo balance of the two runs" in out
-    assert "run-figure susceptibility: 18.9% -> 18.5%" in out
-    assert "lowers loss" in out
+async def test_computed_figures_alone_are_not_called_noise_nor_a_consequence() -> None:
+    out, header = await _explained(_balance_only())
+    assert "lists no input, model or estate change between these runs" in header
+    assert "flags no unattributed ALE move" in header
+    assert "could not attribute" not in out
+    assert _line(out, "susceptibility").endswith(
+        "lowers loss: run-figure susceptibility: 18.9% -> 18.5% (computed by the engine)"
+    )
+    assert "consequence" not in out
+    assert "Monte Carlo" not in out
+
+
+async def test_a_move_opencrq_cannot_attribute_is_said_in_the_header_and_on_the_ale_line() -> None:
+    out, header = await _explained(_unattributed())
+    assert "could not attribute the ALE move: no recorded input, model or estate change explains it" in header
+    assert "It lists no such change between these runs" in header
+    assert "not attributed" in _line(out, "run-figure ale")
+    assert "not attributed" not in _line(out, "run-figure susceptibility")
+    assert "Monte Carlo" not in out
+
+
+async def test_an_unattributed_move_beside_small_share_moves_does_not_say_no_change_was_listed() -> None:
+    changes = _unattributed()
+    changes["events"].insert(0, _small_share_move())
+    out, header = await _explained(changes)
+    assert "no recorded input, model or estate change explains it" in header
+    assert "The changes listed below do not account for it" in header
+    assert "lists no" not in header
+    assert "not attributed" in _line(out, "run-figure ale")
+    assert "not attributed" not in _line(out, "cybercrime")
+
+
+async def test_figures_beside_an_input_change_are_its_consequences() -> None:
+    changes = _with_input_change()
+    changes["events"] += _balance_only()["events"]
+    out, header = await _explained(changes)
+    assert _line(out, "susceptibility").endswith("(computed by the engine, a consequence of the changes listed)")
+    assert "attribute" not in out
+    assert "lists no" not in header
+    assert "Monte Carlo" not in out
+
+
+@pytest.mark.parametrize(
+    ("key", "fmt", "before", "after", "shown"),
+    [
+        ("iterations", "count", 10000, 50000, "10,000 -> 50,000"),
+        ("calibration-vintage", "text", "2026-09", "2026-12", "2026-09 -> 2026-12"),
+    ],
+)
+async def test_a_changed_model_setting_is_a_change_not_a_computed_figure(
+    key: str, fmt: str, before: Any, after: Any, shown: str
+) -> None:
+    changes = _balance_only()
+    changes["events"].insert(0, _model_setting(key, fmt, before, after))
+    out, header = await _explained(changes)
+    assert "lists no" not in header
+    assert _line(out, key).endswith(f"model-setting {key}: {shown} (changed between the two runs)")
+    assert _line(out, "susceptibility").endswith("(computed by the engine, a consequence of the changes listed)")
+
+
+async def test_no_event_means_opencrq_lists_no_difference() -> None:
+    out, _ = await _explained({**_balance_only(), "events": []})
+    assert "OpenCRQ lists no difference between these two runs" in out
+    assert "Monte Carlo" not in out
+
+
+async def test_an_unknown_sentence_key_changes_nothing() -> None:
+    changes = _balance_only()
+    expected, _ = await _explained(changes)
+    changes["events"][0]["sentence"] = {"key": "some-later-key", "parts": {}}
+    out, _ = await _explained(changes)
+    assert _line(out, "susceptibility") == _line(expected, "susceptibility")
+    assert "attributed" not in _line(out, "susceptibility")
+
+
+def test_the_description_names_the_flag_and_no_monte_carlo_balance() -> None:
+    (tool,) = [t for t in build_tools(TOKEN, CallableToolExecutor()) if t.name == TOOL]
+    assert "could not attribute the ALE move" in tool.description
+    assert "Monte Carlo" not in tool.description
 
 
 async def test_explicit_runs_and_zone_are_sent_and_history_is_not_read() -> None:
@@ -198,8 +332,8 @@ async def test_explicit_runs_and_zone_are_sent_and_history_is_not_read() -> None
             "tenant_id": TENANT,
         }
     ]
-    assert "Monte Carlo balance of the two runs" not in out.split("Events")[0]
-    assert "control EDR Endpoint Detection and Response (control:edr): L1 -> L2" in out
+    assert "lists no input, model or estate change" not in out
+    assert "control EDR Endpoint Detection and Response (d9d1969b-3111-50f8-8a4e-b491f2a7ec3b/coverage)" in out
     assert "recorded at 2026-12-01T09:30:00.000Z" in out
     assert "group appeared: 3 raise loss, 0 lower it" in out
     assert "no band -> critical: 3" in out

@@ -94,8 +94,9 @@ REGISTER_EVENTS: dict[str, str] = {
     "Control validation ingested": "control_validation_ingested",
 }
 
-#: A register move below this share of the last snapshot's total is noise (a
-#: Monte Carlo re-run): no explanation, no snapshot, no investment case (#1417).
+#: A register move below this share of the last snapshot's total is not material: no explanation,
+#: no snapshot, no investment case (#1417). It is a threshold of the desk, not simulation noise:
+#: OpenCRQ computes the same figures for the same inputs.
 MATERIAL_MOVE_PERCENT = 1.0
 
 #: What drove a scenario's expected annual loss to move.
