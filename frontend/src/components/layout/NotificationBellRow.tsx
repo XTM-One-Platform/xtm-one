@@ -79,7 +79,7 @@ export function NotificationBellRow({
       {expandable && (
         <div className="px-4 pb-2 -mt-3">
           {expanded && (
-            <p id={summaryId} className={cn("content-caption whitespace-pre-line break-words", summaryTone)}>
+            <p id={summaryId} className={cn("mt-0.5 content-caption whitespace-pre-line break-words", summaryTone)}>
               {item.summary}
             </p>
           )}
