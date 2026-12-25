@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -540,6 +541,9 @@ describe("OrganizationSection", () => {
     // From 1,000 the count is compact, never the grouped full number (UX r1 B1 on #2000).
     expect(screen.getByText("1.2K linked assets")).toBeTruthy();
     expect(screen.queryByText("1,234 linked assets")).toBeNull();
+    // Its exact value is on the tooltip (#6629).
+    await userEvent.setup().hover(screen.getByText("1.2K linked assets"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("1,234");
   });
 
   it("edits one list card alone, counts its changes, undoes a removal and patches that list alone (#12256, #1752)", async () => {
@@ -579,6 +583,44 @@ describe("OrganizationSection", () => {
     expect(body.revision).toBe(CONTEXT.revision);
     expect(body.fields.software).toHaveLength(151);
     expect(body.fields.software[150].product).toBe("Jira");
+  });
+
+  it("keeps the linked assets count on a renamed row before Save, its exact value on hover (#6629)", async () => {
+    const user = userEvent.setup();
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) =>
+      path === "/inventory/primary-assets/link-counts" ? { items: { payments: { total: 1234, manual: 1234, opencrq: 0, rule: 0 } } } : base(path),
+    );
+    renderPage("business");
+    expect(await screen.findByText("1.2K linked assets")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Edit Primary assets/ }));
+    await screen.findByTestId("settings.organization.list-save-bar");
+    fireEvent.click(within(screen.getByTestId("settings.organization.primary-asset-row")).getByText("Payments"));
+    fireEvent.change(await screen.findByDisplayValue("Payments"), { target: { value: "Payments EU" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const row = await screen.findByTestId("settings.organization.primary-asset-row");
+    await waitFor(() => expect(within(row).getByText("Payments EU")).toBeTruthy());
+    await user.hover(within(row).getByText("1.2K linked assets"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("1,234");
+  });
+
+  it("says which primary asset it renamed, so its links follow, and that none was when only another field changed (#6629)", async () => {
+    patch.mockResolvedValue({ ...CONTEXT, revision: 4 });
+    const saveWith = async (current: string, next: string, times: number) => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Edit Primary assets/ }));
+      const bar = await screen.findByTestId("settings.organization.list-save-bar");
+      fireEvent.click(within(screen.getByTestId("settings.organization.primary-asset-row")).getByText("Payments"));
+      fireEvent.change(await screen.findByDisplayValue(current), { target: { value: next } });
+      fireEvent.click(within(bar).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patch).toHaveBeenCalledTimes(times));
+      return patch.mock.calls[times - 1][1] as { fields: { primary_assets: { name: string }[] }; renamed_primary_assets: Record<string, string> };
+    };
+    renderPage("business");
+    const renamed = await saveWith("Payments", "Payments EU", 1);
+    expect(renamed.fields.primary_assets[0].name).toBe("Payments EU");
+    expect(renamed.renamed_primary_assets).toEqual({ "Payments EU": "Payments" });
+    const edited = await saveWith("Cards", "Card schemes", 2);
+    expect(edited.renamed_primary_assets).toEqual({});
   });
 
   it("draws no asset or group table on the Exposure tab: the rows are on their row APIs, never on the profile (#1752 slice 3b)", async () => {

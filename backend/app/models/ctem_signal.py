@@ -70,6 +70,17 @@ SCORE_RECHECK_WHERE = (
     "((state = 'watchlist' AND (decision ->> 'reason_code') = 'score_missing')"
     f" OR (state <> 'case_opened' AND (decision ->> '{SCORES_DUE_KEY}') IS NOT NULL))"
 )
+#: #6628: the rows of ``ix_ctem_signals_parked``, the signals a profile change decides again: the unmatched ones and
+#: the discards whose proof holds only for the inventory read then (#5238, #5777), never a rolled back one (#6360).
+#: The parked recheck selects with this very text, as the score recheck does with its own.
+PARKED_WHERE = (
+    "((state = 'to_validate' OR (state = 'discarded'"
+    " AND (decision ->> 'reason_code') IN ('version_not_affected', 'asset_not_seen')))"
+    " AND (evidence ->> 'rolled_back') IS NULL)"
+)
+#: #6628: when the profile a signal's decision was taken on was read, else when it was decided: UTC ISO texts, which
+#: sort as their times in the ``C`` collation. Empty (owed) for a decision that says neither.
+PARKED_PROOF = "(coalesce(decision ->> 'profile_read_at', decision ->> 'decided_at', '') COLLATE \"C\")"
 
 
 class CtemSignal(Base):
@@ -103,6 +114,15 @@ class CtemSignal(Base):
             "ix_ctem_signals_score_recheck",
             text("coalesce(gate_attempted_at, updated_at)"),
             postgresql_where=text(SCORE_RECHECK_WHERE),
+        ),
+        # #6628: the parked recheck's selection, oldest attempt first, and its count: the proof is a key of the index,
+        # so neither a settled row nor an owed one has its decision read (migration p6628parked1).
+        Index(
+            "ix_ctem_signals_parked",
+            "organization_id",
+            text("coalesce(gate_attempted_at, updated_at)"),
+            text(PARKED_PROOF),
+            postgresql_where=text(PARKED_WHERE),
         ),
     )
 

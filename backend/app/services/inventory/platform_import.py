@@ -575,6 +575,8 @@ def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | N
         external_id=asset_id[:200],
         # The hostname the agent reports (``asset_hostname``), an identity key beside the name.
         hostname=str(asset.get("asset_hostname") or "").strip()[:255],
+        # #6627: the machine id of the EDR record a collector created it from, a link and never an identity key.
+        edr_reference=str(asset.get("asset_external_reference") or "").strip()[:200],
         # Its addresses: the MACs a strong key, the IPs a weak one (possible matches only).
         mac=_openaev_list(asset.get("asset_mac_addresses")),
         # #4027: an agentless asset (a DNS-enumerated web application) may carry only the address

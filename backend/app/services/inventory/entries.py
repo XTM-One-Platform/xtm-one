@@ -89,12 +89,20 @@ def entry_name(field: str, row: Mapping[str, Any]) -> str:
     return str(row.get(ENTRY_KINDS[field][1]) or "").strip()[:200]
 
 
-async def write_from_profile(db: AsyncSession, organization_id: uuid.UUID, profile: BaseModel) -> list[str]:
+async def write_from_profile(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    profile: BaseModel,
+    *,
+    renamed_primary_assets: Mapping[str, str] | None = None,
+    actor: str = "",
+) -> list[str]:
     """Write the inventory lists a saved profile carries to the table; the fields whose rows changed.
 
     A list whose stored rows are the same is left as it is. A changed list replaces its rows
     whole (the order is the list's). A profile model without these fields (a tracked
-    organization's) writes nothing.
+    organization's) writes nothing. *renamed_primary_assets* (new name -> previous name) and *actor*
+    go to ``primary_asset_store.write_rows`` (#6629).
     """
     dumped = profile.model_dump(mode="json")
     present = [field for field in ENTRY_KINDS if field in dumped]
@@ -109,7 +117,7 @@ async def write_from_profile(db: AsyncSession, organization_id: uuid.UUID, profi
         if field == STORE_FIELD:
             from app.services.inventory.primary_asset_store import write_rows
 
-            if await write_rows(db, organization_id, rows):
+            if await write_rows(db, organization_id, rows, renamed=renamed_primary_assets, actor=actor):
                 changed.append(field)
             continue
         kind = ENTRY_KINDS[field][0]

@@ -179,6 +179,10 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "
         "keys are one SELECT DISTINCT, a read only, nothing written through the session"
     ),
+    r"depth limit at lookup in app\.services\.inventory\.asset_owners\.suggest_owners": (
+        "asset_owners.lookup only reads (the users of some emails, the groups of some names); past the depth since "
+        "a re-match that joins assets suggests the joined asset's owner again (#6627)"
+    ),
     r"depth limit at _read_related in app\.services\.ctem_scope_gate_store\._read_related_bounded": (
         "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
         "transaction-local statement timeout given back after the read; a read only, nothing written"

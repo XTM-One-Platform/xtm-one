@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import database
 from app.core.db_stats import db_stats_scope
-from app.services import ctem_background_passes, ctem_scope_gate_store
+from app.services import ctem_background_passes, ctem_scope_gate, ctem_scope_gate_store
 
 
 class _Session:
@@ -69,7 +69,7 @@ async def test_a_db_timeout_in_the_shared_reads_surfaces_and_later_reads_still_r
         return "reader-id"
 
     async def _scenarios(_db: Any, user_id: Any) -> Any:
-        return f"scenarios-of-{user_id}"
+        return ctem_scope_gate.ScenarioIndex(note=f"scenarios-of-{user_id}")
 
     monkeypatch.setattr(ctem_scope_gate_store, "_profile", _profile)
     monkeypatch.setattr(ctem_scope_gate_store, "_links_read", _links)
@@ -100,10 +100,14 @@ async def test_an_aborted_transaction_is_rolled_back_before_the_next_read(monkey
         later.append("read")
         return "x"
 
+    async def _scenarios(*_a: Any, **_k: Any) -> Any:
+        later.append("read")
+        return ctem_scope_gate.ScenarioIndex()
+
     monkeypatch.setattr(ctem_scope_gate_store, "_profile", _profile)
     monkeypatch.setattr(ctem_scope_gate_store, "_links_read", _ok)
     monkeypatch.setattr(ctem_scope_gate_store, "default_scenario_reader", _ok)
-    monkeypatch.setattr(ctem_scope_gate_store, "read_scenarios", _ok)
+    monkeypatch.setattr(ctem_scope_gate_store, "read_scenarios", _scenarios)
 
     assert await ctem_scope_gate_store.prepare_shared_reads(cast(AsyncSession, db), uuid.uuid4()) == ("profile",)
     assert db.rollbacks == 1
@@ -119,10 +123,13 @@ async def test_an_error_that_is_not_the_database_does_not_roll_back(monkeypatch:
     async def _ok(*_a: Any, **_k: Any) -> Any:
         return "x"
 
+    async def _scenarios(*_a: Any, **_k: Any) -> Any:
+        return ctem_scope_gate.ScenarioIndex()
+
     monkeypatch.setattr(ctem_scope_gate_store, "_profile", _profile)
     monkeypatch.setattr(ctem_scope_gate_store, "_links_read", _ok)
     monkeypatch.setattr(ctem_scope_gate_store, "default_scenario_reader", _ok)
-    monkeypatch.setattr(ctem_scope_gate_store, "read_scenarios", _ok)
+    monkeypatch.setattr(ctem_scope_gate_store, "read_scenarios", _scenarios)
 
     assert await ctem_scope_gate_store.prepare_shared_reads(cast(AsyncSession, db), uuid.uuid4()) == ("profile",)
     assert db.rollbacks == 0

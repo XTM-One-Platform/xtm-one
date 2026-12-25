@@ -480,6 +480,12 @@ class AssetEntry(BaseModel):
     #: ``asset_last_seen``; #1251: Intune and Defender's last sync); empty when the source does
     #: not say. Owned by the source.
     last_seen: str = Field(default="", max_length=40)
+    #: When the source first saw the asset, ISO 8601 UTC (#6627, Defender's ``firstSeen``); empty when the source
+    #: does not say. Two records of one EDR that followed each other are told from two live ones by it.
+    first_seen: str = Field(default="", max_length=40)
+    #: The machine id of the EDR record an OpenAEV asset was read from (#6627, ``asset_external_reference``): a link
+    #: to that record, never an identity key of its own.
+    edr_reference: str = Field(default="", max_length=200)
     #: An endpoint sensor's own state apart from its check-in (#5617): ``active`` when the source says the
     #: sensor sends activity, ``silent`` when it checks in but sends none (Defender ``NoSensorData``);
     #: empty when the source does not say. ``last_seen`` stays the check-in (a heartbeat).
@@ -2034,6 +2040,7 @@ async def save_version(
     sources: dict[str, Any] | None = None,
     expected_revision: int | None = None,
     audit_summary: str = "",
+    renamed_primary_assets: dict[str, str] | None = None,
 ) -> OrganizationProfileRecord:
     """Write *profile* in place as the profile of *organization_id* (the caller commits; #5187).
 
@@ -2046,7 +2053,10 @@ async def save_version(
     between, checked under a row lock. *sources* is the per-field provenance
     (field -> ``{source, basis}``) merged over the stored one. The audit log
     gets one entry naming the author and the fields that changed (none when
-    nothing changed). The name stays ``save_version`` until PR 3 of #5187.
+    nothing changed). *renamed_primary_assets* (new name -> previous name, #6629)
+    says which primary assets the save renamed, so their links follow: ``{}``
+    for none, ``None`` when the caller cannot tell. It is never stored.
+    The name stays ``save_version`` until PR 3 of #5187.
     """
     if source not in ORGANIZATION_CONTEXT_SOURCES:
         raise ValueError(f"source must be one of {', '.join(ORGANIZATION_CONTEXT_SOURCES)}")
@@ -2121,7 +2131,13 @@ async def save_version(
     row.author_user_id = author_user_id
     await db.flush()
     await write_from_profile(db, organization_id, profile, author_user_id=author_user_id)
-    await write_inventory_entries(db, organization_id, profile)
+    await write_inventory_entries(
+        db,
+        organization_id,
+        profile,
+        renamed_primary_assets=renamed_primary_assets,
+        actor=f"{source}:{author_user_id or ''}".rstrip(":"),
+    )
     remember(
         row,
         {key: value for key, value in dumped.items() if key not in row.profile and key not in RECORD_LIST_FIELDS},

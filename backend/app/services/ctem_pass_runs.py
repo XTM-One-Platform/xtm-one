@@ -53,6 +53,8 @@ PASS_NAMES: tuple[str, ...] = (
     "inventory_staleness",
     "lookup_retry",
     "new_signal_recheck",
+    # #6628: the parked signals decided again after a profile change, out of the case sweep.
+    "parked_recheck",
     # #6320: the signals held for a score read nowhere, their scores read again.
     "score_recheck",
     "signal_inbox",
@@ -208,11 +210,14 @@ def _counts(outcome: Any) -> Any:
     return outcome
 
 
-async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T:
+async def track[T](
+    name: str, settings: dict[str, Any], work: Awaitable[T], *, progress: dict[str, Any] | None = None
+) -> T:
     """Run *work* as pass *name*: its start marker, heartbeat and end outcome kept; its result answered.
 
     An exception is kept as ``failed`` and raised again; a cancellation (past the pass budget, or at a
-    shutdown) as ``interrupted`` with its reason in ``error`` (#4687), and raised again.
+    shutdown) as ``interrupted`` with its reason in ``error`` (#4687), and raised again. *progress* (#6628): what the
+    work keeps current of where it is, kept as the ``outcome`` of a cancelled run.
     """
     started = time.monotonic()
     previous = await read(name)
@@ -248,7 +253,8 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     except asyncio.CancelledError:
         # #4687: a cancellation (past the budget, at a shutdown) is no failure of the pass: its open batch
         # was rolled back and what it did not reach waits for its next run.
-        await _end(INTERRUPTED, error=cancel_error())
+        kept = {} if progress is None else {"outcome": _counts(dict(progress))}
+        await _end(INTERRUPTED, error=cancel_error(), **kept)
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -307,12 +313,15 @@ async def history(
 
 
 #: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
-DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry", "score_recheck")
+DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry", "score_recheck", "parked_recheck")
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
+#: #6628: nor the rows of the parked recheck that kept the decision they had (``ctem_scope_gate_store.KEPT_DECISION``,
+#: ``SCENARIOS_UNANSWERED``): they are left for its next run, like the deferred ones.
+_ROWS_LEFT = ("deferred", "kept_decision", "scenarios_unanswered")
 _NOT_DECIDED = frozenset(
-    {"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped", "connection_lost"}
+    {*_ROWS_LEFT, "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped", "connection_lost"}
 )
 
 
@@ -329,7 +338,7 @@ def _left_waiting(run: dict[str, Any]) -> bool:
     if run.get("state") in (FAILED, INTERRUPTED):
         return True
     outcome = run.get("outcome")
-    return isinstance(outcome, dict) and bool(outcome.get("deferred") or outcome.get("gate_reads_pending"))
+    return isinstance(outcome, dict) and any(outcome.get(key) for key in (*_ROWS_LEFT, "gate_reads_pending"))
 
 
 async def stalled_passes(names: tuple[str, ...] = DECIDE_PASSES, runs: int = STALL_RUNS) -> dict[str, dict[str, Any]]:
@@ -345,7 +354,7 @@ async def stalled_passes(names: tuple[str, ...] = DECIDE_PASSES, runs: int = STA
         if len(kept) < runs or any(decided_rows(run) or not _left_waiting(run) for run in kept):
             continue
         outcome = kept[0].get("outcome")
-        deferred = int(outcome.get("deferred") or 0) if isinstance(outcome, dict) else 0
+        deferred = sum(int(outcome.get(key) or 0) for key in _ROWS_LEFT) if isinstance(outcome, dict) else 0
         out[name] = {"runs": len(kept), "deferred": deferred, "last_at": kept[0].get("started_at")}
     return out
 
@@ -412,6 +421,21 @@ def score_recheck_settings() -> dict[str, Any]:
     }
 
 
+def parked_recheck_settings() -> dict[str, Any]:
+    """#6628: what the parked-signal recheck runs with."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_scope_gate_store as store
+
+    return {
+        "batch": store.RECHECK_BATCH,
+        "row_seconds": store.LOOKUP_RETRY_ROW_SECONDS,
+        "scenario_wait_seconds": store.PARKED_SCENARIO_WAIT_SECONDS,
+        "retry_seconds": int(store.PARKED_RETRY_SECONDS),
+        "rest_seconds": int(store.PARKED_REST_SECONDS),
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+    }
+
+
 def new_signal_recheck_settings() -> dict[str, Any]:
     from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
@@ -435,14 +459,13 @@ def new_signal_recheck_settings() -> dict[str, Any]:
 
 
 def case_sweep_settings() -> dict[str, Any]:
-    """#4703: what the case sweep runs with: its budget and grace, the recheck's share, the step floor, the cadence."""
+    """#4703: what the case sweep runs with: its budget and grace, the step floor, the cadence."""
     from app.services import ctem_background_passes as passes
     from app.services import ctem_case_loop as loop
 
     return {
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
         "grace_seconds": passes.PASS_GRACE_SECONDS,
-        "recheck_budget_share": passes.RECHECK_BUDGET_SHARE,
         "min_steps": 1,
         "steps": len(loop.SWEEP_STEPS),
         "cadence_seconds": loop.sweep_seconds(),
@@ -481,6 +504,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return new_signal_recheck_settings()
     if name == "score_recheck":
         return score_recheck_settings()
+    if name == "parked_recheck":
+        return parked_recheck_settings()
     if name == "signal_inbox":
         return signal_inbox_settings()
     if name == "case_sweep":

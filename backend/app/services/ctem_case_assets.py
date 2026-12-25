@@ -134,6 +134,9 @@ async def lookup_names(
     #5928: a name no asset carries exactly is matched again without apostrophes, hyphens and
     spaces (:func:`loose_key`), so ``X\u2019s Laptop`` resolves to ``Xs-Laptop``; the answer stays
     keyed by the name as asked, and several loose matches are ambiguous, never guessed.
+
+    #6627: a name no asset shows is matched on the source records' names, so a case opened on the name a
+    computer had before its EDR recorded it again still finds its asset.
     """
     from app.models.organization_asset import OrganizationAsset
 
@@ -156,6 +159,8 @@ async def lookup_names(
                 )
             ).all()
             by_key = _matches_by_key(keys, rows)
+            if left := [k for k in keys if k not in by_key]:
+                by_key |= await _record_names(db, organization_id, left)
             single = {k: v[0] for k, v in by_key.items() if len(v) == 1}
             ids = await _source_ids(db, [r[0] for r in single.values()]) if single else {}
     except Exception:  # the store never breaks a validation write
@@ -927,6 +932,14 @@ async def name_candidates(
     if index is not None and (left := [n for n in listed if n not in out]):
         out.update(_loose_candidates(left, index))
     return out
+
+
+async def _record_names(
+    db: AsyncSession, organization_id: uuid.UUID, keys: Sequence[str]
+) -> dict[str, list[tuple[uuid.UUID, str]]]:
+    """Per folded name, the ``(id, name)`` of the assets whose source records carry it (#6627)."""
+    found = await _record_candidates(db, organization_id, keys)
+    return {k: [(uuid.UUID(asset_id), name) for asset_id, name in hits] for k, hits in found.items()}
 
 
 async def _record_candidates(

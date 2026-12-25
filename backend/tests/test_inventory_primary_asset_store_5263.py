@@ -66,10 +66,48 @@ def test_an_edited_merged_row_changes_its_hand_record_never_the_module_record():
 def test_a_new_name_is_a_new_primary_asset_and_a_name_left_out_is_deleted():
     kept = _asset("Payments", _typed("Payments"))
     gone = _asset("Legacy", _typed("Legacy"), position=2)
-    plan = store.plan_write([kept, gone], [store.served_row(kept), {"name": "CRM"}])
+    plan = store.plan_write([kept, gone], [store.served_row(kept), {"name": "CRM"}], {})
     assert plan.delete == [gone.id]
     assert [a.name for a in plan.assets] == ["Payments", "CRM"]
     assert plan.assets[1].id is None and plan.changed == {1}
+
+
+def test_one_name_gone_and_one_new_with_nothing_else_different_is_a_rename_when_the_save_says_nothing() -> None:
+    kept, gone = _asset("Mail", _typed("Mail")), _asset("Payroll", _typed("Payroll", owner="CFO"), position=2)
+    plan = store.plan_write([kept, gone], [store.served_row(kept), {"name": "Payroll EU", "owner": "CFO"}])
+    assert plan.delete == [] and [a.id for a in plan.assets] == [kept.id, gone.id]
+    assert plan.assets[1].name == "Payroll EU"
+
+
+def test_a_row_with_another_id_or_another_source_is_never_taken_for_a_rename() -> None:
+    for row in ({"source": "opencrq", "external_id": "x9"}, {"source": "csv"}, {"external_id": "p9"}):
+        gone = _asset("Payroll", _typed("Payroll"))
+        assert store.plan_write([gone], [{"name": "Payroll EU", **row}]).delete == [gone.id]
+    synced = _asset("Payroll", _ocrq("Payroll", "x1"))
+    assert store.plan_write([synced], [{"name": "Payroll EU"}]).delete == [synced.id]
+
+
+def test_a_rename_that_names_nothing_stored_or_a_row_saved_twice_is_ignored() -> None:
+    a, b = _asset("A", _typed("A")), _asset("B", _typed("B"), position=2)
+    unknown = store.plan_write([a, b], [store.served_row(a), store.served_row(b)], {"A": "Nothing", "C": "B"})
+    assert unknown.is_noop
+    twice = store.plan_write([a, b], [{"name": "B", "owner": "x"}, store.served_row(b)], {"B": "A"})
+    assert twice.delete == [a.id] and [x.id for x in twice.assets] == [b.id]
+
+
+def test_a_row_whose_own_id_names_another_primary_asset_keeps_that_one_whatever_the_rename_says() -> None:
+    a = _asset("A", _typed("A"))
+    b = _asset("B", SourceRecord(source="manual", external_id="p1", name="B"), position=2)
+    plan = store.plan_write([a, b], [{"name": "C", "external_id": "p1"}], {"C": "A"})
+    assert plan.delete == [a.id] and [(x.id, x.name) for x in plan.assets] == [(b.id, "C")]
+
+
+def test_a_link_key_two_primary_assets_share_stays_with_the_one_that_keeps_it() -> None:
+    one, two = _asset("Pay roll", _typed("Pay roll")), _asset("Pay  roll", _typed("Pay  roll"), position=2)
+    assert one.id is not None and two.id is not None
+    before = {one.id: one.name, two.id: two.name}
+    plan = store.plan_write([one, two], [store.served_row(one)], {})
+    assert plan.delete == [two.id] and store.link_moves(before, plan, {}) == ({}, set())
 
 
 def test_a_module_row_saved_again_with_a_new_name_keeps_its_primary_asset():

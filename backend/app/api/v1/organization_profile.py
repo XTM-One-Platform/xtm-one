@@ -62,6 +62,10 @@ class SaveOrganizationContextRequest(BaseModel):
     #: The revision the profile was edited from: another save since answers 409, nothing saved (#5187).
     #: Omitted: no check (a script that read nothing).
     revision: int | None = None
+    #: The primary assets this save renames, new name -> previous name (#6629): their links follow.
+    #: ``{}`` says none was renamed. Omitted: a rename is recognised only when one name is gone, one
+    #: is new and nothing else differs. Never stored.
+    renamed_primary_assets: dict[str, str] | None = Field(default=None, max_length=200)
 
 
 class PatchOrganizationContextRequest(BaseModel):
@@ -70,6 +74,8 @@ class PatchOrganizationContextRequest(BaseModel):
     fields: dict[str, Any]
     #: The revision the fields were edited from: another save since answers 409, nothing saved.
     revision: int | None = None
+    #: As on the whole save: the primary assets renamed, new name -> previous name (#6629).
+    renamed_primary_assets: dict[str, str] | None = Field(default=None, max_length=200)
 
 
 class OpenCrqSyncRequest(BaseModel):
@@ -426,7 +432,12 @@ async def patch_organization_context(
     )
     try:
         row = await org_context.save_version(
-            db, profile, source="form", author_user_id=admin.id, expected_revision=body.revision
+            db,
+            profile,
+            source="form",
+            author_user_id=admin.id,
+            expected_revision=body.revision,
+            renamed_primary_assets=body.renamed_primary_assets,
         )
         await _audit_default_owner(db, admin, stored, profile)
         await db.commit()
@@ -501,7 +512,12 @@ async def save_organization_context(
     before = dict(org_context.profile_json(current)) if current is not None else None
     try:
         row = await org_context.save_version(
-            db, profile, source=body.source, author_user_id=admin.id, expected_revision=body.revision
+            db,
+            profile,
+            source=body.source,
+            author_user_id=admin.id,
+            expected_revision=body.revision,
+            renamed_primary_assets=body.renamed_primary_assets,
         )
         await _audit_default_owner(db, admin, before, profile)
         await db.commit()

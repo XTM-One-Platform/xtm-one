@@ -96,6 +96,8 @@ class LiveRecord:
     id: Any
     source: str
     last_seen_at: datetime
+    #: Whether it replaced the record it is answered for (#6627): that one is history, however old this one is.
+    replaces: bool = False
 
 
 def device_key(record: Any) -> str:
@@ -109,9 +111,15 @@ def device_key(record: Any) -> str:
 
 
 def live_twin(record: Any, live: Mapping[str, LiveRecord] | None, limit: datetime) -> LiveRecord | None:
-    """The live record of *record*'s device, other than *record*, seen at or after *limit*, else ``None`` (pure)."""
+    """The live record of *record*'s device, other than *record*, seen at or after *limit*, else ``None`` (pure).
+
+    A record its EDR replaced (#6627) answers the current one whatever its date: only the current one can be stale.
+    """
     if not live:
         return None
+    current = live.get(f"record:{getattr(record, 'id', '')}")
+    if current is not None and current.replaces:
+        return current
     key = device_key(record)
     twin = live.get(key) if key else None
     if twin is None or str(twin.id) == str(getattr(record, "id", "")):
@@ -120,21 +128,60 @@ def live_twin(record: Any, live: Mapping[str, LiveRecord] | None, limit: datetim
     return twin if seen >= limit else None
 
 
+async def _replaced_by(db: AsyncSession, organization_id: uuid.UUID, records: list[Any]) -> dict[str, LiveRecord]:
+    """Per ``record:<id>`` of the *records* a later one replaced (#6627), the newest current EDR record of its asset."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.asset_identity import EDR_SOURCES
+    from app.services.inventory.asset_store import replaced_clause
+
+    ids = [r.id for r in records if getattr(r, "asset_id", None)]
+    if not ids:
+        return {}
+    replaced = replaced_clause(Rec.asset_id, Rec.source, Rec.external_id)
+    asset_of = {
+        record_id: asset_id
+        for record_id, asset_id in (
+            await db.execute(
+                select(Rec.id, Rec.asset_id).where(Rec.organization_id == organization_id, Rec.id.in_(ids), replaced)
+            )
+        ).all()
+    }
+    if not asset_of:
+        return {}
+    newest: dict[Any, LiveRecord] = {}
+    rows = await db.execute(
+        select(Rec.asset_id, Rec.id, Rec.source, Rec.last_seen_at)
+        .where(
+            Rec.organization_id == organization_id,
+            Rec.asset_id.in_(set(asset_of.values())),
+            Rec.source.in_(EDR_SOURCES),
+            Rec.last_seen_at.is_not(None),
+            ~replaced,
+        )
+        .order_by(Rec.last_seen_at)
+    )
+    for asset_id, record_id, source, seen in rows.all():
+        newest[asset_id] = LiveRecord(id=record_id, source=str(source or ""), last_seen_at=seen, replaces=True)
+    return {f"record:{rid}": newest[asset_id] for rid, asset_id in asset_of.items() if asset_id in newest}
+
+
 async def live_devices(
     db: AsyncSession, organization_id: uuid.UUID, records: Iterable[Any], *, since: datetime
 ) -> dict[str, LiveRecord]:
     """Per device id of *records*, the newest record of the organization carrying it seen since *since* (#5625).
 
     Read through the indexed identity keys (``organization_asset_identifiers``, kind ``device_id``),
-    any source. No device id among *records*: no read.
+    any source. A record another one replaced (#6627) also has, under ``record:<id>``, the current record of its
+    asset. No record: no read.
     """
+    records = list(records)
+    out: dict[str, LiveRecord] = await _replaced_by(db, organization_id, records)
     keys = sorted({k for k in (device_key(r) for r in records) if k})
     if not keys:
-        return {}
+        return out
     from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
 
-    out: dict[str, LiveRecord] = {}
     for start in range(0, len(keys), 500):
         rows = await db.execute(
             select(Ident.value, Rec.id, Rec.source, Rec.last_seen_at)

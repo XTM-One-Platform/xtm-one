@@ -202,7 +202,7 @@ async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_a
             ids = await _world(session)
             stale = NOW - timedelta(days=60)
             for row in (await session.execute(select(CtemSignal))).scalars():
-                row.updated_at = stale
+                row.updated_at = row.gate_attempted_at = stale
             session.add(
                 OrganizationProfileRecord(
                     organization_id=ids["org"],

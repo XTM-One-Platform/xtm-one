@@ -13,7 +13,7 @@ import inspect
 
 import pytest
 
-from app.models.ctem_signal import CtemSignal
+from app.models.ctem_signal import PARKED_WHERE, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 
@@ -51,6 +51,6 @@ def test_evaluate_after_record_uses_the_re_sighting_rule() -> None:
 
 
 def test_recheck_parked_selects_version_not_affected_discards() -> None:
-    source = inspect.getsource(store.recheck_parked)
-    assert "gate.VERSION_NOT_AFFECTED_CODE" in source
-    assert 'CtemSignal.state == "to_validate"' in source
+    assert f"'{gate.VERSION_NOT_AFFECTED_CODE}'" in PARKED_WHERE
+    assert "state = 'to_validate'" in PARKED_WHERE
+    assert "PARKED_WHERE" in inspect.getsource(store.parked_owed)

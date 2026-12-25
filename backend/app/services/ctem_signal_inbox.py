@@ -1225,6 +1225,17 @@ async def gate_reads_ready(deadline: float) -> bool:
         return False
 
 
+async def refresh_gate_reads() -> None:
+    """#6628: build the kept gate reads again in the background, unless a build is under way.
+
+    For a caller that knows the kept copy predates a profile save. The copy serves until the new one lands.
+    """
+    global _prepare_task
+    organization_id = await _primary_organization_id()
+    if organization_id is not None and (_prepare_task is None or _prepare_task.done()):
+        _prepare_task = asyncio.ensure_future(_prepare(organization_id))
+
+
 async def _gate_reads_ready(deadline: float) -> bool:
     """#4172: whether the drain may record: the kept gate reads are fresh, built again ahead of expiry.
 

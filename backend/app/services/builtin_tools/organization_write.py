@@ -955,7 +955,7 @@ def build_organization_context_write_tools(
                         "type": "array",
                         "description": (
                             "Field changes: {field (path, dotted if nested, e.g. pir_details), value, basis, "
-                            "confirm (true: the current value is still right)}."
+                            "confirm (true: still right), renamed (primary_assets {new name: old name}: links kept)}."
                         ),
                         "items": {"type": "object"},
                     },

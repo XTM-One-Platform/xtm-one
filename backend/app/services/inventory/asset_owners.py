@@ -821,6 +821,79 @@ async def set_owners(
     return count
 
 
+#: ``suggested_by`` of a person's owner that followed its asset into another one (#6627), with the key it came from.
+CARRIED = "carried:"
+
+
+async def follow_assets(db: AsyncSession, organization_id: uuid.UUID, moved: Mapping[str, str]) -> None:
+    """The owner a person set on an asset that joined another one follows it there (#6627).
+
+    *moved*: the canonical key that is gone -> the key of the asset its records are in now. The owner a person set
+    on that asset itself is never replaced; between several, the one set last wins. The old row stays: when the
+    records part again its asset has its key and its owner back, and the copy it left is dropped.
+    """
+    from sqlalchemy import delete, func
+    from sqlalchemy.orm import aliased
+
+    from app.models.organization_asset import OrganizationAsset
+
+    owner = OrganizationAssetOwner
+    first = aliased(OrganizationAssetOwner)
+    back = (
+        select(OrganizationAsset.id)
+        .join(
+            first,
+            (first.organization_id == OrganizationAsset.organization_id)
+            & (first.subject_kind == "asset")
+            & (first.subject_key == OrganizationAsset.canonical_key),
+        )
+        .where(
+            OrganizationAsset.organization_id == organization_id,
+            OrganizationAsset.canonical_key != owner.subject_key,
+            owner.suggested_by == func.concat(CARRIED, OrganizationAsset.canonical_key),
+        )
+        .exists()
+    )
+    await db.execute(
+        delete(owner)
+        .where(
+            owner.organization_id == organization_id,
+            owner.subject_kind == "asset",
+            owner.suggested_by.startswith(CARRIED),
+            back,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    wanted = sorted({key for old, new in moved.items() if old != new for key in (old, new)})
+    rows: dict[str, OrganizationAssetOwner] = {}
+    for start in range(0, len(wanted), 1000):
+        for row in (
+            await db.execute(
+                select(owner)
+                .where(
+                    owner.organization_id == organization_id,
+                    owner.subject_kind == "asset",
+                    owner.subject_key.in_(wanted[start : start + 1000]),
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).scalars():
+            rows[row.subject_key] = row
+    left = [(rows[old], new) for old, new in moved.items() if old != new and old in rows]
+    for row, new in sorted(left, key=lambda pair: (pair[0].updated_at, pair[0].subject_key), reverse=True):
+        held = rows.get(new)
+        if row.origin != BY_PERSON or (held is not None and held.origin == BY_PERSON):
+            continue
+        if held is None:
+            held = OrganizationAssetOwner(organization_id=organization_id, subject_kind="asset", subject_key=new)
+            db.add(held)
+            rows[new] = held
+        held.owner_user_id, held.owner_group_id = row.owner_user_id, row.owner_group_id
+        held.origin, held.unresolved, held.set_by = BY_PERSON, "", row.set_by
+        held.suggested_by = row.suggested_by if row.suggested_by.startswith(CARRIED) else f"{CARRIED}{row.subject_key}"
+    await db.flush()
+
+
 async def drop_gone_subjects(
     db: AsyncSession,
     organization_id: uuid.UUID,
