@@ -1532,7 +1532,9 @@ class PrimaryAssetIndex:
         ``version_not_affected`` (#5238) holds when every asset of the chain runs the named product
         only at versions proven outside the CVE (at or above its fix, outside its range).
         ``family_only`` (#2680) holds when every asset of the chain is reached only by a bare OS
-        family reference (``Windows``): a possible exposure, never a running product.
+        family reference (``Windows``): a possible exposure, never a running product. #6610: a device *keys* name is
+        not family-only, unless its reported OS build is at or above the CVE's fix of its line: the source and the
+        inventory then disagree, and the hop carries ``fixed_build`` (absent otherwise) when every asset does.
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
         *titles_by_word* False (#3198, the threat path): a one-word label never reaches a multi-word
         title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
@@ -1552,11 +1554,9 @@ class PrimaryAssetIndex:
         named_keys = {k for k in (keys or []) if k}
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
-            if (
-                family
-                and not named_keys & reacher.keys
-                and family_build_basis(reacher, matched, fixed_version=fixed_version) == BUILD_FIXED
-            ):
+            named = bool(named_keys & reacher.keys)
+            fixed_build = family and family_build_basis(reacher, matched, fixed_version=fixed_version) == BUILD_FIXED
+            if fixed_build and not named:
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
             # #6075: a row that does not carry the reference's product (one shared word, as ``Console`` for a
@@ -1582,7 +1582,9 @@ class PrimaryAssetIndex:
                 and running_version_not_affected(reacher, matched, fixed_version=fixed_version)
             )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
-            family_only = family and not verified
+            # #6610: nor is a device the evidence names reached by the family word: the source names it, so its link to
+            # a primary asset stands, version unproven. Not when its own build is at or above the fix (``fixed_build``).
+            family_only = family and not verified and (fixed_build or not named)
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 hop = {
@@ -1604,16 +1606,21 @@ class PrimaryAssetIndex:
                     "roles": list(link.roles),
                     "via": link.via,
                 }
+                if fixed_build:
+                    hop["fixed_build"] = True
                 held = found.get(key)
                 if held is None:
                     found[key] = hop
                     continue
                 # #5238: a chain is not affected only when every asset it reaches is.
                 every_not_affected = held["version_not_affected"] and not_affected
+                every_fixed_build = bool(held.get("fixed_build")) and fixed_build
                 if _better_hop(hop, held):
                     # #6558: the whole hop is taken, so the asset and row cited are the ones the verdict comes from.
                     found[key] = held = hop
                 held["version_not_affected"] = every_not_affected
+                if not every_fixed_build:
+                    held.pop("fixed_build", None)
         rank = {s: n for n, s in enumerate(SOURCE_ORDER)}
         return sorted(
             found.values(), key=lambda h: (h["primary_asset_key"], rank.get(h["source"], 9), h["through"], h["asset"])
@@ -1674,15 +1681,18 @@ class PrimaryAssetIndex:
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
         #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
         counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
+        #6610: a device *keys* name counts in ``assets``, or in ``family_only`` when its build is at or above the fix.
         """
         out: dict[str, dict[str, int]] = {}
+        named_keys = {k for k in (keys or []) if k}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family_only = bool(matched) and is_family_word(matched)
-            if family_only and fixed_version and not {k for k in (keys or []) if k} & reacher.keys:
+            if family_only:
+                named = bool(named_keys & reacher.keys)
                 build = family_build_basis(reacher, matched, fixed_version=fixed_version)
-                if build == BUILD_FIXED:
+                if build == BUILD_FIXED and not named:
                     continue
-                family_only = build != "below_fix"
+                family_only = build == BUILD_FIXED or (build != "below_fix" and not named)
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:
                 kinds.setdefault(link.primary_asset_key, set()).add(kind)

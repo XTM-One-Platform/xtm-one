@@ -1808,7 +1808,7 @@ def _primary_assets_of(
     names |= {g.lower() for g in resolution.groups}
     named = {n.lower() for n in resolution.named_primary_assets}
     # #2680: a hop reached only by a bare OS family reference is a possible exposure, never a
-    # running product: it sets no scope criticality.
+    # running product: it sets no scope criticality. #6610: a device the evidence names is not one.
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
@@ -1823,6 +1823,15 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def _fixed_build_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
+    """The criticality of each primary asset a named device already at the CVE's fix reaches (#6610, pure).
+
+    Such a hop (``fixed_build``) sets no scope criticality; it only says why the signal waits for a person.
+    """
+    linked = {str(h["primary_asset_key"]) for h in resolution.primary_assets if h.get("fixed_build")}
+    return [p.criticality for p in profile.primary_assets if " ".join(p.name.split()).casefold()[:200] in linked]
 
 
 def _threshold_source(policy: Any) -> str:
@@ -2660,6 +2669,27 @@ def decide(
                 "no internet-facing asset, and the policy requires internet exposure",
                 code="internet_exposure_required",
             )
+    # #6610: whether only the primary assets of named devices already at the fix would pass the rules below.
+    fixed_build = _fixed_build_criticalities(profile, resolution)
+    fixed_build_only = (
+        bool(fixed_build)
+        and _rank(_highest([*(c for _, c in pa_rows), *fixed_build])) >= _rank(policy.min_primary_asset_criticality)
+        and _rank(_highest([criticality, *fixed_build])) >= _rank(threshold)
+        and (bool(held) or not policy.require_risk_scenario)
+    )
+
+    def fixed_build_hold() -> Decision:
+        """#6610: the source says the device is affected, its reported OS build says it is fixed: a person validates."""
+        return done(
+            "to_validate",
+            "version not verified: the source names the device, whose reported OS build is at or above the CVE's fix",
+            code="version_not_verified",
+            params={
+                "assets": len({h["asset"] for h in resolution.primary_assets if h.get("fixed_build")}),
+                "kind": "fixed_build",
+            },
+        )
+
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
         basis = _primary_asset_basis(sources, best)
@@ -2682,6 +2712,8 @@ def decide(
             pa_check["from"] = "owned_domain"
             pa_check["domains"] = list(resolution.domains)
         checks.append(pa_check)
+        if not passed and fixed_build_only:
+            return fixed_build_hold()
         if not passed:
             return done(
                 "watchlist",
@@ -2702,6 +2734,8 @@ def decide(
                 params={"note": scenarios.note},
             )
     if not criticality:
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality unknown, below the scope threshold {threshold}",
@@ -2709,6 +2743,8 @@ def decide(
             params={"threshold": threshold},
         )
     if _rank(criticality) < _rank(threshold):
+        if fixed_build_only:
+            return fixed_build_hold()
         return done(
             "watchlist",
             f"criticality {criticality} below the scope threshold {threshold}",
