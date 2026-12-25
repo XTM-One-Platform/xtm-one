@@ -1,9 +1,11 @@
 /**
  * One entry of the notification bell (#6658): a button the keyboard opens, a cut title and
- * summary read whole on focus and on hover, and "Mark as read" beside the button.
+ * summary read whole on focus and on hover, a longer summary expanded in the row, and
+ * "Mark as read" beside the button.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { NotificationItem } from "@/types";
@@ -57,6 +59,38 @@ describe("NotificationBellRow", () => {
     act(() => entry().focus());
     await nextFrame();
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("reads a summary longer than a tooltip to its last word in the row, by pointer and by keyboard", async () => {
+    const user = userEvent.setup();
+    const long = `${"The reminder lists every open point of the week. ".repeat(20)}Last word: harbour.`;
+    const onOpen = vi.fn();
+    renderWithProviders(<NotificationBellRow icon={null} item={item({ summary: long })} onOpen={onOpen} onMarkRead={() => {}} />);
+    const more = screen.getByRole("button", { name: "Show more" });
+    expect(entry().contains(more)).toBe(false);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(more);
+    const less = screen.getByRole("button", { name: "Show less" });
+    expect(document.getElementById(less.getAttribute("aria-controls") ?? "")?.textContent).toBe(long);
+    await user.click(less);
+    expect(screen.queryByRole("button", { name: "Show less" })).toBeNull();
+
+    act(() => entry().focus());
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show more" }));
+    await user.keyboard("{Enter}");
+    const again = screen.getByRole("button", { name: "Show less" });
+    expect(document.getElementById(again.getAttribute("aria-controls") ?? "")?.textContent).toBe(long);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Mark as read" }));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("offers no Show more on a summary the tooltip holds whole", () => {
+    cutEverything();
+    renderWithProviders(<NotificationBellRow icon={null} item={item()} onOpen={() => {}} onMarkRead={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("opens from its button, and marks as read without opening", () => {

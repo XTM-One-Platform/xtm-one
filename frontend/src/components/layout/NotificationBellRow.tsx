@@ -4,10 +4,11 @@
  * One entry of the notification bell. The entry is a button, so the keyboard
  * opens it, and its title and summary are one line each through
  * `TruncatedText`: a cut one is read whole in the tooltip, on hover and on
- * focus (#6658). "Mark as read" is the button's sibling, never nested in it,
- * and shows on hover or while the entry holds the focus.
+ * focus (#6658). A summary longer than a tooltip holds (`capTipText`) expands
+ * inside the row instead. "Show more" and "Mark as read" are the button's
+ * siblings, never nested in it, and neither opens the entry.
  */
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
 
 import { Tip } from "@/components/ui/tooltip";
@@ -15,6 +16,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { isWaitingDecision, notificationSubtitle } from "@/lib/notification-kinds";
 import { formatTimeAgo } from "@/lib/relative-time";
+import { capTipText } from "@/lib/tip-text";
 import { cn } from "@/lib/utils";
 import type { NotificationItem } from "@/types";
 
@@ -36,6 +38,11 @@ export function NotificationBellRow({
   const isPinned = isWaitingDecision(item) && item.unread;
   const unread = isPinned || item.unread;
   const canMarkRead = unread && !isPinned;
+  const [expanded, setExpanded] = useState(false);
+  const summaryId = useId();
+  // Longer than a tooltip may hold (reminders, sign-in failures): read in the row.
+  const expandable = item.summary != null && capTipText(item.summary) !== item.summary;
+  const summaryTone = isPinned ? "text-feedback-warning-primary" : "text-default-secondary";
   return (
     <div
       className={cn(
@@ -63,19 +70,35 @@ export function NotificationBellRow({
           </span>
         </span>
         <span className="block content-caption text-default-secondary mt-0.5">{notificationSubtitle(item, t_i18n)}</span>
-        {item.summary && (
-          <TruncatedText
-            text={item.summary}
-            className={cn("content-caption mt-0.5", isPinned ? "text-feedback-warning-primary" : "text-default-secondary")}
-          />
+        {item.summary && !expanded && (
+          <TruncatedText text={item.summary} className={cn("content-caption mt-0.5", summaryTone)} />
         )}
       </button>
+      {expandable && (
+        <div className="px-4 pb-3 -mt-2">
+          {expanded && (
+            <p id={summaryId} className={cn("content-caption whitespace-pre-line break-words", summaryTone)}>
+              {item.summary}
+            </p>
+          )}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={expanded ? summaryId : undefined}
+            className="content-caption text-accent hover:underline rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? t_i18n("Show less") : t_i18n("Show more")}
+          </button>
+        </div>
+      )}
       {canMarkRead && (
         <Tip content={t_i18n("Mark as read")}>
+          {/* Always in the tab order, drawn on hover and on focus; no pointer target while it is not drawn. */}
           <button
             type="button"
             aria-label={t_i18n("Mark as read")}
-            className="absolute right-4 top-3.5 hidden h-4 w-4 items-center justify-center rounded-sm hover:bg-elevation-hover group-hover:flex group-focus-within:flex focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+            className="absolute right-4 top-3.5 flex h-4 w-4 items-center justify-center rounded-sm opacity-0 pointer-events-none hover:bg-elevation-hover group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
             onClick={onMarkRead}
           >
             <Icon name="check" size={16} className="text-default-secondary" aria-hidden />
