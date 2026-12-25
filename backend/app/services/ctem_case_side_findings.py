@@ -24,6 +24,9 @@ Without a CVE the loop keyed the device on its own ``patch:asset/<device>`` case
 hash of the title), so two findings on one subject are two signals; a finding that joins a signal already
 recorded is answered with that signal's case and state (``joined_case``) so the agent can record it apart.
 
+#6622: it keeps its version the same way (:data:`VERSION_FIELDS` beside the evidence), and the write answers the
+signal's state with the gate's reason when it is held (:func:`gate_answer`) and the fields it did not keep.
+
 A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED`,
 :data:`UNRECORDED` or :data:`REFUSED_PREMISE`, ``issue`` the signal when recorded, ``reason`` the finding
 as JSON, ``evidence`` why it is not recorded.
@@ -41,7 +44,7 @@ import json
 import logging
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -74,8 +77,13 @@ DEFAULT_SOURCE = "ctem-case"
 XTM_ONE_SOURCE = "xtm_one"
 #: The lead of the refusal of a close a side finding holds.
 CLOSE_HELD = "close held: a side finding of this case could not be recorded as a signal"
+#: #6622: the version facts a side finding may carry beside its evidence (``fix`` is read as ``fixed_version``).
+VERSION_FIELDS = ("fixed_version", "running_version", "installed_version", "version_basis", "version_verified", "fixes")
 #: The fields of one side finding.
-FIELDS = ("subject", "subject_kind", "trigger_path", "source", "evidence", "cves", "fixed_version")
+FIELDS = ("subject", "subject_kind", "trigger_path", "source", "evidence", "cves", *VERSION_FIELDS)
+#: #6622: versions kept of one field, and ignored fields one answer names.
+MAX_VERSIONS = 20
+MAX_IGNORED = 20
 #: A CVE id anywhere in a text (#5572).
 _CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
@@ -113,6 +121,8 @@ class SideFinding:
     trigger_path: str
     source: str = DEFAULT_SOURCE
     evidence: dict[str, Any] = field(default_factory=dict)
+    #: #6622: the fields of the write that were not kept, named in its answer (never in the case history).
+    ignored: tuple[str, ...] = ()
 
     def as_json(self) -> str:
         return json.dumps(
@@ -147,12 +157,14 @@ def parse(raw: Any) -> list[SideFinding]:
             evidence = {"summary": evidence}
         if evidence is not None and not isinstance(evidence, dict):
             raise SideFindingError(f"side finding {n}: evidence must be an object or a text")
+        kept, ignored = with_version_facts(with_cves(dict(evidence or {}), item.get("cves")), item)
         finding = SideFinding(
             subject=str(item.get("subject") or "").strip(),
             subject_kind=str(item.get("subject_kind") or "").strip(),
             trigger_path=str(item.get("trigger_path") or "").strip(),
             source=str(item.get("source") or "").strip() or DEFAULT_SOURCE,
-            evidence=with_cves(dict(evidence or {}), item.get("cves"), item.get("fixed_version") or item.get("fix")),
+            evidence=kept,
+            ignored=ignored,
         )
         try:
             signals.normalize(signal_input(finding, case_id=None))
@@ -190,12 +202,56 @@ def _text_cves(value: Any, depth: int = 0) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def with_cves(evidence: dict[str, Any], cves: Any = None, fixed_version: Any = None) -> dict[str, Any]:
+def _versions(raw: Any) -> Any:
+    """#6622: the version(s) *raw* holds (a text, a number, or a list of them) as texts, else ``None`` (pure)."""
+    values = raw if isinstance(raw, list) else [raw]
+    texts = [str(v).strip()[:100] for v in values if isinstance(v, (str, int, float)) and not isinstance(v, bool)]
+    found = list(dict.fromkeys(t for t in texts if t))[:MAX_VERSIONS]
+    return (found if len(found) > 1 else found[0]) if found else None
+
+
+def _version_fact(name: str, raw: Any) -> Any:
+    """#6622: the value of the version field *name* as the evidence keeps it, ``None`` when it is not usable (pure)."""
+    if name == "version_verified":
+        return raw if isinstance(raw, bool) else None
+    if name == "version_basis":
+        return raw.strip()[:100] or None if isinstance(raw, str) else None
+    if name == "fixes":
+        listed = [raw] if isinstance(raw, dict) else raw
+        return [f for f in listed if isinstance(f, dict)] or None if isinstance(listed, list) else None
+    return _versions(raw)
+
+
+def with_version_facts(evidence: dict[str, Any], item: dict[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """#6622: *evidence* with the version facts written beside it on *item*, and the fields of *item* not kept (pure).
+
+    A fact the evidence already states is never overwritten. A field that is not one of :data:`FIELDS`, or whose
+    value cannot be read or differs from the evidence's, is named so the answer tells the agent.
+    """
+    out = dict(evidence)
+    ignored = [str(key)[:60] for key in item if key not in FIELDS and key != "fix"]
+    for name in VERSION_FIELDS:
+        raw = item.get(name)
+        if name == "fixed_version" and raw in (None, "", []):
+            raw = item.get("fix")
+        if raw in (None, "", [], {}):
+            continue
+        value = _version_fact(name, raw)
+        # The gate reads one fixed version, or a list of them (one per release branch) under its own key.
+        key = "fixed_versions" if name == "fixed_version" and isinstance(value, list) else name
+        if value is not None and out.get(key) in (None, "", [], {}):
+            out[key] = value
+        elif value is None or (out[key] != value and str(out[key]) != str(raw)):
+            ignored.append(name)
+    return out, tuple(ignored[:MAX_IGNORED])
+
+
+def with_cves(evidence: dict[str, Any], cves: Any = None) -> dict[str, Any]:
     """*evidence* with the side finding's CVEs structured under ``cves`` (#5572, pure).
 
     The CVEs come from the write's ``cves`` (a text or a list), else from the evidence's own CVE keys,
-    else from the CVE ids its text names (an agent wrote the CVE in prose only). A plain
-    ``fixed_version`` goes to the evidence when it names none. An evidence naming no CVE is unchanged.
+    else from the CVE ids its text names (an agent wrote the CVE in prose only). An evidence naming no CVE
+    is unchanged.
     """
     out = dict(evidence)
     named = _cve_list(cves) or evidence_cves(out) or _text_cves(out)
@@ -203,9 +259,6 @@ def with_cves(evidence: dict[str, Any], cves: Any = None, fixed_version: Any = N
         out["cves"] = named
     elif named and _cve_list(cves):
         out["cves"] = list(dict.fromkeys([*_cve_list(out.get("cves")), *named]))
-    fix = str(fixed_version).strip() if isinstance(fixed_version, str) else ""
-    if fix and not out.get("fixed_version"):
-        out["fixed_version"] = fix[:100]
     return out
 
 
@@ -232,7 +285,7 @@ def inherited(finding: SideFinding, case: Any) -> SideFinding:
     evidence = dict(finding.evidence)
     evidence["cves"] = cves
     evidence.setdefault("cves_from_case", True)
-    return SideFinding(finding.subject, finding.subject_kind, finding.trigger_path, finding.source, evidence)
+    return replace(finding, evidence=evidence)
 
 
 def signal_source(finding: SideFinding) -> str:
@@ -355,6 +408,7 @@ async def record(
     opened: Any = None
     joined: dict[str, Any] | None = None
     refused = False
+    decided: dict[str, Any] | None = None
     # #5572: a device finding of a vulnerability path keeps the CVE of the case it was found on.
     finding = inherited(finding, case)
     try:
@@ -374,8 +428,10 @@ async def record(
             ref = f"{SIGNAL_REF}:{row.id}"
             # #6416: a re-sighting names the case it joined (read before the gate moves it), so the agent can split it.
             joined = None if created else await joined_case(db, row)
+            earlier = None if created else getattr(row, "decision", None)
             outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
             opened = getattr(row, "case_id", None)
+            decided = gate_answer(row, earlier)
             if pending is not None:
                 pending.append(outcome)
     except signals.SignalIntakePausedError as exc:
@@ -394,8 +450,46 @@ async def record(
         event = _event(case.id, actor, finding, now=now, ref=ref, why=why, refused=refused)
         db.add(event)
     if report is not None:
-        report.append(outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined))
+        report.append(
+            outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined, decided=decided)
+        )
     return event, why
+
+
+#: #6622: what a write answers when the scope gate has not decided the signal.
+NOT_DECIDED_NOTE = "the scope gate has not decided this signal yet; a scheduled pass decides it"
+#: #6622: what a write answers when a re-sighting was not decided again: the verdict shown is the earlier one.
+EARLIER_VERDICT_NOTE = "the scope gate did not decide it again on this sighting; this is its earlier verdict"
+#: #6622: how an agent gets a finding held for its version decided again.
+ADD_VERSION_NOTE = (
+    "record it again with the same subject, trigger_path, source, evidence.title and cves, plus running_version "
+    "read on that device: the same signal is then decided again"
+)
+
+
+def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
+    """#6622: the state of a signal just recorded and, when no case holds it, the gate's reason (pure).
+
+    Read once the gate ran. *earlier* is the decision a re-seen signal carried before: the same ``decided_at``
+    after means the gate did not decide it again. A signal the gate has not decided is ``new``, never held.
+    """
+    from app.services.ctem_scope_gate import has_version_fact
+
+    state = getattr(row, "state", None)
+    if not state:
+        return {}
+    out: dict[str, Any] = {"state": state}
+    if state == "new":
+        return {**out, "gate_note": NOT_DECIDED_NOTE}
+    decision = getattr(row, "decision", None)
+    if state not in ("to_validate", "watchlist", "discarded") or not isinstance(decision, dict):
+        return out
+    out.update({key: decision[key] for key in ("reason_code", "reason") if decision.get(key)})
+    if isinstance(earlier, dict) and earlier.get("decided_at") == decision.get("decided_at"):
+        out["gate_note"] = EARLIER_VERDICT_NOTE
+    if decision.get("reason_code") == "version_not_verified" and not has_version_fact(getattr(row, "evidence", None)):
+        out["next"] = ADD_VERSION_NOTE
+    return out
 
 
 async def joined_case(db: AsyncSession, row: Any) -> dict[str, Any]:
@@ -440,8 +534,12 @@ def outcome_of(
     why: str | None = None,
     refused: bool = False,
     joined: dict[str, Any] | None = None,
+    decided: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """#6375: one side finding's outcome as a case write answers it: subject, recorded, signal, case, reason.
+
+    #6622: with *decided* (:func:`gate_answer`) the signal's state and why it is held; its CVEs, which are part
+    of its key, so the agent can record the same signal again; and the fields of the write that were not kept.
 
     #6416: a finding that joined a signal already recorded says so (``joined_existing_signal``), names the
     case that signal was in and its state (``joined_case``), and how to record a different finding apart.
@@ -452,8 +550,14 @@ def outcome_of(
         "recorded": why is None,
         "signal": ref,
     }
+    if cves := evidence_cves(finding.evidence):
+        out["cves"] = cves
+    if finding.ignored:
+        out["ignored_fields"] = list(finding.ignored)
     if case_id:
         out["case_id"] = str(case_id)
+    if decided and not why:
+        out.update(decided)
     if joined is not None and not why:
         out.update(joined_answer(joined))
     if why:

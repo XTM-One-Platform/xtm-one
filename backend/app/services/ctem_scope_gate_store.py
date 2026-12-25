@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select, text, union_all, update
+from sqlalchemy import func, inspect, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
@@ -3299,6 +3299,13 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 _EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
+async def _reread_expired(db: AsyncSession, row: Any) -> None:
+    """#6622: *row* read again when the savepoint just rolled back expired it, so its state can still be read."""
+    state = inspect(row, raiseerr=False)
+    if state is not None and state.expired_attributes:
+        await db.refresh(row)
+
+
 async def _decide_and_open(
     db: AsyncSession,
     row: CtemSignal,
@@ -3316,6 +3323,8 @@ async def _decide_and_open(
     from app.services import ctem_case_loop
 
     started = time.monotonic()
+    # Read now: a savepoint rolled back on a database error expires the row (#6622).
+    row_id = getattr(row, "id", "?")
     try:
         async with db.begin_nested():
             await evaluate(db, row, remote_reads=remote)
@@ -3324,18 +3333,20 @@ async def _decide_and_open(
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
-            getattr(row, "id", "?"),
+            row_id,
             exc_info=True,
         )
+        await _reread_expired(db, row)
         try:
             async with db.begin_nested():
                 await evaluate(db, row, remote_reads=False)
         except Exception:
             logger.warning(
                 "CTEM scope gate not run on signal %s; it stays new for the scheduled recheck",
-                getattr(row, "id", "?"),
+                row_id,
                 exc_info=True,
             )
+            await _reread_expired(db, row)
             recorded(None)
             return pending
     verdict = signals.verdict_of(row.state)
@@ -3350,7 +3361,8 @@ async def _decide_and_open(
         timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
         pending.items.clear()
-        logger.warning("CTEM case not opened for signal %s; the sweep retries", getattr(row, "id", "?"), exc_info=True)
+        logger.warning("CTEM case not opened for signal %s; the sweep retries", row_id, exc_info=True)
+        await _reread_expired(db, row)
     recorded(verdict)
     return pending
 
