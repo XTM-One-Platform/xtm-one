@@ -2429,7 +2429,7 @@ async def get_state(
     return {**serialize_state(state), "read_only": _read_only(reader, state, access)}
 
 
-async def get_state_by_id(*, user_id: str | None, state_id: str, oversight: bool = False) -> dict | None:
+async def get_state_by_id(*, user_id: str | None, state_id: str, oversight: bool = False) -> dict[str, Any] | None:
     """Fetch one visible shared-state entry by its UUID (for the REST surface).
 
     *oversight*: an administrator, who reads the entries of every fleet.

@@ -1569,7 +1569,7 @@ def _deletable_clause(
 SCHEDULED_LIVE_STATUSES: tuple[str, ...] = ("open", "claimed", "in_progress")
 
 
-def _not_live_scheduled():
+def _not_live_scheduled() -> ColumnElement[bool]:
     return or_(
         WorkItem.action_mode.is_(None),
         WorkItem.status.not_in(SCHEDULED_LIVE_STATUSES),
@@ -7468,7 +7468,7 @@ async def person_may_cancel(work_item_id: str, *, user_id: str | None) -> bool:
 
 async def list_visible_work_items_by_ids(
     ids: Sequence[str], *, user_id: str | None, oversight: bool = False
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """The items of *ids* the caller may read, serialized, in one query.
 
     The graph view (``services/work_item_graph.py``) reads the blockers its
@@ -7508,8 +7508,9 @@ async def _read_back(
     agent's own read, so a claim or completion it made is never answered
     "not found".
     """
-    in_person = writer is not None and writer.administrator_id is not None
-    item = await get_work_item(work_item_id, user_id=user_id, oversight=in_person)
+    if writer is not None and writer.administrator_id is not None:
+        return await get_work_item(work_item_id, user_id=user_id, oversight=True)
+    item = await get_work_item(work_item_id, user_id=user_id)
     if item is None and writer is not None and writer.agent_id is not None:
         item = await get_work_item(work_item_id, user_id=user_id, reader=writer)
     return item
