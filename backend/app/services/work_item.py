@@ -1429,6 +1429,37 @@ async def _creator_is_company_agent(writer: CompanyManagedWriter, created_by_age
     return bool(flag)
 
 
+async def agents_reached_by_hand_off(
+    db: Any,
+    *,
+    user_id: uuid.UUID,
+    created_by_agent_id: uuid.UUID | None,
+    agent_ids: Iterable[uuid.UUID],
+) -> dict[str, str]:
+    """``{agent: its owner}`` of the *agent_ids* a grant of :func:`_handed_to_clause` reaches.
+
+    What *user_id* and *created_by_agent_id*, the person and the agent behind
+    an item, may hand to each agent. A platform event of the item wakes the
+    listeners of those agents (``platform_events``): naming another person's
+    agent on an item reaches it no further than handing it the item does.
+    """
+    from sqlalchemy import literal
+
+    from app.models.agent import Agent
+
+    user = literal(user_id, type_=WorkItem.user_id.type)
+    creator = literal(created_by_agent_id, type_=WorkItem.created_by_agent_id.type)
+    reached: dict[str, str] = {}
+    for agent_id in agent_ids:
+        grants = [_creator_may_open_agent(user, agent_id)]
+        if created_by_agent_id is not None:
+            grants += [_fleets_connected(creator, agent_id), _creator_hands_over_to(creator, agent_id)]
+        owner = (await db.execute(select(Agent.user_id).where(Agent.id == agent_id, or_(*grants)))).scalar_one_or_none()
+        if owner is not None:
+            reached[str(agent_id)] = str(owner)
+    return reached
+
+
 async def _refuse_unreachable_owner(
     db: Any,
     *,
