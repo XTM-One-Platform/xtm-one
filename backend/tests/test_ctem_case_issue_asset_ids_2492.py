@@ -109,14 +109,15 @@ async def test_attached_rows_are_unchanged_and_one_lookup_serves_the_page() -> N
     rows: list[dict[str, Any]] = [
         {"name": "host.example", "provenance": "issue"},
         {"name": "twin.example", "provenance": "issue"},
-        {"name": "ghost.example", "provenance": "issue"},
+        *({"name": f"ghost-{n}.example", "provenance": "issue"} for n in range(5)),
         attached,
     ]
     db = _db()
     await case_assets.resolve_named_rows(cast(Any, db), ORG, rows)
     assert attached == before
-    # One name lookup for every row, then one source read for the matched assets: never one per row.
-    assert db.reads == 2
+    # One name lookup for every row, one on the source records for every name no asset shows (#6627), then one
+    # source read for the matched assets: never one per row.
+    assert db.reads == 3
     assert rows[0]["asset_id"] == str(HOST)
 
 
