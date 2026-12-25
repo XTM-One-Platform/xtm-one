@@ -21,6 +21,7 @@ Check                               Severity    Category      Fails when
 ==================================  ==========  ============  ==============================================
 ``opencti.heartbeat``               critical    availability  no registration heartbeat for 15 minutes
 ``opencti.connector_stale``         warning     availability  an active connector has not reported for 30 minutes (E)
+``opencti.connector_restarting``    warning     availability  a connector started 6 times or more in the last hour
 ``opencti.connector_errors``        warning     availability  a connector has over 10 works in error (E)
 ``opencti.queue_depth``             warning     capacity      over 100,000 messages wait in the broker (E)
 ``opencti.queue_consumers``         critical    availability  messages wait in the broker and no consumer reads them
@@ -35,6 +36,12 @@ the latest snapshot the platform pushed with its registration
 (:data:`SNAPSHOT_FRESH_FOR`): a platform that stopped sending, or a release that
 sends none, records nothing beyond the heartbeat. A key the snapshot does not
 carry records nothing for its check.
+
+``opencti.connector_restarting`` (#6612) judges every connector OpenCTI sends the
+starts of, ``active`` or not: a connector that crashes before its first ping is not
+``active``. OpenCTI sends them for every ``active`` connector and leaves them out for
+one stopped or declared run and terminate, so an ``active`` connector without them
+means the starts were not read: an open finding then stands, never a pass.
 
 The thresholds marked (E) are the defaults of
 :class:`app.services.health.settings.HealthOpenCTIThresholds`; an administrator
@@ -64,9 +71,14 @@ PLATFORM_IDENTIFIER = "opencti"
 SNAPSHOT_FRESH_FOR = timedelta(minutes=15)
 #: The thresholds when none is stored (Settings > Platform Health, #101 S10b).
 DEFAULTS = HealthOpenCTIThresholds()
+#: Starts in the last hour from which a connector reads as restarting in a loop (#6612): a crash
+#: loop gives about 12 (a back-off of 5 minutes), an upgrade or a few manual restarts stay below.
+CONNECTOR_RESTARTING_STARTS = 6
 DOC_LINK = docs_url("xtm-one/administer/platform-health")
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenCTIThresholds], list[CheckResult]]
+#: Whether a snapshot (``None``: none, or a stale one) lacks what a check reads.
+NotRead = Callable[[dict[str, Any] | None], bool]
 
 
 def _result(
@@ -197,6 +209,43 @@ def connector_stale(
             )
         )
     return results
+
+
+def connector_restarting(
+    registration: Any, snapshot: dict[str, Any] | None, now: datetime, limits: HealthOpenCTIThresholds = DEFAULTS
+) -> list[CheckResult]:
+    results = []
+    for connector in _connectors(snapshot) or []:
+        if "starts_last_hour" not in connector:
+            continue
+        evidence: dict[str, Any] = {
+            "values": {"name": connector["name"], "starts_last_hour": connector["starts_last_hour"]},
+            "threshold": CONNECTOR_RESTARTING_STARTS,
+            "source": "OpenCTI health snapshot",
+        }
+        if "last_started_at" in connector:
+            evidence["values"]["last_started_at"] = connector["last_started_at"]
+        results.append(
+            _result(
+                "opencti.connector_restarting",
+                "warning",
+                "availability",
+                connector["starts_last_hour"] >= CONNECTOR_RESTARTING_STARTS,
+                {**_subject(registration), "connector_id": connector["id"]},
+                evidence=evidence,
+                recommendation=(
+                    "Read the logs of the connector's container for the error that stops it. If the connector is "
+                    "meant to exit after each run, set CONNECTOR_RUN_AND_TERMINATE to true on it."
+                ),
+            )
+        )
+    return results
+
+
+def connector_starts_not_read(snapshot: dict[str, Any] | None) -> bool:
+    """No connectors in the snapshot, or an ``active`` one without its starts (an older OpenCTI, or a failed read)."""
+    connectors = _connectors(snapshot)
+    return connectors is None or any(c.get("active") is True and "starts_last_hour" not in c for c in connectors)
 
 
 def connector_errors(
@@ -331,37 +380,48 @@ def ingestion_lag(
     ]
 
 
-def _check(check_id: str, read: Read) -> Callable[[AsyncSession, datetime], Awaitable[list[CheckResult]]]:
-    """``read`` over every registered OpenCTI with the stored thresholds; a registration or subject gone is closed out."""
+def _check(
+    check_id: str, read: Read, not_read: NotRead | None = None
+) -> Callable[[AsyncSession, datetime], Awaitable[list[CheckResult]]]:
+    """``read`` over every registered OpenCTI with the stored thresholds; a registration or subject gone is closed out.
+
+    The findings of a registration whose snapshot is *not_read* stand: nothing was judged.
+    """
 
     async def run(db: AsyncSession, now: datetime) -> list[CheckResult]:
         limits = (await load_health_settings(db)).opencti
         results: list[CheckResult] = []
+        unjudged: set[str] = set()
         for registration, snapshot in await _registrations(db, now):
             results.extend(read(registration, snapshot, now, limits))
+            if not_read is not None and not_read(snapshot):
+                unjudged.add(str(registration.id))
         results = await with_restart_grace(db, now, results)
-        return results + await close_out(db, check_id, results)
+        closed = await close_out(db, check_id, results)
+        return results + [r for r in closed if r.subject.get("registration_id") not in unjudged]
 
     run.__name__ = read.__name__
     run.__doc__ = read.__doc__
     return run
 
 
-for _check_id, _read in (
-    ("opencti.heartbeat", heartbeat),
-    ("opencti.connector_stale", connector_stale),
-    ("opencti.connector_errors", connector_errors),
-    ("opencti.queue_depth", queue_depth),
-    ("opencti.queue_consumers", queue_consumers),
-    ("opencti.search_engine", search_engine),
-    ("opencti.search_disk", search_disk),
-    ("opencti.ingestion_lag", ingestion_lag),
-):
+_CHECKS: tuple[tuple[str, Read, NotRead | None], ...] = (
+    ("opencti.heartbeat", heartbeat, None),
+    ("opencti.connector_stale", connector_stale, None),
+    ("opencti.connector_restarting", connector_restarting, connector_starts_not_read),
+    ("opencti.connector_errors", connector_errors, None),
+    ("opencti.queue_depth", queue_depth, None),
+    ("opencti.queue_consumers", queue_consumers, None),
+    ("opencti.search_engine", search_engine, None),
+    ("opencti.search_disk", search_disk, None),
+    ("opencti.ingestion_lag", ingestion_lag, None),
+)
+for _check_id, _read, _not_read in _CHECKS:
     register_check(
         Check(
             check_id=_check_id,
             module=MODULE,
             interval=PLATFORM_CHECK_INTERVAL,
-            run=_platform_check(_check(_check_id, _read)),
+            run=_platform_check(_check(_check_id, _read, _not_read)),
         )
     )

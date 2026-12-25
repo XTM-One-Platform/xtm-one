@@ -132,6 +132,7 @@ In XTM One mode, AI switched off included, every registered OpenCTI is checked e
 |---|---|---|
 | Heartbeat | Critical | OpenCTI has not registered for 15 minutes |
 | Connector silent | Warning | An active connector has not reported for 30 minutes (one finding per connector) (E) |
+| Connector restarting | Warning | A connector started 6 times or more in the last hour, for example because it crashes at every start (one finding per connector). Read with an OpenCTI release that sends the starts of its connectors; an older one records nothing. A connector stopped on purpose or declared with `CONNECTOR_RUN_AND_TERMINATE` is not checked |
 | Connector errors | Warning | A connector has over 10 works in error (one finding per connector) (E) |
 | Queue depth | Warning | Over 100,000 messages wait in the broker (E) |
 | No queue consumer | Critical | Messages wait in the broker and no worker reads them |
