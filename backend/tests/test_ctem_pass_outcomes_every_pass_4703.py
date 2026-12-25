@@ -2,7 +2,7 @@
 """#4703: the case sweep and every cancellable pass are readable by get_ctem_pass_outcomes.
 
 - the case sweep runs through ``ctem_pass_runs.track("case_sweep", ...)``: its start, duration, settings
-  (budget, grace, recheck share, step floor, cadence) and counts are kept; a sweep stopped at its deadline
+  (budget, grace, step floor, cadence) and counts are kept; a sweep stopped at its deadline
   reads ``partial``, one cancelled past its budget ``interrupted`` with the budget's reason;
 - every pass of ``PASSES`` has a stable snake_case id (``pass_id``), the one the ``ctem_pass_cancelled``
   evidence names, and ``get_ctem_pass_outcomes(name=...)`` takes it (or its display name) as is: a tracked
@@ -119,7 +119,6 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
         ctem_cases_store,
         ctem_decision_groups,
         ctem_retest_launches,
-        ctem_scope_gate_store,
     )
 
     world: dict[str, Any] = {"sweep": {"steps_done": 11}, "sleep": 0.0}
@@ -130,11 +129,9 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     async def catch_up(**_kw: Any) -> int:
         return 2
 
-    async def recheck_parked(_db: Any, **_kw: Any) -> dict[str, int]:
+    async def do_sweep(_db: Any, **kw: Any) -> dict[str, int]:
+        kw["progress"].update(step="owners", steps_done=1)
         await asyncio.sleep(world["sleep"])
-        return {}
-
-    async def do_sweep(_db: Any, **_kw: Any) -> dict[str, int]:
         return dict(world["sweep"])
 
     async def publish_pending(_pending: Any) -> int:
@@ -146,7 +143,6 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(passes, "_paused", not_paused)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
-    monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck_parked)
     monkeypatch.setattr(ctem_case_loop, "sweep", do_sweep)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
@@ -165,7 +161,7 @@ async def test_a_completed_case_sweep_is_kept_with_its_settings_and_counts(
     assert run is not None and run["state"] == ctem_pass_runs.COMPLETED
     assert run["outcome"]["steps_done"] == 11 and run["outcome"]["caught_up"] == 2
     assert run["settings"]["budget_seconds"] == passes.PASS_BUDGET_SECONDS
-    assert run["settings"]["recheck_budget_share"] == passes.RECHECK_BUDGET_SHARE
+    assert "recheck_budget_share" not in run["settings"]
     assert run["settings"]["min_steps"] == 1 and run["duration_s"] >= 0
     # A completed sweep keeps its slot for one cadence (#4049).
     assert ctem_case_loop.SWEEP_SLOT_KEY in redis.store
@@ -195,10 +191,11 @@ async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_findi
     assert run["settings"]["budget_seconds"] == 0.05
     history, _more = await ctem_pass_runs.history("case_sweep")
     assert [r["state"] for r in history] == [ctem_pass_runs.INTERRUPTED]
+    # #6628: with the step it was in and the steps done.
+    assert run["outcome"] == {"step": "owners", "steps_done": 1}
     assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
     [finding] = await signals._cancelled_pass_findings()
     assert finding.evidence == ["case_sweep:1"]
-
 
 def test_every_pass_has_a_unique_snake_case_id_and_the_tracked_ones_match_their_history() -> None:
     ids = passes.pass_ids()
@@ -206,7 +203,14 @@ def test_every_pass_has_a_unique_snake_case_id_and_the_tracked_ones_match_their_
     assert all(pid == pid.lower() and " " not in pid and "-" not in pid for pid in ids)
     assert ids["case_sweep"] == "case sweep"
     # The passes tracked under PASS_NAMES and run in the loop share one id.
-    for tracked in ("case_sweep", "signal_inbox", "lookup_retry", "new_signal_recheck", "attack_surface"):
+    for tracked in (
+        "case_sweep",
+        "signal_inbox",
+        "lookup_retry",
+        "new_signal_recheck",
+        "parked_recheck",
+        "attack_surface",
+    ):
         assert tracked in ids and tracked in ctem_pass_runs.PASS_NAMES
     assert ids["inventory_staleness"] == "inventory evaluation"
     assert ids["evidence_health"] == "evidence health"

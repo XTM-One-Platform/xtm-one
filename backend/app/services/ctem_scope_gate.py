@@ -389,9 +389,12 @@ class Decision:
         return OUTCOME_STATE[self.outcome]
 
 
-def verdict_key(decision: Decision) -> tuple[str, Any, str | None]:
-    """#6628: what two decisions of one signal are compared on: the outcome, its reason and the severity (pure)."""
-    return decision.outcome, decision.record.get("reason_code"), decision.severity
+def verdict_key(decision: Decision) -> tuple[str, Any]:
+    """#6628: what two decisions of one signal are compared on: the outcome and its reason (pure).
+
+    Not the severity: a signal confirmed without the scenarios is confirmed, whatever severity they would add.
+    """
+    return decision.outcome, decision.record.get("reason_code")
 
 
 # ── keys ───────────────────────────────────────────────────────────────

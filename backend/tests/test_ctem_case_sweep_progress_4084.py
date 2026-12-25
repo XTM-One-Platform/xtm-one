@@ -89,17 +89,12 @@ def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     return state
 
 
-async def test_the_sweep_never_waits_for_the_parked_recheck(world: dict[str, Any]) -> None:
-    world["catch_up_seconds"] = 0.0
-    await passes._case_sweep(time.monotonic() + 5)
-    assert world["rechecks"] == 0
-    assert world["ran"]
-
-
 async def test_a_catch_up_that_spends_the_budget_still_lets_one_sweep_step_run(world: dict[str, Any]) -> None:
     started = time.monotonic()
     await passes._case_sweep(started + 0.05)
     assert len(world["ran"]) == 1
+    # #6628: the parked recheck never runs in the sweep.
+    assert world["rechecks"] == 0
     # The sweep stopped past its deadline after its one step: the slot is given back for the next cycle.
     assert world["released"] == 1
 

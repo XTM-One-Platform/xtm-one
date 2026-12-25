@@ -16,7 +16,7 @@ from datetime import date
 
 import pytest
 
-from app.models.ctem_signal import CtemSignal
+from app.models.ctem_signal import PARKED_WHERE, CtemSignal
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -189,4 +189,5 @@ def test_an_asset_not_seen_discard_is_decided_again_on_sighting() -> None:
 
 
 def test_recheck_parked_selects_asset_not_seen_discards() -> None:
-    assert "gate.ASSET_NOT_SEEN_CODE" in inspect.getsource(store.recheck_parked)
+    assert f"'{gate.ASSET_NOT_SEEN_CODE}'" in PARKED_WHERE
+    assert "PARKED_WHERE" in inspect.getsource(store.parked_owed)

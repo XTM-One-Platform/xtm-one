@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.models.ctem_signal import PARKED_PROOF
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
@@ -251,17 +252,34 @@ async def test_a_profile_change_checks_the_unmatched_signals_again(fake_io):
         def scalars(self):
             return iter(rows)
 
+        def scalar_one(self) -> int:
+            return len(rows)
+
+    class _Savepoint:
+        async def __aenter__(self) -> Any:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> bool:
+            return False
+
     class _Db:
         async def execute(self, statement):
             statements.append(str(statement))
             return _Result()
 
+        async def commit(self) -> None:
+            return None
+
+        def begin_nested(self) -> _Savepoint:
+            return _Savepoint()
+
     fake_io.append("langfuse.example.com")
     counts = await store.recheck_parked(_Db(), now=NOW, batch=50)
     assert counts == {"confirmed": 1, "to_validate": 1}
-    assert rows[0].state == "confirmed" and rows[1].updated_at == NOW
+    assert rows[0].state == "confirmed" and rows[1].gate_attempted_at == NOW
     sql = statements[0]
-    assert "organization_profiles" in sql and "ctem_signals.updated_at <" in sql
+    # #6628: owed on the decision's own proof, never on ``updated_at``, which an undecided row moves too.
+    assert "organization_profiles" in sql and f"{PARKED_PROOF} <" in sql
 
 
 def _subject(kind: str, ref: str, state: str = "to_validate", label: str | None = None):

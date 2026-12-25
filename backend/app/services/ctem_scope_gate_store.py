@@ -3140,7 +3140,7 @@ async def evaluate(
     that weighed the scores when it did not read a score it needs (:func:`keeps_scored_verdict`).
 
     *hold_unanswered* (#6628, :func:`recheck_parked`): raise :class:`ScenariosUnansweredError`, nothing written,
-    when OpenCRQ is connected but did not answer and its risk scenarios could change the outcome or the severity.
+    when OpenCRQ is connected but did not answer and its risk scenarios could change the outcome or its reason.
 
     With *events* (``ctem_case_loop.PendingEvents``), a verdict that changes a
     verdict the signal already had adds ``ctem_signal.triaged`` (#1409); the first
