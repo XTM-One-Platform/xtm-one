@@ -43,6 +43,7 @@ from sqlalchemy import ColumnElement, Select, and_, false, func, not_, or_, sele
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
+from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_fixed_version as fixed_versions
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ MAX_ALSO_REPORTED = 20
 #: ``more_also_reported`` (#4415).
 MAX_ALSO_REPORTED_ASSETS = 50
 UNKNOWN = "unknown"
+#: #6661: set on a patch case's answer when the products the scope gate verified could not be read.
+GATE_NOT_READ = "gate_not_read"
 #: Why an asset whose platform has no applicable fixed version is not compared (#1572).
 FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform"
 #: Why a version on a release line no fix names is not compared (#3954): it stays to validate.
@@ -1187,7 +1190,7 @@ def patch_read_plan(
 
 
 def merge_product_answers(
-    answers: Iterable[tuple[str, str | list[str], Mapping[str, Any] | None]],
+    answers: Iterable[tuple[str, str | list[str] | None, Mapping[str, Any] | None]],
     *,
     with_devices: bool = False,
     member_ids: frozenset[str] | None = None,
@@ -1219,7 +1222,9 @@ def merge_product_answers(
         elsewhere.update(str(a) for a in outside or ())
         shown = read_group(product)
         for asset, device in (read_one.get("devices") or {}).items():
-            fixes[shown] = fixed
+            # #6661: a product only the scope gate names may have no known fix.
+            if fixed is not None:
+                fixes[shown] = fixed
             entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": [], "also_reported": []})
             # #6325: one product read under two spellings (a follower) lists its version once.
             entry["versions"] = list(
@@ -1252,7 +1257,7 @@ def merge_product_answers(
         return {"devices": {}} if with_devices else None
     if not fixes:
         # #6325: no product read on any member: the answer still names the fixes the members are held to.
-        fixes = {read_group(p): f for p, f, read_one in collected if read_one is not None}
+        fixes = {read_group(p): f for p, f, read_one in collected if read_one is not None and f is not None}
     rows.sort(key=lambda r: (-int(r.get("asset_count") or 0), _key(r["product"]), str(r.get("version") or "")))
     statuses = [d["status"] for d in devices.values()]
     lined = any(isinstance(v, list) for v in fixes.values())
@@ -1344,10 +1349,10 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
     products = patch_products(case)
     if not products:
         return None
-    _names, named, member_ids = await patch_case_members(db, case)
+    names, named, member_ids = await patch_case_members(db, case)
     plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     # #6302: an OS product is read on the assets' OS build, each asset against its own release's fix.
-    answers = [
+    answers: list[tuple[str, str | list[str] | None, dict[str, Any] | None]] = [
         (
             label,
             fixed,
@@ -1367,11 +1372,32 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
         )
         for label, fixed in plan
     ]
+    gate_read = True
+    if names:
+        # #6661: the products the scope gate verified are read on the members too, as :func:`_patch_assets` does.
+        try:
+            verified = await gate_products.read_on_members(
+                db,
+                case,
+                await gate_products.of_case(db, case),
+                names=names,
+                products=products,
+                plan=[label for label, _fixed in plan],
+                seen=[str(a) for _l, _f, read in answers for a in (read or {}).get("devices") or ()],
+            )
+            answers += [(label, fixed, gate_products.as_answer(states)) for label, fixed, states in verified]
+        except Exception:  # the inventory never breaks a case read
+            logger.info("CTEM patch case gate products unread", exc_info=True)
+            gate_read = False
     merged = merge_product_answers(answers, with_devices=True, member_ids=member_ids)
+    if merged is not None and not gate_read:
+        # The answer is not whole: it never proves every asset on the fix (:func:`all_on_fixed`) nor a member apart.
+        merged["platform_unverified"] = merged[GATE_NOT_READ] = True
     if with_devices or merged is None:
         return merged
     merged.pop("devices", None)
     merged.pop("devices_elsewhere", None)
+    merged.pop(GATE_NOT_READ, None)
     return merged or None
 
 
@@ -2739,38 +2765,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                 }
                 found = [*found, *os_rows(placed[product], product_label=product, skip=counted)]
             states = await asyncio.to_thread(patch_product_states, product, fixed, found)
-            for name, state in states.items():
-                seen = state["seen"]
-                shown.setdefault(name, state["shown"])
-                entry = merged.setdefault(
-                    name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
-                )
-                named_as = read_group(product)
-                entry["versions"] = list(
-                    dict.fromkeys([*entry["versions"], *(f"{named_as} {v}" for v in seen.get("versions") or ())])
-                )
-                # #4415: the versions one reading lists beside the one that decided, named per product.
-                entry["also_reported"] = _bounded_also_reported(
-                    [*entry["also_reported"], *(f"{named_as} {v}" for v in seen.get("also_reported") or ())]
-                )
-                entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
-                reading = state["reading"]
-                if reading and (
-                    entry.get("version_reading") is None or reading["synced_at"] > entry["version_reading"]["synced_at"]
-                ):
-                    entry["version_reading"] = reading
-                # #4331: the readings the newest one won over, so the row names the disagreement.
-                if state.get("older"):
-                    entry["older_readings"] = sorted(
-                        [*entry.get("older_readings", []), *state["older"]],
-                        key=lambda r: r["synced_at"],
-                        reverse=True,
-                    )[:3]
-                status = seen.get("status")
-                if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
-                    entry["status"] = status
-                if seen.get("status_reason") and entry.get("status") == status:
-                    entry["status_reason"] = seen["status_reason"]
+            _fold_product_states(merged, shown, product, states)
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM patch case asset versions unavailable", exc_info=True)
         return answer
@@ -2778,7 +2773,73 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
         if name not in merged:
             merged[name] = entry
             shown.setdefault(name, str(entry.pop("display", "") or name))
+    # #6661: then the products the scope gate verified, on the case's members alone: never an asset that joins.
+    try:
+        gate = await gate_products.of_case(db, case)
+    except Exception:  # the signals never break a case read; no member is set apart on this one
+        logger.info("CTEM patch case gate products unavailable", exc_info=True)
+        gate, answer[GATE_NOT_READ] = gate_products.GateProducts(), True
+    members = {_key(row["name"]) for row in answer["assets"]}
+    try:
+        verified = await gate_products.read_on_members(
+            db,
+            case,
+            gate,
+            names=sorted(members),
+            products=products,
+            plan=[label for label, _fixed in plan],
+            seen=[str(entry.get("asset_id") or "") for name, entry in merged.items() if name in members],
+        )
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM patch case gate products unread on its members", exc_info=True)
+        return answer
+    for label, _fixed, states in verified:
+        _fold_product_states(merged, shown, label, states)
     return exposed_first(join_patch_assets(answer, merged, shown))
+
+
+def _fold_product_states(
+    merged: dict[str, dict[str, Any]], shown: dict[str, str], product: str, states: Mapping[str, dict[str, Any]]
+) -> None:
+    """Add the *states* of one *product* (:func:`patch_product_states`) to the entries of :func:`_patch_assets`, in place."""
+    for name, state in states.items():
+        seen = state["seen"]
+        shown.setdefault(name, state["shown"])
+        read_at = (state["reading"] or {}).get("synced_at")
+        if name in merged:
+            before = merged[name].get("products_read_at")
+            read_at = min(before, read_at) if before and read_at else None
+        entry = merged.setdefault(
+            name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
+        )
+        named_as = read_group(product)
+        entry["versions"] = list(
+            dict.fromkeys([*entry["versions"], *(f"{named_as} {v}" for v in seen.get("versions") or ())])
+        )
+        # #4415: the versions one reading lists beside the one that decided, named per product.
+        entry["also_reported"] = _bounded_also_reported(
+            [*entry["also_reported"], *(f"{named_as} {v}" for v in seen.get("also_reported") or ())]
+        )
+        entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
+        # #6661: every product was read at this time or later; ``None`` while one reading is undated.
+        entry["products_read_at"] = read_at
+        reading = state["reading"]
+        if reading and (
+            entry.get("version_reading") is None or reading["synced_at"] > entry["version_reading"]["synced_at"]
+        ):
+            entry["version_reading"] = reading
+        # #4331: the readings the newest one won over, so the row names the disagreement.
+        if state.get("older"):
+            entry["older_readings"] = sorted(
+                [*entry.get("older_readings", []), *state["older"]],
+                key=lambda r: r["synced_at"],
+                reverse=True,
+            )[:3]
+        status = seen.get("status")
+        if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
+            entry["status"] = status
+        if seen.get("status_reason") and entry.get("status") == status:
+            entry["status_reason"] = seen["status_reason"]
 
 
 def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -2890,6 +2951,8 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     reports it running stays affected, its ``signal_version`` set: the inventory and the signal
     disagree, and doubt counts as exposure.
     """
+    # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
+    gate_not_read = answer.pop(GATE_NOT_READ, False)
     if answer.get("version_source") != "inventory":
         return answer
     from app.services.ctem_case_assets import asset_key
@@ -2901,7 +2964,10 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
         if version and not row.get("signal_version"):
             row["signal_version"] = version
         unaffected = (
-            bool(row.get("in_inventory")) and row.get("product_read") is False and not row.get("signal_version")
+            bool(row.get("in_inventory"))
+            and row.get("product_read") is False
+            and not row.get("signal_version")
+            and not gate_not_read
         )
         row["affected"] = not unaffected and row.get("status") != "fixed"
         if unaffected:

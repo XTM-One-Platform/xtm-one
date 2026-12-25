@@ -30,7 +30,7 @@ class _Result:
 
 
 def _db(case: Any, last: Any, issues: list[str], signals: list[Any], members: list[Any]) -> Any:
-    answers = [_Result(last), _Result([(i,) for i in issues]), _Result(signals), _Result(members)]
+    answers = [_Result(last), _Result([(i,) for i in issues]), _Result(signals), _Result([]), _Result(members)]
     added: list[Any] = []
 
     async def execute(_query: Any) -> _Result:
