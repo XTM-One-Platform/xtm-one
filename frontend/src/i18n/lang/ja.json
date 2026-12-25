@@ -25218,5 +25218,5 @@
   "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}": "{count, plural, other {新しいテストが # 台のデバイスで合格}}",
   "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}": "{count, plural, other {現在は緩和のみの # 台のデバイスで恒久的な修正を証明}}",
   "Decided again once your inventory or a new sighting tells these assets apart": "インベントリまたは新しい検出でこれらの資産を区別できるようになると再判定されます",
-  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{name} という名前の資産が {assets, plural, other {# 件}}あり、シグナルからはプライマリ資産にリンクされた資産かどうかを判別できません"
+  "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset": "{name} という名前の資産が {assets, plural, other {# 件}}あり、シグナルからは主要資産にリンクされた資産かどうかを判別できません"
 }

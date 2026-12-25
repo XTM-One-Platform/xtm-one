@@ -95,8 +95,10 @@ class _Session:
             held = {r.asset_id for r in self.records if {pa._key(r.name), pa._key(r.fields.get("hostname"))} & names}
             return _Result([(asset_id,) for asset_id in sorted(held)])
         if "FROM organization_primary_asset_links" in sql:
-            direct = [(r.id, None, "billing", "manual", [], "") for r in self.records if r.linked]
-            grouped = [(None, GROUP, "billing", "manual", [], "")] if any(r.group for r in self.records) else []
+            direct: list[Any] = [(r.id, None, "billing", "manual", [], "") for r in self.records if r.linked]
+            grouped: list[Any] = (
+                [(None, GROUP, "billing", "manual", [], "")] if any(r.group for r in self.records) else []
+            )
             return _Result(direct + grouped)
         if "FROM organization_asset_groups" in sql:
             return _Result([(GROUP, "Laptops")])
@@ -171,8 +173,9 @@ def _other(**fields: Any) -> _Record:
 @pytest.mark.parametrize("group", [False, True], ids=["direct", "asset group"])
 @pytest.mark.parametrize("link", ["lapt-old", "lapt-new"])
 @pytest.mark.parametrize("named", ["lapt-old", "lapt-new", "defender-1", "oaev-1"])
-async def test_every_record_of_the_asset_names_its_link(link: str, named: str, group: bool) -> None:
-    decision = _decide(await _load(*_renamed(link=link, group=group)), named)
+@pytest.mark.parametrize("kev", [True, False], ids=["known exploited", "not known exploited"])
+async def test_every_record_of_the_asset_names_its_link(kev: bool, link: str, named: str, group: bool) -> None:
+    decision = _decide(await _load(*_renamed(link=link, group=group)), named, kev=kev)
     assert _code(decision) == ("case", "in_scope")
     assert decision.record["scope"]["criticality"] == "high"
     hops = decision.record["reconcile"]["primary_assets"]
@@ -293,6 +296,17 @@ async def test_the_linked_record_keeps_its_os_family_and_products() -> None:
     assert set(reacher.products.values()) == {"Firefox", "macOS"}
 
 
+@pytest.mark.parametrize("families", [("macOS", "macOS"), ("macOS", ""), ("", "macOS")])
+@pytest.mark.parametrize(("fix", "basis"), [("27.0.2", "below_fix"), ("27.0.1", pa.BUILD_FIXED)])
+async def test_the_macos_version_is_read_from_the_other_record(families: tuple[str, str], fix: str, basis: str) -> None:
+    """#6609 reads a macOS version by its OS family, held by either record of the renamed Mac."""
+    records = _renamed(link="lapt-old")
+    records[0].fields, records[1].fields = _os(family=families[0]), _os("27.0.1 (26A434)", family=families[1])
+    (reacher,) = (await _load(*records)).reachers
+    assert reacher.os_family == "macOS"
+    assert pa.family_build_basis(reacher, "macOS", fixed_version=fix) == basis
+
+
 @pytest.mark.parametrize("linked_family", ["", "Windows"])
 async def test_a_renamed_patched_windows_device_opens_no_case_on_a_bare_windows_cve(linked_family: str) -> None:
     """With #6610 a named device passes on a bare OS name: its build must be read from its other record."""
@@ -332,5 +346,6 @@ async def test_an_unchanged_inventory_is_one_index_and_a_new_namesake_another() 
 
 async def test_the_held_recheck_takes_the_signals_waiting_on_a_shared_name() -> None:
     clause = store._held_filter(ORG, datetime(2026, 12, 25, tzinfo=UTC))
-    sql = " ".join(str(c.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for c in clause)
+    dialect: Any = postgresql.dialect()  # type: ignore[no-untyped-call]
+    sql = " ".join(str(c.compile(dialect=dialect, compile_kwargs={"literal_binds": True})) for c in clause)
     assert "asset_name_shared" in sql and "primary_asset_below_policy" in sql
