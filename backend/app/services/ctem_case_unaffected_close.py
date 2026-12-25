@@ -13,8 +13,10 @@ way its page reads it and decides, rules only:
 - a member whose source still reports its finding open (the exposure findings store, #6302) is
   exposed, whatever the inventory reads;
 - a member is ``not_affected`` when the inventory holds its asset and reads none of
-  the case's products on it (``product_not_seen``) while its own signal reports no
-  running version (#6264), or reads it on or above the fix (``status`` ``fixed``);
+  the case's products on it (``product_not_seen``), under the fix map's names nor under
+  the names the scope gate verified (:mod:`app.services.ctem_case_gate_products`, #6661),
+  while its own signal reports no running version (#6264), or reads it on or above the
+  fix (``status`` ``fixed``);
 - a member is ``stale`` when the inventory holds its asset, no product reading
   dates it, and no source has seen it for more than the organization's
   ``attack_surface.stale_after_days``, with no live record of the same device id
@@ -25,7 +27,11 @@ way its page reads it and decides, rules only:
 
 A case is resolved ``not_relevant`` only when every open member is a signal and
 every member is ``not_affected`` or ``stale``, and no open evidence request asks about
-a host no member is (#6306: the pass never closes such a request unweighed). Its members close with one evidence
+a host no member is (#6306: the pass never closes such a request unweighed). What holds an agent's
+not-relevant close holds this one (#6661, :func:`close_hold`): a verdict ``proven affected`` or a failed check
+that proves the exposure is answered only by every member read on the fix since, never by a product not seen or
+a stale device; a scoping not settled below the bar only when its question is known to be about members read
+since. A held case is left as it is, with one history line per reason. Its members close with one evidence
 line each (asset, verdict, source, last seen, days, signal id), its open decisions
 and timers are cancelled as a platform action with that evidence (never answered
 in a person's name), and ``ctem_case.resolved`` is raised. A gate that waits for a
@@ -63,6 +69,15 @@ EVIDENCE = "no member affected"
 PASS_BATCH = 200
 #: The resolution of such a case.
 RESOLUTION = "not_relevant"
+#: How the history line of a held close starts (#6661).
+HELD = "no member affected, not closed"
+#: What still holds the close (#6661).
+HELD_AFFECTED = "the scoping says proven affected and not every member is read on the fix since"
+HELD_UNSETTLED = (
+    "the scoping is below the relevance bar but not settled, and its open question is not known to be about "
+    "members read since"
+)
+HELD_CHECK = "a check proved the exposure and not every member is read on the fix since"
 
 
 @dataclass(frozen=True)
@@ -72,6 +87,10 @@ class Verdict:
     name: str
     verdict: str
     line: str
+    asset_id: str = ""
+    #: Whether the inventory reads every product of the case on the fix, and since when at the latest.
+    on_fix: bool = False
+    read_at: datetime | None = None
 
 
 def _aware(value: Any) -> datetime | None:
@@ -115,10 +134,11 @@ def member_verdict(
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).
     if row.get("apart_reason") == "product_not_seen" and not signal_version:
-        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}")
+        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}", asset_id)
     status = row.get("status")
     if status == "fixed":
-        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, on the fix; {seen_text}{tail}")
+        line = f"{name}: not affected, on the fix; {seen_text}{tail}"
+        return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(row.get("products_read_at")))
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
@@ -144,6 +164,130 @@ def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[
     still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
     weighed = {asset_key(v.name) for v in verdicts}
     return [h for h in decision_hosts(still_open) if asset_key(h) not in weighed]
+
+
+def _newer(read: datetime | None, bound: datetime) -> bool:
+    return read is not None and read > bound
+
+
+def question_answered(rows: list[Any], since: datetime, read: Mapping[str, datetime | None]) -> bool:
+    """Whether what an unsettled scoping of *since* left open is about members read since alone (#6661, pure).
+
+    *rows* are the case's events, *read* when each member was last read, by asset key. The record says which
+    hosts the question is about only when evidence requests asked since name them all, no source was recorded
+    unreadable with the verdict and no decision was left without an answer. Otherwise it is not answered.
+    """
+    from app.services import ctem_cases_view as view
+    from app.services.ctem_case_assets import asset_key, hosts_asked
+    from app.services.ctem_case_scoping_origin import event_time
+    from app.services.ctem_gate_answer import WITHDRAWN
+
+    gates: dict[str, str] = {}
+    for row in rows:
+        # A wait the platform ended (a close, a withdrawn card) got no answer.
+        if row.kind == "gate" and row.to_value != WITHDRAWN:
+            gates[str(row.from_value)] = str(row.to_value)
+    if "waited" in gates.values() or (view.exposure_read_of(rows) or {}).get("unreadable"):
+        return False
+    asked = [
+        r for r in rows if r.kind == "evidence_request" and r.to_value != "answered" and event_time(r) >= since
+    ]
+    for request in asked:
+        hosts = hosts_asked(request)
+        if hosts is None or not all(_newer(read.get(asset_key(h)), event_time(request)) for h in hosts):
+            return False
+    return bool(asked)
+
+
+async def _read_times(db: AsyncSession, case: Any, verdicts: list[Verdict]) -> dict[str, datetime | None]:
+    """By asset key, when the inventory read behind each not affected member was made (#6661).
+
+    A member on the fix carries its product reading's date. An operating system build has none: its date is the
+    last time the source of the build saw the device. A product not seen is dated by the asset's software reading.
+    """
+    from sqlalchemy import and_
+
+    from app.models.organization_asset import OrganizationAsset as Asset
+    from app.models.organization_asset import OrganizationAssetSource as Src
+    from app.services import ctem_case_versions as versions
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_gate_products import software_read_at
+
+    settled = [v for v in verdicts if v.verdict == NOT_AFFECTED and v.asset_id]
+    builds: dict[str, datetime] = {}
+    undated = [uuid.UUID(v.asset_id) for v in settled if v.on_fix and v.read_at is None]
+    if undated and versions.os_product_fixes(versions.patch_products(case)):
+        source = func.coalesce(
+            Asset.fields["os_version"]["source"].astext, Asset.fields["os_family"]["source"].astext
+        )
+        found = await db.execute(
+            select(Asset.id, func.max(Src.last_seen_at))
+            .join(Src, and_(Src.asset_id == Asset.id, Src.source == source))
+            .where(Asset.id.in_(undated))
+            .group_by(Asset.id)
+        )
+        builds = {str(asset_id): at for asset_id, seen in found.all() if (at := _aware(seen)) is not None}
+    unseen = await software_read_at(db, case.organization_id, [v.asset_id for v in settled if not v.on_fix])
+    return {
+        asset_key(v.name): (v.read_at or builds.get(v.asset_id)) if v.on_fix else unseen.get(v.asset_id)
+        for v in settled
+    }
+
+
+async def close_hold(
+    db: AsyncSession, case: Any, rows: list[Any], verdicts: list[Verdict], *, now: datetime
+) -> str | None:
+    """What holds the not-relevant close of a *case* no member of which is exposed, ``None`` when nothing does (#6661).
+
+    The holds are those of an agent's close (``ctem_not_relevant_close.holds_of``) on the case's events *rows*,
+    oldest first. This pass has a read an agent's word does not: each member's inventory state. A person's
+    decision that chose this close on the current facts lifts them, as it does an agent's.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_not_relevant_close as not_relevant
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_close_decision import not_relevant_answer
+
+    found = not_relevant.holds_of(case, rows, now=now)
+    if not found:
+        return None
+    read = await _read_times(db, case, verdicts)
+
+    def fixed_since(bound: datetime) -> bool:
+        return all(v.on_fix and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
+
+    affected = (not_relevant.scoping_of(rows) or {}).get("verdict") == loop.SCOPING_AFFECTED
+    left: list[tuple[str, datetime]] = []
+    for hold in found:
+        if hold.fact == not_relevant.CHECK_FACT:
+            if not fixed_since(max(hold.since, hold.proven_at or hold.since)):
+                left.append((HELD_CHECK, hold.since))
+        elif affected:
+            if not fixed_since(hold.since):
+                left.append((HELD_AFFECTED, hold.since))
+        elif not question_answered(rows, hold.since, read):
+            left.append((HELD_UNSETTLED, hold.since))
+    if not left:
+        return None
+    closes, answer = await not_relevant_answer(db, case, history=rows)
+    if closes and answer is not None and answer.at >= max(since for _why, since in left):
+        return None
+    return "; ".join(why for why, _since in left)
+
+
+async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetime) -> None:
+    """One history line per reason that holds the close, never one per sweep (#6661)."""
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    text = f"{HELD}: {why}"
+    known = await db.execute(
+        select(CtemCaseEvent.id)
+        .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "note", CtemCaseEvent.reason == text)
+        .limit(1)
+    )
+    if known.first() is None:
+        db.add(loop._event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=text))
 
 
 def settles(verdicts: list[Verdict]) -> bool:
@@ -423,6 +567,16 @@ async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCas
     return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
 
 
+async def case_history(db: AsyncSession, case_id: uuid.UUID) -> list[CtemCaseEvent]:
+    """The events of a case :func:`close_hold` and :func:`unweighed_hosts` read, oldest first."""
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_case_scoping_origin import event_time
+
+    kinds = ("note", loop.RELEVANCE_KIND, loop.EXPOSURE_READ_KIND, "gate", "validation", "evidence_request")
+    query = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind.in_(kinds))
+    return sorted((await db.execute(query)).scalars().all(), key=event_time)
+
+
 async def _settle_case(
     db: AsyncSession, case: CtemCase, *, events: Any, now: datetime, cache: dict[uuid.UUID, int]
 ) -> bool:
@@ -452,18 +606,14 @@ async def _settle_case(
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
     if not settles(verdicts):
         return False
+    rows = await case_history(db, case.id)
     # #6306: an open evidence request about a host outside the members keeps the case open.
-    asked = (
-        (
-            await db.execute(
-                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if hosts := unweighed_hosts(sorted(asked, key=lambda e: _aware(e.at) or now), verdicts):
+    if hosts := unweighed_hosts([e for e in rows if e.kind == "evidence_request"], verdicts):
         logger.info("CTEM case %s stays open: an evidence request about %s is unanswered", case.id, ", ".join(hosts))
+        return False
+    if why := await close_hold(db, case, rows, verdicts, now=now):
+        logger.info("CTEM case %s stays open: %s", case.id, why)
+        await _note_held(db, case, why, now=now)
         return False
     if await retire._preconditions_owed(db, case.id):
         return False

@@ -623,6 +623,18 @@ def decision_hosts(events: Iterable[Any]) -> list[str]:
     return list(out.values())[:MAX_DECISION_HOSTS]
 
 
+def hosts_asked(request: Any) -> list[str] | None:
+    """The hosts one evidence *request* is about, ``None`` when its text does not say them all (#6661, pure).
+
+    Unlike :func:`decision_hosts`, one part that is no host name (a sentence, an opaque device id) makes the
+    whole answer unknown: the caller closes nothing on it.
+    """
+    text = str(getattr(request, "evidence", "") or "")
+    hosts, _not_read = evidence_host_parts(text)
+    parts = [part for part in _HOST_SPLIT.split(text) if part.strip().strip(".")]
+    return hosts if hosts and len(hosts) == len(parts) else None
+
+
 def decision_parts_not_read(events: Iterable[Any]) -> list[str]:
     """The parts of the open evidence requests' assets not read as hosts, oldest first, each once (#6430, pure)."""
     out: dict[str, str] = {}

@@ -6750,7 +6750,7 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
     try:
         resolved = await ctem_case_assets.resolve_names(db, case.organization_id, names)
         running = await case_versions.patch_versions(db, case, with_devices=True)
-        if resolved is None or running is None:
+        if resolved is None or running is None or running.get(case_versions.GATE_NOT_READ):
             return 0
         devices = set((running.get("devices") or {}).keys())
         apart = sorted(str(hit["name"]) for hit in resolved.values() if hit["asset_id"] not in devices)

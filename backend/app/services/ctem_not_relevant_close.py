@@ -14,7 +14,9 @@ it was given on the facts that hold the close: an answer older than the first st
 same words, score and bar; restating them later changes nothing) or than the first check that proved the exposure
 was given on other facts.
 
-Reads only: ``ctem_cases_store.update_case`` writes. A person's own close is never held.
+Reads only: ``ctem_cases_store.update_case`` writes. A person's own close is never held. The case sweep's own
+not-relevant close asks the same :func:`holds_of` and says what its inventory read answers
+(``ctem_case_unaffected_close.unanswered``, #6661).
 """
 
 from __future__ import annotations
@@ -33,6 +35,9 @@ from app.services.ctem_case_check_evidence import open_exposure
 from app.services.ctem_case_scoping_origin import current_scoping, event_time, own_events
 
 _FLOOR = datetime.min.replace(tzinfo=UTC)
+#: The ``fact`` of a hold the scoping makes, and of one a check makes.
+SCOPING_FACT = "the scoping verdict"
+CHECK_FACT = "the check that proved the exposure"
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,8 @@ class Hold:
     why: str
     fact: str
     since: datetime
+    #: When the fact was last proven, when that is later than *since*: a check that failed again.
+    proven_at: datetime | None = None
 
 
 def _settled_flag(records: list[dict[str, Any]], record: dict[str, Any] | None) -> bool | None:
@@ -164,14 +171,15 @@ def holds_of(
     refusal = rules.not_relevant_close_refusal(scoping_of(rows, note=note, relevance=relevance))
     if refusal:
         since = scoping_since(rows, now=now, note=note, relevance=relevance)
-        found.append(Hold(refusal, "the scoping verdict", since))
+        found.append(Hold(refusal, SCOPING_FACT, since))
     proofs = open_exposure(getattr(case, "validations", None))
     if proofs:
         why = (
             f"a check proved the exposure ({_reference(proofs[-1])} failed) and no later conclusive pass cleared it: "
             "an agent does not close the case as not relevant"
         )
-        found.append(Hold(why, "the check that proved the exposure", exposure_since(proofs, rows)))
+        proven_at = max(max(_written_at(entry), _written_at({"at": entry.get("observed_at")})) for entry in proofs)
+        found.append(Hold(why, CHECK_FACT, exposure_since(proofs, rows), proven_at))
     return found
 
 
@@ -212,4 +220,13 @@ async def held(
     return f"{'; '.join(hold.why for hold in found)}. Not lifted: {unmet}. {rules.NOT_RELEVANT_INSTEAD}"
 
 
-__all__ = ["Hold", "exposure_since", "held", "holds_of", "scoping_of", "scoping_since"]
+__all__ = [
+    "CHECK_FACT",
+    "SCOPING_FACT",
+    "Hold",
+    "exposure_since",
+    "held",
+    "holds_of",
+    "scoping_of",
+    "scoping_since",
+]

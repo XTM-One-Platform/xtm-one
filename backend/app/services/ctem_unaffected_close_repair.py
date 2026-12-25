@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#6302: reopen, once at upgrade, the patch cases the unaffected-close pass resolved on a wrong read.
+"""#6302, #6661: reopen, once at upgrade, the patch cases the unaffected-close pass resolved on a wrong read.
 
 Before #6302 the unaffected-close pass (:mod:`app.services.ctem_case_unaffected_close`, #5772)
 resolved an operating system patch case (``windows_11``, ``Windows 11 Version 25H2``) ``not_relevant``
 with every member "not affected, product not seen": the patch case read never compared the assets'
 OS build with the fix, and the pass never asked whether the source still reported the finding open.
+Before #6661 it did not read the product under the name the scope gate had verified, and it closed over a
+scoping or a check that holds an agent's not-relevant close.
 
 This repair finds the resolved, non-demo patch cases whose last state event is that system close
 (evidence :data:`ctem_case_unaffected_close.EVIDENCE`), decides their closed members again with the
 rule of today (:func:`ctem_case_unaffected_close.decide_case`: the OS build read, an open finding at
 the source counts as exposure), and reopens the case to :func:`ctem_case_status.reopen_target` with
-those members when one of them is exposed now. A case whose members all still read not affected or
-stale stays closed: no silent re-close, no silent reopen. One history line names the re-read and the
-exposed members. Idempotent: a reopened case is no longer resolved. Bounded: at most
+those members when one of them is exposed now, or when the close is held today
+(:func:`ctem_case_unaffected_close.close_hold`). Any other case stays closed: no silent re-close, no silent
+reopen; so does one with a decision answered since the close. One history line names the re-read, its reason
+and the exposed members. Idempotent: a reopened case is no longer resolved. Bounded: at most
 :data:`REPAIR_LIMIT` cases per call, candidates read in keyset batches.
 
 :func:`run_upgrade_repair` runs it once per :data:`UPGRADE_REPAIR_VERSION`, on one replica at a
@@ -36,7 +39,7 @@ from app.core.utils import format_exception_message
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "6302"
+UPGRADE_REPAIR_VERSION = "6661"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:unaffected-close-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-unaffected-close-repair"
@@ -46,8 +49,10 @@ REPAIR_LIMIT = 200
 CANDIDATE_BATCH = 500
 #: Most calls one boot pass makes (each commits), a guard against a loop that never ends.
 _MAX_ROUNDS = 200
-#: The reason of the reopen, on the state event and on each reopened member.
-REOPEN_REASON = "re-read after #6302: a member is exposed (OS build below the fix or finding open at its source)"
+#: The reason of the reopen, on the state event and on each reopened member: a member is exposed, else what holds
+#: the close.
+REOPEN_REASON = "closed by the platform as no member affected, re-read since: {why}"
+MEMBER_EXPOSED = "a member is exposed"
 
 
 def _signal_id(issue: str | None) -> uuid.UUID | None:
@@ -118,16 +123,21 @@ async def reopen_wrong_unaffected_closes(
             continue
         try:
             async with db.begin_nested():
+                rows = await close.case_history(db, case_id)
+                if any(r.kind == "gate" and r.to_value == "answered" and r.at > last.at for r in rows):
+                    continue
                 stale_days = await close._stale_days(db, case.organization_id, cache)
                 verdicts = await close.decide_case(db, case, signals, now=now, stale_days=stale_days)
+                exposed = [v for v in verdicts if v.verdict == close.EXPOSED]
+                why = MEMBER_EXPOSED if exposed else await close.close_hold(db, case, rows, verdicts, now=now)
         except Exception:  # one case never stops the pass
-            logger.warning("CTEM #6302 repair: case %s not re-read", case_id, exc_info=True)
+            logger.warning("CTEM unaffected-close repair: case %s not re-read", case_id, exc_info=True)
             continue
-        exposed = [v for v in verdicts if v.verdict == close.EXPOSED]
-        if not exposed:
+        if why is None:
             continue
-        evidence = "; ".join(v.line for v in exposed)[:4000]
-        db.add(loop._transition(case, case_status.reopen_target(case), now, reason=REOPEN_REASON, evidence=evidence))
+        reason = REOPEN_REASON.format(why=why)
+        evidence = "; ".join(v.line for v in exposed or verdicts)[:4000]
+        db.add(loop._transition(case, case_status.reopen_target(case), now, reason=reason, evidence=evidence))
         case.resolution_kind = None
         wanted = {str(s.id) for s in signals}
         members = (
@@ -153,14 +163,16 @@ async def reopen_wrong_unaffected_closes(
                     "issue_reopened",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
-                    reason=REOPEN_REASON[:300],
+                    reason=reason,
                 )
             )
         reopened += 1
-        logger.info("CTEM case %s reopened (#6302): %d exposed member(s)", case.id, len(exposed))
+        logger.info("CTEM case %s reopened: %s, %d exposed member(s)", case.id, why, len(exposed))
         if events is not None:
             events.add(
-                loop.CASE_REOPENED, loop.case_data(case), loop._event_id(loop.CASE_REOPENED, case, f"6302:{last.id}")
+                loop.CASE_REOPENED,
+                loop.case_data(case),
+                loop._event_id(loop.CASE_REOPENED, case, f"{UPGRADE_REPAIR_VERSION}:{last.id}"),
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
@@ -210,7 +222,7 @@ async def _upgrade_done() -> bool | None:
         client: Any = await redis_client()
         return bool(await client.exists(UPGRADE_MARKER_KEY))
     except Exception as exc:
-        logger.warning("CTEM #6302 repair: marker not read (%s)", format_exception_message(exc))
+        logger.warning("CTEM unaffected-close repair: marker not read (%s)", format_exception_message(exc))
         return None
 
 
@@ -221,11 +233,11 @@ async def _mark_upgrade_done() -> None:
         client: Any = await redis_client()
         await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
     except Exception as exc:
-        logger.warning("CTEM #6302 repair: marker not written (%s)", format_exception_message(exc))
+        logger.warning("CTEM unaffected-close repair: marker not written (%s)", format_exception_message(exc))
 
 
 async def run_upgrade_repair() -> dict[str, int]:
-    """#6302: :func:`reopen_wrong_unaffected_closes` once per repair version, one replica at a time. Never raises."""
+    """:func:`reopen_wrong_unaffected_closes` once per repair version, one replica at a time. Never raises."""
     from app.core.database import async_session
     from app.services import ctem_case_loop as loop
 
@@ -254,13 +266,14 @@ async def run_upgrade_repair() -> dict[str, int]:
                         break
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #6302 unaffected-close repair at upgrade: %s", totals)
+        logger.info("CTEM unaffected-close repair %s at upgrade: %s", UPGRADE_REPAIR_VERSION, totals)
     except Exception as exc:
-        logger.error("CTEM #6302 unaffected-close repair at upgrade not run: %s", format_exception_message(exc))
+        logger.error("CTEM unaffected-close repair at upgrade not run: %s", format_exception_message(exc))
     return totals
 
 
 __all__ = [
+    "MEMBER_EXPOSED",
     "REOPEN_REASON",
     "UPGRADE_REPAIR_VERSION",
     "reopen_wrong_unaffected_closes",
