@@ -230,6 +230,10 @@ describe("decisionSentence", () => {
     expect(nextStepSentence({ outcome: "to_validate", reason_code: "version_not_verified" }, t)).toBe(
       "Becomes a case once an asset reports the affected product with its version",
     );
+    // #6614: a name several assets share, only one of them linked to a primary asset.
+    const shared = { outcome: "to_validate" as const, reason_code: "asset_name_shared", reason_params: { name: "lapt-old", assets: 2 } };
+    expect(decisionSentence(shared, t)).toMatch(/named \{name\}, and the signal does not say if it is the one linked to a primary asset$/);
+    expect(nextStepSentence(shared, t)).toBe("Decided again once your inventory or a new sighting tells these assets apart");
     expect(decisionSentence({ outcome: "discarded", reason_code: "dismissed_by_user", reason_params: { by: "Ana" } }, t)).toBe("Dismissed by {by}");
     const watch = { outcome: "watchlist", reason_code: "below_scope_threshold", reason_params: { criticality: "low", threshold: "high" } };
     const seen: Record<string, string | number>[] = [];

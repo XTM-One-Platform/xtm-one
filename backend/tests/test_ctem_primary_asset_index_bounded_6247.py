@@ -50,6 +50,8 @@ class _RecordingSession:
         self.statements.append((sql, dict(compiled.params)))
         if "organization_primary_asset_links" in sql:
             return _Result(self.links)
+        if "named_asset_ids" in compiled.params:  # #6614: the names of every record of the merged assets
+            return _Result([])
         if "organization_asset_records" in sql:
             return _Result(self.records)
         return _Result([])
