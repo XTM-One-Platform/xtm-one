@@ -89,7 +89,7 @@ async def _pages(rows: list[tuple[str, dict[str, Any], dict[str, Any] | None]]) 
 
 
 @pytest.mark.parametrize("params", [{"count": 3}, {"hosts": NAMES, "note": "n" * 9000}])
-async def test_a_heavy_decision_gives_a_short_row(params):
+async def test_a_heavy_decision_gives_a_short_row(params: dict[str, Any]) -> None:
     full, bulk, sent = await _pages([("CVE-2026-1", {"cisa_kev": True}, _heavy(params))])
     assert bulk[1:] == full[1:]
     (row,) = bulk[0]
@@ -112,7 +112,7 @@ async def test_a_heavy_decision_gives_a_short_row(params):
     assert full[0][0]["decision"]["reconcile"]["software_refs"] == NAMES
 
 
-async def test_the_facts_equal_routing_facts_on_the_full_evidence():
+async def test_the_facts_equal_routing_facts_on_the_full_evidence() -> None:
     evidences: list[dict[str, Any]] = [
         {},
         {"cisa_kev": True, "epss_score": 0.5},
@@ -134,7 +134,7 @@ async def test_the_facts_equal_routing_facts_on_the_full_evidence():
     assert all(row["decision"] is None for row in bulk[0])
 
 
-async def test_a_reference_list_that_is_not_a_list_names_nothing():
+async def test_a_reference_list_that_is_not_a_list_names_nothing() -> None:
     """An older or foreign decision never breaks the page."""
     decisions: list[dict[str, Any]] = [
         {"outcome": "watchlist"},

@@ -1381,7 +1381,7 @@ async def test_a_compact_list_answers_short_rows_with_the_routing_facts_and_no_e
     assert len(json.dumps(row)) < 600 < len(json.dumps(full["signals"][0]))
 
 
-def test_a_compact_decision_is_bounded_whatever_wrote_its_params():
+def test_a_compact_decision_is_bounded_whatever_wrote_its_params() -> None:
     """#4225: long strings and lists are cut and marked, ordinary params travel whole."""
     ordinary = {"reason_code": "in_scope", "outcome": "confirmed", "reason_params": {"asset": "web-1", "count": 2}}
     assert signals._compact_decision(ordinary) == ordinary
@@ -1411,7 +1411,9 @@ def test_a_compact_decision_is_bounded_whatever_wrote_its_params():
         ({}, None),
     ],
 )
-def test_the_compact_software_is_the_first_name_and_how_many(summary, software):
+def test_the_compact_software_is_the_first_name_and_how_many(
+    summary: dict[str, Any], software: dict[str, Any] | None
+) -> None:
     assert signals._compact_software(summary) == software
 
 
