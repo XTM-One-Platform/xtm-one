@@ -27,10 +27,14 @@ records the results through :func:`record_results`:
 * a failing result marked ``in_grace`` (a restart of XTM One or of a module,
   :func:`in_startup_grace`, :func:`apply_grace`) counts towards nothing: it
   refreshes an open finding but never opens one;
-* a passing result counts towards resolving an open finding: two passes in a
-  row resolve it (:data:`RESOLVE_AFTER_PASSES`);
-* a dismissed finding stays silent until its dismissal expires, then reopens
-  if its check still fails.
+* a passing result counts towards resolving an open or a dismissed finding: two
+  passes in a row resolve it (:data:`RESOLVE_AFTER_PASSES`) and end its
+  dismissal, whatever its duration, so a later failure is a new episode (#6611);
+* a result marked ``not_read`` (no fresh snapshot, a key the snapshot lacks)
+  is neither a failure nor a pass: the findings of its subject stay as they are
+  (#6611);
+* a dismissed finding whose check keeps failing stays silent until its
+  dismissal expires, then reopens.
 
 **Not metered.** A pass is not an assignment run, not an agent run, holds no
 ``RunContext`` and imports nothing from ``services/quota.py``: a day of passes
@@ -111,6 +115,9 @@ class CheckResult:
     doc_link: str = ""
     #: Read during a restart grace (#958): a failure here never opens a finding.
     in_grace: bool = False
+    #: Nothing could be read for this subject (#6611): neither a failure nor a pass. Every finding of the
+    #: check whose subject holds these keys (a registration's connectors included) is kept as it is.
+    not_read: bool = False
 
 
 def in_startup_grace(now: datetime, *, started_at: datetime | None = None) -> bool:
@@ -186,11 +193,15 @@ async def record_results(
     """Apply one pass's results to the finding store; counts of ``opened``, ``updated``, ``resolved``.
 
     A finding opens on the :data:`OPEN_AFTER_FAILS`-th failing read in a row; a
-    failing read ``in_grace`` never counts towards it. The id of every finding
-    opened or reopened is appended to *opened_ids* when given.
+    failing read ``in_grace`` never counts towards it, and a result ``not_read``
+    changes nothing. An open or dismissed finding resolves on the
+    :data:`RESOLVE_AFTER_PASSES`-th passing read in a row, its dismissal cleared.
+    The id of every finding opened or reopened is appended to *opened_ids* when given.
     """
     counts = {"opened": 0, "updated": 0, "resolved": 0}
     for result in results:
+        if result.not_read:
+            continue
         key = finding_key(result.check_id, result.subject)
         row = await db.get(HealthCheckFinding, key)
         if result.failing:
@@ -233,10 +244,10 @@ async def record_results(
                     opened_ids.append(key)
         elif row is None:
             continue
-        elif row.status == STATUS_OPEN:
-            row.pass_streak += 1
+        elif row.status in (STATUS_OPEN, STATUS_DISMISSED):
+            row.pass_streak, row.fail_streak = row.pass_streak + 1, 0
             if row.pass_streak >= RESOLVE_AFTER_PASSES:
-                row.status, row.resolved_at = STATUS_RESOLVED, now
+                row.status, row.resolved_at, row.dismissal = STATUS_RESOLVED, now, None
                 counts["resolved"] += 1
         elif row.status == STATUS_PENDING:
             # Fail, pass: the failure was not sustained, nothing is kept.
@@ -254,16 +265,20 @@ def _refresh(row: HealthCheckFinding, result: CheckResult, now: datetime) -> Non
 
 
 async def close_out(db: AsyncSession, check_id: str, read: Sequence[CheckResult]) -> list[CheckResult]:
-    """A passing result for each open finding of ``check_id`` whose subject this pass did not read.
+    """A passing result for each open or dismissed finding of ``check_id`` whose subject left the check's scope.
 
-    The subject left the check's scope (fixed, paused, deleted, unenrolled): its
+    The subject is absent from *read* (fixed, paused, deleted, unenrolled): its
     cause is gone for this check, so the engine resolves it after two such reads.
+    A subject covered by a ``not_read`` result did not leave the scope, it could
+    not be read: its finding is kept as it is (#6611).
     """
     seen = {finding_key(r.check_id, r.subject) for r in read}
+    not_read = [r.subject.items() for r in read if r.not_read]
     rows = (
         await db.execute(
             select(HealthCheckFinding).where(
-                HealthCheckFinding.check_id == check_id, HealthCheckFinding.status == STATUS_OPEN
+                HealthCheckFinding.check_id == check_id,
+                HealthCheckFinding.status.in_((STATUS_OPEN, STATUS_DISMISSED)),
             )
         )
     ).scalars()
@@ -279,7 +294,7 @@ async def close_out(db: AsyncSession, check_id: str, read: Sequence[CheckResult]
             doc_link=row.doc_link or "",
         )
         for row in rows
-        if row.id not in seen
+        if row.id not in seen and not any(scope <= (row.subject or {}).items() for scope in not_read)
     ]
 
 
@@ -293,14 +308,17 @@ async def dismiss_finding(
     now: datetime,
     until: datetime | None = None,
 ) -> HealthCheckFinding:
-    """Dismiss an open finding with a reason and an optional expiry (the ``fleet_health_dismissals`` pattern)."""
+    """Dismiss an open finding with a reason and an optional expiry (the ``fleet_health_dismissals`` pattern).
+
+    The passing reads that end the dismissal are counted from here: one made before it does not count.
+    """
     reason = (reason or "").strip()
     if not reason:
         raise ValueError("A dismissal needs a reason.")
     row = await db.get(HealthCheckFinding, finding_id)
     if row is None:
         raise LookupError("Health finding not found")
-    row.status = STATUS_DISMISSED
+    row.status, row.pass_streak = STATUS_DISMISSED, 0
     row.dismissal = {
         "reason": reason[:MAX_DISMISSAL_REASON],
         "by": by,
@@ -316,15 +334,16 @@ async def restore_finding(db: AsyncSession, finding_id: str) -> HealthCheckFindi
     """Bring a dismissed finding back to the open list (its dismissal cleared); the next pass resolves it if it passes.
 
     A restore starts a new open episode (``opened_at`` now, not alerted): the immediate alert
-    waits for the alert window again instead of mailing at once (#958).
+    waits for the alert window again instead of mailing at once (#958). The evidence keeps the
+    date it was read (``last_seen``), and the passing reads are counted from the restore.
     """
     row = await db.get(HealthCheckFinding, finding_id)
     if row is None:
         raise LookupError("Health finding not found")
     if row.status != STATUS_DISMISSED:
         raise ValueError("Only a dismissed finding can be restored.")
-    row.status = STATUS_OPEN
-    row.dismissal = None
+    row.status, row.dismissal = STATUS_OPEN, None
+    row.pass_streak, row.fail_streak = 0, 0
     row.opened_at, row.alerted_at = datetime.now(UTC), None
     await db.flush()
     return row

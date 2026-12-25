@@ -25072,6 +25072,7 @@
   "Re-running": "Volviendo a ejecutar",
   "Could not re-run this run: {reason}": "No se pudo volver a ejecutar esta ejecución: {reason}",
   "Ended {time}": "Terminada {time}",
+  "Last failure seen: {date}": "Último fallo detectado: {date}",
   "Partner task": "Tarea de socio",
   "External reference": "Referencia externa",
   "This work item could not be shown.": "No se puede mostrar este elemento de trabajo.",

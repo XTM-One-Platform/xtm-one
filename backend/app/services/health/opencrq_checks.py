@@ -25,7 +25,8 @@ Check                               Severity    Category      Fails when
 
 The heartbeat reads ``PlatformRegistration.is_healthy``. The job check reads the
 latest fresh snapshot (same rule as the OpenCTI and OpenAEV checks): an OpenCRQ
-release that sends none records nothing beyond the heartbeat.
+release that sends none records nothing beyond the heartbeat, and the findings
+already there stay as they are (#6611).
 
 An OpenCRQ that reports its jobs per tenant (#2992) gets one result per job kind
 and tenant: ``tenant_id`` joins the subject (kept across a rename) and the
@@ -46,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.docs_links import docs_url
 from app.services.health.engine import Check, CheckResult, close_out, register_check
-from app.services.health.opencti_checks import _registrations, with_restart_grace
+from app.services.health.opencti_checks import _registrations, not_read, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.snapshots import tenant_evidence, tenant_subject
 
@@ -102,7 +103,7 @@ def heartbeat(registration: Any, snapshot: dict[str, Any] | None, now: datetime)
 def job_failing(registration: Any, snapshot: dict[str, Any] | None, now: datetime) -> list[CheckResult]:
     """One result per job kind OpenCRQ reports; failing when its last run reached the dead-letter queue."""
     if snapshot is None or "jobs" not in snapshot:
-        return []
+        return [not_read("opencrq.job_failing", MODULE, registration)]
     return [
         _result(
             "opencrq.job_failing",
