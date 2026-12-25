@@ -374,7 +374,7 @@ function DismissDialog({ findings, onClose }: { findings: HealthFinding[]; onClo
   );
 }
 
-function FindingDetail({
+export function FindingDetail({
   finding,
   onDismiss,
   onRestore,
@@ -400,9 +400,13 @@ function FindingDetail({
         </div>
       ) : null}
       {finding.analyst_recommendation ? <AnalystRecommendationBlock recommendation={finding.analyst_recommendation} /> : null}
-      {lines.length ? (
-        <div className="space-y-1">
-          <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Evidence")}</h4>
+      <div className="space-y-1">
+        <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Evidence")}</h4>
+        {/* The evidence is the last failing read's: a restored finding can show an old one, so its date is always said (#6611). */}
+        <p className="content-compact text-default-secondary" data-testid="health-evidence-date">
+          {t_i18n("Last failure seen: {date}", { date: evidenceTime(finding.last_seen, intl, t_i18n) })}
+        </p>
+        {lines.length ? (
           <dl className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] gap-x-4 gap-y-1 content-compact">
             {lines.map(([label, value]) => (
               <div key={label} className="contents">
@@ -413,8 +417,8 @@ function FindingDetail({
               </div>
             ))}
           </dl>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {lostRuns.length ? <LostRunsList runs={lostRuns} /> : null}
       <p className="content-compact text-default-secondary">
         {t_i18n("Check: (health check id)")} <span className="font-mono-plex">{finding.check_id}</span>

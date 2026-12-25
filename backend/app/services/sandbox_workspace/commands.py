@@ -864,17 +864,21 @@ async def checkout_checks(session: WorkspaceSession, root: str, *, images: set[s
         return CheckoutChecks(declared, "declared", [])
     record = await session.record(create=False)
     files: dict[str, bytes] = {}
-    for rel in detect.candidates(listing):
-        entry = listing[rel]
-        if record is None or entry.size > detect.MAX_FILE_BYTES:
-            continue
-        files[rel] = await session.store.read_blob(record.id, entry.sha256)
+
+    async def read(rel: str) -> None:
+        """Read *rel* through the current manifest; a file removed since the listing leaves it."""
+        if record is None or rel in files or listing[rel].size > detect.MAX_FILE_BYTES:
+            return
+        try:
+            listing[rel], files[rel] = await session.read_entry(listing[rel])
+        except FileNotFoundError:
+            del listing[rel]
+
+    for rel in list(detect.candidates(listing)):
+        await read(rel)
     # The repository files the manifests' scripts run: a check whose script file calls git runs in a repository.
-    for rel in detect.script_files(listing, files):
-        entry = listing[rel]
-        if record is None or rel in files or entry.size > detect.MAX_FILE_BYTES:
-            continue
-        files[rel] = await session.store.read_blob(record.id, entry.sha256)
+    for rel in list(detect.script_files(listing, files)):
+        await read(rel)
     found = detect.detect(listing, files, images=images)
     return CheckoutChecks(found.checks, "detected", found.infra, has_checks_file=text is not None)
 

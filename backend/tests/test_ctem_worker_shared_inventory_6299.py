@@ -49,6 +49,8 @@ class _Session:
         ids = [uuid.UUID(int=i + 1) for i in range(self.assets)]
         if "organization_primary_asset_links" in sql:
             return _Result([(i, None, "billing", "manual", [], "") for i in ids])
+        if "named_asset_ids" in params:  # #6614: the names of every record of the merged assets
+            return _Result([])
         if "organization_asset_records" in sql:
             return _Result(
                 [(i, i, f"host-{i.int}", f"x-{i.int}", {"hostname": f"host-{i.int}"}, "server") for i in ids]

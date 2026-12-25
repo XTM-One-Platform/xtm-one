@@ -567,6 +567,24 @@ class GitHubIssuesAdapter:
             stamped=any(str(label or "").startswith(CORRELATION_LABEL_PREFIX) for label in labels),
         )
 
+    async def body_untouched(self, key: str) -> bool:
+        """#6608: whether GitHub says the issue body was never edited since it was created (GraphQL only)."""
+        self._issue_path(key)
+        repo, number = parse_key(key)
+        owner, _sep, name = repo.partition("/")
+        answer = await self._call(
+            "post",
+            "graphql",
+            f"read the history of {key}",
+            json={
+                "query": "query($owner: String!, $name: String!, $number: Int!) {"
+                " repository(owner: $owner, name: $name) { issue(number: $number) { lastEditedAt } } }",
+                "variables": {"owner": owner, "name": name, "number": int(number)},
+            },
+        )
+        issue = ((answer.get("data") or {}).get("repository") or {}).get("issue") or {}
+        return "lastEditedAt" in issue and issue["lastEditedAt"] is None
+
     async def comment(self, key: str, text: str) -> None:
         await self._call("post", f"{self._issue_path(key)}/comments", f"comment on {key}", json={"body": text})
 

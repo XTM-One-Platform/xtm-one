@@ -147,8 +147,19 @@ export function primaryAssetsRow(decision: CtemDecisionRecord | null | undefined
       return rest > 0 ? [...lines, t_i18n("+{count} more", { count: rest })] : lines;
     });
   }
-  if (decision?.reconcile?.inventory_links_read === true) return [t_i18n("None: no inventory link reaches a primary asset")];
-  return [];
+  const none = noPrimaryAssetReached(decision, t_i18n);
+  return none ? [none] : [];
+}
+
+/** Why no primary asset is reached, once the inventory links were read; null when they were not. */
+export function noPrimaryAssetReached(
+  decision: CtemDecisionRecord | null | undefined,
+  t_i18n: (id: string, values?: Record<string, string | number>) => string,
+): string | null {
+  if (decision?.reconcile?.inventory_links_read !== true) return null;
+  // #6614: a link exists on another asset of the same name, so "no inventory link" would contradict the reason.
+  if (decision.reason_code === "asset_name_shared") return t_i18n("None counted: several assets share this name");
+  return t_i18n("None: no inventory link reaches a primary asset");
 }
 
 /** Where the scope threshold comes from: "policy", "default", or undefined on a record older than #1591 S3. */

@@ -48,6 +48,8 @@ class _Session:
         sql, params = str(compiled), dict(compiled.params)
         if "organization_primary_asset_links" in sql:
             return _Result(self.links)
+        if "named_asset_ids" in params:  # #6614: the names of every record of the merged assets
+            return _Result([])
         if "organization_asset_records" in sql:
             return _Result(self.records)
         if "FROM organization_asset_software" in sql:

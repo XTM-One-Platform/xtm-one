@@ -64,6 +64,9 @@ const REASON_SENTENCE = {
   score_missing: "No score read: {score} held for validation (policy minimum {minimum})",
   internet_exposure_required: "No internet-facing asset, and the policy requires internet exposure",
   primary_asset_below_policy: "No primary asset at or above {minimum}",
+  // #6614: several assets carry the name the signal gives, and only one it does not single out is linked.
+  asset_name_shared:
+    "{assets, plural, one {# asset is} other {# assets are}} named {name}, and the signal does not say if it is the one linked to a primary asset",
   below_severity_floor: "Severity {severity} below the policy minimum {minimum}",
   dev_dependency: "Development or test dependency, not shipped with the product",
   no_risk_scenario: "No risk scenario holds the subject",
@@ -142,6 +145,7 @@ const NEXT_STEP = {
   score_missing: "Decided again once a {score} is read for it",
   internet_exposure_required: "Becomes a case if an internet-facing asset holds it",
   primary_asset_below_policy: "Becomes a case if a primary asset at or above {minimum} holds it",
+  asset_name_shared: "Decided again once your inventory or a new sighting tells these assets apart",
   below_severity_floor: "Becomes a case if its severity reaches {minimum}, it is known exploited or its EPSS reaches the policy minimum",
   dev_dependency: "Becomes a case if it is known exploited or critical",
   no_risk_scenario: "Becomes a case once a risk scenario holds it",

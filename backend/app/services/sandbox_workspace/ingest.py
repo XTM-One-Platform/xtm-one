@@ -254,6 +254,15 @@ class WorkspaceIngestor:
         """
         return self.session.writing()
 
+    def committing(self) -> contextlib.AbstractContextManager[None]:
+        """A commit made from workspace files counted while it runs, apart from the writes (#6634).
+
+        The dispatcher enters it around the whole call: a command or a lab start
+        of the same tool round waits for the checkout record it moves, while the
+        commit itself still waits for the round's edits.
+        """
+        return self.session.committing()
+
     async def _settled(self) -> None:
         """Wait, bounded, for the workspace writes of the caller's tool round (``WorkspaceSession.settled``)."""
         if self.session.available:

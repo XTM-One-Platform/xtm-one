@@ -3300,6 +3300,8 @@ def register(
             source=_SOURCE,
             priority=1,
             workspace_files=("file_id",),
+            # A checkout file moves its checkout record, as in create_github_commit (#6634).
+            workspace_commit=("workspace_path",),
         ),
         ToolDefinition(
             name="create_github_commit",
@@ -3419,6 +3421,8 @@ def register(
             source=_SOURCE,
             priority=1,
             workspace_files=("files[].file_id",),
+            # Both move the checkout record: a check of the same round waits for the commit (#6634).
+            workspace_commit=("from_checkout", "files[].workspace_path"),
             # A resumed turn's repeat of a commit that landed is answered with its sha.
             landed_probe=commit_probe(headers),
         ),

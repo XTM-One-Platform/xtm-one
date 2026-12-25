@@ -1471,6 +1471,12 @@ class ToolDefinition:
     #: file the sandbox wrote is committed or uploaded without becoming a
     #: conversation file.
     workspace_files: tuple[str, ...] = ()
+    #: The arguments that, when given, make the call a commit of workspace files,
+    #: which moves the checkout record holding them (named as in
+    #: ``workspace_files``: ``"from_checkout"``, ``"files[].workspace_path"``).
+    #: The dispatcher counts such a call on the workspace from its start to its
+    #: end, so a command of the same round waits for it.
+    workspace_commit: tuple[str, ...] = ()
     #: Offered ``from_workspace_path`` while the run has a sandbox workspace
     #: (:func:`with_workspace_read`); the tool reads the file itself.
     workspace_read: bool = False
@@ -2945,6 +2951,17 @@ def _file_argument_holders(arguments: dict[str, Any], spec: str) -> list[dict[st
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
+def commits_workspace(definition: ToolDefinition, arguments: object) -> bool:
+    """Whether a call of *definition* with *arguments* commits files of the workspace (``workspace_commit``)."""
+    if not isinstance(arguments, dict):
+        return False
+    return any(
+        str(holder.get(spec.split("[].", 1)[-1]) or "").strip()
+        for spec in definition.workspace_commit
+        for holder in _file_argument_holders(arguments, spec)
+    )
+
+
 #: The run's workspace while one of its tools is dispatched; ``None`` outside a run with a workspace.
 _dispatching_sink: ContextVar[Any] = ContextVar("workspace_dispatching_sink", default=None)
 
@@ -4037,11 +4054,16 @@ class CompositeToolExecutor:
         parked: list[str] = []
         try:
             definition = self.get_tool_definition(call.name)
-            if definition is not None and definition.workspace_files and isinstance(call.arguments, dict):
-                call, parked, refusal = await self._resolve_workspace_files(call, definition, sink)
-                if refusal:
-                    return ToolResult(tool_call_id=call.id, content=refusal, is_error=True)
-            return await self._dispatch_with_workspace(call, executor, sink)
+            # Counted before the files are read (the read waits for the round's edits) and until the call
+            # ends: a command of the round would otherwise start while the checkout record moves (#6634).
+            committing = getattr(sink, "committing", None)
+            commits = definition is not None and commits_workspace(definition, call.arguments)
+            with committing() if commits and callable(committing) else contextlib.nullcontext():
+                if definition is not None and definition.workspace_files and isinstance(call.arguments, dict):
+                    call, parked, refusal = await self._resolve_workspace_files(call, definition, sink)
+                    if refusal:
+                        return ToolResult(tool_call_id=call.id, content=refusal, is_error=True)
+                return await self._dispatch_with_workspace(call, executor, sink)
         finally:
             _dispatching_sink.reset(token)
             for file_id in parked:

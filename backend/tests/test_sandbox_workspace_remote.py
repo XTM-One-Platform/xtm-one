@@ -117,6 +117,76 @@ async def test_reconcile_removes_what_the_manifest_no_longer_lists(container):
     assert not stray.exists()
 
 
+async def test_a_file_replaced_since_the_list_was_read_is_sent_as_it_is_now(container: _FakeContainer) -> None:
+    """#6634: the checkout record a commit moved meanwhile; the check that wrote nothing reports no change."""
+    workspace = _session(MemoryWorkspaceStore())
+    record = "co/.xtm-checkout"
+    await workspace.put_tree([(record, b"old"), ("co/a.py", b"a")])
+    given = await workspace.entries(refresh=True)
+    await workspace.put_bytes(record, b"pending note")
+    await remote.install_tool(container)
+    state = await remote.reconcile(container, workspace, given)
+    assert (container.local(remote.REMOTE_WORKSPACE) / record).read_bytes() == b"pending note"
+    assert state.entries == await workspace.entries(refresh=True)
+    assert state.bytes_read == len(b"pending note" + b"a")
+
+    # The record moves again while the command runs: saving the command's result leaves the later one.
+    await workspace.put_bytes(record, b"moved to the commit")
+    scanned = await remote.collect(container, workspace, state)
+    assert scanned.upserts == [] and scanned.removals == []
+    await workspace.commit(scanned.upserts, scanned.removals)
+    assert (await workspace.get_bytes(record))[1] == b"moved to the commit"
+
+
+@pytest.mark.parametrize("held_by_the_container", [True, False])
+async def test_a_file_removed_since_the_list_was_read_is_neither_sent_nor_reported(
+    container: _FakeContainer, held_by_the_container: bool
+) -> None:
+    workspace = _session(MemoryWorkspaceStore())
+    await workspace.put_tree([("gone.txt", b"v1"), ("kept.txt", b"kept")])
+    await remote.install_tool(container)
+    if held_by_the_container:
+        await remote.reconcile(container, workspace, await workspace.entries(refresh=True))
+    await workspace.put_bytes("gone.txt", b"v2, another size")
+    given = await workspace.entries(refresh=True)
+    await workspace.remove(["gone.txt"])
+    state = await remote.reconcile(container, workspace, given)
+    assert [p.name for p in container.local(remote.REMOTE_WORKSPACE).iterdir()] == ["kept.txt"]
+    assert set(state.entries) == {"kept.txt"}
+    scanned = await remote.collect(container, workspace, state)
+    assert scanned.upserts == [] and scanned.removals == []
+
+
+async def test_paths_that_shared_a_released_content_are_each_read_as_they_are_now(container: _FakeContainer) -> None:
+    workspace = _session(MemoryWorkspaceStore())
+    await workspace.put_tree([("a.txt", b"same"), ("b.txt", b"same"), ("c.txt", b"same")])
+    given = await workspace.entries(refresh=True)
+    await workspace.put_tree([("a.txt", b"now a"), ("b.txt", b"now b")])
+    await remote.install_tool(container)
+    ws = container.local(remote.REMOTE_WORKSPACE)
+    # One path still holds the content: it is there, and every path gets it.
+    await remote.reconcile(container, workspace, given)
+    assert [(ws / name).read_bytes() for name in ("a.txt", "b.txt", "c.txt")] == [b"same"] * 3
+    # None does: each path is sent as it is now.
+    await workspace.put_bytes("c.txt", b"now c")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (ws / name).unlink()
+    state = await remote.reconcile(container, workspace, given)
+    assert [(ws / name).read_bytes() for name in ("a.txt", "b.txt", "c.txt")] == [b"now a", b"now b", b"now c"]
+    assert state.entries == await workspace.entries(refresh=True)
+
+
+async def test_a_content_really_missing_still_fails_and_names_the_file(container: _FakeContainer) -> None:
+    store = MemoryWorkspaceStore()
+    workspace = _session(store)
+    await workspace.put_tree([("co/a.py", b"a"), ("co/lost.py", b"lost")])
+    entries = await workspace.entries(refresh=True)
+    await store.drop_blobs(workspace.workspace_id, {entries["co/lost.py"].sha256})
+    await remote.install_tool(container)
+    with pytest.raises(remote.UploadReadError, match=r"^co/lost\.py could not be read .* after 2 attempts\)$"):
+        await remote.reconcile(container, workspace, entries)
+
+
 async def test_a_large_stage_is_sent_in_parts_and_removals_go_with_the_first(container, monkeypatch):
     store = MemoryWorkspaceStore()
     workspace = _session(store)
