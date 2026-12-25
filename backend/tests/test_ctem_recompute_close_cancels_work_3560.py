@@ -356,14 +356,23 @@ def test_a_writer_never_sets_or_drops_the_requeue_stamp() -> None:
 
 def test_a_payload_write_and_a_requeue_lock_the_row() -> None:
     """Both read the stamp under FOR UPDATE: a concurrent requeue is never overwritten by a stale payload."""
+    import ast
     import inspect
+    import textwrap
 
     from app.services import work_item
 
-    update_src = inspect.getsource(work_item.update_work_item)
-    # #4928 also locks the row for an expected_at (stale-read) check; the payload lock stays.
-    assert "or payload is not None or expected_at:" in update_src
-    assert "query = query.with_for_update()" in update_src
+    update = ast.parse(textwrap.dedent(inspect.getsource(work_item.update_work_item)))
+    locks = [
+        node.test
+        for node in ast.walk(update)
+        if isinstance(node, ast.If) and "query = query.with_for_update()" in [ast.unparse(line) for line in node.body]
+    ]
+    assert len(locks) == 1
+    [lock] = locks
+    # Any one term locks the row. #4928 also locks it for an expected_at (stale-read) check; the payload lock stays.
+    assert isinstance(lock, ast.BoolOp) and isinstance(lock.op, ast.Or)
+    assert {"payload is not None", "expected_at"} <= {ast.unparse(term) for term in lock.values}
     assert ".with_for_update()" in inspect.getsource(work_item.requeue_work_item)
 
 
