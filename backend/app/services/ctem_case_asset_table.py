@@ -14,8 +14,8 @@ reported the finding open on three laptops. This module folds them into one view
   (``ctem_case_versions.assets_for_case``) with the findings, per asset: running version and status
   against the fix, the live state per source (open / fixed), last seen, severity, CVSS, EPSS, KEV.
 - :func:`provenance` (pure) counts the signals that opened or joined the case per source.
-- :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, fix unknown, to check,
-  no data, mitigated, accepted, fixed, not exposed, not affected), with its reason and the date of the
+- :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, not proven fixed, fix unknown,
+  to check, no data, mitigated, accepted, fixed, not exposed, not affected), with its reason and the date of the
   reading it rests on; the version status, the sources and ``affected`` never contradict it. :func:`closing`
   says what closes the case from the same rows, and ``open_at_source`` is the case's one count of devices a
   source still reports open.
@@ -93,8 +93,10 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
 AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
 #: #6581: ``to_check``, ``mitigated`` and ``not_exposed`` are the states only a case led by its checks has.
+#: #6632: ``not_proven``: a source stopped listing the finding while the device sent it no newer data.
 STATES = (
     "exposed",
+    "not_proven",
     "fix_unknown",
     "to_check",
     "no_data",
@@ -216,10 +218,24 @@ def is_case_product(finding: Mapping[str, Any], case_products: Iterable[str]) ->
     return False
 
 
+#: What a source says of a finding, the word that wins first: it reports it open, it stopped listing it with no proof
+#: of a fix (#6632, a held finding, ``exposure_finding_holds``), it reports it fixed.
+_SOURCE_RANK = {"open": 0, "not_proven": 1, "fixed": 2}
+
+
+def _source_state(finding: Mapping[str, Any]) -> str:
+    if finding.get("state") != "open":
+        return "fixed"
+    return "not_proven" if finding.get("held_at") else "open"
+
+
 def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, Any]:
     return {
         "provider": str(finding.get("source_provider") or "").strip().lower() or "unknown",
-        "state": "open" if finding.get("state") == "open" else "fixed",
+        "state": _source_state(finding),
+        # #6632: on a finding not proven fixed, since when the device is silent, or when it came back.
+        "silent_since": finding.get("silent_since"),
+        "returned_at": finding.get("returned_at"),
         "last_seen": finding.get("last_seen_at"),
         "first_seen": finding.get("first_seen_at"),
         "fixed_at": finding.get("fixed_at"),
@@ -241,8 +257,11 @@ def _merge_source(sources: list[dict[str, Any]], entry: dict[str, Any]) -> None:
     if found is None:
         sources.append(entry)
         return
-    if entry["state"] == "open" and found["state"] != "open":
-        for k in ("state", "finding_id", "source_link", "title", "installed_version", "fixed_version"):
+    if _SOURCE_RANK[entry["state"]] < _SOURCE_RANK[found["state"]]:
+        for k in (
+            *("state", "finding_id", "source_link", "title", "installed_version", "fixed_version"),
+            *("silent_since", "returned_at", "fixed_at"),
+        ):
             found[k] = entry[k]
     seen = entry["last_seen"]
     if seen and (found["last_seen"] is None or str(seen) > str(found["last_seen"])):
@@ -262,9 +281,6 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
     products = list(case_products)
     product = finding_product(finding)
     entry = _source_entry(finding, product)
-    seen = finding.get("last_seen_at")
-    if seen and (row["last_seen"] is None or str(seen) > str(row["last_seen"])):
-        row["last_seen"] = seen
     _merge_score(
         row,
         severity=finding.get("severity"),
@@ -297,7 +313,55 @@ def _older(left: Any, right: Any) -> bool:
 
 
 def _sub_state(sub: Mapping[str, Any]) -> str:
-    return "exposed" if any(s["state"] == "open" for s in sub.get("sources") or ()) else "fixed"
+    said = {s["state"] for s in sub.get("sources") or ()}
+    if "open" in said:
+        return "exposed"
+    return "not_proven" if "not_proven" in said else "fixed"
+
+
+def _newest(sources: Iterable[Mapping[str, Any]]) -> str | None:
+    return max((str(s["last_seen"]) for s in sources if s.get("last_seen")), default=None)
+
+
+def device_seen(row: Mapping[str, Any]) -> str | None:
+    """When the sources of a row last saw the device (pure).
+
+    The last listing of a finding is a sighting, except once its source stopped listing one of the device's findings
+    with no proof of a fix (#6632): that source lists a silent device for weeks, so only the device's last contact
+    counts, and nothing when it is not known.
+    """
+    sources = [*(row.get("sources") or ())]
+    for other in row.get("other_products") or ():
+        sources.extend(other.get("sources") or ())
+    contacts: dict[str, str] = {}
+    for source in sources:
+        if source["state"] == "not_proven":
+            contact = str(source.get("returned_at") or source.get("silent_since") or "")
+            contacts[source["provider"]] = max(contact, contacts.get(source["provider"], ""))
+    listed = [str(s["last_seen"]) for s in sources if s.get("last_seen") and s["provider"] not in contacts]
+    return max([*listed, *(c for c in contacts.values() if c)], default=None)
+
+
+def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
+    """``(state, reason, at)`` of a row a source stopped listing with no proof of a fix (pure, #6632), else ``None``.
+
+    The case product's source speaks first, then another product's. *at* is the date the reason names.
+    """
+    subs = [(o.get("product"), o.get("sources") or ()) for o in row.get("other_products") or ()]
+    for product, sources in [(None, row.get("sources") or ()), *subs]:
+        for source in sources:
+            if source["state"] != "not_proven":
+                continue
+            what = f"{product} no longer listed" if product else "no longer listed"
+            back, silent = source.get("returned_at"), source.get("silent_since")
+            if back:
+                why = f"device back since {str(back)[:10]}, not assessed yet"
+            elif silent:
+                why = f"device silent since {str(silent)[:10]}"
+            else:
+                why = "no newer data from the device"
+            return "not_proven", f"{what} by {source['provider']}, {why}, not proven fixed", back or silent
+    return None
 
 
 def _silent_since(row: Mapping[str, Any], now: datetime | None) -> str | None:
@@ -336,18 +400,19 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
         return None
     result, at = check["result"], check["at"]
     by = check["provider"] or "a check"
-    open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
+    # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word.
+    open_sources = [s for s in row.get("sources") or () if s["state"] != "fixed"]
     if result == evidence.FAILED:
-        if open_sources and not validated.get("status"):
+        if any(s["state"] == "open" for s in open_sources) and not validated.get("status"):
             return None
         if check["test"]:
             return "exposed", f"{by} tested it and the test failed", at
         active = "active check " if check["source_mode"] == "active" else ""
         return "exposed", f"{by} {active}proved the exposure", at
-    if any(_sub_state(o) == "exposed" for o in row.get("other_products") or ()):
+    if any(_sub_state(o) != "fixed" for o in row.get("other_products") or ()):
         return None
     if result in evidence.CLEARED:
-        newest_open = max((str(s["last_seen"]) for s in open_sources if s.get("last_seen")), default=None)
+        newest_open = _newest(open_sources)
         if open_sources and not evidence.is_before(newest_open, at):
             return None
         if result == evidence.MITIGATED:
@@ -368,6 +433,8 @@ def row_state(
     - ``accepted``: a person accepted the risk on this asset.
     - ``exposed``: a source reports the case product open and no newer reading proves it fixed; or the
       newest reading runs it below the fix; or another product on the device is still reported open.
+    - ``not_proven`` (#6632): a source stopped listing the case product, or another one, while the device sent it
+      no newer data (:func:`unproven`), and no version at or above the fix was read since its last listing.
     - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
     - ``not_affected``: the inventory reads the device and the product is not on it.
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform.
@@ -382,16 +449,19 @@ def row_state(
         return "accepted", "risk accepted on this asset", None
     validated = row.get("validated") or None
     open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
-    newest_open = max((str(s["last_seen"]) for s in open_sources if s.get("last_seen")), default=None)
+    held_sources = [s for s in row.get("sources") or () if s["state"] == "not_proven"]
+    listed = [*open_sources, *held_sources]
     # Another product on the device still reported open keeps the row exposed, before any "fixed" return:
-    # the state, ``affected``, ``open_at_source`` and :func:`closing` must agree (#6338 review).
+    # the state, ``affected``, ``open_at_source`` and :func:`closing` must agree (#6338 review). #6632: one no
+    # longer listed with no proof of a fix keeps it from reading fixed too.
     others = [o for o in row.get("other_products") or () if _sub_state(o) == "exposed"]
     other_open = None
     if others:
         other_open = ("exposed", f"{others[0]['product'] or 'another product'} still reported open", None)
-    if validated and validated.get("status") == "fixed" and (not open_sources or _older(newest_open, validated["at"])):
-        if other_open:
-            return other_open
+    kept_open = other_open or unproven({"other_products": row.get("other_products")})
+    if validated and validated.get("status") == "fixed" and (not listed or _older(_newest(listed), validated["at"])):
+        if kept_open:
+            return kept_open
         return (
             "fixed",
             f"{validated['provider'] or 'retest'} read {validated['version']}, at or above the fix",
@@ -407,18 +477,22 @@ def row_state(
         first = open_sources[0]
         return "exposed", f"{first['provider']} reports it open", first.get("last_seen")
     status = row.get("version_status")
+    held = unproven({"sources": held_sources})
+    # #6632: only a version at or above the fix, read after the source's last listing, proves it fixed. A version
+    # below it says nothing new: the inventory's date is its sync's, on a silent device too.
+    if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
+        return other_open or held
     fixed_sources = [s for s in row.get("sources") or () if s["state"] == "fixed"]
-    newest_fixed = max((str(s["last_seen"]) for s in fixed_sources if s.get("last_seen")), default=None)
+    newest_fixed = _newest(fixed_sources)
     if status == "below_fixed":
         # A source that reports it fixed after the inventory's reading wins: the latest reading is the state.
         # An undated inventory reading is never newer than a dated source.
-        if newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed)):
-            if other_open:
-                return other_open
-            return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
+        fixed_since = newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed))
+        if fixed_since:
+            return kept_open or ("fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed)
         return "exposed", "runs a version below the fix", row.get("reading_at")
-    if other_open:
-        return other_open
+    if kept_open:
+        return kept_open
     if status == "fixed":
         return "fixed", "runs a version at or above the fix", row.get("reading_at")
     if fixed_sources:
@@ -519,7 +593,8 @@ def closing(
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
     ``closable`` is false when no path closes it: a device whose fix is not known, or a device no
-    source reads, keeps it open until a person decides; ``decision`` names that decision. A case whose
+    source reads, keeps it open until a person decides; ``decision`` names that decision. A device not proven
+    fixed (#6632) keeps it open too, until it reports again or a person decides. A case whose
     risk a person accepted (*case_state* ``accepted_risk``) does not close at its next check: the sentence
     says until when the acceptance holds and that the case reopens then (``accepted`` true).
 
@@ -600,13 +675,16 @@ def closing(
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
     if no_data:
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
+    held = counts["not_proven"]
+    if held:
+        blockers.append(f"{_devices(held)} not proven fixed (no longer listed by the source, no newer data)")
     if past_cap:
         blockers.append(past_cap_blocker)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
     empty = not rows and not no_data and not past_cap
     if empty:
         blockers.append(NO_DEVICE_BLOCKER)
-    closable = not counts["fix_unknown"] and not no_data and not ambiguous and not past_cap and not empty
+    closable = not (counts["fix_unknown"] or no_data or ambiguous or held or past_cap or empty)
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
     elif checks is not None and case_state in _CLOSED_STATES:
@@ -627,7 +705,7 @@ def closing(
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
-    elif ambiguous or no_data:
+    elif ambiguous or no_data or held:
         decisions = []
         if ambiguous:
             decisions.append(
@@ -635,6 +713,10 @@ def closing(
             )
         if no_data:
             decisions.append("read those devices (inventory sync or a retest), or set them apart")
+        if held:
+            decisions.append(
+                "have the devices not proven fixed report again or retest them, else set them apart or accept the risk"
+            )
         decision = "; ".join(decisions)
     elif past_cap:
         decision = "review the devices past the cap (split the case or read them), or set them apart"
@@ -924,7 +1006,7 @@ def fold(
             cmps = [c for c in (_compare(v, row["fixed_version"]) for v in read if _is_version(v)) if c is not None]
             if cmps:
                 row["version_status"] = "below_fixed" if min(cmps) < 0 else "fixed"
-        row["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
+        row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
         # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
@@ -932,14 +1014,18 @@ def fold(
         if (all_accepted and not row["joined"]) or any(n in accepted for n in names):
             row["accepted"] = True
         for sub in row["other_products"]:
-            sub["sources"].sort(key=lambda s: (s["state"] != "open", s["provider"]))
+            sub["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
             first = sub["sources"][0] if sub["sources"] else {}
             sub["installed_version"] = first.get("installed_version")
             sub["fixed_version"] = first.get("fixed_version")
             sub["state"] = _sub_state(sub)
-        # A source that reports the finding open on the asset keeps it affected, whatever the inventory read.
-        if any(s["state"] == "open" for s in row["sources"]):
+        # A source that reports the finding open on the asset keeps it affected, whatever the inventory read; so
+        # does one that stopped listing it with no proof of a fix (#6632).
+        if any(s["state"] != "fixed" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
+        sighting = device_seen(row)
+        if sighting and (row["last_seen"] is None or sighting > str(row["last_seen"])):
+            row["last_seen"] = sighting
         checked = None
         if led_by_checks:
             row["aliases"] = sorted({n for n in names if n != _key(row["name"])})

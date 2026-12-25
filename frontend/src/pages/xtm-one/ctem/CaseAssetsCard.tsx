@@ -37,6 +37,7 @@ import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
 import {
   CHECK_CONDITION,
   CHECK_RESULT_LABEL,
+  OTHER_PRODUCT_SOURCE_STATE,
   ROW_STATE_LABEL,
   ROW_STATE_RANK,
   ROW_STATE_TONE,
@@ -45,12 +46,14 @@ import {
   assetLine,
   closingCounts,
   exposingProduct,
+  lastDateLabel,
   otherProductsByState,
   rowProviders,
   shortReason,
   shownAssetRows,
   sourcesByState,
   stateReason,
+  unprovenFinding,
 } from "./case-asset-rows";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { cvssCellText } from "./case-cvss-line";
@@ -94,7 +97,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Fixed version")} value={s.fixed_version ?? row.fixed_version} />
       <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[s.state])} />
       <TipFact label={t_i18n("First seen")} value={date(s.first_seen)} />
-      <TipFact label={t_i18n("Last seen")} value={date(s.last_seen)} />
+      <TipFact label={t_i18n(lastDateLabel(row, s))} value={date(s.last_seen)} />
     </dl>
   );
   // The product that makes the row exposed comes first, then the case product's sources, then the device's others.
@@ -105,12 +108,12 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Product")} value={o.product || t_i18n("Another product")} />
       <TipFact label={t_i18n("Version seen")} value={o.installed_version} />
       <TipFact label={t_i18n("Fixed version")} value={o.fixed_version} />
-      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[o.state === "exposed" ? "open" : "fixed"])} />
+      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[OTHER_PRODUCT_SOURCE_STATE[o.state]])} />
     </dl>
   );
-  // A check carries its date in its own facts below.
+  // A check carries its date in its own facts below; a fix not proven names its own date, never a reading's.
   const check = row.by_check ? row.check : null;
-  const dated = row.state_at && !check && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  const dated = row.state_at && !check && row.state !== "not_proven" && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
@@ -150,7 +153,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
   const { t_i18n } = useFormatter();
-  const lead = row.by_check ? row.check?.provider : sourcesByState((exposingProduct(row) ?? row).sources)[0]?.provider;
+  const lead = row.by_check
+    ? row.check?.provider
+    : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
   const short = shortReason(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
@@ -209,6 +214,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
   const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
+  const notProven = table.closing?.counts.not_proven ?? c.notProven;
   const conditions: string[] = [];
   if (c.below > 0)
     conditions.push(
@@ -224,6 +230,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const blockers: string[] = [];
   if (fixUnknown > 0) blockers.push(t_i18n("{count, plural, one {# device has no known fix} other {# devices have no known fix}}", { count: fixUnknown }));
   if (noData > 0) blockers.push(t_i18n("{count, plural, one {# device has no data} other {# devices have no data}}", { count: noData }));
+  if (notProven > 0) blockers.push(t_i18n("{count, plural, one {# device is not proven fixed} other {# devices are not proven fixed}}", { count: notProven }));
   let text: string;
   if (conditions.length === 0 && blockers.length === 0) text = t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
   else if (conditions.length > 0) {
@@ -237,7 +244,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       ? t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
       : noData > 0
         ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
-        : null;
+        : notProven > 0
+          ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
+          : null;
   return (
     <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={blockers.length === 0 ? "true" : "false"}>
       <p>{t_i18n("What closes this case: {text}", { text })}</p>

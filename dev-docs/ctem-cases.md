@@ -131,7 +131,16 @@ folds nothing, so two branches stay two members. Any other signal naming no CVE 
 A member closes at source only once its own signal and every signal folded into it closed there
 (`decision.closed_at_source`, `open_at_source`); until then a case note says how many are still open. A signal
 closed before that mark existed carries no key at all: its exposure finding, `fixed` with none of its rows open,
-counts as its close. A reopening writes a null, so a reopened signal never reads as one of those. The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
+counts as its close. A reopening writes a null, so a reopened signal never reads as one of those.
+
+**A finding a sync lists again (#6632).** A source close is undone when its source lists the finding again:
+`ctem_source_reopen.reopen_listed` runs after the routing of every read `record_findings` takes, from all the keys the
+read lists (a read continued from a cut one included) and the ones it holds (`exposure-findings.md`, a silent
+device). Only a member whose newest close event is a source close (`closed at source`, by the system) reopens; one a
+person, an asset retirement, a rescope or another module closed stays closed. A case the source close resolved
+reopens with it (`reopen_signal_members`); an accepted risk or a case a person resolved keeps its state.
+
+The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
 stored duplicates into the oldest member once, removes their member history rows, writes on the
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.
@@ -1829,7 +1838,13 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   on), set by the one pure rule `ctem_case_asset_table.row_state`, worst first:
   `exposed` (a source reports the case product open and no newer reading
   proves it fixed, the newest reading is below the fix, or another product on
-  the device is still reported open), `fix_unknown` (a version is read, no fix
+  the device is still reported open), `not_proven` (#6632: a source no longer
+  lists the finding while the device sent it no newer data, a held finding of
+  `exposure-findings.md`: its source entry reads `not_proven` with
+  `silent_since` or `returned_at`, never open nor fixed; only a version at or
+  above the fix read since its last listing settles it, and the case is not
+  closable; the row's `last_seen` is then the device's last contact, or empty
+  when it is not known, never that source's last listing), `fix_unknown` (a version is read, no fix
   is known for that product or platform), `no_data` (no source reads the
   product on the device: not in the inventory, silent past `SILENT_DAYS`, or no
   source reports it), `accepted` (a valid per-device acceptance of the case's

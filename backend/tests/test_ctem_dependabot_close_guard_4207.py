@@ -9,11 +9,19 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.core.config import settings
-from app.services import ctem_case_audit, ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import (
+    ctem_case_audit,
+    ctem_case_loop,
+    ctem_code_findings,
+    ctem_scope_gate_store,
+    ctem_signals,
+    ctem_source_reopen,
+)
 from app.services import ctem_dependabot_close_guard as guard
 from app.services import ctem_signal_listeners as listeners
 
@@ -294,6 +302,7 @@ async def test_a_gitlab_finding_gone_but_still_pinned_is_not_closed(monkeypatch)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
     monkeypatch.setattr(ctem_code_findings, "_still_pinned", _pinned)
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
     monkeypatch.setattr(ctem_case_loop, "record_source_contradiction", _contradict)
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
 

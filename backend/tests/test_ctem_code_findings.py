@@ -8,11 +8,12 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals, ctem_source_reopen
 
 ORG = uuid.uuid4()
 
@@ -92,6 +93,7 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
 
     counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG)

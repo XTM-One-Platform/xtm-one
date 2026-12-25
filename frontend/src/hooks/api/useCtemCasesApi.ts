@@ -772,8 +772,8 @@ export interface CtemCaseDetectionRule {
   outcome: string | null;
 }
 
-/** #6307: the live state of the asset at one source: Open, Fixed, or the source could not be read. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread";
+/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven";
 
 export interface CtemCaseAssetSource {
   provider: string;
@@ -788,11 +788,16 @@ export interface CtemCaseAssetSource {
   product?: string | null;
   installed_version?: string | null;
   fixed_version?: string | null;
+  /** #6632, on a finding not proven fixed: since when the device is silent, or when it came back; null when not known. */
+  silent_since?: string | null;
+  returned_at?: string | null;
 }
 
 /** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
 export type CtemCaseAssetRowState =
   | "exposed"
+  /** #6632: a source stopped listing the finding while the device sent it no newer data. */
+  | "not_proven"
   | "fix_unknown"
   /** #6581: the three states only a case its checks close has: no check settles the asset, a mitigation is proven, a check found it not exposed. */
   | "to_check"
@@ -834,7 +839,7 @@ export interface CtemCaseAssetOtherProduct {
   sources: CtemCaseAssetSource[];
   installed_version: string | null;
   fixed_version: string | null;
-  state: "exposed" | "fixed";
+  state: "exposed" | "not_proven" | "fixed";
 }
 
 /** #6338: the newest conclusive reading a retest made on the device, when one did. */

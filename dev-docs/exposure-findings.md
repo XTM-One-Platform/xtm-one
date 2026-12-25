@@ -45,6 +45,32 @@ marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
 
+### A source that drops a silent device's findings (#6632)
+
+Defender shows the vulnerabilities of a device that stopped reporting for up to
+30 days, then no longer, while the device stays in `/machines`: a finding that
+leaves the export is not a fix. Such a reader gives `ScannerRead.activity`, per
+device its last proven sensor data (`active_at`), its last contact of any kind
+(`contact_at`) and whether its sensor is silent. One pure rule,
+`exposure_finding_holds.settle`, then decides each finding no longer listed:
+
+- **Proven gone** only when the device sent sensor data after the finding was
+  last listed (`last_seen_at`): `fixed`, as above. No number of days is used.
+- **Held** otherwise, an unknown date included: `state` stays `open`, so the
+  finding still counts as exposed and is still pushed to destinations, with
+  `held_at`, and `silent_since` (the last contact) when it is known. A check-in
+  of a sensor that sends no data is not sensor data.
+- **Back from silence**: when a device with held findings sends data but its
+  whole list is empty, the first such read is only noted (`returned_at`); a
+  later read with newer data settles it. A list that is not empty was assessed.
+- **Repair**: a `fixed` finding last listed after the device's last contact is
+  held again at the next read. This is how rows closed on silence before this
+  rule come back; it is idempotent and has no script.
+
+`ctem_code_findings.record_findings` closes no case member of a held finding
+(`held_ids` reads the layer's own answer, so the two never disagree). Only
+Defender gives an activity today; a reader that gives none keeps the plain rule.
+
 The state follows the source both ways: `fixed` with a `fixed_at` when a
 complete read no longer lists the finding or when the source names it
 resolved (`mark_fixed_at_source`), `open` again with `fixed_at` cleared when a
