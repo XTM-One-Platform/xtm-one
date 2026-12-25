@@ -197,6 +197,7 @@ async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_findi
     [finding] = await signals._cancelled_pass_findings()
     assert finding.evidence == ["case_sweep:1"]
 
+
 def test_every_pass_has_a_unique_snake_case_id_and_the_tracked_ones_match_their_history() -> None:
     ids = passes.pass_ids()
     assert len(ids) == len(passes.PASSES)
