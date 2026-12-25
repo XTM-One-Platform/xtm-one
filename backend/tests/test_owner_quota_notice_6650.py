@@ -131,8 +131,8 @@ async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(wo
     await _charge(world, 1, agent=triage)
     [warning] = world.sent
     assert warning.user_id == str(world.owner)
-    assert warning.title == "Your agentic quota is 80% spent: 8 of 10 actions this month"
-    assert "Triage (6), Digest (2)" in warning.summary and "2026-12-01" in warning.summary
+    assert warning.title == "Agentic quota 80% spent: 8 of 10 this month"
+    assert warning.summary.startswith("Most used by Triage (6), Digest (2). ") and "2026-12-01" in warning.summary
     assert warning.extra == {"notification_source": "agentic_quota_warning", "path": "/profile/quotas"}
 
     await _charge(world, 1, agent=triage)
@@ -142,7 +142,23 @@ async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(wo
         "agentic_quota_warning",
         "agentic_quota_exhausted",
     ]
-    assert world.sent[1].title == "Your agentic quota is spent: 10 of 10 actions this month"
+    assert world.sent[1].title == "Agentic quota spent: 10 of 10 this month"
+
+
+@pytest.mark.asyncio
+async def test_the_figures_are_compact_from_1000_as_the_quotas_page_draws_them(world: Any) -> None:
+    triage, digest = world.agents
+    world.config = {"default": 5000, "period": "monthly"}
+    for agent, used in ((None, 3999), (triage, 2499), (digest, 1500)):
+        world.redis.values[quota._usage_key(world.owner, "agentic", None, "2026-11", agent)] = str(used)
+    await _charge(world, 1, agent=triage)
+    [warning] = world.sent
+    assert warning.title == "Agentic quota 80% spent: 4K of 5K this month"
+    assert warning.summary.startswith("Most used by Triage (2.5K), Digest (1.5K). ")
+
+    world.redis.values[quota._usage_key(world.owner, "agentic", None, "2026-11", None)] = "4999"
+    await _charge(world, 1, agent=triage)
+    assert world.sent[1].title == "Agentic quota spent: 5K of 5K this month"
 
 
 @pytest.mark.asyncio
@@ -191,7 +207,7 @@ async def test_a_refusal_tells_an_owner_no_charge_told(world: Any) -> None:
         await quota._check_combined_agentic_limit(world.redis, world.owner, world.config)
     [spent] = world.sent
     assert spent.extra["notification_source"] == "agentic_quota_exhausted"
-    assert "use most of it" not in spent.summary
+    assert "Most used by" not in spent.summary
 
 
 @pytest.mark.asyncio

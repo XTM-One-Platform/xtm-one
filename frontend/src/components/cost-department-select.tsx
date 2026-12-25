@@ -54,7 +54,7 @@ export function CostDepartmentSelect({
       id={id}
       label={t_i18n("Cost department")}
       info={t_i18n(
-        "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. It applies to built-in agents only: any other agent counts for its owner's department. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.",
+        "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Finance pays for a nightly invoice check. It applies to built-in agents only: any other agent counts for its owner's department. Left empty, an agent follows its fleet, then its owner's department; a fleet leaves each agent to its owner's department. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.",
       )}
       helper={helper}
       error={isError ? t_i18n("The departments could not be read. Try again later.") : undefined}

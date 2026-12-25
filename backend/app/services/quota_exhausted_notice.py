@@ -160,6 +160,13 @@ async def _top_agents(
     return sorted((item for item in used if item[1] > 0), key=lambda item: (-item[1], item[0]))[:_TOP_AGENTS]
 
 
+def _figure(value: int) -> str:
+    """A count as the quotas page draws it: "921", then "1.2K" from 1,000."""
+    from app.services.fleet_datasheet import compact_figure
+
+    return compact_figure(value) or str(value)
+
+
 async def notify_owner_quota_level(
     redis: Any,
     user_id: Any,
@@ -192,19 +199,22 @@ async def notify_owner_quota_level(
             # Whole seconds, rounded down: one more lands on the day the quota is back, not the eve.
             resets = (now + timedelta(seconds=left + 1)).strftime("%Y-%m-%d")
             when = _PERIOD_WORDS.get(period, _PERIOD_WORDS["monthly"])
-            spent = f"{used:,} of {limit:,} actions {when}"
-            most = ", ".join(f"{name} ({count:,})" for name, count in agents)
-            tail = f"Your agents that use most of it: {most}. " if agents else ""
-            tail += "Every use of an agent you own counts, whoever uses it."
+            # The bell gives a title and a summary one line each: the figures
+            # and the agents come first, the explanation last.
+            spent = f"{_figure(used)} of {_figure(limit or 0)} {when}"
+            most = ", ".join(f"{name} ({_figure(count)})" for name, count in agents)
+            lead = f"Most used by {most}. " if agents else ""
+            tail = "Every use of an agent you own counts, whoever uses it."
             if level == LEVEL_EXHAUSTED:
-                title = f"Your agentic quota is spent: {spent}"
+                title = f"Agentic quota spent: {spent}"
                 summary = (
-                    f"Your agents answer nobody until it resets on {resets} (UTC) or an administrator raises it. {tail}"
+                    f"{lead}Your agents answer nobody until the quota resets on {resets} (UTC) "
+                    f"or an administrator raises it. {tail}"
                 )
                 extra = {"notification_source": NOTIFICATION_SOURCE, "path": "/profile/quotas"}
             else:
-                title = f"Your agentic quota is {used * 100 // (limit or 1)}% spent: {spent}"
-                summary = f"Once it is spent, your agents answer nobody until {resets} (UTC). {tail}"
+                title = f"Agentic quota {used * 100 // (limit or 1)}% spent: {spent}"
+                summary = f"{lead}Once it is spent, your agents answer nobody until {resets} (UTC). {tail}"
                 extra = {"notification_source": WARNING_SOURCE, "path": "/profile/quotas"}
             await notify_web_user(
                 db, str(owner), title=title, summary=summary, source_label=SOURCE_LABEL, extra_data=extra
