@@ -290,6 +290,62 @@ def waiting_gate_refusal(case_id: str, gate: CaseGate | None) -> str | None:
     )
 
 
+async def _answered_card(item_id: str) -> Mapping[str, Any] | None:
+    """#6101: the card a person answered on work item *item_id*, else ``None``. Never raises.
+
+    The item drops its ask once answered; its newest answered decision keeps it.
+    """
+    from app.models.decision import Decision
+
+    try:
+        source = uuid.UUID(item_id)
+    except ValueError:
+        return None
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            ask = (
+                await db.execute(
+                    select(Decision.ask)
+                    .where(
+                        Decision.source_type == "work_item",
+                        Decision.source_id == source,
+                        Decision.status == "answered",
+                    )
+                    .order_by(Decision.answered_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("Answered card of validation gate item %s not read (#6101)", item_id, exc_info=True)
+        return None
+    return ask if isinstance(ask, Mapping) else None
+
+
+async def nothing_approved_refusal(
+    case_id: str, scenario_id: str, gate: CaseGate | None, inject_ids: Iterable[str] = ()
+) -> str | None:
+    """#6101: why a case launch runs nothing when the newest answered gate approved no launch, else ``None``.
+
+    The gate declares it on its payload (:func:`ctem_validation_scenario.launches_nothing`), unless the card the
+    person answered offered a run. A card that cannot be read leaves the declaration standing: refused, never an
+    unbounded launch. A gate that declares nothing keeps the launch's own path. Never raises.
+    """
+    from app.services.ctem_validation_scenario import launches_nothing
+
+    answered = gate.answered if gate is not None else None
+    if answered is None or not launches_nothing(answered.payload):
+        return None
+    if not launches_nothing(answered.payload, await _answered_card(answered.id)):
+        return None
+    return (
+        f"Refused: the newest answered validation gate of CTEM case {case_id} (item {answered.id}) approved no "
+        "launch: its payload has an empty approved_inject_ids or validation_scope build. "
+        + case_gate_request(case_id, scenario_id, inject_ids, answered.owner_agent_id)
+    )
+
+
 def gate_reference(gate: CaseGate | None) -> str:
     """#6044: the gate item a case launch compared against, for its refusal text (pure)."""
     if gate is None or gate.answered is None:
@@ -303,7 +359,7 @@ def case_gate_request(case_id: str, scenario_id: str, inject_ids: Iterable[str],
     The case's re-run gate is the only authority a case launch reads (#5431): a desk launch
     approval never widens it, so the request goes through the gate, scoped to those injects.
     """
-    injects = ", ".join(dict.fromkeys(str(i) for i in inject_ids if str(i).strip()))
+    injects = ", ".join(dict.fromkeys(str(i) for i in inject_ids if str(i).strip())) or "the ids of the injects to run"
     who = (
         f"owner_agent_id {owner} (the owner of the case's last re-run gate)"
         if owner

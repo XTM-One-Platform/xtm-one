@@ -31,7 +31,8 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   (``validation_scope: "atomic"``, set by the loop) launches no scenario: it keeps the agent's
   question, context, options and recommendation, and only gains the links (#4913). A scoped gate (#6101:
   ``validation_scope`` ``steps`` or ``build``, a non-empty ``planned_steps``, ``retest_ids`` or
-  ``approved_inject_ids`` on its payload; never inferred from option wording) keeps the agent's question,
+  ``approved_inject_ids`` on its payload, or an ``approved_inject_ids`` sent as an empty list while no option
+  runs the scenario; never inferred from option wording alone) keeps the agent's question,
   options and recommendation too: it gains the links and the partial or not-playable line in its context,
   never a stock launch, manual validation, cleanup or case-wide overlap lead; an option of it that runs
   injects keeps the unsafe-step and re-enable confirmations (#5091, #6026).
@@ -61,7 +62,8 @@ ATOMIC_SCOPE = "atomic"
 #: The values of that key declaring a scoped gate (#6101): ``steps`` re-tests named steps or injects, ``build``
 #: only builds or prepares steps. Its card keeps the agent's question, options and recommendation, gains the
 #: links and the partial or not-playable line in its context, never a stock launch, cleanup or overlap lead.
-SCOPED_SCOPES = frozenset({"steps", "build"})
+BUILD_SCOPE = "build"
+SCOPED_SCOPES = frozenset({"steps", BUILD_SCOPE})
 #: The payload lists that scope a gate to named steps or re-tests when non-empty (#6101).
 _SCOPING_LISTS = ("planned_steps", "retest_ids")
 #: The payload key of a validation gate naming the inject ids its plan presented (#5431): an in-place case launch
@@ -2111,12 +2113,31 @@ def is_atomic_gate(payload: object) -> bool:
     return str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == ATOMIC_SCOPE
 
 
-def is_scoped_gate(payload: object) -> bool:
+def launches_nothing(payload: object, ask: object = None) -> bool:
+    """Whether a gate's *payload* declares that its approval launches nothing (pure, #6101).
+
+    ``validation_scope: build``, or an ``approved_inject_ids`` present as an empty list. A missing or malformed
+    list declares nothing (:func:`approved_inject_ids`). An option of its card *ask* that runs the scenario
+    (:func:`_runs`) contradicts the declaration, which is then ignored: a person who picks that run is never
+    refused afterwards.
+    """
+    if not isinstance(payload, Mapping):
+        return False
+    raw = payload.get(APPROVED_INJECTS_KEY)
+    build = str(payload.get(ATOMIC_SCOPE_KEY) or "").strip().casefold() == BUILD_SCOPE
+    if not build and not (isinstance(raw, list | tuple) and not raw):
+        return False
+    options = ask.get("options") if isinstance(ask, Mapping) else None
+    return not any(_runs(o) for o in options or [] if isinstance(o, Mapping))
+
+
+def is_scoped_gate(payload: object, ask: object = None) -> bool:
     """Whether a gate's work item *payload* scopes it to named steps, re-tests or a build (pure, #6101).
 
-    A declared :data:`SCOPED_SCOPES` value, a non-empty ``planned_steps`` or ``retest_ids`` list, or a
-    non-empty ``approved_inject_ids`` (:func:`approved_inject_ids`). An atomic gate is not scoped here: it
-    keeps its own path (:func:`is_atomic_gate`, #4913).
+    A declared :data:`SCOPED_SCOPES` value, a non-empty ``planned_steps`` or ``retest_ids`` list, a
+    non-empty ``approved_inject_ids`` (:func:`approved_inject_ids`), or an empty one while no option of the
+    card *ask* runs the scenario (:func:`launches_nothing`). An atomic gate keeps its own path, read first
+    (:func:`is_atomic_gate`, #4913).
     """
     if not isinstance(payload, Mapping):
         return False
@@ -2126,7 +2147,7 @@ def is_scoped_gate(payload: object) -> bool:
         value = payload.get(key)
         if isinstance(value, list | tuple) and any(v for v in value if v not in (None, "")):
             return True
-    return approved_inject_ids(payload) is not None
+    return approved_inject_ids(payload) is not None or launches_nothing(payload, ask)
 
 
 def keeps_agent_card(ask: Mapping[str, Any] | None, payload: object) -> bool:
@@ -2134,16 +2155,17 @@ def keeps_agent_card(ask: Mapping[str, Any] | None, payload: object) -> bool:
 
     Never inferred from the wording of *ask*: a whole-scenario card whose options read "Build the missing
     payloads" keeps the stock run-as-is option (#5322) and the patch-case handling (:func:`is_scoped_gate`).
+    An option of *ask* that runs the scenario only turns off the reading of an empty approved list.
     """
-    del ask
-    return is_scoped_gate(payload)
+    return is_scoped_gate(payload, ask)
 
 
 def approved_inject_ids(payload: object) -> list[str] | None:
     """The inject ids a validation gate's *payload* approved, in order, else ``None`` (pure, #5431).
 
     ``None`` when the payload names no approved set (a gate filed before #5431, or one that passed at the
-    fleet's level with no decision); an empty or malformed list is ``None`` too, never an empty approval.
+    fleet's level with no decision); an empty or malformed list is ``None`` too, never an empty approval:
+    :func:`launches_nothing` tells an explicit empty list apart.
     """
     if not isinstance(payload, Mapping):
         return None
