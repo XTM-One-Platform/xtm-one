@@ -3974,7 +3974,8 @@ CTEM_GATE_LEARNING_SENTENCE = (
 CTEM_ANSWER_BY_MEANING = (
     "Read a person's own words by meaning, whatever the spelling, the phrasing or the language ('we acept the "
     "risk', 'keep it as is, it is just a library' and 'nous acceptons le risque' are accepts), and apply the "
-    "decision you read (accept, close, re-scope, run on another scope) with decision_item_id the answered item: "
+    "decision you read (accept, close, re-scope, run on another scope, open the ticket on a Mobilize answer) with "
+    "decision_item_id the answered item: "
     "the platform checks only that a person of this case answered it. Only when you are genuinely unsure what "
     "they decided, ask ONE short clarifying question on the same card; never ask again a decision already given."
 )

@@ -211,6 +211,7 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
     monkeypatch.setattr(tk, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "approved_steps", _steps)
+    monkeypatch.setattr(tk, "unapproved_steps", _empty)
 
 
 class _Db:

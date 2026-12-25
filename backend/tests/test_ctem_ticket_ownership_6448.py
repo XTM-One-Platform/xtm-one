@@ -140,6 +140,8 @@ def _case(title: str = "Patch OpenSSL on web-1", **kw: Any) -> CtemCase:
 
 
 APPROVED: dict[uuid.UUID, list[str]] = {}
+#: The steps of a Mobilize decision whose answer approved nothing (#6637), by case.
+UNAPPROVED: dict[uuid.UUID, list[str]] = {}
 
 
 @pytest.fixture(autouse=True)
@@ -158,11 +160,16 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _steps(_db: Any, case_id: Any) -> list[str]:
         return APPROVED.get(case_id, [])
 
+    async def _unapproved(_db: Any, case_id: Any) -> list[str]:
+        return UNAPPROVED.get(case_id, [])
+
     APPROVED.clear()
+    UNAPPROVED.clear()
     monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _no_gate)
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
     monkeypatch.setattr(tk, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "approved_steps", _steps)
+    monkeypatch.setattr(tk, "unapproved_steps", _unapproved)
 
 
 Sync = Callable[[CtemCase, Tracker, datetime], Awaitable[tk.SyncOutcome]]

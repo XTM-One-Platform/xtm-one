@@ -514,19 +514,14 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
         return None
 
     answered: list[bool] = [False]
-
-    async def _mobilize_answered(_db, _case_id) -> bool:
-        return answered[0]
-
-    monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
-    monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
     approved: list[tuple[list[str], str]] = [([], "")]
 
-    async def _approved_plan(_db: Any, _case_id: Any) -> tuple[list[str], str]:
-        return approved[0]
+    async def _standing(_db: Any, _case_id: Any) -> ctem_ticketing.MobilizeStanding:
+        return ctem_ticketing.MobilizeStanding(answered[0], *approved[0])
 
+    monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
+    monkeypatch.setattr(ctem_ticketing, "mobilize_standing", _standing)
     monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
-    monkeypatch.setattr(ctem_ticketing, "approved_plan", _approved_plan)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is True and "steps_source" not in body
@@ -538,7 +533,7 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
         "preconditions": ["check the repository holds no secrets"],
     }
     assert priorities and all(isinstance(p, str) for p in priorities)
-    # #2901: a person answered the case's Mobilize decision, so the create is theirs.
+    # #2901, #6637: a person approved at the case's Mobilize gate, so the create is theirs.
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
     assert seen["by_person"] is True
@@ -598,13 +593,12 @@ async def test_the_ticket_sync_tool_moves_and_adopts_through_the_layer(
     async def _empty(*_a: Any, **_k: Any) -> list[str]:
         return []
 
-    async def _no(*_a: Any, **_k: Any) -> bool:
-        return False
+    async def _no(*_a: Any, **_k: Any) -> ctem_ticketing.MobilizeStanding:
+        return ctem_ticketing.MobilizeStanding()
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
-    monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _no)
+    monkeypatch.setattr(ctem_ticketing, "mobilize_standing", _no)
     monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _empty)
-    monkeypatch.setattr(ctem_ticketing, "approved_steps", _empty)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), move_to="Platform team")
     url = "https://github.com/acme/platform/issues/4408"

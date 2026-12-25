@@ -103,11 +103,13 @@ def test_clean_steps_reads_a_list_or_a_text() -> None:
 
 
 def test_steps_of_decision_prefers_the_chosen_option() -> None:
-    ask = {"options": [{"key": "A", "label": "Patch", "steps": ["Patch it"]}, {"key": "B", "label": "Hold"}]}
+    ask = {"options": [{"key": "A", "label": "Patch", "steps": ["Patch it"]}, {"key": "B", "label": "Pilot first"}]}
     payload = {tk.STEPS_PAYLOAD_KEY: ["Recorded step"]}
     assert tk.steps_of_decision(payload, ask, "a") == ["Patch it"]
     assert tk.steps_of_decision(payload, ask, "B") == ["Recorded step"]
-    assert tk.steps_of_decision(payload, ask, None) == ["Recorded step"]
+    # #6637: an answer in the person's own words approves no step by itself; before, it returned the flat list. The
+    # agent that reads a yes names the decision and passes the steps (test_ctem_ticket_mobilize_approval_6637).
+    assert tk.steps_of_decision(payload, ask, None) == []
     assert tk.steps_of_decision(None, None, None) == []
 
 
