@@ -422,13 +422,30 @@ one endpoint the identity engine kept as two assets (an Intune record and a
 Defender record with different Entra device ids, or an OpenAEV record with no
 device id): the pass records `merge_candidate` instead, naming both asset ids
 and the kind and value that matched (`own_asset_id`, `matched_asset_id`,
-`matched_kind`, `matched_value`). A strong-key match a more reliable key
-refused counts alone; an IP or name hint counts only when both assets carry the
-same name. Every `merge_candidate` rolls up under one reconciliation case keyed
+`matched_kind`, `matched_value`). A strong-key match the identity engine
+refused counts alone, the one refused because one source lists both assets under
+different ids included (#6616); an IP or name hint counts only when both assets
+carry the same name. A shared MAC address, whatever refused it, counts only when
+a record of each asset goes by one same name or hostname: two laptops behind one
+dock share its address, and the unprotected one stays `no_sensor`.
+
+A silent sensor replaced by an active one is a reconciliation too (#6616): when
+a device's own EDR record is silent past the threshold and a possible match on
+its serial or device id (never a MAC address, a name or an IP) holds a dated
+active sensor, the pass records `merge_candidate` with
+`own_sensor_last_seen_at`, never `sensor_silent`. When one EDR source lists both
+assets, the silent record must have stopped by the time the active one entered
+the inventory (`REPLACED_WITHIN`, one day): two records that reported side by
+side are two machines cloned with one id, and the silent one stays
+`sensor_silent`, as does a silent record nothing dates.
+
+Every `merge_candidate` rolls up under one reconciliation case keyed
 `restore_coverage:cause/xtm_one/merge_candidate`, never a per-device coverage
 case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
-whose possible match now reports (`sensor_on_possible_match`) and a
-`merge_candidate` whose two assets were merged since; a match whose sensor is
+whose possible match now reports (`sensor_on_possible_match`), an open
+`sensor_silent` one whose replacing record does (same reason), and a
+`merge_candidate` whose two assets were merged since: a device's own silent
+sensor never closes it. For a `no_sensor` gap, a match whose sensor is
 silent or stale leaves `no_sensor` as it was. The other coverage passes judged
 for the same assumption: `ctem_case_rescope` (fixed here), `ctem_evidence_health`
 (`no_source` / `version_unknown` read a source's own report of an asset, not an

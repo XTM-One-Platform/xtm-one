@@ -1771,8 +1771,9 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
     canon = {asset_id: key for asset_id, key, _m in rows}
     # The strong-key hints the match wrote (#4229) are kept ahead of the weak ones recomputed here.
     strong = {asset_id: [h for h in (m or []) if h.get("kind") not in weak] for asset_id, _k, m in rows}
+    apart = await _split_assets(db, organization_id)
     # Off the event loop (#4152): on a whole-organization rebuild this loop held the web worker 3-5 s.
-    hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned)
+    hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned, apart)
     for start, (asset_id, items) in enumerate(hints.items()):
         if asset_id in canon:
             await db.execute(
@@ -1784,6 +1785,25 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
             await asyncio.sleep(0)
 
 
+async def _split_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Each canonical asset with the others an administrator split it from (#6616): only the split records are read."""
+    decisions = await store.load_decisions(db, organization_id)
+    refs = sorted({(ref.source, ref.external_id) for pair in decisions.splits for ref in pair})
+    held: dict[uuid.UUID, list[identity.RecordRef]] = {}
+    rec = OrganizationAssetRecord
+    for start in range(0, len(refs), IN_CHUNK):
+        rows = await db.execute(
+            select(rec.asset_id, rec.source, rec.external_id).where(
+                rec.organization_id == organization_id,
+                rec.asset_id.is_not(None),
+                tuple_(rec.source, rec.external_id).in_(refs[start : start + IN_CHUNK]),
+            )
+        )
+        for asset_id, source, external_id in rows.all():
+            held.setdefault(asset_id, []).append(identity.RecordRef(source, external_id))
+    return identity.split_pairs(held, decisions)
+
+
 #: Rows a rebuild writes between two turns it hands back to the event loop (#4152).
 _YIELD_EVERY = 200
 
@@ -1792,19 +1812,22 @@ def weak_key_hints(
     by_value: Mapping[tuple[str, str], set[uuid.UUID]],
     canon: Mapping[uuid.UUID, str],
     concerned: Iterable[uuid.UUID],
+    apart: Mapping[uuid.UUID, set[uuid.UUID]] | None = None,
 ) -> dict[uuid.UUID, list[dict[str, str]]]:
     """The weak-key hints of each *concerned* asset (pure, #4152): for every weak identifier value two or
     more assets hold, one ``{kind, value, with}`` per other holder, ordered by value then canonical key,
     each hint once. A membership set replaces the list scan and the holders of a value are ordered once
-    (one canonical-key read per holder), so the cost is linear in the hints."""
+    (one canonical-key read per holder), so the cost is linear in the hints. *apart*: the assets an
+    administrator split each asset from, never named (#6616)."""
     hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
     seen: dict[uuid.UUID, set[tuple[str, str, str]]] = {a: set() for a in hints}
     for (kind, value), holders in sorted(by_value.items()):
         ordered = sorted(((canon.get(a, ""), a) for a in holders), key=lambda pair: pair[0])
         for here in holders:
             bucket, keys = hints.setdefault(here, []), seen.setdefault(here, set())
+            split = (apart or {}).get(here, ())
             for with_key, there in ordered:
-                if there == here:
+                if there == here or there in split:
                     continue
                 key = (kind, value, with_key)
                 if key not in keys:

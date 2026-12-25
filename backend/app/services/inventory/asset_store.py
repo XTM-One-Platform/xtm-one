@@ -39,6 +39,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from itertools import islice
 from typing import Any
 
 from sqlalchemy import String, and_, cast, func, insert, or_, select, tuple_
@@ -135,7 +136,7 @@ def canonical_rows(
                 ),
             }
         )
-    name_possible_matches(out)
+    name_possible_matches(out, decisions)
     return out
 
 
@@ -147,15 +148,23 @@ def _name_category(row: Mapping[str, Any]) -> tuple[str, str]:
 
 
 #: Most same-name assets one asset names as possible matches (a name shared by hundreds, ``localhost``, stays bounded).
-MAX_NAME_MATCHES = 10
+MAX_NAME_MATCHES = identity.MAX_VALUE_MATCHES
 
 
-def name_possible_matches(rows: list[dict[str, Any]]) -> None:
+def name_possible_matches(rows: list[dict[str, Any]], decisions: identity.Decisions | None = None) -> None:
     """Flag canonical *rows* of one category that share a normalised name as possible matches (#5458), in place.
 
     A name never merges by itself; but two assets named alike in one category, with no key to join
-    or part them, are named to the administrator instead of standing silently apart.
+    or part them, are named to the administrator instead of standing silently apart. A pair the
+    administrator split (*decisions*) is never named again (#6616).
     """
+    apart = identity.split_pairs(
+        {
+            row["canonical_key"]: [identity.RecordRef(s["source"], s["external_id"]) for s in row.get("sources") or ()]
+            for row in rows
+        },
+        decisions,
+    )
     by_name: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in rows:
         name, category = _name_category(row)
@@ -165,9 +174,9 @@ def name_possible_matches(rows: list[dict[str, Any]]) -> None:
         if len(group) < 2:
             continue
         for row in group:
-            for other in group[: MAX_NAME_MATCHES + 1]:
-                if other is row:
-                    continue
+            split = apart.get(row["canonical_key"], ())
+            others = (o for o in group if o is not row and o["canonical_key"] not in split)
+            for other in islice(others, MAX_NAME_MATCHES):
                 hint = {"kind": "name", "value": name, "with": other["canonical_key"]}
                 if hint not in row["possible_matches"]:
                     row["possible_matches"].append(hint)
@@ -914,7 +923,8 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     its ecosystem (#3910), before publishers were folded (#4119), before a Store app's
     certificate publisher was read (#4148), or before a trailing ``version <x.y.z>`` left the
     product name (#5870): one rebuild links it, splits the mixed records, renames the
-    installations and merges the twins of one product. A few bounded probes.
+    installations and merges the twins of one product. Assets sharing a serial, a device id or a MAC
+    address that no possible match names (#6616) are named by it too. A few bounded probes.
     """
     from app.services.inventory import software_store
 
@@ -926,6 +936,7 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_version_suffix_record(db, organization_id)
         or await has_conflicting_hostname_merge(db, organization_id)
         or await has_legacy_owner_field(db, organization_id)
+        or await has_unnamed_same_machine(db, organization_id)
     )
 
 
@@ -990,6 +1001,56 @@ async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid
     return any(
         identity.splits_on_rematch(records, key_order=order, decisions=decisions) for records in by_asset.values()
     )
+
+
+async def has_unnamed_same_machine(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether assets share a serial, a device id or a MAC address that none names as a possible match (#6616).
+
+    Before #6616 a match refused because one source lists both ids was dropped, and a sync that changes no
+    record never matches it again. One query names the shared values no holder's ``possible_matches``
+    carries; on a store today's rules built only the pairs an administrator split are left. Those are matched
+    again in memory, so a value today's rules keep silent never asks for a rebuild.
+    """
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.domain_settings import stored_profile
+
+    version = await _current(db, organization_id)
+    key_order, _precedence = identity_settings(await stored_profile(db, version))
+    order = tuple(key_order or identity.DEFAULT_KEY_ORDER)
+    named = OrganizationAsset.possible_matches.contains(
+        func.jsonb_build_array(func.jsonb_build_object("kind", Ident.kind, "value", Ident.value))
+    )
+    unnamed = (
+        await db.execute(
+            select(Ident.kind, Ident.value, func.array_agg(OrganizationAsset.id.distinct()))
+            .join(Rec, Rec.id == Ident.record_id)
+            .join(OrganizationAsset, OrganizationAsset.id == Rec.asset_id)
+            .where(
+                Ident.organization_id == organization_id,
+                Ident.kind.in_([k for k in identity.MACHINE_KINDS if k in order]),
+            )
+            .group_by(Ident.kind, Ident.value)
+            .having(func.count(OrganizationAsset.id.distinct()) > 1, func.bool_or(named).is_(False))
+        )
+    ).all()
+    if not unnamed:
+        return False
+    held = sorted({asset_id for _k, _v, ids in unnamed for asset_id in ids})
+    records: list[identity.SourceRecord] = []
+    for start in range(0, len(held), WRITE_CHUNK):
+        rows = await db.execute(
+            select(
+                OrganizationAssetSource.source,
+                OrganizationAssetSource.external_id,
+                OrganizationAssetSource.identifiers,
+            ).where(OrganizationAssetSource.asset_id.in_(held[start : start + WRITE_CHUNK]))
+        )
+        records += [identity.SourceRecord(s, e, identity.with_hostname_fqdns(ids or {})) for s, e, ids in rows.all()]
+    decisions = await load_decisions(db, organization_id)
+    things = await asyncio.to_thread(identity.match_records, records, key_order=order, decisions=decisions)
+    wanted = {(kind, value) for kind, value, _ids in unnamed}
+    return any((h["kind"], h["value"]) in wanted for thing in things for h in thing.possible_matches)
 
 
 async def rebuild_if_needed(db: AsyncSession, organization_id: uuid.UUID, *, wait: bool = True) -> bool:
