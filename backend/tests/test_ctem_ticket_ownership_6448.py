@@ -459,7 +459,8 @@ async def test_an_old_ticket_holding_more_than_the_case_knows_keeps_it(sync: Syn
         await sync(case, tracker, NOW + timedelta(minutes=minutes))
     assert tracker.body == body and tracker.writes == []
     assert len(tracker.comments) == 1 and ownership.KEPT_DROPS in tracker.comments[0]
-    assert "2. Patch OpenSSL" in tracker.comments[0]
+    # #6608: the plan did not change, so the comment does not list it again.
+    assert "Patch OpenSSL to" not in tracker.comments[0] and f"/ctem/cases/{case.id}" in tracker.comments[0]
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,9 @@ proves nothing: the ticket itself is read (:func:`proves_created`), and without 
 
 A description the sync did create is replaced only when nobody's words would be lost
 (:func:`keep_reason`): it is still what the sync last wrote (``body_digest``), or, on a record older
-than the digest, every line of it is the sync's own or stands in the new text.
+than the digest, every line of it is the sync's own or stands in the new text. #6608: a case renamed or
+given other assets since fails that comparison on the sync's own lines, so they are left out of it
+(:func:`without_case_facts`) once the tracker's history proves that nobody changed the description.
 
 Pure rules only: the reads, the writes and the comments are in ``ctem_ticketing``.
 """
@@ -179,6 +181,33 @@ def dropped_lines(current: str, new: str, *, replaced: Sequence[str] = ()) -> li
         for line in (current or "").split("\n")
         if _plain(line) and not _kept_in(_plain(line), known, pieces)
     ]
+
+
+#: The headings of the parts a ticket takes from the case itself, and the ones that end them.
+_CASE_PART = re.compile(r"(?:why|affected assets(?:, by owner)?):?")
+_OTHER_PART = re.compile(r"(?:evidence|steps|done when|links|remediation steps \(approved at mobilize\)):?|-{3,}")
+#: The same facts on one line each, in the format before #5688.
+_CASE_FACTS = ("ctem case: ", _ASSETS_LABEL)
+#: The heading of one case on a ticket several cases share: its linked title, without the marker in a Jira text.
+_CASE_HEADING = re.compile(r"(?:#{1,6}\s+)?Case: " + _LINK.pattern)
+
+
+def without_case_facts(text: str) -> str:
+    """*text* without the case's title and its assets, which follow the case and not the ticket (pure, #6608).
+
+    The steps, and every line of another part, stay: a rewrite must still not drop one the case does not hold.
+    """
+    kept: list[str] = []
+    inside = False
+    for line in (text or "").split("\n"):
+        plain = _plain(line)
+        if _CASE_HEADING.fullmatch(line.strip()):
+            inside = False
+        elif _CASE_PART.fullmatch(plain) or _OTHER_PART.fullmatch(plain):
+            inside = bool(_CASE_PART.fullmatch(plain))
+        elif not inside and not plain.startswith(_CASE_FACTS):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def keep_reason(body: RemoteBody, new: str, *, digests: Collection[str], replaced: Sequence[str] = ()) -> str:
