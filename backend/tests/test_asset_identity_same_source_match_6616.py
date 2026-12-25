@@ -15,6 +15,7 @@ from app.services.inventory.asset_identity import Canonical, Decisions, RecordRe
 
 MAC = "f8:fe:5e:42:33:80"
 VPN = "02:50:41:00:00:01"
+NO_DEVICE = "00000000-0000-0000-0000-000000000000"
 
 
 def _rec(source: str, ext: str, name: str = "", **ids: str) -> SourceRecord:
@@ -73,6 +74,15 @@ def test_three_records_of_one_source_on_one_device_id_all_name_each_other() -> N
     assert len(things) == 3
     for thing in things:
         assert _hints(thing) == {("device_id", other.id) for other in things if other is not thing}
+
+
+def test_the_null_device_id_names_no_machine() -> None:
+    unjoined = [_rec("defender", f"d-{n}", f"pc-{n}", device_id=NO_DEVICE, serial=f"SER{n}A") for n in range(3)]
+    other = _rec("intune", "i-9", "pc-9", device_id=NO_DEVICE, serial="SER9A")
+    assert [t.possible_matches for t in ident.match_records([*unjoined, other])] == [[], [], [], []]
+    twin = _rec("defender", "d-again", "pc-0", device_id=NO_DEVICE, serial="SER0A")
+    held = _by_record(ident.match_records([*unjoined, twin]))
+    assert _hints(held["defender:d-0"]) == {("serial", held["defender:d-again"].id)}
 
 
 def test_a_match_a_better_key_refused_carries_no_same_source_reason() -> None:

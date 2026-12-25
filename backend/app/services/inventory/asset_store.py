@@ -1029,6 +1029,7 @@ async def has_unnamed_same_machine(db: AsyncSession, organization_id: uuid.UUID)
             .where(
                 Ident.organization_id == organization_id,
                 Ident.kind.in_([k for k in identity.MACHINE_KINDS if k in order]),
+                Ident.value.not_in(identity.NO_DEVICE_IDS),
             )
             .group_by(Ident.kind, Ident.value)
             .having(func.count(OrganizationAsset.id.distinct()) > 1, func.bool_or(named).is_(False))

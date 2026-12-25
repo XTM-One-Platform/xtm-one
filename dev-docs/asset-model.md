@@ -376,7 +376,8 @@ records several sources hold on one thing into one canonical thing; the store of
   re-enrolled laptop); a hostname refused for that reason alone is not, since a name proves no machine. The matches
   of a value are chosen among all its holders once the groups are final, at most `MAX_VALUE_MATCHES` (10) per asset
   and value, the assets sharing a name first: a VPN client's fixed MAC address sits on every laptop. A pair an
-  administrator split is never a possible match, on a key, a name or an IP address.
+  administrator split is never a possible match, on a key, a name or an IP address, and neither is the null device
+  id an unjoined Entra device answers (`NO_DEVICE_IDS`).
   The answer does not depend on the order of the records and says why (`merged on serial`).
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped

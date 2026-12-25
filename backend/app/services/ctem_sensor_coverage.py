@@ -542,6 +542,7 @@ async def match_sensors(
     """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetRecord
+    from app.services.inventory.asset_identity import NO_DEVICE_IDS
 
     if not asset_ids:
         return {}
@@ -557,6 +558,8 @@ async def match_sensors(
     wanted: set[str] = set()
     for asset_id, name, possible in rows:
         kept = [h for h in (possible or []) if isinstance(h, dict) and h.get("with") and h.get("kind")]
+        # A store an older release built may still name unrelated machines on the null device id (#6616).
+        kept = [h for h in kept if h.get("value") not in NO_DEVICE_IDS]
         if kept:
             hints[asset_id] = (str(name or ""), kept)
             wanted.update(str(h["with"]) for h in kept)

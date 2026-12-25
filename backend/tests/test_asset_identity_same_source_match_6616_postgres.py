@@ -120,6 +120,14 @@ async def test_a_store_an_older_release_built_is_matched_again_once() -> None:
         assert not await store.rebuild_if_needed(session, org)
 
 
+async def test_the_null_device_id_names_nothing_and_asks_for_no_rebuild() -> None:
+    null = "00000000-0000-0000-0000-000000000000"
+    async with _organization() as (sessions, org), sessions() as session:
+        await _sync(session, org, [_row("defender", f"d-{n}", f"pc-{n}", device_id=null) for n in range(3)])
+        assert list((await _stored(session)).values()) == [[], [], []]
+        assert not await store.rebuild_if_needed(session, org)
+
+
 async def test_the_pass_reads_a_reconciliation_and_never_a_blind_spot() -> None:
     async with _organization() as (sessions, org), sessions() as session:
         await _sync(session, org, LAPTOP)

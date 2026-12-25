@@ -76,6 +76,8 @@ DEVICE_ID_KINDS: tuple[str, ...] = ("serial", "device_id")
 #: Kinds of a machine's own hardware or enrolment (#6616): two things sharing a value stay possible matches
 #: even when one source lists both ids (a re-enrolled laptop), which a shared hostname never proves.
 MACHINE_KINDS: tuple[str, ...] = (*DEVICE_ID_KINDS, "mac")
+#: Device ids that name no machine (an unjoined Entra device answers the null GUID): never a possible match.
+NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000"})
 #: Most possible matches one thing names per shared value (#5458, #6616): a VPN adapter's fixed MAC address or a
 #: name can sit on thousands of machines.
 MAX_VALUE_MATCHES = 10
@@ -519,7 +521,7 @@ def match_records(
         for i in ordered:
             for value in sorted(records[i].keys(kind)):
                 j = owner.setdefault(value, i)
-                if kind in MACHINE_KINDS:
+                if kind in MACHINE_KINDS and value not in NO_DEVICE_IDS:
                     holding.setdefault(kind, {}).setdefault(value, []).append(i)
                 if j == i or groups.find(i) == groups.find(j):
                     continue

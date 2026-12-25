@@ -81,6 +81,12 @@ async def test_a_dock_shared_by_two_laptops_leaves_the_blind_spot(reason: str | 
     assert verdict.holds and verdict.reason == rescope.STILL_UNCOVERED
 
 
+async def test_a_stored_match_on_the_null_device_id_is_never_read() -> None:
+    null = "00000000-0000-0000-0000-000000000000"
+    db: Any = _Db([(A, "pc-1", [{"kind": "device_id", "value": null, "with": "key-b"}])])
+    assert await coverage.replacing_sensors(db, ORG, [A]) == {}
+
+
 # --- A device whose own sensor is silent -----------------------------------------
 
 
