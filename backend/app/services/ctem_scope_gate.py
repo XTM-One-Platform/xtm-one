@@ -2756,10 +2756,10 @@ def decide(
     )
 
     def fixed_build_hold() -> Decision:
-        """#6610: the source says the device is affected, its reported OS build says it is fixed: a person validates."""
+        """#6610: the source says the device is affected, its reported OS version says it is fixed: a person validates."""
         return done(
             "to_validate",
-            "version not verified: the source names the device, whose reported OS build is at or above the CVE's fix",
+            "version not verified: the source names the device, whose reported OS version is at or above the CVE's fix",
             code="version_not_verified",
             params={
                 "assets": len({h["asset"] for h in resolution.primary_assets if h.get("fixed_build")}),

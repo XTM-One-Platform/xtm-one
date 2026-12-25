@@ -242,6 +242,80 @@ def test_one_named_device_not_fixed_brings_the_group_in_scope(fixed_first: bool)
     assert [(h["asset"], h["family_only"], "fixed_build" in h) for h in hops] == [("PC-OLD", False, False)]
 
 
+# With the macOS comparison of #6609 -----------------------------------------------------------------
+
+MAC_CPE = "cpe:2.3:o:apple:macos:*:*:*:*:*:*:*:*"
+MAC_FIXES = ["26.7.2"]
+
+
+@pytest.mark.parametrize("software", ["macOS", "mac_os", MAC_CPE])
+def test_a_named_mac_at_its_fix_waits_for_a_person(software: str) -> None:
+    decision = _decide(
+        _finding(software, "MAC-01", fixed_versions=MAC_FIXES),
+        _device("MAC-01", "macOS", "macOS", "mac_os", builds=("26.7.2",)),
+    )
+    assert (decision.outcome, decision.record["reason_code"]) == ("to_validate", "version_not_verified")
+    assert decision.record["reason_params"] == {"assets": 1, "kind": "fixed_build"}
+    row = decision.record["reconcile"]["primary_asset_totals"][KEY]
+    assert row["assets"] == 0 and row["family_only"] == 1 and "not_affected" not in row
+
+
+@pytest.mark.parametrize("software", ["macOS", "mac_os", MAC_CPE])
+def test_a_named_mac_below_its_fix_is_verified_and_in_scope(software: str) -> None:
+    decision = _decide(
+        _finding(software, "MAC-01", fixed_versions=MAC_FIXES),
+        _device("MAC-01", "macOS", "macOS", "mac_os", builds=("26.5.2",)),
+    )
+    assert decision.record["reason_code"] == "in_scope"
+    assert decision.record["reconcile"]["primary_assets"][0]["version_basis"] == "below_fix"
+
+
+@pytest.mark.parametrize(
+    ("build", "reason", "basis"), [("26.7.2", "version_not_verified", None), ("26.5.2", "in_scope", "below_fix")]
+)
+@pytest.mark.parametrize("products", [("macOS",), ("macOS", "mac_os"), ()])
+def test_the_spelling_of_the_os_in_the_record_changes_no_decision(
+    products: tuple[str, ...], build: str, reason: str, basis: str | None
+) -> None:
+    """The source writes ``mac_os``; a record that only says ``macOS`` is compared with the fix all the same."""
+    decision = _decide(
+        _finding("mac_os", "MAC-01", fixed_versions=MAC_FIXES), _device("MAC-01", "macOS", *products, builds=(build,))
+    )
+    assert decision.record["reason_code"] == reason
+    assert decision.record["reconcile"]["primary_assets"][0]["version_basis"] == basis
+
+
+def test_a_product_beside_the_os_is_never_read_as_the_os() -> None:
+    """Safari is not in the record: the fixed OS version says nothing about it."""
+    facts = _finding("mac_os", "MAC-01", fixed_versions={"macOS": "26.7.2"})
+    facts.evidence["software"] = ["mac_os", "Safari"]
+    decision = _decide(facts, _device("MAC-01", "macOS", "macOS", builds=("26.7.2",)))
+    assert decision.record["reason_code"] == "in_scope"
+
+
+def test_an_unnamed_mac_at_its_fix_stays_not_affected() -> None:
+    index = _index(_device("MAC-01", "macOS", "macOS", builds=("26.7.2",)))
+    hop = index.reach(["macOS"], fixed_version=MAC_FIXES)[0]
+    assert hop["version_not_affected"] is True and "fixed_build" not in hop
+    assert index.totals(["macOS"], fixed_version=MAC_FIXES)[KEY]["not_affected"] == 1
+
+
+@pytest.mark.parametrize(
+    ("software", "os_family", "fixes", "build", "found"),
+    [
+        ("Windows", "Windows", FIXES, "10.0.17763.9500", "10.0.17763.9000"),
+        ("macOS", "macOS", MAC_FIXES, "26.7.2", "26.5.2"),
+    ],
+)
+def test_an_older_finding_never_overrides_the_fixed_version_of_a_named_device(
+    software: str, os_family: str, fixes: list[str], build: str, found: str
+) -> None:
+    device = _device("HOST-01", os_family, software, builds=(build,))
+    device.cve_versions = {CVE: {found}}
+    decision = _decide(_finding(software, "HOST-01", fixed_versions=fixes), device)
+    assert decision.record["reason_params"].get("kind") == "fixed_build"
+
+
 # The cited asset -------------------------------------------------------------------------------------
 
 
