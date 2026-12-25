@@ -897,12 +897,17 @@ async def _checkpoint(
 
 
 def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
-    """#5700: the products an endpoint read wrote with a running version, ``[]`` when it wrote none (pure)."""
+    """#5700: the products an endpoint read wrote with a running version, ``[]`` when it wrote none (pure).
+
+    #6609: and the OS family of the devices whose ``os_version`` it changed, with no software change at all: a Mac
+    that updates is no longer below the fix of a parked macOS CVE.
+    """
     from app.services.ctem_scope_gate_store import versioned_products
 
-    if getattr(plan, "error", None) or not result.get("software_changed"):
+    if getattr(plan, "error", None):
         return []
-    return versioned_products(getattr(plan, "software", None))
+    products = versioned_products(getattr(plan, "software", None)) if result.get("software_changed") else []
+    return list(dict.fromkeys([*products, *sorted(getattr(plan, "os_changed", None) or ())]))
 
 
 def written_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:

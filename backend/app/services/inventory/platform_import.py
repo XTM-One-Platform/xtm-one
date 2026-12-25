@@ -388,6 +388,8 @@ class ImportPlan:
     members_source: str = ""
     #: #5083: the repositories the code source's filters leave out, as :class:`ReadResult` reads them.
     left_out: dict[str, str] = field(default_factory=dict)
+    #: #6609: the OS families (``macOS``) of the devices whose ``os_version`` this plan writes or changes.
+    os_changed: set[str] = field(default_factory=set)
 
     @property
     def on_records(self) -> bool:
@@ -1027,6 +1029,17 @@ class StoredRow:
     sync_id: str = ""
 
 
+def _note_os_change(plan: ImportPlan, row: dict[str, Any], before: dict[str, Any] | None) -> None:
+    """#6609: keep in *plan* the OS family of *row* when its ``os_version`` is new or differs from *before*."""
+    from app.services.ctem_primary_assets import device_platform
+
+    version = str(row.get("os_version") or "").strip()
+    if version and version != str((before or {}).get("os_version") or "").strip():
+        family = device_platform(str(row.get("os_family") or ""))
+        if family:
+            plan.os_changed.add(family)
+
+
 def plan_record_import(
     section: str,
     source: str,
@@ -1102,6 +1115,7 @@ def plan_record_import(
             else:
                 plan.writes.append(merged)
                 plan.updated.append(name)
+                _note_os_change(plan, merged, before)
             continue
         if name_key(name) in taken and not (section in MULTI_SOURCE_SECTIONS and external_id):
             # #5617: an asset row of a source carries its own id: two machines of one source named
@@ -1111,6 +1125,7 @@ def plan_record_import(
         taken[name_key(name)] = source
         plan.writes.append(validate({**value, **({"sync_id": plan.sync_id} if plan.sync_id else {})}))
         plan.new.append(name)
+        _note_os_change(plan, plan.writes[-1], None)
     dropped: set[str] = set()
     if excluded:
         gone_excluded = [r for r in source_rows if r.external_id in excluded]

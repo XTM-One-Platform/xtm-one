@@ -1547,11 +1547,13 @@ async def _with_cve_fixes(
         return facts
 
     def fixed(found: Any, how: str) -> gate.SignalFacts:
-        versions, source = found if isinstance(found, tuple) and len(found) == 2 else ((), "")
+        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3) else ((), "")
         return replace(
             facts,
             cve_fixes=tuple(str(v) for v in versions or ()),
             cve_fix_source=str(source or "") if versions else "",
+            # #6609: the product each fix is of, when OpenCTI names it.
+            cve_product_fixes=tuple(named[0]) if named else (),
             fix_lookup=how,
         )
 
@@ -1574,6 +1576,22 @@ async def _with_cve_fixes(
         logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
     return fixed(found, how)
+
+
+def fixes_unread(facts: gate.SignalFacts, resolution: gate.Resolution) -> bool:
+    """#6609: whether the fixes *facts* is decided on were needed and never asked for (pure).
+
+    The rule of :func:`_needs_fixes` on a resolve already run: a version-checked signal naming a CVE, no fix in
+    its evidence, that reached inventory software with no version proven. A read that was taken, answered or
+    not, is no unread fix.
+    """
+    return (
+        not facts.fix_lookup
+        and facts.trigger_path in gate.VERSION_PATHS
+        and not gate.evidence_branch_fixes(facts.evidence)
+        and bool(gate.matched_cve_ids(facts))
+        and bool(gate.version_not_verified(facts, resolution))
+    )
 
 
 def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
@@ -2359,7 +2377,10 @@ def _reads_answered(
             if resolution is None or not resolution.resolved:
                 return False
     versioned = facts.trigger_path in gate.VERSION_PATHS and not gate.evidence_branch_fixes(facts.evidence)
-    if cves and versioned and _session_hit(db, ("cve_fixes", reader, tuple(cves))) is None:
+    # #6609: the CVEs :func:`_needs_fixes` reads: a relationship naming its own software takes no software read
+    # (``cves`` is empty), and its fix was never asked for.
+    fixed = gate.matched_cve_ids(facts) if versioned else []
+    if fixed and _session_hit(db, ("cve_fixes", reader, tuple(fixed))) is None:
         resolution = _resolution_held(profile, facts, primary_assets)
         if resolution is None or gate.version_not_verified(facts, resolution):
             return False
@@ -3081,6 +3102,10 @@ async def evaluate(
     _step("related")
     # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
     resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
+    if not remote_reads and resolution is not None and fixes_unread(facts, resolution):
+        # #6609: a fix the decision needs and no cache holds is "not read", never "none known": the decision is
+        # incomplete, so the verdict taken with its fix is kept (#6236) or the signal is retried (#6237).
+        facts = replace(facts, fix_lookup=gate.LOOKUP_NOT_READ)
     _step("resolve")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
@@ -3108,6 +3133,11 @@ async def evaluate(
         if not remote_reads and row.state != "new" and not _lookup_failed(row.decision):
             # #6236: a pass that takes no remote read (a re-sighting decided on cached reads) never undoes a verdict
             # taken with its reads, and never counts an attempt: the row keeps its decision as it is.
+            # #6609: a sighting that changed a field the gate reads makes it due for a decision with its reads, and a
+            # verdict that weighed the scores is read again once a day as #6539 does.
+            changed = bool(getattr(row, "gate_fields_changed", False))
+            if isinstance(row.decision, dict) and (changed or _weighed_scores(row.decision)):
+                note_scores_due(row, at)
             return None
         previous = row.decision if isinstance(row.decision, dict) else {}
         pending = waiting_for_opencti(decision.record, previous, at)
@@ -3646,6 +3676,7 @@ async def recheck_lookup_failed(
         # LOOKUP_RETRY_ROW_SECONDS or the decision bound) is rotated with its attempt counted, so one slow
         # row never heads the selection run after run and the rows behind it are decided.
         cut: list[tuple[Any, Any]] = []
+        held = {id(row): row.decision for row in chunk}
         done = await _decide_again(
             db,
             chunk,
@@ -3659,6 +3690,13 @@ async def recheck_lookup_failed(
         )
         for state, count in done.items():
             counts[state] = counts.get(state, 0) + count
+        if done.get("deferred", 0) <= len(cut):
+            # #6609: a row that kept its decision (its fix read did not answer) goes to the back like a decided one:
+            # raising the version rule selects the whole backlog, and such rows would head every run.
+            slow = {id(row) for row, _previous in cut}
+            for row in chunk:
+                if id(row) not in slow and row.state == "to_validate" and row.decision is held[id(row)]:
+                    mark_gate_attempt(row, at)
         # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
         if done.get("deferred", 0) > len(cut):
             counts["deferred"] += len(rows) - start - len(chunk)
