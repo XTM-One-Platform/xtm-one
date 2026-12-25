@@ -8,7 +8,7 @@ the next read of the source fills them, the rows an earlier build marked fixed o
 Lock profile: three metadata-only ``ADD COLUMN`` on ``exposure_findings`` (no rewrite).
 
 Revision ID: h6632fhold01
-Revises: h6606mahold01
+Revises: p6628parked1
 Create Date: 2026-12-25 11:20:00.000000
 """
 
@@ -22,7 +22,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "h6632fhold01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "h6606mahold01"
+down_revision: str | Sequence[str] | None = "p6628parked1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

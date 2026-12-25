@@ -25,9 +25,17 @@ from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.services import ctem_case_issue_fold as fold
 from app.services import ctem_case_loop as loop
-from app.services import ctem_code_findings, ctem_scope_gate_store, exposure_findings
+from app.services import (
+    ctem_code_findings,
+    ctem_identity_risk,
+    ctem_scanner_findings,
+    ctem_scope_gate_store,
+    ctem_signal_sources,
+    exposure_findings,
+)
 from app.services.exposure_finding_holds import DeviceActivity, activity_of
 from app.services.inventory.connectors.microsoft import defender_machine_row
+from tests import test_ctem_code_findings, test_ctem_identity_risk, test_ctem_scanner_findings
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _make_user
 
@@ -196,6 +204,42 @@ async def test_a_source_close_reopens_when_the_finding_is_listed_again(world: Wo
     assert done["reopened"] == 1 and await world.member() and await world.state() != "resolved"
     again = await world.read(START + 3 * DAY, [_record()], _activity("Active", START + 3 * DAY))
     assert "reopened" not in again
+
+
+@pytest.mark.parametrize("source", ["gitlab", "tenable", "entra"])
+async def test_a_source_that_gives_no_device_dates_still_closes_what_it_no_longer_lists(
+    world: World, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    async def none_excluded(_db: Any, _org: Any) -> dict[str, Any]:
+        return {}
+
+    # No integration is connected here, which takes some sources off their path.
+    monkeypatch.setattr(ctem_signal_sources, "excluded_sources", none_excluded)
+    spec, full = {
+        "gitlab": (ctem_code_findings.GITLAB, {"77": [test_ctem_code_findings.FINDING]}),
+        "tenable": (ctem_scanner_findings.scanner_spec("tenable"), test_ctem_scanner_findings._records()),
+        "entra": (ctem_identity_risk.ENTRA_RISK, test_ctem_identity_risk._records()),
+    }[source]
+    key = next(record["external_id"] for records in full.values() for record in records)
+    without = {group: [r for r in records if r["external_id"] != key] for group, records in full.items()}
+
+    async def read(at: datetime, findings: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+        world.clock[0] = at
+        done = await ctem_code_findings.record_findings(
+            world.session, findings, organization_id=world.org, spec=spec, integration_id="i1"
+        )
+        await world.session.commit()
+        world.session.expire_all()
+        assert "error" not in done and "held" not in done, done
+        return done
+
+    first = await read(START, full)
+    assert first["recorded"] == sum(len(records) for records in full.values()), first
+    await world.open_case(key)
+    assert (await read(START + DAY, without))["closed"] == 1
+    assert (await world.finding(key)).state == "fixed" and not await world.member()
+    assert (await read(START + 2 * DAY, full))["reopened"] == 1
+    assert (await world.finding(key)).state == "open" and await world.member()
 
 
 async def test_a_member_closed_before_the_mark_existed_reopens(world: World) -> None:

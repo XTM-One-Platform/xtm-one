@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,7 @@ from app.services import (
     ctem_code_findings,
     ctem_scope_gate_store,
     ctem_signals,
+    ctem_source_reopen,
     ctem_supplier_ratings,
 )
 from app.services import ctem_signal_sources as sources
@@ -217,6 +219,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
 
