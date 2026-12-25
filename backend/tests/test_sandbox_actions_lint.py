@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -263,3 +264,31 @@ async def test_a_checks_toml_declaring_services_only_keeps_the_detected_checks_a
     assert found.origin == "detected" and "actions-lint" in found.specs, "a lab alone never hides the detected CI"
     listing = await commands.list_checks(session, checkout="repo", known_images={"python-dev"})
     assert "Services it declares (sandbox_start_service):" in listing and "- lab: port 3500" in listing
+
+
+async def test_a_manifest_replaced_or_removed_since_the_listing_is_detected_as_it_is_now(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#6634: detection reads each manifest through the current file list, never a content just released."""
+    import uuid
+
+    from app.services.sandbox_workspace import commands
+    from app.services.sandbox_workspace.manifest import Limits
+    from app.services.sandbox_workspace.session import WorkspaceSession
+    from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+
+    scope = WorkspaceScope(user_id=uuid.uuid4(), conversation_id=uuid.uuid4())
+    session = WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=1 << 20, max_files=100))
+    await session.put_tree([("repo/Makefile", b"lint:\n\ttrue\n"), ("repo/old/Makefile", b"build:\n\ttrue\n")])
+    listed = await session.entries(refresh=True)
+    await session.put_bytes("repo/Makefile", b"test:\n\ttrue\n")
+    await session.remove(["repo/old/Makefile"])
+    original = session.entries
+    answers = [listed]
+
+    async def entries(*, refresh: bool = False) -> dict[str, Any]:
+        return answers.pop() if answers else await original(refresh=refresh)
+
+    monkeypatch.setattr(session, "entries", entries)
+    found = await commands.checkout_checks(session, "repo", images={"python-dev"})
+    assert [spec.argv for spec in found.specs.values()] == [("make", "test")]

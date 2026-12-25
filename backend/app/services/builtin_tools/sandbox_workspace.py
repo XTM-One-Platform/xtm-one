@@ -94,6 +94,7 @@ from app.services.sandbox_workspace.manifest import QuotaExceededError, format_d
 from app.services.sandbox_workspace.paths import WorkspacePathError, display, is_under, normalize
 from app.services.sandbox_workspace.repository import ArchiveTooLargeError, extract_tree
 from app.services.sandbox_workspace.session import (
+    SETTLE_TIMEOUT_SECONDS,
     WorkspaceFileUnreadableError,
     WorkspaceSession,
     WorkspaceUnavailableError,
@@ -3140,16 +3141,27 @@ def build_sandbox_workspace_tools(
         return outcome.text
 
     async def _settle() -> str:
-        """Wait for the workspace writes of this tool round; a line for the answer when it waited."""
+        """Wait for the workspace writes, then the commits, of this tool round; a line for the answer when it waited."""
         waited, left = await session.settled()
+        # One bound for both: a commit of the round waits for the same edits before it reads its change set.
+        held, commits = await session.commits_settled(SETTLE_TIMEOUT_SECONDS - waited)
+        lines: list[str] = []
         if left:
-            return (
+            lines.append(
                 f"Ran after waiting {waited:.0f} s for {left} workspace write(s) of this round still in flight: "
                 "the command may not see them; run it again once they answered."
             )
-        if waited >= 0.1:
-            return f"Ran after the workspace write(s) of this round committed ({waited:.1f} s)."
-        return ""
+        elif waited >= 0.1:
+            lines.append(f"Ran after the workspace write(s) of this round committed ({waited:.1f} s).")
+        if commits:
+            lines.append(
+                f"Ran after waiting {waited + held:.0f} s for {commits} commit(s) of this round still in flight: the "
+                "command ran on the workspace's files, but may not see the checkout record they move nor a file they "
+                "merge with the branch; run it again once they answered."
+            )
+        elif held >= 0.1:
+            lines.append(f"Ran after the commit(s) of this round made from the workspace ended ({held:.1f} s).")
+        return "\n".join(lines)
 
     async def _affected_command(
         command: commands.ResolvedCommand, checkout: str

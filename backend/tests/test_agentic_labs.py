@@ -18,6 +18,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -201,6 +202,28 @@ async def test_a_blob_read_is_retried_once_and_a_failure_names_the_file(lab_sett
         await labs.checkout_archive(workspace, "co")
     assert str(caught.value) == "co/gone.txt could not be read from the workspace store (store reset, after 2 attempts)"
     assert failures == {flaky: 1, gone: 2}
+
+
+async def test_the_archive_holds_a_file_replaced_meanwhile_as_it_is_now_and_not_one_removed(
+    lab_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#6634: a commit moved the checkout record after the lab copy listed the files."""
+    workspace = _workspace()
+    await workspace.put_tree([("co/.xtm-checkout", b"old"), ("co/a.py", b"a"), ("co/gone.py", b"gone")])
+    listed = await workspace.entries(refresh=True)
+    await workspace.put_bytes("co/.xtm-checkout", b"moved")
+    await workspace.remove(["co/gone.py"])
+    original = workspace.entries
+    answers = [listed]
+
+    async def entries(*, refresh: bool = False) -> dict[str, Any]:
+        return answers.pop() if answers else await original(refresh=refresh)
+
+    monkeypatch.setattr(workspace, "entries", entries)
+    raw, count = await labs.checkout_archive(workspace, "co")
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+        held = {member.name: handle.read() for member in tf if (handle := tf.extractfile(member)) is not None}
+    assert held == {"co/.xtm-checkout": b"moved", "co/a.py": b"a"} and count == 2
 
 
 def test_a_container_name_is_a_dns_label():
