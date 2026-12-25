@@ -18,7 +18,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * `TransferOwnershipDialog` plus one field of the fleet's own, whether the
  * member agents its owner owns move with it (on by default). A member someone
  * else owns stays with them; the toast names it, and says when the new owner
- * cannot open the fleet's workspace. Before it is sent, the sharing
+ * cannot open the fleet's workspace. Once a person is picked, the dialog shows
+ * what the transfer would stop (`FleetTransferImpact`), and Transfer waits for
+ * that answer; a check that fails for another reason than a refusal says so and
+ * does not hold the transfer back. Before it is sent, the sharing
  * confirmation previews the owner change of every agent that moves (the home
  * members the fleet's owner owns), as the agent's own transfer does. A reader
  * who gave the fleet away without keeping access goes back to the fleet list.
@@ -31,10 +34,12 @@ import { useToast } from "@/components/ui/toast";
 import { TransferOwnershipDialog, type TransferOwnershipChoice } from "@/components/ui/transfer-ownership-dialog";
 import { describeTransferRefusal, fleetTransferSummary } from "@/components/ui/transfer-ownership-form";
 import { useAgents } from "@/hooks/api/useAgentApi";
-import { useFleetMembers, useTransferFleet, type Fleet } from "@/hooks/api/useFleetApi";
+import { useFleetMembers, useFleetTransferCheck, useTransferFleet, type Fleet } from "@/hooks/api/useFleetApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
 import { useFormatter } from "@/i18n";
+
+import { FleetTransferImpact, isTransferRefusal } from "./FleetTransferImpact";
 
 export function TransferFleetDialog({
   fleet,
@@ -55,6 +60,8 @@ export function TransferFleetDialog({
   const { data: members, isError: membersFailed } = useFleetMembers(fleet.id);
   const { data: agents, isError: agentsFailed } = useAgents({ scope: "all" });
   const [includeAgents, setIncludeAgents] = useState(true);
+  const [newOwnerId, setNewOwnerId] = useState<string | null>(null);
+  const check = useFleetTransferCheck(fleet.id, newOwnerId, includeAgents);
   const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
 
   const submit = async ({ userId, keepAccess }: TransferOwnershipChoice) => {
@@ -114,6 +121,18 @@ export function TransferFleetDialog({
         error={error}
         onReset={() => setError(null)}
         onSubmit={(choice) => void submit(choice)}
+        onPersonChange={setNewOwnerId}
+        blocked={check.isLoading || isTransferRefusal(check.error)}
+        review={
+          newOwnerId !== null && (
+            <FleetTransferImpact
+              check={check.data}
+              error={check.error}
+              checking={check.isFetching}
+              onCheckAgain={() => void check.refetch()}
+            />
+          )
+        }
       >
         <SettingsSwitchField
           id="fleet-transfer-agents"

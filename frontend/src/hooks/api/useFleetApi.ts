@@ -151,6 +151,23 @@ export interface FleetTransferRequest {
   include_agents: boolean;
 }
 
+/** What the transfer of a fleet stops (`FleetTransferImpactOut`): every entry, never the first few. */
+export interface FleetTransferImpact {
+  /** The fleet's workspace, when the new owner cannot open it. */
+  workspace: string | null;
+  /** The integrations the agents that move can no longer use, each with those agents' names. */
+  integrations: { id: string; name: string; provider: string; agents: string[] }[];
+  /** The handovers switched off; a name is null for an agent the reader cannot open. */
+  handovers: { from_agent: string | null; to_agent: string | null }[];
+  automations: { agent: string; automation: string; reason: string }[];
+  open_work_items: number;
+  shared_states: number;
+  /** Runs of the agents that move in the last 30 days. */
+  recent_runs: number;
+  /** The new owner's agentic allowance, for an administrator only; `limit` null: no limit. */
+  quota: { limit: number | null; used: number; period: string; shared_pool: boolean } | null;
+}
+
 /** `POST /fleets/{id}/transfer` answer (`FleetTransferResponse`). */
 export interface FleetTransferResult {
   fleet: Fleet;
@@ -160,6 +177,8 @@ export interface FleetTransferResult {
   /** Names of the home members that stayed with their owner. */
   agents_kept: string[];
   warnings: string[];
+  /** Null when the fleet already has this owner. */
+  impact: FleetTransferImpact | null;
 }
 
 /** One object of a fleet spec apply (`FleetSpecChange`). */
@@ -1748,6 +1767,24 @@ export function useForkFleet(fleetId: string) {
     mutationFn: (body) => api.post<FleetForkResult>(`/fleets/${fleetId}/fork`, body),
     onSettled: invalidate,
     meta: OWN_ERROR_TOAST,
+  });
+}
+
+/**
+ * What the transfer of a fleet to `userId` would stop, nothing written
+ * (`check_only`). Its key is its own, so the reads a transfer refreshes never
+ * check again a fleet just given away.
+ */
+export function useFleetTransferCheck(fleetId: string, userId: string | null, includeAgents: boolean) {
+  return useQuery<FleetTransferResult>({
+    queryKey: ["fleet-transfer-check", fleetId, userId, includeAgents],
+    queryFn: () =>
+      api.post<FleetTransferResult>(`/fleets/${fleetId}/transfer`, { user_id: userId, include_agents: includeAgents, check_only: true }),
+    enabled: userId !== null,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    throwOnError: false,
   });
 }
 
