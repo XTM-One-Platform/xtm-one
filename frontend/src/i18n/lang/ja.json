@@ -25216,5 +25216,13 @@
   "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}": "{count, plural, other {前回は露出している資産を特定せずに不合格だった # 台のデバイスに問題がないと新しい確認で確認}}",
   "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}": "{count, plural, other {新しい確認で # 台のデバイスの露出の解消を確認}}",
   "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}": "{count, plural, other {新しいテストが # 台のデバイスで合格}}",
-  "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}": "{count, plural, other {現在は緩和のみの # 台のデバイスで恒久的な修正を証明}}"
+  "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}": "{count, plural, other {現在は緩和のみの # 台のデバイスで恒久的な修正を証明}}",
+  "A spend limit of the module checks is not set.": "モジュールチェックの支出の上限が設定されていません。",
+  "The spend limit of the module checks is reached for today or this month.": "モジュールチェックの支出の上限(本日または今月)に到達しました。",
+  "{count, plural, one {# check has no verdict: the round ended before it.} other {# checks have no verdict: the round ended before them.}}": "{count, plural, other {# 件のチェックに結果がありません。その前にラウンドが終了しました。}}",
+  "{count, plural, one {# check was not run: a ceiling is not set.} other {# checks were not run: a ceiling is not set.}}": "{count, plural, other {# 件のチェックが未実行です。上限が設定されていません。}}",
+  "{count, plural, one {# check was not run: a ceiling was reached.} other {# checks were not run: a ceiling was reached.}}": "{count, plural, other {# 件のチェックが未実行です。上限に到達しました。}}",
+  "{count, plural, one {# check was not run: the ceiling per cycle was reached.} other {# checks were not run: the ceiling per cycle was reached.}}": "{count, plural, other {# 件のチェックが未実行です。サイクルあたりの上限に到達しました。}}",
+  "{count, plural, one {# check was not run: the daily or monthly ceiling was reached.} other {# checks were not run: the daily or monthly ceiling was reached.}}": "{count, plural, other {# 件のチェックが未実行です。日次または月次の上限に到達しました。}}",
+  "{count, plural, one {# check was not run: the model has no price.} other {# checks were not run: the model has no price.}}": "{count, plural, other {# 件のチェックが未実行です。モデルに価格がありません。}}"
 }
