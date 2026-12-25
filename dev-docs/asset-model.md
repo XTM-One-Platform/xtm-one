@@ -379,6 +379,28 @@ records several sources hold on one thing into one canonical thing; the store of
   administrator split is never a possible match, on a key, a name or an IP address, and neither is the null device
   id an unjoined Entra device answers (`NO_DEVICE_IDS`).
   The answer does not depend on the order of the records and says why (`merged on serial`).
+- One computer its EDR recorded again (#6627): the one case where two ids of one source are one thing. All the
+  records of an EDR with the same device id are compared together (`replacement_chain`); when each one's last report
+  is at or before the next one's first, they are one asset. A missing date or any overlap (two live clones of an
+  image) joins nothing and the possible match stays. The chain brings along every record of any source with that
+  exact device id, and the OpenAEV assets whose `asset_external_reference` (`edr_reference`, a link and never a
+  merge key) is the machine id of one of its EDR records; nothing joins on a name, a MAC address or a serial alone.
+  An administrator's split of any two of them, or two different serials or cloud resource ids, refuses the whole
+  chain, and so does another EDR that lists the id more than once without following the rule. It needs the first-seen
+  date: Defender (`firstSeen`) is covered; CrowdStrike, SentinelOne and Tanium store none, so nothing joins there.
+  A chain has no bound of its own: a computer re-enrolled ten times is one asset of ten EDR records. Known limit:
+  two machines used one after the other with the same device id and no known serial are joined; an administrator's
+  split parts them.
+- A replaced record (`replaced_refs`: an EDR record another of the same asset followed, and the OpenAEV asset that
+  references it, after an administrator's merge too) is history: it gives a field only when no current record knows
+  it, never its state (`STATE_FIELDS`), and its software, the list its source wrote for it and its findings are left
+  out of the asset (an SBOM or a person's list anchored on it stays). `organization_asset_sources.fields` says
+  `replaced`. It raises no `stale_asset`: only the current record can be stale.
+- When assets join or part (`_follow_moves`), the owner a person set and the findings follow the records: the asset
+  that keeps its key keeps its own owner, else takes the other's, and a later split gives it back. Links to primary
+  assets, decisions and SBOMs sit on the records. An open sensor gap of an asset that is gone is judged on the asset
+  its record is in now.
+- The all-zero device id is dropped by the normaliser for every source (#6627), so it never merges two records.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
   `owner/repo` (read on github.com, the only host guessed, and only for two segments), lower-cased with `.git`,
@@ -735,7 +757,8 @@ read (`ensure_built` finds an installation without a version and rebuilds once).
 
 **The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
 (`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
-certificate publisher, or assets sharing a serial, a device id or a MAC address no possible match names, #6616), it
+certificate publisher, assets sharing a serial, a device id or a MAC address no possible match names, #6616, a record
+keyed on the all-zero device id, or an EDR's records in turn still on several assets, #6627), it
 schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
 task runs once per organization and process, in its own session, takes the organization lock with
 `pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again

@@ -44,6 +44,7 @@ from typing import Any
 
 from sqlalchemy import String, and_, cast, func, insert, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.organization_asset import (
     OrganizationAsset,
@@ -86,6 +87,45 @@ def _cut(value: Any, size: int) -> str:
     return str(value or "").strip()[:size]
 
 
+#: The key of a canonical source record's ``fields`` that says a later record of its EDR replaced it (#6627).
+REPLACED = "replaced"
+
+
+def replaced_clause(asset_id: Any, source: Any, external_id: Any) -> Any:
+    """Whether the source record ``(source, external_id)`` of the asset *asset_id* was replaced by a later one (#6627)."""
+    held = aliased(OrganizationAssetSource)
+    return (
+        select(held.id)
+        .where(
+            held.asset_id == asset_id,
+            held.source == source,
+            held.external_id == external_id,
+            held.fields.has_key(REPLACED),
+        )
+        .exists()
+    )
+
+
+def software_records(
+    records: Sequence[identity.SourceRecord], sboms: Mapping[identity.RecordRef, Sequence[identity.SourceRecord]]
+) -> list[identity.SourceRecord]:
+    """What one asset's software is merged from: its *records* and the documents anchored on them.
+
+    A replaced record (#6627) lists what the computer ran before: its own software and the list its source wrote
+    for it are left out; an SBOM or a person's list anchored on it stays.
+    """
+    replaced = identity.replaced_refs(records)
+    return [
+        *(r for r in records if r.ref not in replaced),
+        *(
+            doc
+            for r in records
+            for doc in sboms.get(r.ref, ())
+            if r.ref not in replaced or doc.source not in ENDPOINT_SOFTWARE_FORMATS
+        ),
+    ]
+
+
 def canonical_rows(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -104,6 +144,7 @@ def canonical_rows(
     was merged with; an SBOM on a record no longer present is left out.
     *key_order* and *precedence* are the organization's ``asset_identity``
     settings (:func:`identity_settings`); empty keeps the engine's defaults.
+    A source record another one replaced (#6627) says so in its ``fields`` (:data:`REPLACED`).
     """
     sboms = sboms or {}
     records = [identity.section_record("assets", row, index=i) for i, row in enumerate(rows)]
@@ -113,6 +154,7 @@ def canonical_rows(
     ):
         fields = identity.resolve_fields(thing.records, precedence=precedence)
         name = fields.get("name")
+        replaced = identity.replaced_refs(thing.records)
         out.append(
             {
                 "canonical_key": thing.id,
@@ -126,14 +168,12 @@ def canonical_rows(
                         "source": r.source,
                         "external_id": r.external_id,
                         "identifiers": {k: [str(v) for v in vals if v] for k, vals in r.identifiers.items() if vals},
-                        "fields": r.fields,
+                        "fields": {**r.fields, REPLACED: True} if r.ref in replaced else r.fields,
                         "last_seen": r.last_seen,
                     }
                     for r in thing.records
                 ],
-                "software": identity.merge_software(
-                    [*thing.records, *(doc for r in thing.records for doc in sboms.get(r.ref, ()))]
-                ),
+                "software": identity.merge_software(software_records(thing.records, sboms)),
             }
         )
     name_possible_matches(out, decisions)
@@ -924,7 +964,8 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     certificate publisher was read (#4148), or before a trailing ``version <x.y.z>`` left the
     product name (#5870): one rebuild links it, splits the mixed records, renames the
     installations and merges the twins of one product. Assets sharing a serial, a device id or a MAC
-    address that no possible match names (#6616) are named by it too. A few bounded probes.
+    address that no possible match names (#6616) are named by it too. The all-zero device id stops being a key,
+    and the records an EDR listed in turn become one asset (#6627). A few bounded probes.
     """
     from app.services.inventory import software_store
 
@@ -936,8 +977,124 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_version_suffix_record(db, organization_id)
         or await has_conflicting_hostname_merge(db, organization_id)
         or await has_legacy_owner_field(db, organization_id)
+        or await has_null_device_id(db, organization_id)
         or await has_unnamed_same_machine(db, organization_id)
+        or await has_unjoined_chain(db, organization_id)
     )
+
+
+async def has_null_device_id(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether a record is still keyed on the all-zero device id (#6627); the rebuild drops those keys, so once."""
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+
+    return (
+        await db.scalar(
+            select(Ident.id)
+            .where(
+                Ident.organization_id == organization_id,
+                Ident.kind == "device_id",
+                Ident.value.in_(identity.NO_DEVICE_IDS),
+            )
+            .limit(1)
+        )
+    ) is not None
+
+
+def _stored_source(
+    source: str, external_id: str, identifiers: Any, first_seen: Any, last_seen: datetime | None
+) -> identity.SourceRecord:
+    """A stored source record as the identity engine compares it: its keys and its dates."""
+    return identity.SourceRecord(
+        source=source,
+        external_id=external_id,
+        identifiers=dict(identifiers or {}),
+        last_seen=last_seen,
+        first_seen=identity._row_last_seen(first_seen),
+    )
+
+
+async def has_unjoined_chain(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether records an EDR listed in turn under one device id still sit on several assets (#6627).
+
+    A write matches its own records again, so this is for a store another release wrote. One query names the
+    device ids an EDR holds on more than one asset with a first-seen date; their records are matched again in
+    memory, so the ids today's rules keep apart (two live clones, a split) never ask for a rebuild.
+    """
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.domain_settings import stored_profile
+
+    version = await _current(db, organization_id)
+    key_order, _precedence = identity_settings(await stored_profile(db, version))
+    order = tuple(key_order or identity.DEFAULT_KEY_ORDER)
+    if "device_id" not in order:
+        return False
+    values = list(
+        (
+            await db.execute(
+                select(Ident.value)
+                .join(Rec, Rec.id == Ident.record_id)
+                .where(
+                    Ident.organization_id == organization_id,
+                    Ident.kind == "device_id",
+                    Rec.source.in_(identity.EDR_SOURCES),
+                    Rec.fields["first_seen"].astext != "",
+                )
+                .group_by(Ident.value, Rec.source)
+                .having(func.count(Rec.asset_id.distinct()) > 1)
+                .distinct()
+            )
+        ).scalars()
+    )
+    if not values:
+        return False
+    held: set[uuid.UUID] = set()
+    for start in range(0, len(values), WRITE_CHUNK):
+        held |= set(
+            (
+                await db.execute(
+                    select(Rec.asset_id)
+                    .join(Ident, Ident.record_id == Rec.id)
+                    .where(
+                        Ident.organization_id == organization_id,
+                        Ident.kind == "device_id",
+                        Ident.value.in_(values[start : start + WRITE_CHUNK]),
+                        Rec.asset_id.is_not(None),
+                    )
+                    .distinct()
+                )
+            ).scalars()
+        )
+    asset_of: dict[identity.RecordRef, uuid.UUID] = {}
+    records: list[identity.SourceRecord] = []
+    ordered = sorted(held)
+    for start in range(0, len(ordered), WRITE_CHUNK):
+        rows = await db.execute(
+            select(
+                OrganizationAssetSource.asset_id,
+                OrganizationAssetSource.source,
+                OrganizationAssetSource.external_id,
+                OrganizationAssetSource.identifiers,
+                OrganizationAssetSource.fields["first_seen"].astext,
+                OrganizationAssetSource.last_seen_at,
+            ).where(OrganizationAssetSource.asset_id.in_(ordered[start : start + WRITE_CHUNK]))
+        )
+        for asset_id, *stored in rows.all():
+            record = _stored_source(*stored)
+            records.append(record)
+            asset_of[record.ref] = asset_id
+    decisions = await load_decisions(db, organization_id)
+    things = await asyncio.to_thread(identity.match_records, records, key_order=order, decisions=decisions)
+    wanted = set(values)
+    for thing in things:
+        assets: dict[tuple[str, str], set[uuid.UUID]] = {}
+        for record in thing.records:
+            if identity.is_edr(record.source):
+                for value in record.keys("device_id") & wanted:
+                    assets.setdefault((record.source, value), set()).add(asset_of[record.ref])
+        if any(len(found) > 1 for found in assets.values()):
+            return True
+    return False
 
 
 async def has_legacy_owner_field(db: AsyncSession, organization_id: uuid.UUID) -> bool:
@@ -977,21 +1134,22 @@ async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid
     if not merged:
         return False
     by_asset: dict[uuid.UUID, list[identity.SourceRecord]] = {}
-    for asset_id, source, external_id, identifiers in (
+    for asset_id, *stored in (
         await db.execute(
             select(
                 OrganizationAssetSource.asset_id,
                 OrganizationAssetSource.source,
                 OrganizationAssetSource.external_id,
                 OrganizationAssetSource.identifiers,
+                # #6627: a replacement chain is told by its dates; without them it would read as a wrong merge.
+                OrganizationAssetSource.fields["first_seen"].astext,
+                OrganizationAssetSource.last_seen_at,
             ).where(
                 OrganizationAssetSource.organization_id == organization_id, OrganizationAssetSource.asset_id.in_(merged)
             )
         )
     ).all():
-        by_asset.setdefault(asset_id, []).append(
-            identity.SourceRecord(source=source, external_id=external_id, identifiers=dict(identifiers or {}))
-        )
+        by_asset.setdefault(asset_id, []).append(_stored_source(*stored))
     from app.services.domain_settings import stored_profile
 
     version = await _current(db, organization_id)
@@ -1045,9 +1203,14 @@ async def has_unnamed_same_machine(db: AsyncSession, organization_id: uuid.UUID)
                 OrganizationAssetSource.source,
                 OrganizationAssetSource.external_id,
                 OrganizationAssetSource.identifiers,
+                OrganizationAssetSource.fields["first_seen"].astext,
+                OrganizationAssetSource.last_seen_at,
             ).where(OrganizationAssetSource.asset_id.in_(held[start : start + WRITE_CHUNK]))
         )
-        records += [identity.SourceRecord(s, e, identity.with_hostname_fqdns(ids or {})) for s, e, ids in rows.all()]
+        records += [
+            _stored_source(s, e, identity.with_hostname_fqdns(ids or {}), first, last)
+            for s, e, ids, first, last in rows.all()
+        ]
     decisions = await load_decisions(db, organization_id)
     things = await asyncio.to_thread(identity.match_records, records, key_order=order, decisions=decisions)
     wanted = {(kind, value) for kind, value, _ids in unnamed}

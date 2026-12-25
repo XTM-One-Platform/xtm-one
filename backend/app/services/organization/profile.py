@@ -480,6 +480,12 @@ class AssetEntry(BaseModel):
     #: ``asset_last_seen``; #1251: Intune and Defender's last sync); empty when the source does
     #: not say. Owned by the source.
     last_seen: str = Field(default="", max_length=40)
+    #: When the source first saw the asset, ISO 8601 UTC (#6627, Defender's ``firstSeen``); empty when the source
+    #: does not say. Two records of one EDR that followed each other are told from two live ones by it.
+    first_seen: str = Field(default="", max_length=40)
+    #: The machine id of the EDR record an OpenAEV asset was read from (#6627, ``asset_external_reference``): a link
+    #: to that record, never an identity key of its own.
+    edr_reference: str = Field(default="", max_length=200)
     #: An endpoint sensor's own state apart from its check-in (#5617): ``active`` when the source says the
     #: sensor sends activity, ``silent`` when it checks in but sends none (Defender ``NoSensorData``);
     #: empty when the source does not say. ``last_seen`` stays the check-in (a heartbeat).

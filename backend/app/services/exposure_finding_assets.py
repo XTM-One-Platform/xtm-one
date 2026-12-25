@@ -250,6 +250,37 @@ async def link_pending(db: AsyncSession, *, now: datetime | None = None, batch: 
     return changed
 
 
+async def follow_assets(
+    db: AsyncSession, organization_id: uuid.UUID, *, moved: Mapping[uuid.UUID, uuid.UUID], parted: Iterable[uuid.UUID]
+) -> None:
+    """The findings of an asset that joined another one or came apart (#6627); the caller commits.
+
+    *moved*: the asset that is gone -> the one its records are in now. *parted*: the assets whose records are now in
+    several; their findings are owed a link, which the hourly pass writes from the source reference.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    apart = sorted(set(parted))
+    for start in range(0, len(apart), UPDATE_CHUNK):
+        await db.execute(
+            update(F)
+            .where(F.organization_id == organization_id, F.asset_id.in_(apart[start : start + UPDATE_CHUNK]))
+            .values(asset_linked_at=None)
+            .execution_options(synchronize_session=False)
+        )
+    joined: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for old, new in moved.items():
+        if old not in apart:
+            joined.setdefault(new, []).append(old)
+    for new, old_ids in joined.items():
+        await db.execute(
+            update(F)
+            .where(F.organization_id == organization_id, F.asset_id.in_(old_ids))
+            .values(asset_id=new)
+            .execution_options(synchronize_session=False)
+        )
+
+
 # ── read: the findings of one asset or of an asset group ─────────────────────
 
 
@@ -305,12 +336,15 @@ async def list_for_assets(
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.organization_asset import OrganizationAsset as A
     from app.services import exposure_findings as ef
+    from app.services.inventory.asset_store import replaced_clause
 
     on_asset = F.asset_id == assets if isinstance(assets, uuid.UUID) else F.asset_id.in_(assets)
     base = [
         F.organization_id == organization_id,
         on_asset,
         exists().where(A.id == F.asset_id, A.organization_id == organization_id),
+        # #6627: what its EDR found on a record the computer no longer reports under is out of date.
+        ~replaced_clause(F.asset_id, F.source_provider, F.asset_key),
     ]
     if q.strip():
         like = f"%{q.strip().lower()[:100]}%"

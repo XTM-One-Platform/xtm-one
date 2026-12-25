@@ -13,8 +13,9 @@ never the whole organization:
 - :func:`identity_closure` collects the records that can change asset with the
   write: the touched records, the records of their current assets, every record
   sharing a strong key with one of them (``organization_asset_identifiers``,
-  one indexed lookup per round) and the records an administrator's merge or
-  split names with one of them, until nothing new joins.
+  one indexed lookup per round), the EDR records and OpenAEV assets linked by a
+  reference (#6627) and the records an administrator's merge or split names
+  with one of them, until nothing new joins.
 - :func:`refresh_clusters` runs the identity engine on that closure, replaces
   its canonical assets (an asset whose canonical key is unchanged keeps its id)
   and recomputes the weak-key hints (an IP shared with another asset) of the
@@ -891,7 +892,12 @@ def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) ->
         return []
     before = record_row(record)
     free = _local_fields() | set(_PROVENANCE)
-    return sorted(k for k in set(before) | set(after) if k not in free and before.get(k) != after.get(k))
+    # A field a later release added is absent of an older record: its empty default changes nothing (#6627).
+    return sorted(
+        k
+        for k in set(before) | set(after)
+        if k not in free and before.get(k) != after.get(k) and not (k not in before and not after.get(k))
+    )
 
 
 async def _check_group(db: AsyncSession, organization_id: uuid.UUID, value: Mapping[str, Any]) -> None:
@@ -1590,6 +1596,7 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
                         )
                     ).all()
                 }
+        new |= await _edr_linked(db, organization_id, frontier)
         # The records an administrator's merge or split names with the frontier.
         if decision_groups:
             refs = {
@@ -1623,6 +1630,51 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
     return Closure(sorted(ids), assets)
 
 
+async def _edr_linked(db: AsyncSession, organization_id: uuid.UUID, frontier: set[uuid.UUID]) -> set[uuid.UUID]:
+    """The EDR records the OpenAEV assets of *frontier* reference, and the OpenAEV assets that reference its EDR
+    records (#6627): a replacement chain brings them along, so they are matched together."""
+    ident, rec = OrganizationAssetIdentifier, OrganizationAssetRecord
+    found: set[uuid.UUID] = set()
+    references = list(
+        (
+            await db.execute(
+                select(ident.value).where(ident.record_id.in_(frontier), ident.kind == identity.EDR_REFERENCE)
+            )
+        ).scalars()
+    )
+    # An EDR writes its ids in one case; the reference is kept lower-case.
+    spelled = sorted({spelling for value in references for spelling in (value, value.upper())})
+    for start in range(0, len(spelled), IN_CHUNK):
+        found |= set(
+            (
+                await db.execute(
+                    select(rec.id).where(
+                        rec.organization_id == organization_id,
+                        rec.source.in_(identity.EDR_SOURCES),
+                        rec.external_id.in_(spelled[start : start + IN_CHUNK]),
+                    )
+                )
+            ).scalars()
+        )
+    listed = (
+        await db.execute(select(rec.external_id).where(rec.id.in_(frontier), rec.source.in_(identity.EDR_SOURCES)))
+    ).scalars()
+    machine_ids = sorted({key for e in listed if (key := identity.normalize_identifier(identity.EDR_REFERENCE, e))})
+    for start in range(0, len(machine_ids), IN_CHUNK):
+        found |= set(
+            (
+                await db.execute(
+                    select(ident.record_id).where(
+                        ident.organization_id == organization_id,
+                        ident.kind == identity.EDR_REFERENCE,
+                        ident.value.in_(machine_ids[start : start + IN_CHUNK]),
+                    )
+                )
+            ).scalars()
+        )
+    return found
+
+
 async def refresh_clusters(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1650,7 +1702,8 @@ async def refresh_clusters(
         if closure
         else []
     )
-    old_assets = set(gone) | {r.asset_id for r in records if r.asset_id}
+    was = {r.id: r.asset_id for r in records if r.asset_id}
+    old_assets = set(gone) | set(was.values())
     known: dict[str, uuid.UUID] = {}
     if old_assets:
         known = _as_map(
@@ -1671,8 +1724,65 @@ async def refresh_clusters(
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    await _follow_moves(db, organization_id, records, was, known)
     await _drop_gone_owners(db, organization_id, known)
     return len(written)
+
+
+async def _follow_moves(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    records: Sequence[OrganizationAssetRecord],
+    was: Mapping[uuid.UUID, uuid.UUID],
+    known: Mapping[str, uuid.UUID],
+) -> None:
+    """What hangs on an asset's id or key follows its records when a re-match joins or parts assets (#6627).
+
+    *was* is each record's asset before the write, *known* the canonical keys of those assets. An asset that is
+    gone hands its owner and its findings to the asset its first record is in now; the findings of an asset whose
+    records are now in several are linked again. Links to primary assets, administrator decisions and SBOMs are
+    kept on the records and need nothing.
+    """
+    now: dict[uuid.UUID, dict[uuid.UUID, OrganizationAssetRecord]] = {}
+    for record in records:
+        old = was.get(record.id)
+        if old is not None and record.asset_id is not None:
+            now.setdefault(old, {}).setdefault(record.asset_id, record)
+    kept = {r.asset_id for r in records}
+    parted = {old for old, held in now.items() if len(held) > 1}
+    lost = {old for old in now if old not in kept}
+    if not parted and not lost:
+        return
+    from app.services import exposure_finding_assets as finding_links
+    from app.services.inventory import asset_owners as owners
+
+    key_of = {asset_id: key for key, asset_id in known.items()}
+    moved: dict[uuid.UUID, uuid.UUID] = {}
+    for record in records:
+        old = was.get(record.id)
+        if old in lost and record.asset_id is not None:
+            own = identity.canonical_id([identity.RecordRef(record.source, record.external_id)])
+            if old not in moved or own == key_of.get(old):
+                moved[old] = record.asset_id
+    keys: dict[uuid.UUID, str] = {}
+    targets = sorted(set(moved.values()))
+    for start in range(0, len(targets), IN_CHUNK):
+        keys |= _as_map(
+            (
+                await db.execute(
+                    select(OrganizationAsset.id, OrganizationAsset.canonical_key).where(
+                        OrganizationAsset.id.in_(targets[start : start + IN_CHUNK])
+                    )
+                )
+            ).all()
+        )
+    await owners.follow_assets(
+        db, organization_id, {key_of[old]: keys[new] for old, new in moved.items() if old in key_of and new in keys}
+    )
+    await finding_links.follow_assets(db, organization_id, moved=moved, parted=parted)
+    ids = [r.id for r in records if was.get(r.id) in lost]
+    for start in range(0, len(ids), IN_CHUNK):
+        await _suggest_owners(db, organization_id, ids[start : start + IN_CHUNK])
 
 
 async def _drop_gone_owners(db: AsyncSession, organization_id: uuid.UUID, known: Mapping[str, uuid.UUID]) -> None:
@@ -1857,11 +1967,11 @@ async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
         )
     ).scalars():
         source = _source_record(record)
-        bucket = by_asset.setdefault(record.asset_id, [])  # type: ignore[arg-type]
-        bucket.append(source)
-        bucket.extend(sboms.get(source.ref, ()))
+        by_asset.setdefault(record.asset_id, []).append(source)  # type: ignore[arg-type]
     # Pure and CPU-bound over every asset (#4152): off the event loop.
-    edges, types = await asyncio.to_thread(_software_edges_and_types, list(by_asset.values()))
+    edges, types = await asyncio.to_thread(
+        lambda: _software_edges_and_types([store.software_records(records, sboms) for records in by_asset.values()])
+    )
     await software_store.sync_software(db, organization_id, edges, types)
 
 
@@ -1891,6 +2001,24 @@ async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, 
             )
         ).all()
     )
+    was: dict[uuid.UUID, uuid.UUID] = _as_map(
+        (
+            await db.execute(
+                select(OrganizationAssetRecord.id, OrganizationAssetRecord.asset_id).where(
+                    OrganizationAssetRecord.organization_id == organization_id,
+                    OrganizationAssetRecord.asset_id.is_not(None),
+                )
+            )
+        ).all()
+    )
+    # The all-zero device id an older release kept as a key (#6627) names no machine.
+    await db.execute(
+        delete(OrganizationAssetIdentifier).where(
+            OrganizationAssetIdentifier.organization_id == organization_id,
+            OrganizationAssetIdentifier.kind == "device_id",
+            OrganizationAssetIdentifier.value.in_(identity.NO_DEVICE_IDS),
+        )
+    )
     await db.execute(
         update(OrganizationAssetRecord)
         .where(OrganizationAssetRecord.organization_id == organization_id)
@@ -1907,6 +2035,7 @@ async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, 
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
+    await _follow_moves(db, organization_id, records, was, known)
     # A rebuild checks every owner row of the organization: the orphans an older release left go too.
     from app.services.inventory import asset_owners as owners
 

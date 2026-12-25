@@ -1184,6 +1184,46 @@ async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: 
     )
 
 
+def _record_id(evidence: Any) -> uuid.UUID | None:
+    """The inventory record a signal's *evidence* names, else ``None``."""
+    try:
+        return uuid.UUID(str((evidence if isinstance(evidence, dict) else {}).get("record_id") or ""))
+    except ValueError:
+        return None
+
+
+async def _joined_assets(
+    db: AsyncSession, organization_id: uuid.UUID, raised_on: dict[str, uuid.UUID]
+) -> dict[str, uuid.UUID]:
+    """#6627: the asset each gap of *raised_on* (``asset:<id>`` -> its record) is judged on now that its own is gone.
+
+    A gap whose asset still exists is absent: it stays judged on that asset.
+    """
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    if not raised_on:
+        return {}
+    rows = await db.execute(
+        select(Rec.id, Rec.asset_id).where(
+            Rec.organization_id == organization_id,
+            Rec.id.in_(sorted(set(raised_on.values()))),
+            Rec.asset_id.is_not(None),
+        )
+    )
+    current = {row[0]: row[1] for row in rows.all()}
+    moved = {
+        device: current[record_id]
+        for device, record_id in raised_on.items()
+        if record_id in current and device != f"asset:{current[record_id]}"
+    }
+    if not moved:
+        return {}
+    held = {uuid.UUID(device[len("asset:") :]) for device in moved}
+    alive = set((await db.execute(select(OrganizationAsset.id).where(OrganizationAsset.id.in_(held)))).scalars())
+    return {device: asset for device, asset in moved.items() if uuid.UUID(device[len("asset:") :]) not in alive}
+
+
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
@@ -1192,6 +1232,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
 
     devices: set[str] = set()
     silenceable: set[str] = set()
+    #: #6627: the record each asset-keyed gap was raised on, to find the device again when its asset joined another.
+    raised_on: dict[str, uuid.UUID] = {}
     agent_ids: set[str] = set()
     hosts: set[str] = set()
     asset_hosts: set[str] = set()
@@ -1202,6 +1244,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         detail, device = _sensor_device(key)
         if detail:
             devices.add(device)
+            if device.startswith("asset:") and (on := _record_id(s.evidence)) is not None:
+                raised_on[device] = on
             if detail != "no_sensor":
                 silenceable.add(device)
             continue
@@ -1234,6 +1278,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 elif asset_id:
                     # Matched to its canonical asset since the gap was recorded.
                     asset_of[f"record:{rid}"] = asset_id
+        asset_of.update(await _joined_assets(db, organization_id, raised_on))
         asset_ids = {uuid.UUID(d[len("asset:") :]) for d in devices if d.startswith("asset:")} | set(asset_of.values())
         if asset_ids:
             rows = await db.execute(
@@ -1251,6 +1296,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             for device, asset_id in asset_of.items():
                 if asset_id in by_asset:
                     sensor_seen[device] = by_asset[asset_id]
+                    if asset_id in unknown and device.startswith("asset:"):
+                        silent_devices |= {device}
         agents: dict[str, Any] = {}
         if agent_ids or hosts:
             match = []
