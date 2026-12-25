@@ -117,7 +117,9 @@ The `Quotas` tab sets limits for this person alone, above their groups' limits a
 
 - **Built-in agents and the General Assistant** have no owner to charge: the person who uses them pays, and a run with no account behind it counts against the platform-wide quota alone.
 - **A consulted agent.** One request counts one action, on the agent that was asked. The cost follows the work: what the consulted agent spent counts for its own owner.
+- **The owner is told in the notification bell**, once per quota period when their agentic quota passes 80% and once when it is spent, with the agents of theirs that use most of it. A person who owns no agent gets neither, and a limit everybody shares tells nobody.
 - **When the owner's quota is spent**, the people who use the agent read that its owner has reached their quota and whom to contact, without the owner's figures.
+- **The owner reads what their agents cost.** The [Platform insights](../usage/platform-insights.md) analytics give an owner who is not an administrator the whole usage of the agents they own, whoever used them.
 - **After a transfer**, new usage counts for the new owner. The past stays with the former one.
 
 The tab also shows the person's current usage. `Reset usage` sets their counters back to zero, and is recorded in the audit log. See [Quotas](settings.md#quotas) for how the limits combine.

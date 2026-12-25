@@ -12,6 +12,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -70,7 +71,7 @@ def world(monkeypatch):
     return state
 
 
-def _pair():
+def _pair() -> tuple[SimpleNamespace, SimpleNamespace, uuid.UUID]:
     owner = uuid.uuid4()
     agent = SimpleNamespace(id=uuid.uuid4(), name="Triage", user_id=owner)
     assignment = SimpleNamespace(id=uuid.uuid4(), name="Inbound webhooks")
@@ -165,7 +166,7 @@ async def test_an_agent_without_an_owner_notifies_the_admins_only(world):
     assert [item["user_id"] for item in world["sent"]] == [admin]
 
 
-async def test_an_owner_told_of_their_own_quota_is_left_out(world):
+async def test_an_owner_told_of_their_own_quota_is_left_out(world: dict[str, Any]) -> None:
     assignment, agent, owner = _pair()
     admin = str(uuid.uuid4())
     world["admins"] = [str(owner), admin]

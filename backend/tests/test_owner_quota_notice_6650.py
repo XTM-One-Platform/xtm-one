@@ -6,6 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -23,33 +24,33 @@ class _Redis:
         self.values: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
-    async def set(self, key, value, nx=False, ex=None):
+    async def set(self, key: str, value: str, nx: bool = False, ex: int = 0) -> bool | None:
         if nx and key in self.values:
             return None
         self.values[key] = value
         self.ttls[key] = ex
         return True
 
-    async def get(self, key):
+    async def get(self, key: str) -> str | None:
         return self.values.get(key)
 
-    async def mget(self, keys):
+    async def mget(self, keys: list[str]) -> list[str | None]:
         return [self.values.get(key) for key in keys]
 
-    async def incr(self, key):
+    async def incr(self, key: str) -> int:
         self.values[key] = str(int(self.values.get(key, 0)) + 1)
         return int(self.values[key])
 
-    async def expire(self, key, ttl):
+    async def expire(self, key: str, ttl: int) -> None:
         self.ttls[key] = ttl
 
-    async def delete(self, *keys):
+    async def delete(self, *keys: str) -> None:
         for key in keys:
             self.values.pop(key, None)
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch: pytest.MonkeyPatch) -> Any:
     redis = _Redis()
     state = SimpleNamespace(
         redis=redis,
@@ -61,29 +62,29 @@ def world(monkeypatch):
         broken=False,
     )
 
-    async def _client():
+    async def _client() -> _Redis:
         return redis
 
-    async def _count_global(*_args):
+    async def _count_global(*_args: Any) -> None:
         return None
 
-    async def _periods(_redis, _db, _user_id, _period):
+    async def _periods(*_args: Any) -> tuple[str, set[str]]:
         return state.config["period"], set()
 
-    async def _config(*_args):
+    async def _config(*_args: Any) -> Any:
         return state.config
 
     @asynccontextmanager
-    async def _session():
-        async def _commit():
+    async def _session() -> Any:
+        async def _commit() -> None:
             return None
 
         yield SimpleNamespace(commit=_commit)
 
-    async def _owned(_db, user_id):
+    async def _owned(_db: Any, user_id: uuid.UUID) -> Any:
         return state.agents if user_id == state.owner else {}
 
-    async def _send(_db, user_id, *, title, summary=None, source_label=None, extra_data=None, is_company=False):
+    async def _send(_db: Any, user_id: str, *, title: str, summary: str, source_label: str, extra_data: Any) -> None:
         if state.broken:
             raise RuntimeError("bell down")
         state.sent.append(SimpleNamespace(user_id=user_id, title=title, summary=summary, extra=extra_data))
@@ -99,9 +100,10 @@ def world(monkeypatch):
     return state
 
 
-async def _charge(world, times: int, *, user=None, agent=None) -> None:
+async def _charge(world: Any, times: int, *, user: uuid.UUID | None = None, agent: uuid.UUID | None = None) -> None:
+    db: Any = SimpleNamespace()
     for _ in range(times):
-        await quota.increment_agentic_usage(user or world.owner, db=SimpleNamespace(), agent_id=agent)
+        await quota.increment_agentic_usage(user or world.owner, db=db, agent_id=agent)
 
 
 @pytest.mark.parametrize(
@@ -115,12 +117,12 @@ async def _charge(world, times: int, *, user=None, agent=None) -> None:
         (5, None, None),
     ],
 )
-def test_the_level_of_a_quota(used, limit, level):
+def test_the_level_of_a_quota(used: int, limit: int | None, level: str | None) -> None:
     assert notice.quota_level(used, limit) == level
 
 
 @pytest.mark.asyncio
-async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(world):
+async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(world: Any) -> None:
     triage, digest = world.agents
     await _charge(world, 5, agent=triage)
     await _charge(world, 2, agent=digest)
@@ -144,7 +146,7 @@ async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(wo
 
 
 @pytest.mark.asyncio
-async def test_the_next_window_and_a_reset_tell_again(world):
+async def test_the_next_window_and_a_reset_tell_again(world: Any) -> None:
     [triage, _digest] = world.agents
     await _charge(world, 8, agent=triage)
     assert len(world.sent) == 1
@@ -157,7 +159,7 @@ async def test_the_next_window_and_a_reset_tell_again(world):
 
 
 @pytest.mark.asyncio
-async def test_a_shared_pool_no_limit_or_a_person_with_no_agent_sends_nothing(world):
+async def test_a_shared_pool_no_limit_or_a_person_with_no_agent_sends_nothing(world: Any) -> None:
     await _charge(world, LIMIT, user=uuid.uuid4())
     world.config = {"default": LIMIT, "period": "monthly", "global": True}
     await _charge(world, LIMIT)
@@ -167,7 +169,7 @@ async def test_a_shared_pool_no_limit_or_a_person_with_no_agent_sends_nothing(wo
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_tells_an_owner_no_charge_told(world):
+async def test_a_refusal_tells_an_owner_no_charge_told(world: Any) -> None:
     """A limit lowered under the usage, or a last action spent by a sandbox call."""
     key = quota._usage_key(world.owner, "sandbox", None, "2026-11")
     world.redis.values[key] = str(LIMIT)
@@ -179,7 +181,7 @@ async def test_a_refusal_tells_an_owner_no_charge_told(world):
 
 
 @pytest.mark.asyncio
-async def test_a_notice_that_fails_never_fails_the_charge_and_is_tried_again_later(world):
+async def test_a_notice_that_fails_never_fails_the_charge_and_is_tried_again_later(world: Any) -> None:
     world.broken = True
     await _charge(world, 8, agent=next(iter(world.agents)))
     key = notice.owner_notice_key(world.owner, notice.LEVEL_WARNING, "2026-11")
@@ -198,10 +200,12 @@ async def test_a_notice_that_fails_never_fails_the_charge_and_is_tried_again_lat
     [(False, False, True), (True, False, False), (False, True, False)],
     ids=["the owner's quota", "the platform's", "a built-in agent"],
 )
-async def test_the_stopped_agent_notice_leaves_the_owner_to_their_own(monkeypatch, platform_wide, builtin, owner_told):
+async def test_the_stopped_agent_notice_leaves_the_owner_to_their_own(
+    monkeypatch: pytest.MonkeyPatch, platform_wide: bool, builtin: bool, owner_told: bool
+) -> None:
     told: list[bool] = []
 
-    async def _once(_assignment, _agent, _error, *, where, owner_told):
+    async def _once(_assignment: Any, _agent: Any, _error: str, *, where: str, owner_told: bool) -> bool:
         told.append(owner_told)
         return True
 

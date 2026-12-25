@@ -2416,6 +2416,8 @@ export interface Agent {
   /** Admin-set (#6349): the department its unattended usage counts for in LLM
    *  analytics; null follows the fleet's, then the owner's department. */
   cost_department_id?: string | null;
+  /** Why a cost department is not applied to this agent (#6650), the stored one kept. */
+  cost_department_not_applied?: "owner_accountable" | null;
   web_enabled: boolean;
   web_token: string | null;
   /** Suggested prompts displayed in the web widget greeting screen. */
