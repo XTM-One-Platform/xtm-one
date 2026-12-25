@@ -103,7 +103,7 @@ async def _write_missed(work_item_id: str, user: User) -> HTTPException:
     chat), so the dialog never says "not found" about the item it shows; 404
     when they cannot read it either.
     """
-    access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id))
+    access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id), oversight=user.is_admin)
     if access is not None and not access[0]:
         return HTTPException(status_code=403, detail=access[1])
     return HTTPException(status_code=404, detail="Work item not found")
@@ -291,6 +291,7 @@ async def list_work_items(
         waiting_for_me=waiting_for_me,
         limit=limit,
         offset=offset,
+        oversight=user.is_admin,
     )
     return await work_item_context.describe_work_items(items, viewer=user)
 
@@ -321,6 +322,7 @@ async def count_work_items_by_status(
         search=search,
         scheduled_only=scheduled_only,
         waiting_for_me=waiting_for_me,
+        oversight=user.is_admin,
     )
 
 
@@ -361,6 +363,7 @@ async def work_items_graph(
             "scheduled_only": scheduled_only,
             "waiting_for_me": waiting_for_me,
         },
+        oversight=user.is_admin,
     )
 
 
@@ -398,6 +401,7 @@ async def list_work_item_owners(
         scheduled_only=scheduled_only,
         scope=_workspace_scope(workspace, fleet),
         waiting_for_me=waiting_for_me,
+        oversight=user.is_admin,
     )
     return await work_item_context.describe_owners(counts, viewer=user)
 
@@ -574,6 +578,7 @@ async def count_work_items(
         blocked_on=blocked_on or None,
         correlation_key_prefix=correlation_key_prefix or None,
         waiting_for_me=waiting_for_me,
+        oversight=user.is_admin,
     )
     return {"count": count}
 
@@ -608,6 +613,7 @@ async def work_item_segment_counts(
             scheduled_only=scheduled_only,
             scope=_workspace_scope(workspace, fleet),
             waiting_for_me=waiting_for_me,
+            oversight=user.is_admin,
         )
 
     return await segment_counts(count)
@@ -618,7 +624,9 @@ async def stale_work_item_count(
     vis: str | None = None,
     user: User = Depends(get_current_user),
 ) -> dict:
-    count = await work_item_service.count_stale_work_items(user_id=str(user.id), ownership=resolve_list_ownership(vis))
+    count = await work_item_service.count_stale_work_items(
+        user_id=str(user.id), ownership=resolve_list_ownership(vis), oversight=user.is_admin
+    )
     return {"count": count}
 
 
@@ -671,7 +679,7 @@ async def get_work_item(
     work_item_id: str,
     user: User = Depends(get_current_user),
 ) -> dict:
-    item = await work_item_service.get_work_item(work_item_id, user_id=str(user.id))
+    item = await work_item_service.get_work_item(work_item_id, user_id=str(user.id), oversight=user.is_admin)
     if item is None:
         raise HTTPException(status_code=404, detail="Work item not found")
     described = (await work_item_context.describe_work_items([item], viewer=user))[0]
@@ -698,7 +706,7 @@ async def get_work_item(
             **described,
             "ask": work_item_ctem_case.without_concluded_scoping_wait(described["ask"], ctem_cases),
         }
-    access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id))
+    access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id), oversight=user.is_admin)
     can_write, read_only_reason = access if access is not None else (False, None)
     return {
         **described,
@@ -797,7 +805,7 @@ async def create_work_item(
             dedupe=body.dedupe,
             dedupe_by=body.dedupe_by,
             fleet_impact=body.fleet_impact,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -835,7 +843,7 @@ async def update_work_item(
             needs_human=body.needs_human,
             ask=_clearable_ask(body),
             fleet_impact=body.fleet_impact,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -860,7 +868,7 @@ async def complete_work_item(
             user_id=str(user.id),
             result=body.result,
             status=body.status,
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -894,7 +902,7 @@ async def answer_work_item(
             option=body.option,
             text=body.text,
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
             accepted_until=body.accepted_until,
             # A person's card answer: an accept-risk option records the acceptance (#5174).
             from_card=True,
@@ -935,7 +943,7 @@ async def ask_work_item(
             action=body.action,
             text=body.text,
             asked_by=getattr(user, "full_name", None) or getattr(user, "email", None),
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -962,7 +970,7 @@ async def requeue_work_item(
         item = await work_item_service.requeue_work_item(
             work_item_id,
             user_id=str(user.id),
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc
@@ -982,7 +990,7 @@ async def delete_work_item(
         deleted = await work_item_service.delete_work_item(
             work_item_id,
             user_id=str(user.id),
-            writer=person_writer(is_admin=user.is_admin),
+            writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
     except CompanyManagedWriteRefusedError as exc:
         raise _refused(exc) from exc

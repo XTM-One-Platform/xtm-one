@@ -677,6 +677,7 @@ async def build_fleet_health(
     user_id: str,
     run_scope,
     now: datetime | None = None,
+    oversight: bool = False,
 ) -> tuple[str, list[MemberHealth], int]:
     """``(fleet status, per member in tree order, open items of the fleet)``.
 
@@ -684,7 +685,8 @@ async def build_fleet_health(
     created by a home member (:func:`app.services.work_item.fleet_work_item_clause`),
     each counted for the member that owns it or else created it:
     the strip equals the members' rows plus the items filed in the
-    workspace that no member owns or created.
+    workspace that no member owns or created. *oversight*: an administrator
+    counts them whoever owns the fleet, as their lists do.
 
     Five queries whatever the fleet's size: the rows, the agents' ``enabled``,
     the runs (two), the work items (one).
@@ -698,7 +700,7 @@ async def build_fleet_health(
     # Only the runs since the fleet's latest factory reset count (#3226).
     recent, in_flight = await run_facts(db, ids, run_scope=runs_since_reset(fleet, run_scope))
     per_owner, in_workspace = await open_work_item_counts(
-        db, user_id=user_id, owner_agent_ids=ids, workspace_id=fleet.workspace_id
+        db, user_id=user_id, owner_agent_ids=ids, workspace_id=fleet.workspace_id, oversight=oversight
     )
     members = [
         member_health(

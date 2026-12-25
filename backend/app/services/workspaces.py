@@ -601,6 +601,9 @@ async def _add_fleet_produced(
     if uid is None:
         return
     readable, _ = await workspace_scope_tiers(db, str(uid))
+    # An administrator counts what their Operations list shows: the rows of every fleet.
+    caller = await load_user_for_scope(db, str(uid))
+    oversight = caller is not None and caller.is_admin
     hosted = (
         select(
             Fleet.workspace_id.label("workspace_id"),
@@ -645,14 +648,14 @@ async def _add_fleet_produced(
             WorkItem.owner_agent_id == hosted.c.agent_id,
             WorkItem.created_by_agent_id == hosted.c.agent_id,
         ),
-        work_item_visible_clause(uid, readable),
+        work_item_visible_clause(uid, readable, oversight=oversight),
         ("work_items", None),
         ("open_work_items", WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES)),
     )
     await _extra(
         SharedState,
         SharedState.owner_agent_id == hosted.c.agent_id,
-        shared_state_visible_clause(uid, readable),
+        shared_state_visible_clause(uid, readable, oversight=oversight),
         ("shared_states", None),
     )
     await _extra(

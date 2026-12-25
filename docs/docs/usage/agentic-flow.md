@@ -199,6 +199,7 @@ The owner of a fleet, or an administrator, gives it to another person: `More act
 - `Keep edit access`: you stay on the fleet, and on every agent that moved, with the `Can edit` level. Off, you lose access unless it is shared with you another way.
 - The fleet's workspace is not moved. When the new owner cannot open it, the confirmation says so: share the workspace with them, or bind the fleet to a workspace they can use.
 - Before the transfer, the sharing confirmation lists what the agents that move would lend the new owner (see [Sharing and access](resources/sharing-and-access.md)).
+- An administrator keeps the oversight of the fleet whoever owns it: its work items and shared state stay in their lists and open by id, and they can cancel, reassign, reopen, answer or delete them. Each of these actions on another person's row is in the audit log with their name. An agent acting for an administrator reads them too, unless strict admin access for agent tools is on, and never changes them. Work items and shared state that belong to no fleet stay private to their owner.
 
 A person a fleet is shared with at `Can edit` manages it but cannot give it away, and a company-managed fleet is transferred by an administrator only. A built-in fleet is never transferred: fork it, then transfer the copy. Every transfer is in the audit log (`transfer_ownership`).
 

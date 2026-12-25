@@ -80,11 +80,13 @@ from app.services.company_managed_writes import (
     coordination_admits,
     load_coordination_access,
     may_hand_to,
+    person_writer,
     refuse_company_managed_write,
     refuse_restricted_write,
     restricted_governors,
 )
 from app.services.fleet_health_cards import lost_blockers_result, supersede_past_due_cards, supersession_result
+from app.services.fleet_oversight import agent_oversees_fleets, audit_oversight_write, fleet_items_clause
 from app.services.ownership_scope import ownership_clause
 from app.services.work_item_a2a_refs import delegating_agents, names_a2a_task, refuse_unknown_a2a_tasks
 from app.services.work_item_blocked_refs import all_satisfied as all_refs_satisfied
@@ -835,8 +837,15 @@ def _visible_clause(
     user_uuid: uuid.UUID | None,
     readable_workspace_ids: Sequence[uuid.UUID] | None = None,
     actor: CompanyManagedWriter | None = None,
+    *,
+    oversight: bool | None = None,
 ):
     """Three-tier visibility: own + company-managed + workspace-shared.
+
+    *oversight* adds the items of every fleet, for an administrator's read
+    (``services/fleet_oversight.py``). Omitted, it follows *actor*: on for an
+    agent acting for an administrator, off for a read that names no agent, so a
+    duplicate check never matches another person's item.
 
     **The filter is the ONLY thing isolating a work item.** `shared_states` and
     `worksets` also namespace their key (`workspace:<id>:<key>`), so a query
@@ -901,6 +910,8 @@ def _visible_clause(
         # administrator: reads only (#4947).
         tiers.append(_acting_admin_read_clause(actor))
         tiers.extend(_run_item_tiers(actor))
+    if agent_oversees_fleets(actor) if oversight is None else oversight:
+        tiers.append(fleet_items_clause())
     return or_(*tiers)
 
 
@@ -934,6 +945,43 @@ def _recipient_tier_applies(user_uuid: uuid.UUID | None, writer: CompanyManagedW
     widens what an agent or a flow may write.
     """
     return user_uuid is not None and writer.agent_id is None and writer.flow_id is None
+
+
+async def _audit_answer(
+    db: Any, uid: uuid.UUID | None, writer: CompanyManagedWriter, item: WorkItem, *, by_recipient: bool, said: str
+) -> None:
+    """One audit row for an answer given on another person's item: by the person it waits for, or an administrator."""
+    summary = f"Answered work item {item.title}: {said}"
+    if by_recipient:
+        await _audit_recipient_write(db, uid, item, action="answer", summary=summary)
+    else:
+        await _audit_oversight(db, writer, item, action="answer", summary=summary)
+
+
+async def _audit_oversight(
+    db: Any, writer: CompanyManagedWriter, item: WorkItem, *, action: str, summary: str | None = None
+) -> None:
+    """One audit row when an administrator in person writes another person's item."""
+    await audit_oversight_write(
+        db,
+        writer,
+        action=action,
+        entity_type="work_item",
+        entity_id=item.id,
+        entity_name=item.title or "",
+        owner_id=item.user_id,
+        summary=summary or f"Administrator {action} of work item {item.title}",
+    )
+
+
+def _update_action(item: WorkItem, *, status: str | None, owner_agent_id: uuid.UUID | None) -> str:
+    """The audit verb of an update landing *status* and *owner_agent_id* on *item*. Pure."""
+    if status is not None and status != item.status:
+        if status in WORK_ITEM_TERMINAL_STATUSES:
+            return "cancel" if status == "cancelled" else "complete"
+        if status == "open":
+            return "reopen"
+    return "reassign" if owner_agent_id != item.owner_agent_id else "update"
 
 
 async def _audit_recipient_write(
@@ -1016,6 +1064,9 @@ def _writable_clause(
         # An item another person handed to this agent (#858).
         tiers.append(_handed_to_clause(actor))
         tiers.extend(_run_item_tiers(actor))
+        if actor.administrator_id is not None:
+            # An administrator in person, on the items of every fleet: audited at each write.
+            tiers.append(fleet_items_clause())
     return or_(*tiers)
 
 
@@ -1498,7 +1549,7 @@ def _deletable_clause(
     never deletable: it is cancelled, which is audited and leaves no run.
     """
     if is_admin:
-        return and_(_visible_clause(user_uuid, writable_workspace_ids), _not_live_scheduled())
+        return and_(_visible_clause(user_uuid, writable_workspace_ids, oversight=True), _not_live_scheduled())
     tiers = []
     if user_uuid is not None:
         tiers.append(
@@ -1518,7 +1569,7 @@ def _deletable_clause(
 SCHEDULED_LIVE_STATUSES: tuple[str, ...] = ("open", "claimed", "in_progress")
 
 
-def _not_live_scheduled():
+def _not_live_scheduled() -> ColumnElement[bool]:
     return or_(
         WorkItem.action_mode.is_(None),
         WorkItem.status.not_in(SCHEDULED_LIVE_STATUSES),
@@ -3564,6 +3615,7 @@ async def update_work_item(
                 "Only an agent its creator allows to write it can be the owner of this company-managed work item"
             )
 
+        await _audit_oversight(db, writer, item, action=_update_action(item, status=status, owner_agent_id=new_owner))
         if recipient is not None or (human and not stored_human):
             writer_agent = safe_uuid(str(writer.agent_id)) if getattr(writer, "agent_id", None) else None
             # Who the decision waits for, resolved before anything is written (#11893).
@@ -4943,6 +4995,8 @@ async def complete_work_item(
         _refuse_scheduled(item, "completed")
         if by_recipient:
             await _audit_recipient_write(db, uid, item, action="cancel", summary=f"Cancelled work item {item.title}")
+        else:
+            await _audit_oversight(db, writer, item, action="cancel" if status == "cancelled" else "complete")
         if writer_run_ids is not None and not take_over:
             _refuse_write_by_former_holder(item, writer_run_ids)
             await _refuse_drop_under_live_holder(db, item, holder_dropping_write(status, item.status), writer_run_ids)
@@ -6160,6 +6214,7 @@ async def requeue_work_item(
         previous_status: str | None = None
         if item.status != "open" or item.claimed_by_agent_id is not None:
             previous_status = item.status
+            await _audit_oversight(db, writer, item, action="reopen")
             payload = dict(item.payload or {})
             payload.pop("_dispatch_attempts", None)
             # Filed again now: a cleanup bounded by an earlier close leaves it alone (#3560).
@@ -6407,6 +6462,11 @@ async def answer_work_item(
         by_recipient = (
             await db.execute(select(WorkItem.id).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
         ).scalar_one_or_none() is None
+        if not by_recipient and writer.administrator_id is not None:
+            # An administrator who is also the person it waits for answers as that person.
+            own_tiers = _writable_clause(uid, writable, replace(writer, administrator_id=None))
+            own = (await db.execute(select(WorkItem.id).where(WorkItem.id == wid, own_tiers))).scalar_one_or_none()
+            by_recipient = own is None and await _is_stored_recipient(db, wid, uid)
         if not getattr(item, "needs_human", None) or item.status in WORK_ITEM_TERMINAL_STATUSES:
             raise WorkItemNotWaitingError(_not_waiting_message(item))
         ask = getattr(item, "ask", None) or {}
@@ -6523,10 +6583,7 @@ async def answer_work_item(
             note = stamped_note(f"ANSWERED{who}: {said} ({scope_card.RESCOPE_NOTE})", now)
             item.description = f"{note}\n\n{item.description}" if item.description else note
             item.last_activity_at = now
-            if by_recipient:
-                await _audit_recipient_write(
-                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
-                )
+            await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
             return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
@@ -6562,10 +6619,7 @@ async def answer_work_item(
             rerun = await rerun_for_joined_signals(
                 db, item, signals=joined, actor=str(answered_by or acting_as or "system"), now=now
             )
-            if by_recipient:
-                await _audit_recipient_write(
-                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
-                )
+            await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             if rerun is not None:
                 from app.services.ctem_case_loop import publish_pending
@@ -6585,10 +6639,7 @@ async def answer_work_item(
             note = stamped_note(f"ANSWERED{who}: {said} ({not_applied_note(*stale)})", now)
             item.description = f"{note}\n\n{item.description}" if item.description else note
             item.last_activity_at = now
-            if by_recipient:
-                await _audit_recipient_write(
-                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
-                )
+            await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
             return _with_held_warning(held_view, NOT_APPLIED_STALE)
@@ -6607,11 +6658,8 @@ async def answer_work_item(
             said = f"{said}: {words}" if said else words
         if recheck is not None:
             said = f"{said} ({ctem_held_close.applied_words(recheck, answered_at=answered_at)})"
-        if by_recipient and getattr(item, "needs_human", None):
-            # An answer the recipient tier admitted is audited with its person (#1910).
-            await _audit_recipient_write(
-                db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said}"
-            )
+        # An answer the recipient tier admitted is audited with its person (#1910).
+        await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=said)
         who = f" by {answered_by}" if answered_by else ""
         if acting_as:
             who = f" by {acting_as} on behalf of {answered_by or 'a person'}"
@@ -7238,8 +7286,13 @@ async def get_work_item(
     *,
     user_id: str | None,
     reader: CompanyManagedWriter | None = None,
+    oversight: bool | None = None,
 ) -> dict | None:
     """Fetch one visible work item by id (exact).
+
+    *oversight*: an administrator's own read, of the items of every fleet
+    (:func:`_visible_clause`). An agent that reads an item through it alone is
+    told so (``oversight_read``): its tool names the item's files and opens none.
 
     *reader* is the agent reading (its ``get_work_item`` tool), as on
     :func:`list_work_items`: a company-managed item whose creator keeps that
@@ -7254,9 +7307,8 @@ async def get_work_item(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
-        item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable, reader)))
-        ).scalar_one_or_none()
+        visible = _visible_clause(uid, readable, reader, oversight=oversight)
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == wid, visible))).scalar_one_or_none()
         if item is None:
             return None
         same_red = await _same_red_view(db, user_id, item)
@@ -7267,11 +7319,17 @@ async def get_work_item(
         if not _admits(access_of(policies, item.created_by_agent_id), reader, item, READ):
             return None
         peer_read_only = await _read_through_fleet_tier_only(db, item, uid, writable, reader)
+        oversight_read = False
+        if agent_oversees_fleets(reader):
+            own_tiers = _visible_clause(uid, readable, reader, oversight=False)
+            found = await db.execute(select(WorkItem.id).where(WorkItem.id == wid, own_tiers))
+            oversight_read = found.scalar_one_or_none() is None
     return {
         **serialize_work_item(item, holders=holders),
         **same_red,
         "read_only": not _writable(reader, item, policies),
         "peer_read_only": peer_read_only,
+        "oversight_read": oversight_read,
     }
 
 
@@ -7290,7 +7348,7 @@ async def _read_through_fleet_tier_only(
     lets it route around the item (a note to its owner) instead of spending a
     refused write. The refusal wording itself stays uniform (#4947).
     """
-    if reader.agent_id is None or not reader.may_write:
+    if reader.agent_id is None or not (reader.may_write or agent_oversees_fleets(reader)):
         return False
     writable_id = (
         await db.execute(
@@ -7330,8 +7388,12 @@ READ_ONLY_RECIPIENT = (
 )
 
 
-async def person_write_access(work_item_id: str, *, user_id: str | None) -> tuple[bool, str | None] | None:
+async def person_write_access(
+    work_item_id: str, *, user_id: str | None, oversight: bool = False
+) -> tuple[bool, str | None] | None:
     """Whether a person may change an item they read (#1845).
+
+    *oversight*: an administrator, who changes the items of every fleet.
 
     ``None`` when the item is not visible to them (the caller answers not
     found); ``(True, None)`` when :func:`_writable_clause` admits them;
@@ -7350,12 +7412,15 @@ async def person_write_access(work_item_id: str, *, user_id: str | None) -> tupl
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable)))
+            await db.execute(
+                select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable, oversight=oversight))
+            )
         ).scalar_one_or_none()
         if item is None:
             return None
+        writer = person_writer(is_admin=oversight, user_id=uid)
         writable_row = (
-            await db.execute(select(WorkItem.id).where(WorkItem.id == wid, _writable_clause(uid, writable)))
+            await db.execute(select(WorkItem.id).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
         ).scalar_one_or_none()
         if writable_row is not None:
             return True, None
@@ -7401,7 +7466,9 @@ async def person_may_cancel(work_item_id: str, *, user_id: str | None) -> bool:
     return row is not None
 
 
-async def list_visible_work_items_by_ids(ids: Sequence[str], *, user_id: str | None) -> list[dict]:
+async def list_visible_work_items_by_ids(
+    ids: Sequence[str], *, user_id: str | None, oversight: bool = False
+) -> list[dict[str, Any]]:
     """The items of *ids* the caller may read, serialized, in one query.
 
     The graph view (``services/work_item_graph.py``) reads the blockers its
@@ -7419,7 +7486,11 @@ async def list_visible_work_items_by_ids(ids: Sequence[str], *, user_id: str | N
     async with async_session() as db:
         readable, _ = await _workspace_tiers(db, user_id)
         rows = (
-            (await db.execute(select(WorkItem).where(WorkItem.id.in_(wanted), _visible_clause(uid, readable))))
+            (
+                await db.execute(
+                    select(WorkItem).where(WorkItem.id.in_(wanted), _visible_clause(uid, readable, oversight=oversight))
+                )
+            )
             .scalars()
             .all()
         )
@@ -7437,6 +7508,8 @@ async def _read_back(
     agent's own read, so a claim or completion it made is never answered
     "not found".
     """
+    if writer is not None and writer.administrator_id is not None:
+        return await get_work_item(work_item_id, user_id=user_id, oversight=True)
     item = await get_work_item(work_item_id, user_id=user_id)
     if item is None and writer is not None and writer.agent_id is not None:
         item = await get_work_item(work_item_id, user_id=user_id, reader=writer)
@@ -7591,6 +7664,7 @@ async def list_work_items(
     order: str | None = None,
     direction: str | None = None,
     correlation_keys: Iterable[str] | None = None,
+    oversight: bool | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
 
@@ -7676,7 +7750,7 @@ async def list_work_items(
         # An agent's listing reads what its get_work_item reads (#2902): the
         # items handed to it (#858), filed in its fleets' workspaces (#2381)
         # and the company-managed hand-offs it owns, claims or created (#12120).
-        query = select(WorkItem).where(_visible_clause(uid, readable, reader), *clauses)
+        query = select(WorkItem).where(_visible_clause(uid, readable, reader, oversight=oversight), *clauses)
 
         if column_order is not None:
             query = query.order_by(*column_order)
@@ -7755,6 +7829,7 @@ async def count_work_items(
     blocked_on: str | None = None,
     correlation_key_prefix: str | None = None,
     waiting_for_me: bool = False,
+    oversight: bool | None = None,
 ) -> int:
     """Count work items matching the given filters (single ``COUNT(*)``).
 
@@ -7800,7 +7875,7 @@ async def count_work_items(
             _deletable_clause(uid, is_admin, writable)
             if deletable_only
             # The total counts what list_work_items returns for the same reader (#2902).
-            else _visible_clause(uid, readable, reader)
+            else _visible_clause(uid, readable, reader, oversight=oversight)
         )
         count = (
             await db.execute(select(func.count()).select_from(WorkItem).where(visible_scope, *count_clauses))
@@ -7877,6 +7952,7 @@ async def count_work_items_by_status(
     ownership: str | None = None,
     scope=None,
     waiting_for_me: bool = False,
+    oversight: bool = False,
 ) -> dict[str, int]:
     """``{status: count}`` of the visible items matching the list's filters minus the status.
 
@@ -7905,7 +7981,7 @@ async def count_work_items_by_status(
         rows = (
             await db.execute(
                 select(WorkItem.status, func.count())
-                .where(_visible_clause(uid, readable), *clauses)
+                .where(_visible_clause(uid, readable, oversight=oversight), *clauses)
                 .group_by(WorkItem.status)
             )
         ).all()
@@ -7928,6 +8004,7 @@ async def count_work_items_by_owner(
     ownership: str | None = None,
     scope=None,
     waiting_for_me: bool = False,
+    oversight: bool = False,
 ) -> list[tuple[str | None, int]]:
     """``(owner_agent_id, count)`` of the visible items matching the filters.
 
@@ -7959,7 +8036,7 @@ async def count_work_items_by_owner(
         rows = (
             await db.execute(
                 select(WorkItem.owner_agent_id, total)
-                .where(_visible_clause(uid, readable), *clauses)
+                .where(_visible_clause(uid, readable, oversight=oversight), *clauses)
                 .group_by(WorkItem.owner_agent_id)
                 .order_by(total.desc())
             )
@@ -8053,7 +8130,7 @@ async def bulk_delete_work_items(
     return deleted
 
 
-async def count_stale_work_items(*, user_id: str | None, ownership: str | None = None) -> int:
+async def count_stale_work_items(*, user_id: str | None, ownership: str | None = None, oversight: bool = False) -> int:
     """Count visible, non-terminal work items that are currently stale.
 
     Computed as a single SQL ``COUNT(*)`` (not by materializing every open row)
@@ -8075,7 +8152,7 @@ async def count_stale_work_items(*, user_id: str | None, ownership: str | None =
                 select(func.count())
                 .select_from(WorkItem)
                 .where(
-                    _visible_clause(uid, readable),
+                    _visible_clause(uid, readable, oversight=oversight),
                     WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                     _stale_sql_clause(now),
                     *_ownership_clauses(ownership, uid),
@@ -8479,6 +8556,7 @@ async def open_work_item_counts(
     user_id: str | None,
     owner_agent_ids: Sequence[uuid.UUID],
     workspace_id: uuid.UUID | None = None,
+    oversight: bool = False,
 ) -> tuple[dict[uuid.UUID, tuple[int, int]], int]:
     """``({member: (open, stale)}, open of the fleet)`` of the visible items.
 
@@ -8496,7 +8574,7 @@ async def open_work_item_counts(
     uid = safe_uuid(user_id) if user_id else None
     now = datetime.now(UTC)
     readable, _ = await _workspace_tiers(db, user_id)
-    visible = and_(_visible_clause(uid, readable), WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
+    visible = and_(_visible_clause(uid, readable, oversight=oversight), WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
     member = fleet_member_attribution(owner_agent_ids)
     rows = (
         await db.execute(
@@ -8606,8 +8684,10 @@ async def delete_work_item(work_item_id: str, *, user_id: str | None, writer: Co
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
+        # An administrator in person deletes an item of any fleet; an agent's own tiers never delete.
+        in_person = writer if writer.administrator_id is not None else None
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable)))
+            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, in_person)))
         ).scalar_one_or_none()
         if item is None or await _gate_write(db, writer, item, "delete") is None:
             return False

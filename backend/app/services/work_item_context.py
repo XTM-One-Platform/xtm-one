@@ -408,9 +408,10 @@ class _Lookup:
         if not wanted:
             return
         readable, _ = await _workspace_tiers(db, str(self.viewer.id) if self.viewer.id else None)
+        oversight = bool(getattr(self.viewer, "is_admin", False))
         rows = await db.execute(
             select(WorkItem.id, WorkItem.title, WorkItem.status).where(
-                WorkItem.id.in_(wanted), _visible_clause(self.viewer.id, readable)
+                WorkItem.id.in_(wanted), _visible_clause(self.viewer.id, readable, oversight=oversight)
             )
         )
         self.blockers = {str(row[0]): (row[1], row[2]) for row in rows.all()}

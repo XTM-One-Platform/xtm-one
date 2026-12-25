@@ -1193,7 +1193,11 @@ def build_shared_state_tools(
         size = min(size if max_chars is not None else _READ_WINDOW_DEFAULT_CHARS, _READ_WINDOW_MAX_CHARS)
         try:
             state = await get_state(
-                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+                user_id=acting_user_id,
+                key=_ns(key),
+                reader=writer,
+                prefer_workspace_id=await _home(),
+                oversight=True,
             )
         except Exception as exc:
             logger.error("get_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
@@ -1209,7 +1213,10 @@ def build_shared_state_tools(
             )
         shown = await _with_holder(_strip_ns(state))
         overflow_line = ""
-        if resolve_overflow:
+        if resolve_overflow and state.get("oversight_read"):
+            # Its pointers name its owner's keys: resolved here they could read this agent's own.
+            overflow_line = "  - overflow: pointers left as they are, the entry belongs to another person's fleet"
+        elif resolve_overflow:
             shown, overflow_line = await _resolve_overflow(shown)
         if group:
             header, rows = _group_items(shown, path, where, group, fields)
