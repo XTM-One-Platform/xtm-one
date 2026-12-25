@@ -164,6 +164,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
+    r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
+        "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
+        "asset), inside begin_nested; past the depth since a patch case reads the gate's products on its members "
+        "(#6661); a read only, nothing written through the session"
+    ),
     r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
         "inventory reads only (select on the asset software and asset tables); since #6247 the list "
         "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
