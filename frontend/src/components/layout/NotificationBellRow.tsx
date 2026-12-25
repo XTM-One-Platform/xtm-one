@@ -54,7 +54,11 @@ export function NotificationBellRow({
       <button
         ref={entryRef}
         type="button"
-        className="block w-full px-4 py-3 text-left rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+        // An expandable entry ends above the text that follows it, so its focus ring crosses none.
+        className={cn(
+          "block w-full px-4 text-left rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus",
+          expandable ? "pt-3 pb-1" : "py-3",
+        )}
         onClick={onOpen}
       >
         <span className="flex items-center justify-between gap-2">
@@ -77,9 +81,9 @@ export function NotificationBellRow({
         )}
       </button>
       {expandable && (
-        <div className="px-4 pb-2 -mt-3">
+        <div className="px-4 pb-2">
           {expanded && (
-            <p id={summaryId} className={cn("mt-0.5 content-caption whitespace-pre-line break-words", summaryTone)}>
+            <p id={summaryId} className={cn("content-caption whitespace-pre-line break-words", summaryTone)}>
               {item.summary}
             </p>
           )}
