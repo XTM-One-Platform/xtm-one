@@ -26,6 +26,7 @@ from app.models.decision import Decision
 from app.models.work_item import WorkItem
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
+from app.services import ctem_close_decision as close_decision
 from app.services import ctem_decision_retarget as retarget
 from app.services import ctem_gate_answer
 from app.services import ctem_held_close as held
@@ -182,6 +183,11 @@ async def test_a_held_close_applies_after_a_re_check_that_changed_nothing() -> N
             stored = await session.get(CtemCase, case.case_id)
             person, in_words, _ = await ctem_gate_answer.answered_close(session, stored, case.item_id)
             assert (person, in_words) == (case.person_id, False), "the close is that person's decision"
+            closes, given = await close_decision.not_relevant_answer(
+                session, stored, history=[], decision_item_id=case.item_id
+            )
+            assert closes and given is not None and given.given_at.isoformat() == answered_at
+            assert given.at > RECHECK, "applied on the facts of the re-check"
             query = select(Decision).where(Decision.source_id == uuid.UUID(case.item_id))
             assert (await session.execute(query)).scalars().one().status == "answered"
         assert await held.apply_held_answers(case.case_id) == [], "applied once"

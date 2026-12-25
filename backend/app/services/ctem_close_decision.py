@@ -13,6 +13,9 @@ A case with a validation plan resolves on a passing newest validation. Without o
   against it, no close card still waits and the newest validation did not fail. The platform computes it: the
   outcome an agent writes on the gate is never trusted.
 
+An agent's ``not_relevant`` close that the scoping or a proven exposure holds is a person's to decide too
+(:func:`not_relevant_answer`, #6646), read from the same decisions.
+
 Reads only: the caller (``update_ctem_case``, ``ctem_cases_store.update_case``) writes.
 """
 
@@ -27,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_cases as rules
+from app.services.ctem_gate_order import SCOPING_GATE
 
 GATE = rules.CLOSE_WITHOUT_RETEST_GATE
 #: What a person's answer says of the close.
@@ -47,6 +51,16 @@ class CloseAnswer:
     #: The option as the person read it, or their words.
     said: str
     item_id: str | None = None
+    #: The gate the decision was filed on, ``""`` when it was not read from one.
+    gate: str = ""
+    #: When the person gave an answer the platform applied later, after a re-check that changed nothing (#6580):
+    #: *at* is then the time it was applied, on the facts of that re-check. ``None`` for any other answer.
+    held_since: datetime | None = None
+
+    @property
+    def given_at(self) -> datetime:
+        """When the person answered: what orders their answers."""
+        return self.held_since or self.at
 
 
 @dataclass(frozen=True)
@@ -65,8 +79,20 @@ def _reads_close(gate: str, option: object, label: object) -> bool:
     return rules.chooses_close(option, label) or (gate == GATE and rules.approves_close(option, label))
 
 
-async def _read_decision(db: AsyncSession, case: Any, item_id: str) -> CloseAnswer | None:
-    """What a person answered on decision *item_id* of *case*, ``None`` when it is no person's applied answer."""
+def reads_not_relevant(gate: str, option: object, label: object) -> bool:
+    """Whether the option chosen on a *gate* decision closes the case as not relevant (#6646, pure)."""
+    if gate == SCOPING_GATE:
+        return rules.approves_not_relevant(option, label)
+    return _reads_close(gate, option, label)
+
+
+async def _read_decision(
+    db: AsyncSession, case: Any, item_id: str, reads: Callable[[str, object, object], bool] = _reads_close
+) -> CloseAnswer | None:
+    """What a person answered on decision *item_id* of *case*, ``None`` when it is no person's applied answer.
+
+    *reads* says whether the option is the close asked about.
+    """
     from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
     from app.services.ctem_gate_answer import NO_ANSWERED_CLOSE, person_answered_decision
 
@@ -76,12 +102,13 @@ async def _read_decision(db: AsyncSession, case: Any, item_id: str) -> CloseAnsw
         )
     except rules.CaseRuleError:
         return None
-    if ((item.payload or {}).get("answer") or {}).get(NOT_APPLIED_KEY):
+    answered = (item.payload or {}).get("answer") or {}
+    if answered.get(NOT_APPLIED_KEY):
         # Held for a joined signal (#5169): recorded, not a decision yet.
         return None
-    verdict = WORDS if not option.strip() else CLOSES if _reads_close(gate, option, label) else DECLINES
+    verdict = WORDS if not option.strip() else CLOSES if reads(gate, option, label) else DECLINES
     said = " ".join(str(label or option or words or "").split())[:200]
-    return CloseAnswer(verdict, _at(decision.answered_at), True, said, item_id)
+    return CloseAnswer(verdict, _at(decision.answered_at), True, said, item_id, gate, _held_since(answered))
 
 
 async def newest_close_answer(db: AsyncSession, case: Any) -> CloseAnswer | None:
@@ -177,6 +204,83 @@ async def superseded_refusal(db: AsyncSession, case: Any, item: Any) -> str | No
     return f"decision {item.id} was answered before: {_why_not(newest)}"
 
 
+def _held_since(said: dict[str, Any]) -> datetime | None:
+    """When a person gave the answer *said* the platform applied after a re-check (#6580), else ``None`` (pure)."""
+    from app.services.ctem_held_close import APPLIED_AFTER_RECHECK_KEY
+
+    if not said.get(APPLIED_AFTER_RECHECK_KEY):
+        return None
+    try:
+        return rules.as_utc(datetime.fromisoformat(str(said.get("answered_at"))))
+    except ValueError:
+        return None
+
+
+async def not_relevant_answer(
+    db: AsyncSession, case: Any, *, history: Iterable[Any], decision_item_id: object = None
+) -> tuple[bool, CloseAnswer | None]:
+    """``(closes, answer)``: whether a person's decision closes *case* as not relevant, and the answer that says so.
+
+    Read from the decisions alone (#6646): those the *history*'s ``answered`` gates name, every decision filed
+    under a gate key of the case, and *decision_item_id*. An option closes as :func:`reads_not_relevant` reads it;
+    words typed with no option close only through *decision_item_id*, passed by the agent that read them (#6279).
+    The newest answer on the close holds: one that declined it on the ``ctem.scoping.not_relevant`` or the
+    :data:`GATE` card, or a newer one of the same gate, ends an older close. An answer on another subject (a fix
+    chosen, a ticket opened) neither closes nor declines; the newest is returned when nothing else was answered.
+    """
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_gate_records import item_keys
+
+    passed = str(decision_item_id or "").strip().lower()
+    ids = [passed] if passed else []
+    ids += [
+        str(getattr(row, "work_item_id", None) or "").lower()
+        for row in history
+        if getattr(row, "kind", None) == "gate" and getattr(row, "to_value", None) == "answered"
+    ]
+    cards = await db.execute(select(WorkItem.id).where(WorkItem.correlation_key.in_(list(item_keys(str(case.id))))))
+    ids += [str(card_id) for card_id in cards.scalars()]
+    answers = [
+        read
+        for item_id in dict.fromkeys(i for i in ids if i)
+        if (read := await _read_decision(db, case, item_id, reads_not_relevant)) is not None
+    ]
+    # Newest first; at one instant the one that does not close.
+    answers.sort(key=lambda a: (a.given_at, a.verdict != CLOSES), reverse=True)
+    newer: dict[str, CloseAnswer] = {}
+    for answer in answers:
+        if answer.verdict == CLOSES or (answer.verdict == WORDS and answer.item_id == passed):
+            return (False, newer[answer.gate]) if answer.gate in newer else (True, answer)
+        if answer.gate in (SCOPING_GATE, GATE):
+            return False, answer
+        newer.setdefault(answer.gate, answer)
+    named = next((a for a in answers if a.item_id == passed), None)
+    return False, named or (answers[0] if answers else None)
+
+
+def why_not_relevant(answer: CloseAnswer | None) -> str:
+    """Why *answer* is no person's decision to close as not relevant (pure)."""
+    if answer is None:
+        return "no decision of this case answered by a person chose this close"
+    named = f"decision {answer.item_id} ({answer.gate})"
+    if answer.verdict == WORDS:
+        return (
+            f"a person answered {named} in their own words: read them, and only when they decide this close pass "
+            "that decision as decision_item_id"
+        )
+    return f'a person answered {named} with "{answer.said or "another option"}", which is not this close'
+
+
+async def not_relevant_superseded(db: AsyncSession, case: Any, item: Any, history: Iterable[Any]) -> str | None:
+    """Why the not-relevant close decided on *item* no longer holds: a newer answer declined it, else ``None``."""
+    if await _read_decision(db, case, str(item.id), reads_not_relevant) is None:
+        return None
+    closes, answer = await not_relevant_answer(db, case, history=history, decision_item_id=item.id)
+    if closes or answer is None:
+        return None
+    return f"decision {item.id} was answered before: {why_not_relevant(answer)}"
+
+
 async def level_close(
     db: AsyncSession,
     case: Any,
@@ -232,5 +336,9 @@ __all__ = [
     "LevelClose",
     "level_close",
     "newest_close_answer",
+    "not_relevant_answer",
+    "not_relevant_superseded",
+    "reads_not_relevant",
     "superseded_refusal",
+    "why_not_relevant",
 ]

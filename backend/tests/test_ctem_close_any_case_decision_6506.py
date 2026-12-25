@@ -120,13 +120,14 @@ class _DecisionDb(_Db):
 
     def __init__(self, item: Any, decision: Any, history: list[Any]) -> None:
         cast(Any, super()).__init__()
+        self.item_id = item.id
         self.reads = {"WorkItem": item, "Decision": decision}
         self.history = history
 
     async def execute(self, query: object) -> Any:
         entity = getattr(cast(Any, query).column_descriptions[0]["entity"], "__name__", "")
-        if entity in self.reads:
-            value = self.reads.pop(entity)
+        if entity in self.reads and self.item_id in cast(Any, query).compile().params.values():
+            value = self.reads[entity]
             return SimpleNamespace(
                 scalar_one_or_none=lambda: value, scalars=lambda: SimpleNamespace(first=lambda: value)
             )
@@ -138,6 +139,8 @@ class _DecisionDb(_Db):
 
 async def _close(env: Any, key: str, said: dict[str, Any], *, history: list[Any] | None = None, **kw: Any) -> Any:  # noqa: F811
     item, decision = _decision(key.format(case=env.case.id), said=said)
+    # Given on the scoping of :func:`_unsettled`, never before it (#6646).
+    decision.answered_at = NOW - timedelta(hours=1)
     env.db = _DecisionDb(item, decision, _unsettled() if history is None else history)
     args = {"state": "resolved", "resolution_kind": "not_relevant", **kw}
     return item, await env.call("update_ctem_case", case_id=str(env.case.id), decision_item_id=str(item.id), **args)

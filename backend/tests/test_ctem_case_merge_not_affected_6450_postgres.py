@@ -30,6 +30,7 @@ from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_order as order
 from app.services import ctem_merge_urgency_repair as urgency
+from app.services import ctem_not_relevant_close as not_relevant
 from app.services import ctem_settled_relevance as settled
 from app.services.ctem_case_scoping_origin import merged_from
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -209,7 +210,8 @@ async def test_an_unscoped_survivor_stays_unscoped_after_a_not_affected_fold() -
         await _merge(session, kept, folded)
         events = await _events(session, kept.id)
         assert view_of.scoping_of(events) is None and view_of.exposure_read_of(events) is None
-        assert await store.not_relevant_close_context(session, kept.id) == (None, False)
+        assert not_relevant.scoping_of(events) is None
+        assert await not_relevant.held(session, kept, now=NOW) is None
         assert kept.severity == "P3"
 
         # Its own verdict, once written, is the one served.

@@ -33,12 +33,7 @@ from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseE
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
-from app.services.ctem_case_scoping_origin import (
-    current_scoping,
-    mark_merged_scoping,
-    not_affected_cases,
-    own_events,
-)
+from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
@@ -725,81 +720,6 @@ async def close_without_retest_answered(db: AsyncSession, case: CtemCase) -> boo
     return newest is not None and newest.verdict == close_decision.CLOSES
 
 
-def _settled_flag(records: list[dict[str, Any]], record: dict[str, Any] | None) -> bool | None:
-    """The ``below_bar_settled`` of *record*, else of the newest of *records* with the same score and bar."""
-    if record is not None and isinstance(record.get("below_bar_settled"), bool):
-        return bool(record["below_bar_settled"])
-    for older in reversed(records):
-        if not isinstance(older.get("below_bar_settled"), bool):
-            continue
-        if record is None or (older.get("score"), older.get("bar")) == (record.get("score"), record.get("bar")):
-            return bool(older["below_bar_settled"])
-    return None
-
-
-async def not_relevant_close_context(
-    db: AsyncSession,
-    case_id: uuid.UUID,
-    *,
-    note: str | None = None,
-    relevance: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any] | None, bool]:
-    """``(scoping, gate_answered)`` for an agent's ``not_relevant`` close (#6415, ``rules.not_relevant_close_refusal``).
-
-    *scoping* is ``{verdict, score, bar, below_bar_settled}`` of the newest scoping verdict: the one *note*
-    states in this same write (with its *relevance* record), else the case's current stored one
-    (``ctem_case_scoping_origin.current_scoping``: never a folded case's over its own, #6450) and the
-    ``relevance`` event written at its instant. A record without the flag takes it from the
-    newest earlier record with the same score and bar (the same scoring, restated); a verdict with no record
-    takes the newest stored record's flag, except ``proven not affected`` (an exposure proof settles it).
-    *gate_answered*: a person answered a ``ctem.`` gate of the case (a ``gate`` event ``answered``).
-    """
-    from app.services import ctem_case_loop as loop
-
-    rows = list(
-        await db.scalars(
-            select(CtemCaseEvent).where(
-                CtemCaseEvent.case_id == case_id,
-                CtemCaseEvent.kind.in_(("note", loop.RELEVANCE_KIND, "gate")),
-            )
-        )
-    )
-    floor = datetime.min.replace(tzinfo=UTC)
-    rows.sort(key=lambda row: rules.as_utc(getattr(row, "at", None)) or floor)
-    gate_answered = any(
-        getattr(row, "kind", None) == "gate"
-        and getattr(row, "to_value", None) == "answered"
-        and str(getattr(row, "from_value", None) or "").startswith("ctem.")
-        for row in rows
-    )
-    verdict = loop.scoping_verdict(note)
-    current = current_scoping(rows) if verdict is None else None
-    if verdict is None and current is None:
-        return None, gate_answered
-    stored: list[tuple[Any, dict[str, Any]]] = []
-    for row in current[1] if current is not None else own_events(rows):
-        if getattr(row, "kind", None) == loop.RELEVANCE_KIND:
-            read = loop.relevance_of(getattr(row, "evidence", None))
-            if read:
-                stored.append((rules.as_utc(getattr(row, "at", None)), read))
-    records = [record for _, record in stored]
-    record: dict[str, Any] | None = relevance if current is None else None
-    if current is not None:
-        newest = current[0]
-        verdict = loop.scoping_verdict(newest.reason)
-        at = rules.as_utc(getattr(newest, "at", None))
-        record = next((r for when, r in reversed(stored) if when is not None and when == at), None)
-    settled = None if record is None and verdict == loop.SCOPING_NOT_AFFECTED else _settled_flag(records, record)
-    figures = record or {}
-    scoping = {
-        "verdict": verdict,
-        "score": figures.get("score"),
-        "bar": figures.get("bar"),
-        "below_bar_settled": settled,
-    }
-    return scoping, gate_answered
-
-
 async def dismissal_answer(db: AsyncSession, case_id: uuid.UUID) -> CtemCaseEvent | None:
     """The newest gate of the case a person answered with the close option (#2252), ``None`` when none.
 
@@ -843,6 +763,7 @@ async def update_case(
     acceptance_answered: bool = False,
     acting_agent: str | None = None,
     decided_in_words_by: str | None = None,
+    decision_item_id: str | None = None,
     closed_by_level: str = "",
     close_held: str = "",
     side_report: list[dict[str, Any]] | None = None,
@@ -881,6 +802,9 @@ async def update_case(
     the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here. On a
     ``resolved`` close it is also the person who chose the close option of any decision of this case (#6506, #6601,
     ``ctem_gate_answer.answered_close``).
+
+    *decision_item_id* (#6646) names that decision. An agent's ``not_relevant`` close the scoping or a proven
+    exposure holds reads what the person answered and when on it (``ctem_not_relevant_close.held``).
 
     *closed_by_level* (#6601) is the level or the pin, and the fleet, the platform found lets this ``resolved``
     close run without its re-test (``ctem_close_decision.level_close``); *close_held* why it does not, for the
@@ -949,14 +873,15 @@ async def update_case(
                 or (state == "resolved" and bool(closed_by_level))
                 or await close_without_retest_answered(db, case)
             )
-        newest_scoping: dict[str, Any] | None = None
-        gate_answered = False
+        not_relevant_held: str | None = None
         if state == "resolved" and resolution_kind == rules.NOT_RELEVANT and actor_kind == "agent":
-            # #6415: the newest scoping verdict (this write's note first) holds an agent's not_relevant close.
-            newest_scoping, gate_answered = await not_relevant_close_context(
-                db, case.id, note=note, relevance=new_relevance
+            from app.services import ctem_not_relevant_close as not_relevant
+
+            # #6415, #6646: the scoping (this write's note first) or a proven exposure holds an agent's close until
+            # a person decided it.
+            not_relevant_held = await not_relevant.held(
+                db, case, now=now, note=note, relevance=new_relevance, decision_item_id=decision_item_id
             )
-            gate_answered = gate_answered or bool(decided_in_words_by)
         rules.check_transition(
             current=case.state,
             target=state,
@@ -973,8 +898,7 @@ async def update_case(
             dismissal_answered=dismissal is not None or bool(decided_in_words_by),
             trigger_path=trigger_path,
             acceptance_answered=acceptance_answered,
-            scoping=newest_scoping,
-            gate_answered=gate_answered,
+            not_relevant_held=not_relevant_held,
             close_held=close_held,
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
