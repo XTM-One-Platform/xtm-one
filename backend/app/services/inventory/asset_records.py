@@ -809,6 +809,107 @@ async def set_primary_asset_links(
     return [keys[k] for k in keys if k not in found]
 
 
+def _link_entry(link: OrganizationPrimaryAssetLink) -> dict[str, Any]:
+    """A primary-asset link as the change log keeps it: all it takes to write it again."""
+    return {
+        "primary_asset_key": link.primary_asset_key,
+        "record_id": str(link.record_id) if link.record_id else None,
+        "group_id": str(link.group_id) if link.group_id else None,
+        "source": link.source,
+        "external_id": link.external_id,
+        "roles": list(link.roles or []),
+        "inherited_needs": dict(link.inherited_needs or {}),
+        "via": link.via,
+        "removed": bool(link.removed),
+    }
+
+
+def _kept_link(held: OrganizationPrimaryAssetLink, moved: OrganizationPrimaryAssetLink) -> OrganizationPrimaryAssetLink:
+    """Which of two links of one record or group and source stays: a removed synced link, else a live one."""
+    if held.removed == moved.removed:
+        return held
+    wanted = held.source != "manual"
+    return held if held.removed is wanted else moved
+
+
+async def rekey_primary_asset_links(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    moves: Mapping[str, str],
+    removed: Iterable[str],
+    *,
+    actor: str = "",
+) -> None:
+    """The links follow a profile save (#6629), whatever their source; the caller commits.
+
+    *moves* (previous key -> new key) re-keys the links of the renamed primary assets, all read
+    before any is written, so two that swap names swap their links; *removed* are the keys whose
+    links are deleted. A moved link meeting one of the same record or group and source under the
+    new key leaves one of the two (:func:`_kept_link`). Every link moved or deleted is one entry of
+    the change log (entity ``link``).
+    """
+    gone = set(removed)
+    keys = gone | set(moves) | set(moves.values())
+    if not keys:
+        return
+    link = OrganizationPrimaryAssetLink
+    rows = list(
+        (
+            await db.execute(
+                select(link)
+                .where(link.organization_id == organization_id, link.primary_asset_key.in_(sorted(keys)))
+                .order_by(link.created_at, link.id)
+            )
+        ).scalars()
+    )
+    before = {row.id: _link_entry(row) for row in rows}
+    drop: list[OrganizationPrimaryAssetLink] = []
+    moving: list[OrganizationPrimaryAssetLink] = []
+    held: dict[tuple[str, uuid.UUID | None, uuid.UUID | None, str], OrganizationPrimaryAssetLink] = {}
+    for row in rows:
+        if row.primary_asset_key in moves:
+            moving.append(row)
+        elif row.primary_asset_key in gone:
+            drop.append(row)
+        else:  # already under a new key, left there by an earlier rename or removal
+            held[(row.primary_asset_key, row.record_id, row.group_id, row.source)] = row
+    for row in moving:
+        target = moves[row.primary_asset_key]
+        other = held.get((target, row.record_id, row.group_id, row.source))
+        if other is not None:
+            kept = _kept_link(other, row)
+            drop.append(row if kept is other else other)
+            if kept is other:
+                continue
+        held[(target, row.record_id, row.group_id, row.source)] = row
+        row.primary_asset_key = target
+        _log(
+            db,
+            organization_id,
+            "link",
+            row.id,
+            "update",
+            origin="profile",
+            actor=actor,
+            before=before[row.id],
+            after=_link_entry(row),
+        )
+    for row in drop:
+        _log(
+            db,
+            organization_id,
+            "link",
+            row.id,
+            "delete",
+            origin="profile",
+            actor=actor,
+            before=before[row.id],
+            after=None,
+        )
+        await db.delete(row)
+    await db.flush()
+
+
 async def primary_asset_link_counts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, int]]:
     """Per primary asset key, how many assets and groups support it, by source (#1978 S2).
 

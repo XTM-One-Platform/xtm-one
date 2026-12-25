@@ -15,7 +15,7 @@
  * form spans the tabs: each tab carries its completeness and its unsaved,
  * drafted and invalid markers.
  */
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { landOnCard } from "@/lib/land-on-card";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Building2, Coins, Package, Pencil, Plus, Server, Shield } from "lucide-react";
@@ -78,7 +78,7 @@ import {
 } from "@/lib/organization-profile";
 import { type BulkField, type ListEditColumn, ListSaveBar, OrganizationListEditor } from "./OrganizationListEditor";
 import { OrganizationListPasteDialog } from "./OrganizationListPasteDialog";
-import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, rowIssues, startRows } from "@/lib/organization-list-edit";
+import { addRow, addRows, attentionCount, changeCounts, committedValues, type EditRow, fieldSuggestions, isRepository, LIST_ISSUES, LIST_RULES, renamedRows, rowIssues, startRows } from "@/lib/organization-list-edit";
 import type { PasteSpec } from "@/lib/organization-list-paste";
 import { TrackedOrganizations } from "./TrackedOrganizations";
 import { useSyncedRemoval } from "./InventorySyncedRemoval";
@@ -182,15 +182,12 @@ export type OrganizationEmbed = {
 
 /**
  * A tooltip trigger in a primary assets cell: a tab stop of its own outside a routed row, none inside one, where the
- * row (it opens the primary asset's page, #1980 S2) is the one stop (data-table gate 10, #12070).
+ * row (it opens the primary asset's page, #1980 S2) is the one stop (data-table gate 10, #12070). It passes on what
+ * `Tip` gives its child (the handlers and the ref): without them the tooltip never opens (#6629).
  */
-function RowAwareTipTrigger({ className, role, ariaLabel, children }: { className: string; role?: string; ariaLabel?: string; children: ReactNode }) {
+function RowAwareTipTrigger(props: ComponentProps<"span">) {
   const tabIndex = useTriggerTabIndex();
-  return (
-    <span tabIndex={tabIndex} role={role} aria-label={ariaLabel} className={className}>
-      {children}
-    </span>
-  );
+  return <span {...props} tabIndex={tabIndex} />;
 }
 
 export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {}) {
@@ -451,7 +448,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const parsed = fromForm({ ...toForm(data.profile), [key]: committedValues(listEdits[key]!.rows as EditRow<unknown>[]) });
     if ("invalid" in parsed) return;
     const kept = committedValues(listEdits[key]!.rows as EditRow<Provenance>[]);
-    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null }, {
+    // A renamed primary asset keeps its links (#6629): the save says what it renamed.
+    const renames = key === "primary_assets" ? { renamed_primary_assets: renamedRows(listRows("primary_assets")) } : {};
+    patch.mutate({ fields: { [key]: parsed.profile[key] }, revision: data.revision ?? null, ...renames }, {
       onSuccess: () => {
         // The synced rows removed with "Exclude from this sync" go on their sync's exclusions (#1134).
         synced.commit(kept);
@@ -595,7 +594,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       goToTab("exposure");
       return;
     }
-    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current }, {
+    const renamed = renamedRows(listRows("primary_assets"));
+    save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current, renamed_primary_assets: renamed }, {
       onSuccess: () => {
         stopEditing();
         toast({ title: t_i18n("Organization profile saved"), variant: "success" });
@@ -978,7 +978,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       // Below 72rem it steps aside, else the two local fields of a synced row kept 61 px (UX r2 B1 on #1174).
       hideBelow: PRIMARY_ASSET_STEP_ASIDE,
       width: readWidth(PRIMARY_ASSET_WIDTHS.assets),
-      read: (v) => primaryAssetLinksCell(v),
+      // The links are stored under the saved name until Save moves them: a renamed row keeps its count (#6629).
+      read: (v, original) => primaryAssetLinksCell({ ...v, name: original?.name ?? "" }),
       edit: (v, set) => {
         const names = v.asset_names ?? [];
         // The groups and assets come from their row APIs (#1752 slice 3b): the profile answers no row.

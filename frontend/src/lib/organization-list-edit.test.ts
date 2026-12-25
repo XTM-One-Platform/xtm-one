@@ -17,6 +17,7 @@ import {
   patchRows,
   removeRow,
   removeRows,
+  renamedRows,
   rowIssues,
   rowSearchFields,
   rowState,
@@ -52,6 +53,19 @@ describe("organization list edit (#12256)", () => {
     assert.equal(rowState(rows[0]), "new");
     assert.deepEqual(committedValues(rows).map((row) => row.product), ["Jira", "A", "B"]);
     assert.deepEqual(changeCounts(rows), { added: 2, edited: 0, removed: 0 });
+  });
+
+  it("names what Save renames, new name to previous name: a swap included, never a removed, added or emptied row (#6629)", () => {
+    const asset = (name: string, owner = "") => ({ name, owner });
+    let rows = startRows([asset("A"), asset("B"), asset("Mail"), asset("Old"), asset("Gone")]);
+    assert.deepEqual(renamedRows(rows), {});
+    rows = patchRow(rows, "r0", { name: "B" });
+    rows = patchRow(rows, "r1", { name: " A " });
+    rows = patchRow(rows, "r2", { owner: "CISO" });
+    rows = removeRow(patchRow(rows, "r3", { name: "New" }), "r3");
+    rows = patchRow(rows, "r4", { name: " " });
+    rows = addRow(rows, asset("CRM")).rows;
+    assert.deepEqual(renamedRows(rows), { B: "A", A: "B" });
   });
 
   it("marks an edited row, and unmarks it when typed back to the saved value", () => {

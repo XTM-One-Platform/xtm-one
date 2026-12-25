@@ -96,7 +96,7 @@ async def test_a_profile_save_rewrites_only_the_lists_that_changed(monkeypatch):
     monkeypatch.setattr(entries, "stored_lists", stored_lists)
     written: list[list[str]] = []
 
-    async def write_rows(_db: Any, _org: object, rows: Any) -> bool:
+    async def write_rows(_db: Any, _org: object, rows: Any, **_kwargs: Any) -> bool:
         written.append([r["name"] for r in rows])
         return True
 

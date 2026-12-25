@@ -150,6 +150,8 @@ OpenCRQ rates the same business assets as primary assets. With OpenCRQ connected
 - A primary asset you add or edit by hand, and a link you add or remove by hand, always win over the sync.
 - Turning the source off stops the schedule; the rows it already wrote stay.
 
+Renaming a primary asset in the form keeps its links to assets and asset groups. Removing one deletes its links. The change log (`GET /api/v1/inventory/changes`) records each link moved or deleted, with what it held. A script that renames primary assets sends `renamed_primary_assets` with the save: an object of new name to previous name.
+
 The primary assets card names the source with the OpenCRQ icon and the time of its last sync. It has no OpenCRQ button: run or configure the sync from `Sources`. OpenCRQ is read with the access of the administrator who last saved the sync. See [XTM One in OpenCRQ](../usage/xtm-suite/opencrq.md).
 
 ## Software

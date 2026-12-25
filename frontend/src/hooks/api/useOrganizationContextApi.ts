@@ -254,6 +254,8 @@ interface SaveOrganizationContextBody {
   source: ProfileSource;
   /** The revision the profile was edited from: a save since answers 409, nothing saved (#5187). */
   revision?: number | null;
+  /** The primary assets renamed, new name -> previous name, so their links follow (#6629); `{}` when none was. */
+  renamed_primary_assets?: Record<string, string>;
 }
 
 /**
@@ -280,6 +282,8 @@ interface PatchOrganizationContextBody {
   fields: Partial<Omit<OrganizationProfile, "assets_exposure" | "asset_groups">>;
   /** The revision the fields were edited from: a save since answers 409, nothing saved (#5187). */
   revision?: number | null;
+  /** The primary assets renamed, new name -> previous name, so their links follow (#6629). */
+  renamed_primary_assets?: Record<string, string>;
 }
 
 /**
