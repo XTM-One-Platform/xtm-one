@@ -776,6 +776,9 @@ class Resolution:
     #: #6136: the bare repository names (no owner part, an Aikido issue detail) that more than one non-fork
     #: ``code_repository`` asset carries, each with the ``owner/name`` candidates: never a match.
     ambiguous_repositories: list[dict[str, Any]] = field(default_factory=list)
+    #: #6614: the asset names of the evidence several inventory assets share, where only an asset the evidence does
+    #: not single out is linked to a primary asset: ``{name, assets, primary_asset_keys}``. Never a reach.
+    shared_names: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def resolved(self) -> bool:
@@ -1461,6 +1464,7 @@ def resolve(
             cves=cves,
             macos_fixes=macos,
         )
+        out.shared_names = _shared_names(facts, keys, evidence_keys, primary_assets)
     if out.products and not narrow:
         # #4671: an asset already listed is found by its name, id and hostname first, then compared:
         # ``asset not in out.assets`` compared every listed asset field by field, 10 million pydantic
@@ -1476,6 +1480,25 @@ def resolve(
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
+
+
+def _shared_names(
+    facts: SignalFacts, keys: list[str], evidence_keys: set[str], primary_assets: PrimaryAssetIndex
+) -> list[dict[str, Any]]:
+    """#6614: the asset names of the evidence that lend no link, in the evidence's own spelling (pure).
+
+    ``PrimaryAssetIndex.named`` reads every key of the signal, so a device id beside a shared name settles it.
+    """
+    lent = {k: held for k, held in primary_assets.named(keys)[1].items() if k in evidence_keys}
+    if not lent:
+        return []
+    spelled: dict[str, str] = {}
+    for value in [*_evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS), facts.subject_ref]:
+        spelled.setdefault(stable_key(value), str(value).strip())
+    return [
+        {"name": spelled.get(k, k), "assets": held.assets, "primary_asset_keys": list(held.primary_asset_keys)}
+        for k, held in lent.items()
+    ]
 
 
 def _asset_bucket(asset: Any) -> tuple[str, str, str]:
@@ -1897,6 +1920,19 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def _shared_name_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
+    """#6614: the criticality of each primary asset only a shared asset name would reach (pure).
+
+    It sets no scope criticality; it only says whether the signal waits for a person instead of the watchlist.
+    """
+    linked = {str(k) for shared in resolution.shared_names for k in shared["primary_asset_keys"]}
+    return [p.criticality for p in profile.primary_assets if " ".join(p.name.split()).casefold()[:200] in linked]
+
+
+#: #6614: a name several assets share, where only an asset the signal does not single out has a primary asset.
+ASSET_NAME_SHARED_CODE = "asset_name_shared"
 
 
 def _threshold_source(policy: Any) -> str:
@@ -2345,6 +2381,20 @@ def decide(
             record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
 
+    if resolution.shared_names:
+        record["reconcile"]["shared_asset_names"] = resolution.shared_names
+
+    def shared_name_hold() -> Decision:
+        """#6614: the link of another asset of the same name is never lent, nor is it hidden: a person validates."""
+        shared = resolution.shared_names[0]
+        return done(
+            "to_validate",
+            f"asset name shared: {shared['name']} is the name of {shared['assets']} inventory assets, and the signal "
+            "does not identify the one linked to a primary asset",
+            code=ASSET_NAME_SHARED_CODE,
+            params={"name": str(shared["name"]), "assets": int(shared["assets"])},
+        )
+
     if contradicted:
         others = [c for c in contradicted if c != "this signal"]
         code = "contradicted_by_signals" if others else "contradicted_by_evidence"
@@ -2449,6 +2499,9 @@ def decide(
                 "no primary asset depends on this organization",
                 code="no_dependency",
             )
+        if resolution.shared_names:
+            # #6614: the inventory holds the name, several times: never "not in the inventory".
+            return shared_name_hold()
         # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
         unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
         # #6136: a bare repository name two inventory repositories carry is named with its candidates.
@@ -2737,6 +2790,14 @@ def decide(
                 "no internet-facing asset, and the policy requires internet exposure",
                 code="internet_exposure_required",
             )
+    # #6614: whether only the primary asset of another asset of the same name would pass the rules below.
+    lent = _shared_name_criticalities(profile, resolution)
+    shared_name_only = (
+        bool(lent)
+        and _rank(_highest([*(c for _, c in pa_rows), *lent])) >= _rank(policy.min_primary_asset_criticality)
+        and _rank(_highest([criticality, *lent])) >= _rank(threshold)
+        and (bool(held) or not policy.require_risk_scenario)
+    )
     if policy.min_primary_asset_criticality:
         best = _highest([c for _, c in pa_rows])
         basis = _primary_asset_basis(sources, best)
@@ -2759,6 +2820,8 @@ def decide(
             pa_check["from"] = "owned_domain"
             pa_check["domains"] = list(resolution.domains)
         checks.append(pa_check)
+        if not passed and shared_name_only:
+            return shared_name_hold()
         if not passed:
             return done(
                 "watchlist",
@@ -2779,6 +2842,8 @@ def decide(
                 params={"note": scenarios.note},
             )
     if not criticality:
+        if shared_name_only:
+            return shared_name_hold()
         return done(
             "watchlist",
             f"criticality unknown, below the scope threshold {threshold}",
@@ -2786,6 +2851,8 @@ def decide(
             params={"threshold": threshold},
         )
     if _rank(criticality) < _rank(threshold):
+        if shared_name_only:
+            return shared_name_hold()
         return done(
             "watchlist",
             f"criticality {criticality} below the scope threshold {threshold}",
