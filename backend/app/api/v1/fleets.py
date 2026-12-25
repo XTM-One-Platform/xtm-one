@@ -1735,8 +1735,9 @@ async def transfer_fleet_endpoint(
             include_agents=body.include_agents,
             request=request,
         )
-        await db.commit()
-        await db.refresh(fleet)
+    # After a check, nothing is left to write: its savepoint was rolled back.
+    await db.commit()
+    await db.refresh(fleet)
     return FleetTransferResponse(
         fleet=(await _respond(db, user, [fleet], user_group_ids))[0],
         transferred=result.transferred,
