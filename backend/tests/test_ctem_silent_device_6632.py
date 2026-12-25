@@ -161,3 +161,28 @@ def test_the_fold_keeps_the_device_affected_and_out_of_the_open_count() -> None:
     assert (row["state"], row["affected"], out["open_at_source"]) == ("not_proven", True, 0)
     assert out["state_counts"]["not_proven"] == 1
     assert consistency.table_contradictions(out) == ([], {})
+
+
+@pytest.mark.parametrize(
+    ("dates", "seen"),
+    [
+        ({}, "2026-11-24T15:48:00+00:00"),
+        ({"silent_since": None, "returned_at": "2027-01-10T08:00:00+00:00"}, "2027-01-10T08:00:00+00:00"),
+        ({"silent_since": None}, None),
+    ],
+)
+def test_the_last_listing_of_a_held_finding_is_no_sighting_of_the_device(
+    dates: dict[str, Any], seen: str | None
+) -> None:
+    """UX round 1 B2: the column never dates a silent device after its last contact."""
+    held = _finding(asset_id="a1", asset_name="mac-a", software="macOS", **dates)
+    # The same source's word on another product of the device is a listing too.
+    fixed = {**held, "id": "f2", "software": "Safari", "software_product": "Safari", "state": "fixed", "held_at": None}
+    for findings in ([held], [held, fixed]):
+        (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
+        assert row["last_seen"] == seen
+    # A listing with nothing held against it stays a sighting, another source's included.
+    tenable = {**fixed, "source_provider": "tenable"}
+    for findings, expected in (([held, tenable], max(READ.isoformat(), seen or "")), ([fixed], READ.isoformat())):
+        (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
+        assert row["last_seen"] == expected

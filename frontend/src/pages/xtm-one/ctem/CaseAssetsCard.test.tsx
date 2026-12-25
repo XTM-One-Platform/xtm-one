@@ -7,9 +7,9 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, lastDateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -168,8 +168,21 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       key: "{source} no longer lists it, but the device sent no newer data: not proven fixed",
       values: by,
     });
-    const safari = { product: "Safari", sources: [held], installed_version: "26.1", fixed_version: null, state: "not_proven" as const };
-    expect(stateReason({ ...mac, sources: [], other_products: [safari] }, provider, on).values).toEqual({ ...by, product: "Safari" });
+    // Another product's finding gives the same three reasons, with its own date (UX round 1 B1).
+    const safari = (source: CtemCaseAssetSource) => ({ product: "Safari", sources: [source], installed_version: "26.1", fixed_version: null, state: "not_proven" as const });
+    const other = (source: CtemCaseAssetSource) => stateReason({ ...mac, sources: [], other_products: [safari(source)] }, provider, on);
+    expect(other(held)).toEqual({
+      key: "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed",
+      values: { ...by, product: "Safari", date: "24 Nov 2026" },
+    });
+    expect(other(back)).toEqual({
+      key: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
+      values: { ...by, product: "Safari", date: "24 Nov 2026" },
+    });
+    expect(other({ ...back, returned_at: null })).toEqual({
+      key: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
+      values: { ...by, product: "Safari" },
+    });
 
     draw(table([mac, row("ok-01", "fixed")]));
     expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("aria-label"))).toEqual(["Fix not proven (asset state)", "Fixed (asset state)"]);
@@ -181,6 +194,12 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     const panel = screen.getByTestId("ctem-case-asset-drawer");
     expect(within(panel).getByText("No longer listed (finding)")).toBeTruthy();
     expect(panel.textContent).not.toMatch(/reports it (open|fixed)/);
+    // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
+    expect(within(panel).getByText("Last listed")).toBeTruthy();
+    expect(within(panel).queryByText("Last seen")).toBeNull();
+    const fixed = row("mac-01", "fixed").sources[0];
+    expect(lastDateLabel({ ...mac, sources: [fixed], other_products: [safari(held)] }, fixed)).toBe("Last listed");
+    expect(lastDateLabel(row("ok-01", "fixed"), fixed)).toBe("Last seen");
   });
 
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {

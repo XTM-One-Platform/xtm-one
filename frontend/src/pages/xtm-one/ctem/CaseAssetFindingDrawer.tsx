@@ -17,7 +17,7 @@ import type { CtemCaseAssetCheck, CtemCaseAssetRow, CtemCaseAssetSource } from "
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { signalProviderName } from "@/lib/signal-provider-name";
-import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourcesByState, stateReason } from "./case-asset-rows";
+import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, lastDateLabel, sourcesByState, stateReason } from "./case-asset-rows";
 import { safeHref } from "./finding-detail";
 import { INVENTORY_PATH } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -34,7 +34,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** One finding of a source on the device: what it names, its state and its dates, its links. */
-function SourceFinding({ source, product }: { source: CtemCaseAssetSource; product: string | null }) {
+function SourceFinding({ row, source, product }: { row: CtemCaseAssetRow; source: CtemCaseAssetSource; product: string | null }) {
   const { t_i18n, intl } = useFormatter();
   const name = signalProviderName(source.provider, t_i18n);
   const when = (at: string | null | undefined) => (at ? intl.formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : null);
@@ -45,7 +45,7 @@ function SourceFinding({ source, product }: { source: CtemCaseAssetSource; produ
     [t_i18n("Version seen"), source.installed_version ?? null],
     [t_i18n("Fixed version"), source.fixed_version ?? null],
     [t_i18n("First seen"), when(source.first_seen)],
-    [t_i18n("Last seen"), when(source.last_seen)],
+    [t_i18n(lastDateLabel(row, source)), when(source.last_seen)],
     [t_i18n("Fixed at the source"), when(source.fixed_at)],
   ];
   return (
@@ -138,14 +138,14 @@ export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow
               <p className="content-compact text-default-secondary">{t_i18n("No source reports a finding on this device.")}</p>
             )}
             {sourcesByState(row.sources).map((source) => (
-              <SourceFinding key={`${source.provider}:${source.product ?? ""}`} source={source} product={null} />
+              <SourceFinding key={`${source.provider}:${source.product ?? ""}`} row={row} source={source} product={null} />
             ))}
             {(row.other_products ?? []).length > 0 && (
               <h3 className="content-compact font-medium">{t_i18n("Other products on this device")}</h3>
             )}
             {(row.other_products ?? []).flatMap((other) =>
               sourcesByState(other.sources).map((source) => (
-                <SourceFinding key={`other:${other.product ?? ""}:${source.provider}`} source={source} product={other.product} />
+                <SourceFinding key={`other:${other.product ?? ""}:${source.provider}`} row={row} source={source} product={other.product} />
               )),
             )}
           </div>

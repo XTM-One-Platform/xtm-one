@@ -281,9 +281,6 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
     products = list(case_products)
     product = finding_product(finding)
     entry = _source_entry(finding, product)
-    seen = finding.get("last_seen_at")
-    if seen and (row["last_seen"] is None or str(seen) > str(row["last_seen"])):
-        row["last_seen"] = seen
     _merge_score(
         row,
         severity=finding.get("severity"),
@@ -324,6 +321,25 @@ def _sub_state(sub: Mapping[str, Any]) -> str:
 
 def _newest(sources: Iterable[Mapping[str, Any]]) -> str | None:
     return max((str(s["last_seen"]) for s in sources if s.get("last_seen")), default=None)
+
+
+def device_seen(row: Mapping[str, Any]) -> str | None:
+    """When the sources of a row last saw the device (pure).
+
+    The last listing of a finding is a sighting, except once its source stopped listing one of the device's findings
+    with no proof of a fix (#6632): that source lists a silent device for weeks, so only the device's last contact
+    counts, and nothing when it is not known.
+    """
+    sources = [*(row.get("sources") or ())]
+    for other in row.get("other_products") or ():
+        sources.extend(other.get("sources") or ())
+    contacts: dict[str, str] = {}
+    for source in sources:
+        if source["state"] == "not_proven":
+            contact = str(source.get("returned_at") or source.get("silent_since") or "")
+            contacts[source["provider"]] = max(contact, contacts.get(source["provider"], ""))
+    listed = [str(s["last_seen"]) for s in sources if s.get("last_seen") and s["provider"] not in contacts]
+    return max([*listed, *(c for c in contacts.values() if c)], default=None)
 
 
 def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
@@ -1007,6 +1023,9 @@ def fold(
         # does one that stopped listing it with no proof of a fix (#6632).
         if any(s["state"] != "fixed" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
+        sighting = device_seen(row)
+        if sighting and (row["last_seen"] is None or sighting > str(row["last_seen"])):
+            row["last_seen"] = sighting
         checked = None
         if led_by_checks:
             row["aliases"] = sorted({n for n in names if n != _key(row["name"])})

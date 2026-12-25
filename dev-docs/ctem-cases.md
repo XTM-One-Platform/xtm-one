@@ -1843,7 +1843,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `exposure-findings.md`: its source entry reads `not_proven` with
   `silent_since` or `returned_at`, never open nor fixed; only a version at or
   above the fix read since its last listing settles it, and the case is not
-  closable), `fix_unknown` (a version is read, no fix
+  closable; the row's `last_seen` is then the device's last contact, or empty
+  when it is not known, never that source's last listing), `fix_unknown` (a version is read, no fix
   is known for that product or platform), `no_data` (no source reads the
   product on the device: not in the inventory, silent past `SILENT_DAYS`, or no
   source reports it), `accepted` (a valid per-device acceptance of the case's

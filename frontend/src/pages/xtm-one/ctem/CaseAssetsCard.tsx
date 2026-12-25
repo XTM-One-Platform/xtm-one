@@ -46,6 +46,7 @@ import {
   assetLine,
   closingCounts,
   exposingProduct,
+  lastDateLabel,
   otherProductsByState,
   rowProviders,
   shortReason,
@@ -96,7 +97,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Fixed version")} value={s.fixed_version ?? row.fixed_version} />
       <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[s.state])} />
       <TipFact label={t_i18n("First seen")} value={date(s.first_seen)} />
-      <TipFact label={t_i18n("Last seen")} value={date(s.last_seen)} />
+      <TipFact label={t_i18n(lastDateLabel(row, s))} value={date(s.last_seen)} />
     </dl>
   );
   // The product that makes the row exposed comes first, then the case product's sources, then the device's others.
