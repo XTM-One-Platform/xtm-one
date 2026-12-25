@@ -20071,6 +20071,7 @@
   "{threshold}, scope default": "{threshold}, valor por defecto del alcance",
   "{threshold}, set by the prioritization policy": "{threshold}, fijado por la política de priorización",
   "None: no inventory link reaches a primary asset": "Ninguno: ningún vínculo del inventario alcanza un activo primario",
+  "None counted: several assets share this name": "Ninguno contabilizado: varios activos comparten este nombre",
   "group {group}": "grupo {group}",
   "Primary assets named": "Activos primarios nombrados",
   "{primary} (role: {roles})": "{primary} (rol: {roles})",
