@@ -4936,7 +4936,14 @@
 </ul>
 <p>The simplest setup, three steps: create the departments (or create them from the org-unit groups), add one group rule per team group with the most specific group first (<code>Product Management</code> above <code>Engineering</code>), save and <code>Apply the mapping to history</code>. The page's <code>How does it work?</code> panel and the <code>?</code> next to each field say the same in place.</p>
 <p>The department is recorded with each trace and each daily aggregate when the usage happens, so a person who changes team never moves their past usage, and the figures survive the trace purge. When the first department is created, the usage stored until then is resolved from that mapping once, in the background (the card says how far it got). A later change of the mapping applies to new usage only; <code>Apply the mapping to history</code> resolves every stored usage again from the current mapping, and is recorded in the audit log.</p>
-<p>The usage of a trace with no user of its own counts for the person behind it: the identity an assignment run acts as, the person a sub-agent's parent trace counts for, the conversation's owner, or the agent's owner for a webhook or a channel bot. The group's kind (<code>Org unit</code>, <code>Access list</code>, <code>Distribution list</code>, or <code>Not classified</code>, set on the group's page) lets the analytics list org units apart from access and distribution lists.</p>
+<p><strong>An agent's cost counts for its owner's department</strong>, whoever uses the agent and however it is started, company-managed agents included: the department that owns an agent carries its whole cost, as its owner carries its quota (see <a href="../../administration/users-and-groups/">Who pays for an agent</a>).</p>
+<ul>
+<li>A consulted agent or a sub-agent counts for its own owner.</li>
+<li>An owner with no department makes the usage <code>Unassigned</code>, never the user's department.</li>
+<li>The General Assistant and the built-in agents have no owner to charge: their usage counts for the department of the person who uses them, or, when no person acts (a scheduled run, a webhook), for the cost department an administrator set on the built-in agent or its fleet. A cost department set on any other agent or fleet is kept but not applied.</li>
+<li>A transfer never moves past cost. <code>Apply the mapping to history</code> counts past usage for the owner at the time of the usage, read from the audit log (which keeps the owner transfers of agents past its retention) and from the account deactivations. An agent with no transfer on record counts for its owner of today; so does usage older than a transfer whose entry an earlier version already purged, or that was deleted with the account of the administrator who made it. The daily aggregates of a day whose traces are purged count a transfer of that day for the former owner.</li>
+</ul>
+<p>Who used an agent stays readable: the user dimension does not change. The usage of a trace with no user of its own counts for the person behind it: the identity an assignment run acts as, the person a sub-agent's parent trace counts for, the conversation's owner, or the agent's owner for a webhook or a channel bot. The group's kind (<code>Org unit</code>, <code>Access list</code>, <code>Distribution list</code>, or <code>Not classified</code>, set on the group's page) lets the analytics list org units apart from access and distribution lists.</p>
 <p>The mapping is also available from the API (administrators): <code>GET</code> and <code>PUT /api/v1/insights/departments</code>, <code>GET /api/v1/insights/departments/preview</code>, <code>POST /api/v1/insights/departments/directory</code> (<code>{"entries": [{"email", "department"}]}</code>) and <code>POST /api/v1/insights/departments/history</code>. <code>GET /api/v1/insights/analytics/export</code> returns the CSV of an analytics read - the analytics tool's arguments as query parameters - for a spreadsheet or a warehouse load.</p>
 <h3 id="models-without-a-price">Models without a price</h3>
 <p>A trace of a model with no price is stored without a cost, and every cost total leaves it out. Once a day, the administrators are told in the notification bell of the models the last 7 days of traces ran on without a price, once per model. Add the price in <code>Settings → Observability → Model pricing</code> with the date it applies from, then reprice with <code>Only from the price's effective date</code> to fill the cost of the traces since that date.</p>
@@ -5084,7 +5091,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 14:28:31 UTC"><span class="timeago" datetime="2026-12-09T14:28:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 14:28:31 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 19:02:41 UTC"><span class="timeago" datetime="2026-12-25T19:02:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 19:02:41 UTC">2026-12-25</span>
   </span>
 
     
@@ -5111,6 +5118,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
+          
+          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
+        </a>
       
         <a href="https://github.com/fred-lr" class="md-author" title="@fred-lr">
           
