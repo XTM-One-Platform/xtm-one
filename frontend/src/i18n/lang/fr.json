@@ -25065,6 +25065,7 @@
   "Re-running": "Relance en cours",
   "Could not re-run this run: {reason}": "Impossible de relancer cette exécution : {reason}",
   "Ended {time}": "Terminée {time}",
+  "Last failure seen: {date}": "Dernier échec constaté : {date}",
   "Partner task": "Tâche partenaire",
   "External reference": "Référence externe",
   "This work item could not be shown.": "Cet élément de travail ne peut pas être affiché.",
