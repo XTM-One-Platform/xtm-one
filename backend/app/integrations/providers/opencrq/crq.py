@@ -87,6 +87,11 @@ _CHANGE_GROUP_KINDS = (
 _CHANGE_GROUP_PAGE = 25
 _CHANGE_GROUP_PAGE_MAX = 100
 _CHANGE_DIRECTIONS = {"up": "raises loss", "down": "lowers loss", "none": "model only"}
+#: The category of the figures the engine computed. Every other category is an input of the run,
+#: a model setting included: OpenCRQ gives both a ``balance`` moment, so the moment does not tell.
+_COMPUTED_CATEGORY = "run-results"
+#: The sentence OpenCRQ sets on the ALE when the changes it lists do not explain its move.
+_UNATTRIBUTED_SENTENCE = "unattributed-change"
 
 
 def _parse_moment(value: str, *, end_of_day: bool = False) -> datetime | None:
@@ -508,15 +513,26 @@ def _fmt_change_value(value: Any, fmt: str) -> str:
     return _one_line(value, 120)
 
 
-def _fmt_change_moment(given: dict[str, Any] | None) -> str:
-    moment = given or {}
+def _is_computed_figure(event: dict[str, Any]) -> bool:
+    return event.get("category") == _COMPUTED_CATEGORY
+
+
+def _is_unattributed(event: dict[str, Any]) -> bool:
+    return (event.get("sentence") or {}).get("key") == _UNATTRIBUTED_SENTENCE
+
+
+def _fmt_change_moment(event: dict[str, Any], *, inputs_listed: bool) -> str:
+    """When a change happened; a ``balance`` is a difference between the two runs with no time of its own."""
+    moment = event.get("moment") or {}
     kind = moment.get("kind")
     if kind == "recorded":
         return f"recorded at {moment.get('at')}"
     if kind == "run":
         return f"at run {moment.get('runId')}"
     if kind == "balance":
-        return "Monte Carlo balance of the two runs"
+        if not _is_computed_figure(event):
+            return "changed between the two runs"
+        return "computed by the engine" + (", a consequence of the changes listed" if inputs_listed else "")
     return "moment not stated"
 
 
@@ -528,7 +544,7 @@ def _fmt_change_item(given: dict[str, Any] | None) -> str:
     return f"{_one_line(item.get('kind'), 40, 'item')} {name}"
 
 
-def _fmt_change_event(event: dict[str, Any]) -> str:
+def _fmt_change_event(event: dict[str, Any], *, inputs_listed: bool) -> str:
     direction = _CHANGE_DIRECTIONS.get(str(event.get("direction")), "direction not stated")
     line = (
         f"- [{_one_line(event.get('category'), 40, 'uncategorised')}] {direction}: "
@@ -538,7 +554,9 @@ def _fmt_change_event(event: dict[str, Any]) -> str:
     if values:
         fmt = str(values.get("format") or "")
         line += f": {_fmt_change_value(values.get('before'), fmt)} -> {_fmt_change_value(values.get('after'), fmt)}"
-    line += f" ({_fmt_change_moment(event.get('moment'))})"
+    line += f" ({_fmt_change_moment(event, inputs_listed=inputs_listed)})"
+    if _is_unattributed(event):
+        line += "; not attributed: no recorded input, model or estate change explains this move"
     group = event.get("group")
     if group:
         bands = ", ".join(
@@ -566,14 +584,22 @@ def _fmt_run_changes(changes: dict[str, Any]) -> str:
         header.append(f"  Runs in the window, both included: {len(window)}")
     events = changes.get("events") or []
     if not events:
-        header.append(
-            "  No change event between these runs: the difference in their figures is the Monte Carlo balance only."
-        )
+        header.append("  OpenCRQ lists no difference between these two runs.")
         return "\n".join(header)
-    if all((e.get("moment") or {}).get("kind") == "balance" for e in events):
+    inputs_listed = not all(_is_computed_figure(e) for e in events)
+    if any(_is_unattributed(e) for e in events):
         header.append(
-            "  No input, model or estate change between these runs: every event below is the "
-            "Monte Carlo balance of the two runs."
+            "  OpenCRQ could not attribute the ALE move: no recorded input, model or estate change explains it. "
+            + (
+                "The changes listed below do not account for it."
+                if inputs_listed
+                else "It lists no such change between these runs."
+            )
+        )
+    elif not inputs_listed:
+        header.append(
+            "  OpenCRQ lists no input, model or estate change between these runs, only figures the engine "
+            "computed, and flags no unattributed ALE move (it flags one above 0.1% when both runs have an ALE)."
         )
     groups = [e for e in events if e.get("group")]
     notes = []
@@ -584,7 +610,7 @@ def _fmt_run_changes(changes: dict[str, Any]) -> str:
         )
     return _quarantined(
         "\n".join(header) + f"\nEvents ({len(events)}; direction on the loss side):",
-        "\n".join(_fmt_change_event(e) for e in events),
+        "\n".join(_fmt_change_event(e, inputs_listed=inputs_listed) for e in events),
         "CRQ run changes (item labels)",
         *notes,
     )
@@ -1641,7 +1667,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 "Explain what moved an OpenCRQ risk scenario's figures (vulnerability, TEF, "
                 "loss, ALE) between two CRQ runs: each change event (threat weighting, model "
                 "setting, control, technique coverage, findings, assets, TEF input) with its "
-                "before and after values, or that the move is the Monte Carlo balance only. "
+                "before and after values, and whether OpenCRQ could not attribute the ALE move to them. "
                 "Defaults to the latest run against the one before it."
             ),
             input_schema={
