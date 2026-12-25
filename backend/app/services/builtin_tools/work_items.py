@@ -519,6 +519,8 @@ def _full_item_text(
                 + (
                     ["This agent has no tool that reads a file's content, so it cannot open them here."]
                     if registered
+                    else ["They belong to another person's fleet: named here, never opened."]
+                    if it.get("oversight_read")
                     else []
                 )
             )
@@ -1959,7 +1961,9 @@ def build_work_item_tools(
 
         await work_item_note_steering.mark_seen(_own_run_ids(), item_id=item.get("id") or work_item_id)
         refs, gone = await work_item_file_refs(item)
-        registered = register_work_item_files(file_context, refs)
+        # An item read through an administrator's oversight alone names its files and opens none: a file
+        # of another person's conversation stays behind the audited break-glass access.
+        registered = register_work_item_files(None if item.get("oversight_read") else file_context, refs)
         return ToolResult(
             tool_call_id="",
             content=_full_item_text(item, refs, gone, registered, _own_run_ids(), offset, max_chars, field),

@@ -73,10 +73,12 @@ from app.services.company_managed_writes import (
     access_of,
     coordination_admits,
     load_coordination_access,
+    person_writer,
     refuse_company_managed_write,
     refuse_restricted_write,
     restricted_governors,
 )
+from app.services.fleet_oversight import agent_oversees_fleets, audit_oversight_write, fleet_states_clause
 from app.services.ownership_scope import ownership_clause
 
 logger = logging.getLogger(__name__)
@@ -2174,8 +2176,14 @@ def serialize_state(state: SharedState, *, now: datetime | None = None) -> dict:
 def _visible_clause(
     user_uuid: uuid.UUID | None,
     workspace_ids: Sequence[uuid.UUID] | None = None,
+    *,
+    oversight: bool = False,
 ):
     """Visibility: own + company-managed + workspace-shared.
+
+    *oversight* adds the entries of every fleet, for an administrator's read or
+    an agent's acting for one (``services/fleet_oversight.py``). A write's key
+    lookup never passes it: a key resolves to the caller's own entry.
 
     The workspace tier is what makes a workspace a SHARED container: a
     row an agent wrote in a workspace is visible to everyone who can see that
@@ -2213,6 +2221,8 @@ def _visible_clause(
         tiers.append(and_(SharedState.user_id == user_uuid, unfiled))
     if workspace_ids:
         tiers.append(and_(SharedState.workspace_id.in_(list(workspace_ids)), shown))
+    if oversight:
+        tiers.append(fleet_states_clause())
     return or_(*tiers)
 
 
@@ -2239,7 +2249,7 @@ def _deletable_clause(
     would be removing state other agents are acting on.
     """
     if is_admin:
-        return _visible_clause(user_uuid, writable_workspace_ids)
+        return _visible_clause(user_uuid, writable_workspace_ids, oversight=True)
     tiers = []
     if user_uuid is not None:
         tiers.append(and_(SharedState.user_id == user_uuid, SharedState.workspace_id.is_(None)))
@@ -2382,8 +2392,13 @@ async def get_state(
     key: str,
     reader: CompanyManagedWriter | None = None,
     prefer_workspace_id: uuid.UUID | None = None,
+    oversight: bool = False,
 ) -> dict | None:
     """Fetch a shared-state entry by its exact key (visible scope).
+
+    *oversight*: when the reader's own tiers hold no such key, an agent acting
+    for an administrator reads the newest entry of any fleet under it, marked
+    ``read_only`` and ``oversight_read``. The caller's own entry always wins.
 
     *prefer_workspace_id*: the acting agent's home fleet workspace, whose row
     wins over the caller's own unfiled one (#3607, :func:`_visible_state_query`).
@@ -2403,15 +2418,22 @@ async def get_state(
         lookup = _visible_state_query(uid, key, readable, reader, prefer_workspace_id)
         state = (await db.execute(lookup)).scalars().first()
         if state is None:
-            return None
+            if not oversight or not agent_oversees_fleets(reader):
+                return None
+            newest = select(SharedState).where(SharedState.key == key, fleet_states_clause())
+            overseen = (await db.execute(newest.order_by(SharedState.updated_at.desc()).limit(1))).scalars().first()
+            return {**serialize_state(overseen), "read_only": True, "oversight_read": True} if overseen else None
         if reader is None:
             return serialize_state(state)
         access = await _governor_access(db, reader, state)
     return {**serialize_state(state), "read_only": _read_only(reader, state, access)}
 
 
-async def get_state_by_id(*, user_id: str | None, state_id: str) -> dict | None:
-    """Fetch one visible shared-state entry by its UUID (for the REST surface)."""
+async def get_state_by_id(*, user_id: str | None, state_id: str, oversight: bool = False) -> dict | None:
+    """Fetch one visible shared-state entry by its UUID (for the REST surface).
+
+    *oversight*: an administrator, who reads the entries of every fleet.
+    """
     from app.core.database import async_session
 
     sid = safe_uuid(state_id)
@@ -2420,9 +2442,8 @@ async def get_state_by_id(*, user_id: str | None, state_id: str) -> dict | None:
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, readable)))
-        ).scalar_one_or_none()
+        visible = _visible_clause(uid, readable, oversight=oversight)
+        state = (await db.execute(select(SharedState).where(SharedState.id == sid, visible))).scalar_one_or_none()
     return serialize_state(state) if state else None
 
 
@@ -2470,8 +2491,12 @@ async def list_states(
     scope=None,
     sort: str | None = None,
     direction: str | None = None,
+    oversight: bool = False,
 ) -> list[dict]:
     """List visible shared-state entries.
+
+    *oversight*: an administrator's own list, with the entries of every fleet;
+    an agent *reader* acting for an administrator gets them by itself.
 
     ``key_prefix`` keeps one namespace's entries, applied before the page is
     cut so a namespaced tool never loses its own entries behind newer ones.
@@ -2507,7 +2532,8 @@ async def list_states(
         return []
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
-        query = select(SharedState).where(_visible_clause(uid, readable))
+        overseen = agent_oversees_fleets(reader)
+        query = select(SharedState).where(_visible_clause(uid, readable, oversight=oversight or overseen))
         if _narrows(reader):
             query = query.where(not_(_narrowed_clause(reader, READ)))
         for clause in (
@@ -2541,10 +2567,15 @@ async def list_states(
             if _narrows(reader)
             else {}
         )
+        own_ids: set[uuid.UUID] = {s.id for s in states}
+        if overseen and states:
+            # An entry read through the oversight alone is never the agent's to write.
+            own_tiers = select(SharedState.id).where(SharedState.id.in_(own_ids), _visible_clause(uid, readable))
+            own_ids = set((await db.execute(own_tiers)).scalars().all())
     return [
         {
             **serialize_state(s, now=now),
-            "read_only": _read_only(reader, s, access_of(policies, s.owner_agent_id)),
+            "read_only": s.id not in own_ids or _read_only(reader, s, access_of(policies, s.owner_agent_id)),
         }
         for s in states
     ]
@@ -2562,6 +2593,7 @@ async def count_states(
     scope=None,
     reader: CompanyManagedWriter | None = None,
     key_prefix: str | None = None,
+    oversight: bool = False,
 ) -> int:
     """Count shared-state entries matching the filters (single COUNT(*)).
 
@@ -2586,7 +2618,11 @@ async def count_states(
         return 0
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
-        visible_scope = _deletable_clause(uid, is_admin, writable) if deletable_only else _visible_clause(uid, readable)
+        visible_scope = (
+            _deletable_clause(uid, is_admin, writable)
+            if deletable_only
+            else _visible_clause(uid, readable, oversight=oversight or agent_oversees_fleets(reader))
+        )
         query = select(func.count()).select_from(SharedState).where(visible_scope)
         if _narrows(reader):
             query = query.where(not_(_narrowed_clause(reader, READ)))
@@ -2614,6 +2650,7 @@ async def count_states_by_owner(
     stale_only: bool = False,
     ownership: str | None = None,
     scope=None,
+    oversight: bool = False,
 ) -> list[tuple[str | None, int]]:
     """``(owner_agent_id, count)`` of the visible entries matching the filters.
 
@@ -2634,7 +2671,7 @@ async def count_states_by_owner(
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
         total = func.count().label("total")
-        query = select(SharedState.owner_agent_id, total).where(_visible_clause(uid, readable))
+        query = select(SharedState.owner_agent_id, total).where(_visible_clause(uid, readable, oversight=oversight))
         for clause in (
             _search_clause(search),
             _status_clause(status),
@@ -2709,8 +2746,15 @@ async def bulk_delete_states(
         # the TOCTOU window). Sum the real per-batch rowcounts so the reported
         # total reflects what was actually removed, not merely what was targeted.
         deleted = 0
+        writer = person_writer(is_admin=is_admin, user_id=uid)
         for start in range(0, len(target_ids), 1000):
             batch = target_ids[start : start + 1000]
+            if writer.administrator_id is not None:
+                others = select(SharedState).where(
+                    SharedState.id.in_(batch), deletable, SharedState.user_id != writer.administrator_id
+                )
+                for state in (await db.execute(others)).scalars().all():
+                    await _audit_oversight(db, writer, state, "delete")
             result = await db.execute(delete(SharedState).where(SharedState.id.in_(batch), deletable))
             deleted += result.rowcount or 0
         await db.commit()
@@ -3699,11 +3743,11 @@ async def resolve_state_by_id(
     now = datetime.now(UTC)
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, writable)))
-        ).scalar_one_or_none()
+        scope = _visible_clause(uid, writable, oversight=writer.administrator_id is not None)
+        state = (await db.execute(select(SharedState).where(SharedState.id == sid, scope))).scalar_one_or_none()
         if state is None or await _gate_write(db, writer, state, "resolve") is None:
             return None
+        await _audit_oversight(db, writer, state, "resolve")
         state.status = SHARED_STATE_RESOLVED_STATUS
         state.resolved_at = now
         if note:
@@ -4355,8 +4399,24 @@ async def delete_state(
     return True
 
 
+async def _audit_oversight(db: AsyncSession, writer: CompanyManagedWriter, state: SharedState, action: str) -> None:
+    """One audit row when an administrator in person writes another person's entry."""
+    await audit_oversight_write(
+        db,
+        writer,
+        action=action,
+        entity_type="shared_state",
+        entity_id=state.id,
+        entity_name=state.label or state.key,
+        owner_id=state.user_id,
+        summary=f"Administrator {action} of shared state {state.key}",
+    )
+
+
 async def delete_state_by_id(*, user_id: str | None, state_id: str, writer: CompanyManagedWriter) -> bool:
     """Delete a shared-state entry the caller may write, by its UUID.
+
+    An administrator in person deletes an entry of any fleet, audited.
 
     Raises :class:`CompanyManagedWriteRefusedError` for a company-managed entry
     *writer* may only read.
@@ -4369,11 +4429,11 @@ async def delete_state_by_id(*, user_id: str | None, state_id: str, writer: Comp
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(select(SharedState).where(SharedState.id == sid, _visible_clause(uid, writable)))
-        ).scalar_one_or_none()
+        scope = _visible_clause(uid, writable, oversight=writer.administrator_id is not None)
+        state = (await db.execute(select(SharedState).where(SharedState.id == sid, scope))).scalar_one_or_none()
         if state is None or await _gate_write(db, writer, state, "delete") is None:
             return False
+        await _audit_oversight(db, writer, state, "delete")
         await db.delete(state)
         await db.commit()
     return True
