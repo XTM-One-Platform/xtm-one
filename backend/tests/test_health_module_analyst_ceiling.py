@@ -64,8 +64,19 @@ class _Ledger:
         self.refuse = refuse
         self.reserved: list[tuple[int, Decimal, int]] = []
         self.booked: list[dict] = []
+        self.first_calls: list[bool] = []
+        #: How many asks answer that other rounds' calls are in the way.
+        self.held_for = 0
+        #: How many bookings fail before one goes through.
+        self.book_failures = 0
 
-    async def reserve(self, db, settings, *, now, tokens, cost, cycle_tokens_used=0):
+    async def reserve(
+        self, db, settings, *, now, tokens, cost, hold_id, run_id=None, first_call=False, cycle_tokens_used=0
+    ):
+        self.first_calls.append(first_call)
+        if self.held_for > 0:
+            self.held_for -= 1
+            return mab.CEILING_HELD
         if self.refuse:
             return self.refuse
         self.reserved.append((tokens, cost, cycle_tokens_used))
@@ -73,6 +84,13 @@ class _Ledger:
 
     async def book(self, db, **kw):
         self.booked.append(kw)
+        if self.book_failures > 0:
+            self.book_failures -= 1
+            raise RuntimeError("database down")
+
+
+#: Sessions open right now, and the seconds slept: a wait holds no session.
+OPEN_SESSIONS: list[int] = [0]
 
 
 @asynccontextmanager
@@ -80,10 +98,23 @@ async def _session():
     async def _noop():
         return None
 
-    yield SimpleNamespace(commit=_noop, rollback=_noop)
+    OPEN_SESSIONS[0] += 1
+    try:
+        yield SimpleNamespace(commit=_noop, rollback=_noop)
+    finally:
+        OPEN_SESSIONS[0] -= 1
 
 
-def _wrapped(monkeypatch, ledger: _Ledger, *, inner=None, price=PRICE) -> mac.ModuleAnalystCeilingLLM:
+class _Sleeper:
+    def __init__(self) -> None:
+        self.slept: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        assert OPEN_SESSIONS[0] == 0, "a session is open while the round waits"
+        self.slept.append(seconds)
+
+
+def _wrapped(monkeypatch, ledger: _Ledger, *, inner=None, price=PRICE, sleep=None) -> mac.ModuleAnalystCeilingLLM:
     monkeypatch.setattr(mab, "reserve", ledger.reserve)
     monkeypatch.setattr(mab, "book", ledger.book)
 
@@ -108,6 +139,7 @@ def _wrapped(monkeypatch, ledger: _Ledger, *, inner=None, price=PRICE) -> mac.Mo
         price_resolver=_price,
         settings_loader=_settings,
         clock=lambda: T0,
+        sleep=sleep or _Sleeper(),
     )
 
 
@@ -121,7 +153,7 @@ async def test_a_call_reserves_its_worst_case_then_books_the_real_usage(monkeypa
     assert response.content == "ok"
     (tokens, _cost, used_before) = ledger.reserved[0]
     assert tokens == 201 + 1000 and used_before == 0
-    assert ledger.booked[0]["reserved_tokens"] == tokens and ledger.booked[0]["spent_tokens"] == 120
+    assert ledger.booked[0]["spent_tokens"] == 120
     assert ledger.booked[0]["spent_cost"] == Decimal("0.12")
     # The run's cycle counter follows the real usage, not the reservation.
     assert llm.cycle_tokens_used == 120
@@ -191,8 +223,46 @@ async def test_a_failed_call_books_its_reserved_worst_case(monkeypatch):
     llm = _wrapped(monkeypatch, ledger, inner=_Inner(fail=True))
     with pytest.raises(RuntimeError):
         await llm.chat(MESSAGES, max_tokens=1000)
-    booked = ledger.booked[0]
-    assert booked["spent_tokens"] == booked["reserved_tokens"] and booked["spent_cost"] == booked["reserved_cost"]
+    (tokens, cost, _used) = ledger.reserved[0]
+    assert (ledger.booked[0]["spent_tokens"], ledger.booked[0]["spent_cost"]) == (tokens, cost)
+
+
+async def test_a_call_waits_for_other_rounds_calls_then_goes_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6606: room only held by a call in flight is waited for, with no session open."""
+    ledger, inner, sleep = _Ledger(), _Inner(), _Sleeper()
+    ledger.held_for = 3
+    llm = _wrapped(monkeypatch, ledger, inner=inner, sleep=sleep)
+    response = await llm.chat_stream_with_tools(MESSAGES, None, max_tokens=1000)
+    assert (response.content, inner.calls, llm.refusal) == ("ok", 1, None)
+    assert sleep.slept == [mac.HOLD_POLL_SECONDS] * 3
+    # Only the first call of the process may release what an earlier process of the run held.
+    await llm.chat(MESSAGES, max_tokens=1000)
+    assert ledger.first_calls == [True] * 4 + [False]
+
+
+async def test_a_wait_without_room_ends_in_the_refusal_and_is_bounded_for_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger, inner, sleep = _Ledger(), _Inner(), _Sleeper()
+    ledger.held_for = 1_000_000
+    llm = _wrapped(monkeypatch, ledger, inner=inner, sleep=sleep)
+    response = await llm.chat(MESSAGES, max_tokens=1000)
+    assert (inner.calls, response.stop_reason) == (0, mac.REFUSED_STOP_REASON)
+    assert llm.refusal == mab.REFUSED_CEILING_REACHED
+    assert sum(sleep.slept) == mac.MAX_HOLD_WAIT
+    # The bound is the run's: a second call does not wait again.
+    await llm.chat(MESSAGES, max_tokens=1000)
+    assert sum(sleep.slept) == mac.MAX_HOLD_WAIT
+
+
+async def test_a_booking_that_fails_is_tried_again_on_the_same_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _Ledger()
+    ledger.book_failures = 1
+    llm = _wrapped(monkeypatch, ledger)
+    await llm.chat(MESSAGES, max_tokens=1000)
+    assert [kw["again"] for kw in ledger.booked] == [False, True]
+    assert ledger.booked[0]["hold_id"] == ledger.booked[1]["hold_id"]
+    assert llm.cycle_tokens_used == 120
 
 
 async def test_the_wrapper_reads_through_to_the_provider(monkeypatch):

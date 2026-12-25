@@ -76,7 +76,8 @@ class HealthFindingRecommendation(Base):
 class HealthModuleCheckReport(Base):
     """One module checker round on one registration: every check with its verdict (#101 S15c, section 13.6).
 
-    One row per cycle; a second ``record_module_check_report`` in the cycle replaces it.
+    One row per cycle: each ``record_module_check_report`` adds its verdicts by check id, and the
+    server adds the checks never reported once the cycle is closed (``check_reports.complete_report``).
     No foreign key, as :class:`HealthFindingRecommendation`.
     """
 
@@ -101,7 +102,8 @@ class HealthModuleCheckReport(Base):
     warned: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default=sa.text("0"))
     failed: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default=sa.text("0"))
     not_run: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default=sa.text("0"))
-    #: ``[{"id", "verdict", "evidence", "recommendation", "reason", "finding_id"}]``.
+    #: ``[{"id", "verdict", "evidence", "recommendation", "reason", "finding_id"}]``;
+    #: ``stopped_by`` on a check the server recorded as not run.
     checks: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=sa.text("'[]'::jsonb")
     )

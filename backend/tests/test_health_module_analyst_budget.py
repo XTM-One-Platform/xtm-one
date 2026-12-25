@@ -127,14 +127,22 @@ def test_a_stored_value_written_before_s14b_still_reads_with_the_defaults():
 async def test_a_cleared_ceiling_refuses_before_any_lock(field):
     settings = HealthModuleAnalystSettings(**{field: None})
     db = SimpleNamespace()  # any lock attempt would fail on this stub
-    refusal = await mab.reserve(db, settings, now=datetime.now(UTC), tokens=1, cost=Decimal("0.01"))
+    refusal = await mab.reserve(
+        db, settings, now=datetime.now(UTC), tokens=1, cost=Decimal("0.01"), hold_id=uuid.uuid4()
+    )
     assert refusal == mab.REFUSED_CEILING_NOT_SET
 
 
 async def test_a_call_past_the_cycle_cap_refuses_before_any_lock():
     settings = HealthModuleAnalystSettings(cycle_tokens=1_000)
     refusal = await mab.reserve(
-        SimpleNamespace(), settings, now=datetime.now(UTC), tokens=600, cost=Decimal(0), cycle_tokens_used=500
+        SimpleNamespace(),
+        settings,
+        now=datetime.now(UTC),
+        tokens=600,
+        cost=Decimal(0),
+        hold_id=uuid.uuid4(),
+        cycle_tokens_used=500,
     )
     assert refusal == mab.REFUSED_CYCLE_CEILING_REACHED
 
