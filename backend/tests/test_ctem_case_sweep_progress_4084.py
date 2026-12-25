@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#4084: the parked-signal recheck never starves the case sweep.
+"""#4084: the case sweep always moves on, whatever the work before it spent.
 
-* the recheck gets its own share of the pass budget (:data:`RECHECK_BUDGET_SHARE` of the time left);
-* the sweep runs at least one step per call, even when everything before it spent the budget, so its
+* #6628: the parked-signal recheck is a pass of its own: the sweep never calls it, so its steps have
+  the whole budget;
+* the sweep runs at least one step per call, even when the catch-up before it spent the budget, so its
   cursor moves on every call and over :data:`SWEEP_STEPS` calls every step runs;
 * ``catch_up`` with a deadline already past returns without any read or ask;
 * a sweep stopped before its first step (``stopped_at_step`` 0) is still logged;
@@ -50,11 +51,11 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
-    """``_case_sweep`` with a recheck that ignores its deadline and spends the whole pass budget."""
+    """``_case_sweep`` with a catch-up that ignores its deadline and spends the whole pass budget."""
     from app.core import database
     from app.services import coordination_retention, ctem_case_routing, ctem_scope_gate_store
 
-    state: dict[str, Any] = {"ran": [], "recheck_deadlines": [], "released": 0}
+    state: dict[str, Any] = {"ran": [], "rechecks": 0, "released": 0, "catch_up_seconds": 0.06}
 
     async def not_paused() -> bool:
         return False
@@ -65,42 +66,40 @@ def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     async def release() -> None:
         state["released"] += 1
 
-    async def catch_up(**_kw: Any) -> int:
+    async def greedy_catch_up(**_kw: Any) -> int:
+        # A backlog that holds the catch-up past the whole pass budget, whatever deadline it was given.
+        time.sleep(state["catch_up_seconds"])
         return 0
 
     async def retention() -> dict[str, int]:
         return {"ctem_signal_unmatched_days": 0}
 
-    async def greedy_recheck(_db: Any, **kw: Any) -> dict[str, int]:
-        state["recheck_deadlines"].append(kw["deadline"])
-        # A backlog that holds the recheck past the whole pass budget, whatever deadline it was given.
-        time.sleep(state["recheck_seconds"])
-        return {"deferred": 499, "to_validate": 1}
+    async def recheck(_db: Any, **_kw: Any) -> dict[str, int]:
+        state["rechecks"] += 1
+        return {}
 
     monkeypatch.setattr(passes, "_paused", not_paused)
     monkeypatch.setattr(loop, "sweep_due", due)
     monkeypatch.setattr(loop, "release_sweep_slot", release)
-    monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
+    monkeypatch.setattr(ctem_case_routing, "catch_up", greedy_catch_up)
     monkeypatch.setattr(coordination_retention, "effective_coordination_retention", retention)
-    monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", greedy_recheck)
+    monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck)
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     _steps(monkeypatch, state["ran"])
-    state["recheck_seconds"] = 0.06
     return state
 
 
-def test_the_recheck_gets_a_share_of_the_time_left_never_the_whole_budget() -> None:
-    assert passes.recheck_deadline(120.0, now=100.0) == pytest.approx(100.0 + 20.0 * passes.RECHECK_BUDGET_SHARE)
-    assert passes.recheck_deadline(120.0, now=100.0) < 120.0
-    # Past the deadline: the recheck's deadline is already past too.
-    assert passes.recheck_deadline(90.0, now=100.0) <= 100.0
+async def test_the_sweep_never_waits_for_the_parked_recheck(world: dict[str, Any]) -> None:
+    world["catch_up_seconds"] = 0.0
+    await passes._case_sweep(time.monotonic() + 5)
+    assert world["rechecks"] == 0
+    assert world["ran"]
 
 
-async def test_a_recheck_that_spends_the_budget_still_lets_one_sweep_step_run(world: dict[str, Any]) -> None:
+async def test_a_catch_up_that_spends_the_budget_still_lets_one_sweep_step_run(world: dict[str, Any]) -> None:
     started = time.monotonic()
     await passes._case_sweep(started + 0.05)
     assert len(world["ran"]) == 1
-    assert world["recheck_deadlines"][0] < started + 0.05
     # The sweep stopped past its deadline after its one step: the slot is given back for the next cycle.
     assert world["released"] == 1
 
@@ -199,7 +198,7 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch.setattr(ctem_decision_groups, "consolidate", nothing)
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", nothing)
     monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", nothing)
-    world["recheck_seconds"] = 0.0
+    world["catch_up_seconds"] = 0.0
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)
     assert any(
@@ -215,7 +214,7 @@ async def test_a_sweep_stopped_before_its_first_step_is_logged(
         return {"opened": 0, "stopped_at_step": 0, "steps_done": 0}
 
     monkeypatch.setattr(loop, "sweep", stopped_at_zero)
-    world["recheck_seconds"] = 0.0
+    world["catch_up_seconds"] = 0.0
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)
     assert any(

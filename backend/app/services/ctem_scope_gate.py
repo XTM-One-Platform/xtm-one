@@ -341,10 +341,13 @@ class ScenarioIndex:
 
     ``connected`` says whether OpenCRQ was read for this decision; ``note``
     says why not when it was not (the decision record names it).
+    ``unanswered`` (#6628): OpenCRQ is connected and did not answer, whole
+    (``connected`` false) or in part (``connected`` true, some scenarios missing).
     """
 
     connected: bool = False
     note: str = "OpenCRQ not read"
+    unanswered: bool = False
     by_asset_id: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
     by_asset_name: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
 
@@ -359,6 +362,19 @@ class ScenarioIndex:
         return list(found.values())
 
 
+class HighestScenarioIndex(ScenarioIndex):
+    """#6628: every asset held by a risk scenario of the highest criticality: what OpenCRQ could answer at most.
+
+    A decision that reads the same with it and with no scenario does not depend on OpenCRQ's answer.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(connected=True, note="")
+
+    def for_keys(self, asset_ids: list[str], names: list[str]) -> list[RiskScenarioRef]:
+        return [RiskScenarioRef(id="any", name="any", criticality="critical")] if asset_ids or names else []
+
+
 @dataclass
 class Decision:
     """The outcome of both gates, with the record stored on the signal."""
@@ -371,6 +387,11 @@ class Decision:
     @property
     def state(self) -> str:
         return OUTCOME_STATE[self.outcome]
+
+
+def verdict_key(decision: Decision) -> tuple[str, Any, str | None]:
+    """#6628: what two decisions of one signal are compared on: the outcome, its reason and the severity (pure)."""
+    return decision.outcome, decision.record.get("reason_code"), decision.severity
 
 
 # ── keys ───────────────────────────────────────────────────────────────

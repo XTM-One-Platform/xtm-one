@@ -34,12 +34,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from sqlalchemy import func, select, text, union_all, update
+from sqlalchemy import case, func, literal_column, select, text, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
+from app.models.ctem_signal import PARKED_PROOF, PARKED_WHERE, SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -76,8 +76,10 @@ _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fix
 #: read each CVE again (``prepare_opencrq_cves`` 5-13 s a pass on ctem.one). Only an answered read is put
 #: (``keep``), so a failure is never shared.
 _SHAREABLE_OPENCRQ_READS = frozenset({"opencrq_connection", "opencrq_tenant", "opencrq_cve"})
+#: #6628: the read name of a risk scenario index OpenCRQ answered in part, never read as a complete one.
+PARTIAL_SCENARIOS = "partial_scenarios"
 _SHAREABLE_READS = (
-    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"})
+    frozenset({"profile", "links", "fallback_reader", "scenarios", PARTIAL_SCENARIOS, "inventory-identifiers"})
     | _SHAREABLE_REMOTE_READS
     | _SHAREABLE_OPENCRQ_READS
 )
@@ -95,7 +97,9 @@ CPU_LANE_SIZE = 2
 #: #5235: the bulk builds (primary-asset reacher index, held identifiers) take seconds each: they run in a
 #: lane of their own, one at a time, so they never hold a place of the gate lane the intake recordings wait on.
 BULK_LANE_SIZE = 1
-_LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE}
+#: #6628: the readers whose OpenCRQ risk scenarios are read at a time, each in its own task (no CPU work).
+SCENARIO_LANE_SIZE = 3
+_LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE, "scenarios": SCENARIO_LANE_SIZE}
 _CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
 
 
@@ -603,7 +607,7 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
 
 
 async def read_scenarios(
-    db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None
+    db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None, release: bool = False
 ) -> gate.ScenarioIndex:
     """The risk scenarios holding each supporting asset, read with *user_id*'s own OpenCRQ connection.
 
@@ -612,7 +616,9 @@ async def read_scenarios(
 
     #4293 reopen: *timeout* bounds the OpenCRQ calls (the connection is resolved first, outside it,
     so no database read is ever cancelled); a read it cuts answers :data:`SCENARIOS_TIMED_OUT` as
-    its note. ``None``: unbounded, as before.
+    its note. ``None``: unbounded, as before. *release* (#6628) commits *db*, a session of the read's own, once the
+    connection is resolved, so no database connection is held through the OpenCRQ calls. A read OpenCRQ did not
+    answer, whole or in part, is ``unanswered``; no connection is not.
     """
     if user_id is None:
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
@@ -623,17 +629,19 @@ async def read_scenarios(
         if isinstance(connection, str):
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {connection}")
         base_url, headers = connection
+        if release:
+            await db.commit()
         if timeout is None:
             return await _scenario_index(base_url, headers)
         if timeout <= 0:
-            return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT)
+            return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT, unanswered=True)
         return await asyncio.wait_for(_scenario_index(base_url, headers), timeout=timeout)
     except TimeoutError:
         logger.warning("CTEM scope gate: OpenCRQ risk scenarios timed out after %.1fs", timeout or 0.0)
-        return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT)
+        return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT, unanswered=True)
     except Exception as exc:  # the gate never fails on OpenCRQ
         logger.warning("CTEM scope gate: OpenCRQ risk scenarios not read: %s", exc)
-        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed")
+        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed", unanswered=True)
 
 
 #: #4293 reopen: the note of a risk scenario read its time bound cut (a bulk pass defers its rows on it).
@@ -647,7 +655,7 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
     try:
         tenant, err = await _resolve_tenant(base_url, headers, "")
         if err:
-            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}")
+            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=_opencrq_unanswered(err))
         scenarios, err = await _trpc(
             base_url,
             headers,
@@ -657,30 +665,40 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
             tenant_id=tenant or "",
         )
         if err:
-            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}")
+            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=_opencrq_unanswered(err))
         index = gate.ScenarioIndex(connected=True, note="")
-        for scenario in (scenarios or [])[:MAX_SCENARIOS]:
-            sid = str(scenario.get("id") or "")
-            if not sid:
-                continue
-            ref = gate.RiskScenarioRef(
+        refs = [
+            gate.RiskScenarioRef(
                 id=sid, name=str(scenario.get("name") or sid)[:200], criticality=_scenario_criticality(scenario)
             )
-            derived, err = await _trpc(
-                base_url,
-                headers,
-                "riskScenarios.listDerivedSupportingAssets",
-                "list derived supporting assets",
-                input={
-                    "riskScenarioId": sid,
-                    "page": 1,
-                    "limit": SCENARIO_ASSETS_PAGE,
-                    "sortBy": "impact",
-                    "sortDesc": True,
-                },
-                tenant_id=tenant or "",
-            )
+            for scenario in (scenarios or [])[:MAX_SCENARIOS]
+            if (sid := str(scenario.get("id") or ""))
+        ]
+        at_once = asyncio.Semaphore(SCENARIO_CALLS_AT_ONCE)
+
+        async def _assets(ref: gate.RiskScenarioRef) -> tuple[Any, Any]:
+            async with at_once:
+                return await _trpc(
+                    base_url,
+                    headers,
+                    "riskScenarios.listDerivedSupportingAssets",
+                    "list derived supporting assets",
+                    input={
+                        "riskScenarioId": ref.id,
+                        "page": 1,
+                        "limit": SCENARIO_ASSETS_PAGE,
+                        "sortBy": "impact",
+                        "sortDesc": True,
+                    },
+                    tenant_id=tenant or "",
+                )
+
+        # #6628: a few scenarios at a time, then indexed in OpenCRQ's order.
+        answers = await asyncio.gather(*(_assets(ref) for ref in refs))
+        unread = 0
+        for ref, (derived, err) in zip(refs, answers, strict=True):
             if err:
+                unread += _opencrq_unanswered(err)
                 continue
             for item in (derived or {}).get("items") or []:
                 if item.get("outOfScope"):
@@ -691,10 +709,28 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
                 for name in (item.get("supportingAssetName"), item.get("supportingAssetDerivedName")):
                     if name:
                         index.by_asset_name.setdefault(str(name).strip().lower(), []).append(ref)
+        if unread:
+            # #6628: never a partial index passed as a complete one.
+            index.unanswered = True
+            index.note = f"OpenCRQ read in part: the assets of {unread} of {len(refs)} risk scenarios did not answer"
+            logger.warning("CTEM scope gate: %s", index.note)
         return index
     except Exception as exc:  # the gate never fails on OpenCRQ
         logger.warning("CTEM scope gate: OpenCRQ risk scenarios not read: %s", exc)
-        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed")
+        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed", unanswered=True)
+
+
+def _opencrq_unanswered(error: str) -> bool:
+    """#6628: whether *error*, an OpenCRQ call's, says it did not answer (pure).
+
+    No response, an unreadable one, a time-out, a throttle or a server error. A refusal (another 4xx, no tenant or
+    several for this account) is an answer: the gate decides without the scenarios, as it does with no connection.
+    """
+    from app.integrations.providers.opencrq._common import TrpcError
+
+    if isinstance(error, TrpcError):
+        return error.status is None or not 400 <= error.status < 500 or error.status in (408, 429)
+    return "returned no response" in error or "non-JSON" in error
 
 
 async def _profile(db: AsyncSession, organization_id: uuid.UUID) -> Any:
@@ -1082,7 +1118,8 @@ def _shareable(key: tuple[Any, ...], value: Any) -> bool:
     if key[0] == "links":
         return bool(getattr(value, "loaded", True))
     if key[0] == "scenarios":
-        return bool(getattr(value, "connected", True))
+        # #6628: nor a partial one (a scenario whose assets were not read).
+        return bool(getattr(value, "connected", True)) and not getattr(value, "unanswered", False)
     if key[0] in _SHAREABLE_REMOTE_READS:
         return _read_ok(value)
     return True
@@ -1148,12 +1185,35 @@ def _session_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
     return None
 
 
+def _read_age(db: AsyncSession, key: tuple[Any, ...]) -> float | None:
+    """#6628: how many seconds ago the kept value of *key* was read, ``None`` when none is held."""
+    info = getattr(db, "info", None)
+    cache = info.get(_READ_CACHE_KEY) if isinstance(info, dict) else None
+    hit = cache.get(key) if isinstance(cache, dict) else None
+    if hit is None and key[0] in _SHAREABLE_READS:
+        hit = (_SHARED_READS.get() or {}).get(key)
+    return None if hit is None else time.monotonic() - hit[0]
+
+
+def profile_read_at(db: AsyncSession, organization_id: Any) -> datetime | None:
+    """#6628: when the kept software profile and link index of *organization_id* were read, the older of the two.
+
+    ``None`` when neither is held: the caller read its own.
+    """
+    ages = [age for name in ("profile", "links") if (age := _read_age(db, (name, organization_id))) is not None]
+    return datetime.now(UTC) - timedelta(seconds=max(ages)) if ages else None
+
+
 async def _scenarios_for(db: AsyncSession, row: Any) -> gate.ScenarioIndex:
     """The OpenCRQ read of *row* when the caller passed none, once per session and reader; never raises."""
     try:
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
         reader = scenario_reader(row, fallback)
+        partly = _session_hit(db, (PARTIAL_SCENARIOS, reader))
+        if partly is not None and _session_hit(db, ("scenarios", reader)) is None:
+            # #6628: OpenCRQ answers in part: one signal is decided on what the bulk read got, as before.
+            return cast(gate.ScenarioIndex, partly)
         return await _session_cached(db, ("scenarios", reader), lambda: read_scenarios(db, user_id=reader))
     except Exception:
         logger.warning("CTEM scope gate: OpenCRQ reader not resolved", exc_info=True)
@@ -1255,7 +1315,14 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         async with db.begin_nested():
             fallback = await default_scenario_reader(db)
         _session_put(db, ("fallback_reader",), fallback, at)
-        _session_put(db, ("scenarios", fallback), await read_scenarios(db, user_id=fallback), at)
+        # #6628: the read a pass has under way for this reader is waited for, never taken twice; a failed or cut
+        # read is not kept as an answer.
+        if fallback is not None and _SHARED_READS.get() is not None:
+            await asyncio.wait({start_scenario_read(fallback)})
+        else:
+            index = await read_scenarios(db, user_id=fallback)
+            if not index.unanswered:
+                _session_put(db, ("scenarios", fallback), index, at)
     except Exception as exc:
         unread.append("scenarios")
         logger.error("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
@@ -3038,6 +3105,15 @@ def note_scores_due(row: Any, at: datetime) -> None:
     row.gate_attempted_at = clock if clock is not None and aged else cutoff
 
 
+class ScenariosUnansweredError(Exception):
+    """#6628: OpenCRQ did not answer and its risk scenarios could change this row's outcome: the row waits."""
+
+
+def _proof(record: Any) -> tuple[Any, Any] | None:
+    """#6628: which decision *record* is: when it was taken and on which profile copy (pure)."""
+    return (record.get("profile_read_at"), record.get("decided_at")) if isinstance(record, dict) else None
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -3050,6 +3126,7 @@ async def evaluate(
     restore: bool = False,
     remote_reads: bool = True,
     timings: dict[str, float] | None = None,
+    hold_unanswered: bool = False,
 ) -> gate.Decision | None:
     """Decide *row* and write its state and decision; ``None`` when it opened a case or a person
     dismissed it (*restore* decides a dismissed one again). The caller commits.
@@ -3061,6 +3138,9 @@ async def evaluate(
     OpenCTI read of the software of the signal's CVEs (#2171) and uses only what
     :func:`prepare_cve_reads` read before the pass. #6539: such a decision never replaces a verdict
     that weighed the scores when it did not read a score it needs (:func:`keeps_scored_verdict`).
+
+    *hold_unanswered* (#6628, :func:`recheck_parked`): raise :class:`ScenariosUnansweredError`, nothing written,
+    when OpenCRQ is connected but did not answer and its risk scenarios could change the outcome or the severity.
 
     With *events* (``ctem_case_loop.PendingEvents``), a verdict that changes a
     verdict the signal already had adds ``ctem_signal.triaged`` (#1409); the first
@@ -3122,7 +3202,27 @@ async def evaluate(
         )
     )
     _step("decide")
+    if hold_unanswered and scenarios.unanswered and decision.record.get("scope") is not None:
+        # #6628: OpenCRQ is connected and did not answer: the decision stands only when no scenario could change it.
+        most = await run_in_cpu_lane(
+            partial(
+                gate.decide,
+                profile,
+                facts,
+                related=related,
+                scenarios=gate.HighestScenarioIndex(),
+                primary_assets=primary_assets,
+                today=at.date(),
+                resolution=resolution,
+            )
+        )
+        if gate.verdict_key(most) != gate.verdict_key(decision):
+            raise ScenariosUnansweredError(str(getattr(row, "id", "?")))
     decision.record["decided_at"] = at.isoformat()
+    read_at = profile_read_at(db, row.organization_id)
+    if read_at is not None and read_at < at:
+        # #6628: decided on a kept copy of the profile: a save since that copy still owes the row a decision.
+        decision.record["profile_read_at"] = read_at.isoformat()
     await _drop_inventory_held(db, row.organization_id, decision.record)
     _step("inventory")
     _count_lookup_attempts(decision.record, row.decision)
@@ -3719,8 +3819,12 @@ def lookup_retry_limit(batch: int) -> int:
     decisions) before its read window is computed, and a run that reaches its whole selection lets the next one
     select twice as many, up to *batch*. Before any run of this process, :data:`LOOKUP_RETRY_FIRST_CHUNKS` chunks.
     """
+    return _reach_limit(batch, _lookup_retry_reached[0])
+
+
+def _reach_limit(batch: int, reached: int | None) -> int:
+    """#6010, #6628: the rows a chunked recheck selects, from the rows its last run *reached*."""
     batch = max(1, int(batch))
-    reached = _lookup_retry_reached[0]
     if reached is None:
         return min(batch, LOOKUP_RETRY_FIRST_CHUNKS * LOOKUP_RETRY_CHUNK)
     wanted = max(2 * LOOKUP_RETRY_CHUNK, 2 * reached)
@@ -3759,6 +3863,150 @@ def mark_lookup_cut(row: Any, previous: Any, at: datetime) -> None:
     mark_gate_attempt(row, at)
 
 
+#: #6628: how long :func:`recheck_parked` rests once no signal is owed a decision, or while the ``new`` backlog is high.
+PARKED_REST_SECONDS = 600.0
+#: #6628: how long a row :func:`recheck_parked` left owed waits before its next try, and the pass when only such rows
+#: are left. Well under :data:`READ_CACHE_SECONDS`, so the OpenCRQ read a pass started still serves the next try.
+PARKED_RETRY_SECONDS = 120.0
+#: #6628: how long a :func:`recheck_parked` run waits for the risk scenarios of its readers, all of them together.
+PARKED_SCENARIO_WAIT_SECONDS = 5.0
+#: #6628: a kept copy of the profile older than the last save is built again at most this often.
+PARKED_REFRESH_SECONDS = 60.0
+#: #6628: the ``time.monotonic()`` value before which this process does not run the parked recheck again, and the rest
+#: the last run that decided nothing took (doubled by the next one, up to :data:`PARKED_REST_SECONDS`).
+_parked_rest: list[float] = [0.0, 0.0]
+#: #6628: the rows the last parked recheck of this process reached (``None``: no run yet).
+_parked_reached: list[int | None] = [None]
+
+
+def parked_recheck_due() -> bool:
+    """#6628: whether the parked recheck runs this cycle: on a backlog every cycle, else after its rest."""
+    return time.monotonic() >= _parked_rest[0]
+
+
+def parked_limit(batch: int) -> int:
+    """#6628: how many rows :func:`recheck_parked` selects: *batch*, bounded by what the last run reached."""
+    return _reach_limit(batch, _parked_reached[0])
+
+
+def _rest_parked(seconds: float, *, idle: float = 0.0) -> None:
+    _parked_rest[:] = [time.monotonic() + max(seconds, PARKED_REST_SECONDS if new_backlog_high() else 0.0), idle]
+
+
+def _settle_parked_rest(decided: int, *, reading: bool) -> None:
+    """#6628: when the parked recheck runs again after a run that decided *decided* rows.
+
+    On the next cycle while it decides. A run that decided nothing rests :data:`PARKED_RETRY_SECONDS`, then twice as
+    long each time, up to :data:`PARKED_REST_SECONDS`: rows whose reads never answer do not take every cycle's time.
+    While an OpenCRQ read it waits for is under way (*reading*) the rest never grows: its answer is kept for minutes.
+    """
+    if decided:
+        _rest_parked(0.0)
+    elif reading:
+        _rest_parked(PARKED_RETRY_SECONDS)
+    else:
+        rest = min(PARKED_REST_SECONDS, max(PARKED_RETRY_SECONDS, 2 * _parked_rest[1]))
+        _rest_parked(rest, idle=rest)
+
+
+def _last_profile_saves() -> Any:
+    """The last profile save of each organization (``organization_id``, ``changed_at``)."""
+    from app.models.organization_profile import OrganizationProfileRecord as Record
+
+    return (
+        select(Record.organization_id, func.max(Record.updated_at).label("changed_at"))
+        .group_by(Record.organization_id)
+        .subquery()
+    )
+
+
+def parked_owed(organization_id: Any, changed_at: Any) -> tuple[Any, ...]:
+    """#6628: the clauses of the parked signals of *organization_id* owed a decision since *changed_at* (SQL values).
+
+    Those whose decision was taken on a profile read before it (``decision.profile_read_at``, else ``decided_at``;
+    a decision with neither is owed). Both are UTC ISO texts, compared as the index ``ix_ctem_signals_parked``
+    holds them, so neither the owed rows nor the settled ones have their decision read.
+    """
+    since = func.to_char(func.timezone("UTC", changed_at), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')
+    return (
+        CtemSignal.organization_id == organization_id,
+        text(PARKED_WHERE),
+        literal_column(PARKED_PROOF) < since,
+    )
+
+
+def _parked_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime], seen_within_days: int = 0) -> Any:
+    """#6628: the selection of :func:`recheck_parked`, oldest attempt first, *size* rows at most.
+
+    *copies*: when the kept profile of an organization was read; its rows decided since are left for a newer copy.
+    A row tried since the save waits :data:`PARKED_RETRY_SECONDS`. The time a copy was read is worked out from its
+    age, so it moves by microseconds between two reads: a second of margin keeps its own rows out.
+    """
+    copies = {org: read - timedelta(seconds=1) for org, read in copies.items()}
+    saves = _last_profile_saves()
+    readable: Any = saves.c.changed_at
+    if copies:
+        readable = case(
+            *((saves.c.organization_id == org, func.least(saves.c.changed_at, read)) for org, read in copies.items()),
+            else_=saves.c.changed_at,
+        )
+    rules = [
+        *parked_owed(saves.c.organization_id, readable),
+        recheck_clock() < func.greatest(saves.c.changed_at, at - timedelta(seconds=PARKED_RETRY_SECONDS)),
+    ]
+    if seen_within_days > 0:
+        rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
+    picked = (
+        select(CtemSignal.id.label("id")).where(*rules).order_by(recheck_clock()).limit(size).correlate(saves).lateral()
+    )
+    ids = select(picked.c.id).select_from(saves.join(picked, true()))
+    return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(recheck_clock()).limit(size)
+
+
+async def count_parked_owed(db: AsyncSession) -> int | None:
+    """#6628: how many parked signals are owed a decision since the last profile save; ``None`` when not read."""
+    saves = _last_profile_saves()
+    counted = (
+        select(func.count())
+        .select_from(CtemSignal)
+        .where(*parked_owed(saves.c.organization_id, saves.c.changed_at))
+        .correlate(saves)
+        .scalar_subquery()
+    )
+    try:
+        async with db.begin_nested():
+            return int((await db.execute(select(func.coalesce(func.sum(counted), 0)).select_from(saves))).scalar_one())
+    except Exception as exc:
+        if session_unusable(exc):
+            raise
+        logger.debug("CTEM parked recheck: the owed signals not counted", exc_info=True)
+        return None
+
+
+async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
+    """#6628: when the kept profile of each organization was read; one older than its last save is built again."""
+    from app.models.organization_profile import OrganizationProfileRecord as Record
+
+    shared = _SHARED_READS.get() or {}
+    copies: dict[uuid.UUID, datetime] = {}
+    for key in [key for key in shared if key and key[0] == "profile"]:
+        read_at = profile_read_at(db, key[1])
+        if read_at is not None:
+            copies[key[1]] = read_at
+    if copies:
+        from app.services.ctem_signal_inbox import refresh_gate_reads
+
+        saved = await db.execute(
+            select(Record.organization_id, func.max(Record.updated_at))
+            .where(Record.organization_id.in_(copies))
+            .group_by(Record.organization_id)
+        )
+        aged = datetime.now(UTC) - timedelta(seconds=PARKED_REFRESH_SECONDS)
+        if any(copies[org] < changed_at and copies[org] < aged for org, changed_at in saved.all()):
+            await refresh_gate_reads()
+    return copies
+
+
 async def recheck_parked(
     db: AsyncSession,
     *,
@@ -3766,65 +4014,109 @@ async def recheck_parked(
     batch: int = RECHECK_BATCH,
     seen_within_days: int = 0,
     deadline: float | None = None,
+    progress: LookupRetryProgress | None = None,
 ) -> dict[str, int]:
     """#1505: the unmatched signals decided before the organization's last profile save, decided again.
 
     A change to assets, groups, primary assets, owned domains, software or
     shipped products saves the profile (``updated_at``); every ``to_validate``
-    signal last decided before it is decided again, *batch* per call, oldest
-    first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
-    proof holds only for the inventory read when it was decided. Each is read with
-    its recorder's OpenCRQ read. A signal the gate
+    signal last decided before it is decided again, *batch* per call at most, oldest
+    attempt first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
+    proof holds only for the inventory read when it was decided. #5777: and every ``asset_not_seen``
+    one, whose host the sync may have seen again. #6360: never a signal a rollback retracted. Each is
+    read with its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
-    profile change never opens one case per host here. The caller commits.
+    profile change never opens one case per host here.
 
     *seen_within_days* > 0 keeps only the signals seen (``last_seen_at``) within that many
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
-    #5777: so is every ``discarded`` ``asset_not_seen`` signal, whose host the sync may have seen again.
+
+    #6628: the proof that a row is done is its decision (:func:`parked_owed`: the profile copy it was taken on,
+    else its ``decided_at``), never ``updated_at``. A row cut at its limit, one whose decision the gate kept
+    (:data:`KEPT_DECISION`) and one waiting for OpenCRQ (:data:`SCENARIOS_UNANSWERED`) go behind the others on the
+    recheck clock, wait :data:`PARKED_RETRY_SECONDS` and are still owed; the last two are counted apart. The rows
+    are decided and committed :data:`LOOKUP_RETRY_CHUNK` at a time, *progress* kept current.
     """
-    from sqlalchemy import and_, or_
-
-    from app.models.organization_profile import OrganizationProfileRecord
-
     at = now or datetime.now(UTC)
-    rules = [
-        or_(
-            CtemSignal.state == "to_validate",
-            and_(
-                CtemSignal.state == "discarded",
-                # #5777: an asset_not_seen discard too: its host may be seen again by the sync that saved the profile.
-                CtemSignal.decision["reason_code"]
-                .as_string()
-                .in_((gate.VERSION_NOT_AFFECTED_CODE, gate.ASSET_NOT_SEEN_CODE)),
-            ),
-        ),
-        # #6360: a profile save never decides again a signal a rollback retracted.
-        not_rolled_back(),
-    ]
-    if seen_within_days > 0:
-        rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
-
-    latest = (
-        select(
-            OrganizationProfileRecord.organization_id,
-            func.max(OrganizationProfileRecord.updated_at).label("changed_at"),
-        )
-        .group_by(OrganizationProfileRecord.organization_id)
-        .subquery()
-    )
+    size = parked_limit(batch)
+    progress = progress if progress is not None else LookupRetryProgress()
+    selecting = time.monotonic()
+    # #6628: the profile and link index this pass decides with may be a kept copy, older than the last save. A row
+    # is worth deciding only when its decision is older than that copy too; a fresh copy is asked for beside it.
+    copies = await _kept_copies(db)
     rows = list(
         (
-            await db.execute(
-                select(CtemSignal)
-                .join(latest, latest.c.organization_id == CtemSignal.organization_id)
-                .where(*rules, CtemSignal.updated_at < latest.c.changed_at)
-                .order_by(CtemSignal.updated_at)
-                .limit(max(1, int(batch)))
-            )
+            await db.execute(_parked_select(at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))))
         ).scalars()
     )
-    return await _decide_again(db, rows, now=now, deadline=deadline)
+    progress.selected = len(rows)
+    progress.phases["select"] = round(time.monotonic() - selecting, 3)
+    progress.phases["select_limit"] = size
+    owed = await count_parked_owed(db)
+    if owed is not None:
+        # The whole backlog, so successive runs show it go down.
+        progress.phases["owed"] = owed
+    if not rows:
+        if owed == 0:
+            _rest_parked(PARKED_REST_SECONDS)
+        else:
+            _rest_parked(PARKED_RETRY_SECONDS, idle=_parked_rest[1])
+        return {}
+    # #6628: every reader's risk scenarios are asked for now, side by side, while the OpenCTI reads run: the wait
+    # for them ends at one moment for all, and a read still running then goes on for the next pass.
+    scenarios_until = time.monotonic() + PARKED_SCENARIO_WAIT_SECONDS
+    if deadline is not None:
+        scenarios_until = min(scenarios_until, deadline)
+    readers: set[uuid.UUID | None] = set()
+    if _SHARED_READS.get() is not None:
+        fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db))
+        readers = {scenario_reader(row, fallback) for row in rows} - {None}
+        for reader in readers:
+            if _session_hit(db, ("scenarios", reader)) is None:
+                start_scenario_read(reader)
+    counts: dict[str, int] = {}
+    for start in range(0, len(rows), LOOKUP_RETRY_CHUNK):
+        if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
+            counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
+            break
+        chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
+        before = dict(progress.committed)
+
+        async def _checkpoint(done: dict[str, int], before: dict[str, int] = before) -> None:
+            await db.commit()
+            merged = dict(before)
+            for state, count in done.items():
+                if state != "deferred":
+                    merged[state] = merged.get(state, 0) + count
+            progress.committed = merged
+
+        cut: list[tuple[Any, Any]] = []
+        done = await _decide_again(
+            db,
+            chunk,
+            now=at,
+            isolate=True,
+            deadline=deadline,
+            phases=progress.phases,
+            rotate=True,
+            checkpoint=_checkpoint,
+            row_seconds=LOOKUP_RETRY_ROW_SECONDS,
+            cut=cut,
+            owed=True,
+            scenarios_until=scenarios_until,
+        )
+        await _checkpoint(done)
+        for state, count in done.items():
+            counts[state] = counts.get(state, 0) + count
+        if done.get("deferred", 0) > len(cut):
+            # The time ran out before the chunk's last row: what is behind it waits.
+            counts["deferred"] += len(rows) - start - len(chunk)
+            break
+    _parked_reached[0] = len(rows) - counts.get("deferred", 0)
+    reading = SCENARIOS_UNANSWERED in counts and any(_scenarios_coming(db, reader) for reader in readers)
+    _settle_parked_rest(_decided(counts), reading=reading)
+    return counts
 
 
 async def _decide_again(
@@ -3841,6 +4133,8 @@ async def _decide_again(
     row_seconds: float | None = None,
     cut: list[tuple[Any, Any]] | None = None,
     lane: str | None = None,
+    owed: bool = False,
+    scenarios_until: float | None = None,
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
@@ -3884,6 +4178,12 @@ async def _decide_again(
     and when they stop at a row the rows behind it whose reads are all in the session cache are decided too:
     only the rows left unprepared are ``deferred``, and only the row the reads stopped at is rotated (when it is
     one of them); the rows never reached keep their place, as before.
+
+    *owed* (#6628, :func:`recheck_parked`, with *isolate* and *rotate*): the rows hold a decision that must be taken
+    again. A row the gate leaves as it was, because an OpenCTI read or a score is missing (:data:`KEPT_DECISION`)
+    or because OpenCRQ did not answer and could change its outcome (:data:`SCENARIOS_UNANSWERED`), is counted apart
+    and rotated, and so is a cut row, with no lookup attempt charged. *scenarios_until* ends the wait for every
+    reader's risk scenarios (a ``time.monotonic()`` value), so a slow one takes no time from the decisions.
     """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
@@ -4007,6 +4307,8 @@ async def _decide_again(
                 cut=cut,
                 bound_cut=bound_cut,
                 sums=sums,
+                owed=owed,
+                scenarios_until=scenarios_until,
             )
         if new_lane:
             _keep_recheck_attempts(rows, attempts)
@@ -4017,8 +4319,12 @@ async def _decide_again(
             # A cut row's savepoint rolled back: it is only written here, never read (its attributes may be expired).
             held = {id(row) for row, _previous in cut}
             for row, previous in cut:
-                mark_lookup_cut(row, previous, at)
-            for row in rows:
+                if owed:
+                    # #6628: behind the others and still owed: its decision, and so its proof, is unchanged.
+                    mark_gate_attempt(row, at)
+                else:
+                    mark_lookup_cut(row, previous, at)
+            for row in [] if owed else rows:
                 # the gate never decides ``new``: a row still there was deferred
                 if id(row) not in held and row.state == "new":
                     if not new_lane:
@@ -4048,8 +4354,15 @@ async def _decide_again(
 
 def _decided(counts: dict[str, int]) -> int:
     """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``; #6237: and ``new``,
-    a row whose read did not answer and that waits for OpenCTI)."""
-    return sum(n for state, n in counts.items() if state not in ("deferred", "failed", "new"))
+    a row whose read did not answer and that waits for OpenCTI; #6628: and the rows that kept their decision)."""
+    left = ("deferred", "failed", "new", KEPT_DECISION, SCENARIOS_UNANSWERED)
+    return sum(n for state, n in counts.items() if state not in left)
+
+
+#: #6628: the count of the rows whose decision the gate kept because an OpenCTI read or a score was missing.
+KEPT_DECISION = "kept_decision"
+#: #6628: the count of the rows that kept their decision because OpenCRQ did not answer and could change it.
+SCENARIOS_UNANSWERED = "scenarios_unanswered"
 
 
 #: #5988: the seconds a row's decision must have run before a cut by the decision bound charges it an attempt
@@ -4076,6 +4389,8 @@ async def _decide_rows(
     cut: list[tuple[Any, Any]] | None = None,
     bound_cut: list[tuple[Any, Any]] | None = None,
     sums: dict[str, float] | None = None,
+    owed: bool = False,
+    scenarios_until: float | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
@@ -4092,9 +4407,11 @@ async def _decide_rows(
     is counted ``deferred`` and added to *cut* with the decision it held before, for the caller to rotate.
     #5988: a row *deadline* cut first, after :data:`LOOKUP_CUT_MIN_SECONDS`, goes to *bound_cut* instead; a cut
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
+    #6628: *owed* and *scenarios_until* as in :func:`_decide_again`.
     """
     from app.services.ctem_case_loop import forget_pass_open_cases
 
+    held_back: dict[str, Any] = {"hold_unanswered": True} if owed else {}
     since = 0
     last_commit = time.monotonic()
     for index, row in enumerate(rows):
@@ -4114,9 +4431,11 @@ async def _decide_rows(
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
             lap("decide")
-            by_reader[reader] = await _bulk_scenarios(db, reader, deadline)
+            by_reader[reader] = await _bulk_scenarios(
+                db, reader, deadline if scenarios_until is None else scenarios_until
+            )
             lap("scenarios")
-        if by_reader[reader].note == SCENARIOS_TIMED_OUT:
+        if by_reader[reader].note == SCENARIOS_TIMED_OUT and not owed:
             # #4293 reopen: the OpenCRQ read ran out of the pass's time: the row waits for the next
             # pass, never decided without its risk scenarios.
             counts["deferred"] = counts.get("deferred", 0) + 1
@@ -4131,7 +4450,9 @@ async def _decide_rows(
             primary_assets=links[row.organization_id],
             now=at,
             remote_reads=False,
+            **held_back,
         )
+        held = (row.state, _proof(row.decision)) if owed else (None, None)
         since += 1
         started = time.monotonic()
         token = _EVALUATE_TIMINGS.set(timings)
@@ -4149,6 +4470,12 @@ async def _decide_rows(
                         await decide()
                     else:
                         await asyncio.wait_for(decide(), timeout=limit)
+            except ScenariosUnansweredError:
+                # #6628: OpenCRQ did not answer and its risk scenarios could change this row's outcome: it keeps the
+                # decision it has, behind the others, still owed. Nothing was written before the raise.
+                mark_gate_attempt(row, at)
+                counts[SCENARIOS_UNANSWERED] = counts.get(SCENARIOS_UNANSWERED, 0) + 1
+                continue
             except RelatedReadUnfinishedError:
                 # #6359: the batch's related-signals read did not reach this row's subject in its time: the row
                 # waits for the next pass like a row the deadline deferred, never counted failed.
@@ -4188,6 +4515,12 @@ async def _decide_rows(
                 logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
                 mark_gate_attempt(row, at)
                 counts["failed"] = counts.get("failed", 0) + 1
+                continue
+            if owed and row.state == held[0] and _proof(row.decision) == held[1]:
+                # #6628: the gate kept the decision the row had (an OpenCTI read or a score it needs is missing):
+                # not a decision of this pass, so the row goes behind the others and is still owed.
+                mark_gate_attempt(row, at)
+                counts[KEPT_DECISION] = counts.get(KEPT_DECISION, 0) + 1
                 continue
             counts[row.state] = counts.get(row.state, 0) + 1
         finally:
@@ -4252,8 +4585,92 @@ DECIDE_CHECKPOINT_ROWS = 10
 DECIDE_CHECKPOINT_SECONDS = 1.0
 
 
+#: #6628: the seconds one OpenCRQ risk scenario read may take in its own task, whatever the pass that asked for it.
+SCENARIO_READ_SECONDS = 120.0
+#: #6628: the per-scenario OpenCRQ calls one read has under way at a time.
+SCENARIO_CALLS_AT_ONCE = 5
+#: #6628: how long before a kept answer expires a bulk pass that uses it starts the next read.
+SCENARIO_REFRESH_SECONDS = 60.0
+#: #6628: the risk scenario reads under way, one per reader (and per event loop: a task belongs to its loop).
+_SCENARIO_READS: dict[tuple[asyncio.AbstractEventLoop, uuid.UUID | None], asyncio.Task[gate.ScenarioIndex]] = {}
+
+
+async def _read_kept_scenarios(reader: uuid.UUID | None) -> gate.ScenarioIndex:
+    """#6628: *reader*'s risk scenarios read in a session of its own and kept in :func:`shared_reads`; never raises.
+
+    Only an answer is kept: a failed, cut or partial read (``unanswered``) is read again by the next pass. A partial
+    one is held apart (:data:`PARTIAL_SCENARIOS`) for the per-signal callers, which would else each read it again.
+    """
+    from app.core.database import async_session
+
+    try:
+        async with _cpu_lane("scenarios"):
+            at = time.monotonic()
+            async with async_session() as db:
+                index = await read_scenarios(db, user_id=reader, timeout=SCENARIO_READ_SECONDS, release=True)
+                if not index.unanswered:
+                    _session_put(db, ("scenarios", reader), index, at)
+                elif index.connected:
+                    _session_put(db, (PARTIAL_SCENARIOS, reader), index, at)
+                return index
+    except Exception:
+        logger.warning("CTEM scope gate: OpenCRQ risk scenarios not read", exc_info=True)
+        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed", unanswered=True)
+
+
+def start_scenario_read(reader: uuid.UUID | None) -> asyncio.Task[gate.ScenarioIndex]:
+    """#6628: the read of *reader*'s risk scenarios under way, started when there is none.
+
+    It runs in its own task, so the pass that asked for it may end: the answer serves the next one. At most
+    ``_LANE_SIZES["scenarios"]`` readers are read at a time, each apart from the others.
+    """
+    loop = asyncio.get_running_loop()
+    for key in [key for key, held in _SCENARIO_READS.items() if held.done() or key[0].is_closed()]:
+        del _SCENARIO_READS[key]
+    task = _SCENARIO_READS.get((loop, reader))
+    if task is None:
+        task = _SCENARIO_READS[(loop, reader)] = asyncio.ensure_future(_read_kept_scenarios(reader))
+    return task
+
+
+async def _kept_scenarios(db: AsyncSession, reader: uuid.UUID | None, until: float) -> gate.ScenarioIndex:
+    """#6628: *reader*'s risk scenarios from the kept reads, waiting for the read under way up to *until* at most.
+
+    A read still running then answers :data:`SCENARIOS_TIMED_OUT` for now and goes on in its own task.
+    """
+    key = ("scenarios", reader)
+    hit = _session_hit(db, key)
+    if hit is not None:
+        age = _read_age(db, key)
+        if not hit.unanswered and age is not None and age >= READ_CACHE_SECONDS - SCENARIO_REFRESH_SECONDS:
+            start_scenario_read(reader)
+        return cast(gate.ScenarioIndex, hit)
+    task = start_scenario_read(reader)
+    if not task.done():
+        await asyncio.wait({task}, timeout=max(0.0, until - time.monotonic()))
+    if not task.done() or task.cancelled():
+        return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT, unanswered=True)
+    index = task.result()
+    if index.note != SCENARIOS_TIMED_OUT and _session_hit(db, key) is None:
+        # Not an answer to share (:func:`_shareable`): held for this session, so one pass asks a failing OpenCRQ once.
+        _session_put(db, key, index)
+    return index
+
+
+def _scenarios_coming(db: AsyncSession, reader: uuid.UUID | None) -> bool:
+    """#6628: whether the next pass finds *reader*'s risk scenarios: answered since, or their read still running."""
+    task = _SCENARIO_READS.get((asyncio.get_running_loop(), reader))
+    if task is not None and not task.done():
+        return True
+    hit = _session_hit(db, ("scenarios", reader))
+    return hit is not None and not hit.unanswered
+
+
 async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: float | None) -> gate.ScenarioIndex:
     """#4293 reopen: *reader*'s OpenCRQ read for a bulk pass, once per session, bounded by *deadline*.
+
+    #6628: inside :func:`shared_reads` the read runs in a task of its own (:func:`start_scenario_read`), so a read
+    longer than one pass is finished and kept for the next one instead of being cut and started again from zero.
 
     The lookup retry decided its rows chunk by chunk, each chunk reading the OpenCRQ risk scenarios
     again with no bound (one call per scenario): a read started just before the deadline ran into the
@@ -4262,6 +4679,8 @@ async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: 
     """
     if deadline is None:
         return await _session_cached(db, ("scenarios", reader), lambda: read_scenarios(db, user_id=reader))
+    if reader is not None and _SHARED_READS.get() is not None:
+        return await _kept_scenarios(db, reader, deadline)
     timeout = deadline - time.monotonic()
     return await _session_cached(
         db,
