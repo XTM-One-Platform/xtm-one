@@ -47,7 +47,9 @@ _DISTRIBUTION_VENDORS = re.compile(
     r"|amazon ?linux|oracle ?linux|gentoo)\b"
 )
 #: An epoch, a package revision (``-427.85.1``, ``-r2``) or a distribution's tag (``.el9_4``, ``+deb12u1``).
-_DISTRIBUTION_VERSION = re.compile(r"^\d+:|-r?\d|(?:^|[.+~_-])(?:el|fc|amzn|azl|cm|deb|ubuntu|sles?|lp|oe|mga)\d|ubuntu")
+_DISTRIBUTION_VERSION = re.compile(
+    r"^\d+:|-r?\d|(?:^|[.+~_-])(?:el|fc|amzn|azl|cm|deb|ubuntu|sles?|lp|oe|mga)\d|ubuntu"
+)
 
 State = dict[str, Any]
 

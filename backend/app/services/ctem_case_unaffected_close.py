@@ -189,9 +189,7 @@ def question_answered(rows: list[Any], since: datetime, read: Mapping[str, datet
             gates[str(row.from_value)] = str(row.to_value)
     if "waited" in gates.values() or (view.exposure_read_of(rows) or {}).get("unreadable"):
         return False
-    asked = [
-        r for r in rows if r.kind == "evidence_request" and r.to_value != "answered" and event_time(r) >= since
-    ]
+    asked = [r for r in rows if r.kind == "evidence_request" and r.to_value != "answered" and event_time(r) >= since]
     for request in asked:
         hosts = hosts_asked(request)
         if hosts is None or not all(_newer(read.get(asset_key(h)), event_time(request)) for h in hosts):
@@ -217,9 +215,7 @@ async def _read_times(db: AsyncSession, case: Any, verdicts: list[Verdict]) -> d
     builds: dict[str, datetime] = {}
     undated = [uuid.UUID(v.asset_id) for v in settled if v.on_fix and v.read_at is None]
     if undated and versions.os_product_fixes(versions.patch_products(case)):
-        source = func.coalesce(
-            Asset.fields["os_version"]["source"].astext, Asset.fields["os_family"]["source"].astext
-        )
+        source = func.coalesce(Asset.fields["os_version"]["source"].astext, Asset.fields["os_family"]["source"].astext)
         found = await db.execute(
             select(Asset.id, func.max(Src.last_seen_at))
             .join(Src, and_(Src.asset_id == Asset.id, Src.source == source))

@@ -1352,7 +1352,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
     names, named, member_ids = await patch_case_members(db, case)
     plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     # #6302: an OS product is read on the assets' OS build, each asset against its own release's fix.
-    answers = [
+    answers: list[tuple[str, str | list[str] | None, dict[str, Any] | None]] = [
         (
             label,
             fixed,
@@ -1397,6 +1397,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
         return merged
     merged.pop("devices", None)
     merged.pop("devices_elsewhere", None)
+    merged.pop(GATE_NOT_READ, None)
     return merged or None
 
 
@@ -2950,12 +2951,12 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     reports it running stays affected, its ``signal_version`` set: the inventory and the signal
     disagree, and doubt counts as exposure.
     """
+    # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
+    gate_not_read = answer.pop(GATE_NOT_READ, False)
     if answer.get("version_source") != "inventory":
         return answer
     from app.services.ctem_case_assets import asset_key
 
-    # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
-    gate_not_read = answer.pop(GATE_NOT_READ, False)
     assets = answer.get("assets") or []
     apart = []
     for row in assets:

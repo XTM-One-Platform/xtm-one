@@ -185,13 +185,12 @@ async def test_the_product_the_gate_verified_keeps_its_member_exposed_for_every_
         running = await versions.patch_versions(session, case, with_devices=True)
         assert running is not None and running["devices"][str(asset.id)]["status"] == "not_comparable"
         assert not versions.all_on_fixed(running)
-        scope = await versions.ticket_scope(session, case)
-        assert [n.lower() for n in scope["names"]] == ["srv-1"]
+        scope = await versions.ticket_scope(session, case, [{"assets": ["srv-1"], "open": True}])
+        assert scope is not None and scope["names"] == ["srv-1"]
         # The "set apart" note names no member: the signal's own subject is the asset here.
         signal = (await session.execute(select(CtemSignal))).scalar_one()
         signal.subject_kind, signal.subject_ref = "asset", "srv-1"
-        await loop._record_set_apart(session, case, [signal], now=NOW)
-        assert not any((e.to_value or "") == "srv-1" for e in session.new if isinstance(e, CtemCaseEvent))
+        assert await loop._record_set_apart(session, case, [signal], now=NOW) == 0
 
 
 async def test_a_gate_name_brings_no_other_asset_into_the_case() -> None:
@@ -333,10 +332,13 @@ async def test_a_check_that_proved_the_exposure_holds_the_close(
 async def test_an_operating_system_build_is_dated_by_the_source_that_read_it() -> None:
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
-        build = {"os_family": "Windows", "os_version": "10.0.26200.9000"}
+        build: dict[str, Any] = {"os_family": "Windows", "os_version": "10.0.26200.9000"}
         await _asset(session, org_id, "ws-1", **build)
         await _asset(session, org_id, "ws-2", at=READ_BEFORE, **build)
-        over = {"product_label": "windows_11", "fixed_versions": {"Windows 11 Version 25H2": "10.0.26200.8000"}}
+        over: dict[str, Any] = {
+            "product_label": "windows_11",
+            "fixed_versions": {"Windows 11 Version 25H2": "10.0.26200.8000"},
+        }
         for name, closes in (("ws-1", True), ("ws-2", False)):
             case = await _case(session, org_id, name, **over)
             _scope(session, case, "proven affected")
@@ -368,7 +370,7 @@ async def test_the_repair_reopens_what_the_pass_would_not_close_today() -> None:
         org_id = await _org(session)
         await _asset(session, org_id, "srv-1", ("red_hat", "kernel", DISTRIBUTION))
         await _asset(session, org_id, "srv-2", ("linux", "kernel", "6.6.124"))
-        fixed = {"fixed_versions": {"linux kernel": KERNEL_FIXES}}
+        fixed: dict[str, Any] = {"fixed_versions": {"linux kernel": KERNEL_FIXES}}
         exposed = await _case(session, org_id, "srv-1", hops=[_hop("srv-1")])
         unsettled = await _case(session, org_id, "srv-2", **fixed)
         _scope(session, unsettled, "unproven", below_bar_settled=False)
@@ -393,9 +395,7 @@ async def test_the_repair_reopens_what_the_pass_would_not_close_today() -> None:
         assert [c.state for c in (patched, decided, by_person)] == ["resolved"] * 3
         for case, why in ((exposed, repair.MEMBER_EXPOSED), (unsettled, close.HELD_UNSETTLED)):
             assert case.state != "resolved" and case.resolution_kind is None
-            member = (
-                await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))
-            ).scalar_one()
+            member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
             assert member.open is True
             query = select(CtemCaseEvent.reason).where(
                 CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state", CtemCaseEvent.at == NOW

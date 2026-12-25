@@ -106,9 +106,8 @@ def _event(kind: str, at: datetime, **kw: Any) -> SimpleNamespace:
 
 
 def _asked(hosts: str, **kw: Any) -> SimpleNamespace:
-    return _event(
-        "evidence_request", VERDICT_AT, **{"to_value": "open", "reason": "the build", "evidence": hosts, **kw}
-    )
+    values = {"at": VERDICT_AT, "to_value": "open", "reason": "the build", "evidence": hosts, **kw}
+    return _event("evidence_request", **values)
 
 
 NOTE = _event("note", VERDICT_AT, reason="Verdict scoping: unproven.")
