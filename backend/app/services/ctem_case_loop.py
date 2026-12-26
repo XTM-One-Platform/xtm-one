@@ -1571,10 +1571,10 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
             lines.update({v: line for v in versions if (line := system_line(v)) is not None})
         per_line: dict[Any, dict[str, Any]] = {}
         for entry in entries:
-            line = lines[entry["fixed_version"]]
-            kept = per_line.get(line)
+            fix_line = lines[entry["fixed_version"]]
+            kept = per_line.get(fix_line)
             if kept is None:
-                per_line[line] = dict(entry)
+                per_line[fix_line] = dict(entry)
                 continue
             if (compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
                 kept["fixed_version"] = entry["fixed_version"]

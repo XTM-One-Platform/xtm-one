@@ -2,11 +2,16 @@
 
 """#6750: how one version stands on a flaw, read from numbers and stated ranges alone."""
 
+from datetime import date
+from typing import Any
+
 import pytest
 
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_primary_assets as pa
+from app.services import ctem_scope_gate as gate
 from app.services import ctem_version_verdict as versions
+from app.services.organization import profile as oc
 
 
 @pytest.mark.parametrize(
@@ -97,3 +102,83 @@ def test_the_case_answers_the_shared_list(
 ) -> None:
     status, _reason, _fix = case_versions.status_on_own_line(product, version, fixes, case_versions.CaseFlaw(ranges))
     assert status == expected
+
+
+#: The seven fixes one flaw of the issue holds, joined ones included.
+JOINED = (
+    "4.8.4813.0",
+    "4.8.9366.0",
+    "2.0.50727.9192",
+    "2.0.50727.9077 AND 4.8.4813.0",
+    "2.0.50727.9077 AND 4.7.4152.0",
+    "2.0.50727.9192 AND 4.8.9366.0",
+    "2.0.50727.8990 AND 4.7.4152.0",
+)
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        *((release, UNKNOWN) for release in ("4.8.1.0", "4.8.0.0", "4.8.1", "4.8", "4.7.2", "3.5.0.0")),
+        ("4.7.4000.0", BELOW),
+        ("4.8.4900.0", UNKNOWN),
+        ("4.8.9366.0", PASSED),
+    ],
+)
+def test_the_table_of_the_issue(version: str, expected: str) -> None:
+    product = ".NET Framework"
+    basis = pa.version_basis(product, {version}, product, fixed_version=JOINED)
+    cleared = pa.versions_not_affected({version}, product, fixed_version=JOINED)
+    assert (bool(basis), cleared) == (expected == BELOW, expected == PASSED)
+    assert case_versions.status_on_own_line(product, version, JOINED)[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("product", "version", "fixes", "ranges", "expected"), [r for r in SHARED if not pa.is_operating_system(r[0])]
+)
+def test_an_invented_name_gets_the_same_answers(
+    product: str, version: str, fixes: tuple[str, ...], ranges: tuple[tuple[str, str], ...], expected: str
+) -> None:
+    # The proof that no product is recognised: only the numbers and the stated ranges are left.
+    renamed = tuple((name.replace(product, "Zorbl Quux"), end) for name, end in ranges)
+    test_the_gate_answers_the_shared_list("Zorbl Quux", version, fixes, renamed, expected)
+    test_the_case_answers_the_shared_list("Zorbl Quux", version, fixes, renamed, expected)
+
+
+def _decided(version: str, monkeypatch: pytest.MonkeyPatch) -> gate.Decision:
+    monkeypatch.setattr(pa, "_platform_of_ref", lambda _ref: None)
+    label, asset = "Microsoft .NET Framework", "Employee workstations"
+    device = pa.Reacher(
+        name="WS-01", keys={"ws-01"}, products={label.lower(): label}, versioned={label}, versions={label: {version}}
+    )
+    device.links.append((pa.Link(pa.primary_asset_key(asset), "rule", ("used_by",)), "asset", "WS-01"))
+    evidence: dict[str, Any] = {"software": ["microsoft .net framework"], "cve": "CVE-2026-0001", "cvss": 8.8}
+    facts = gate.SignalFacts(
+        trigger_path="new_vulnerability",
+        lens="world",
+        subject_kind="vulnerability",
+        subject_ref="CVE-2026-0001",
+        source_provider="opencti",
+        evidence=evidence,
+        cve_fixes=JOINED,
+        cve_fix_source=gate.FIX_SOURCE_REMEDIATES,
+    )
+    policy = {"min_primary_asset_criticality": "medium"}
+    profile = oc.parse_profile(
+        {"primary_assets": [{"name": asset, "criticality": "critical"}], "prioritization_policy": policy}
+    )
+    index = pa.PrimaryAssetIndex(loaded=True, reachers=[device])
+    return gate.decide(profile, facts, primary_assets=index, today=date(2026, 12, 26))
+
+
+@pytest.mark.parametrize("version", ["4.8.1.0", "4.8.0.0", "4.8", "4.7.2", "3.5.0.0", "4.8.4900.0"])
+def test_an_unknown_version_waits_for_its_reading(version: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    decision = _decided(version, monkeypatch)
+    assert (decision.outcome, decision.record["reason_code"]) == ("to_validate", "version_not_verified")
+    assert not decision.record["reconcile"].get("version_not_affected")
+
+
+def test_a_build_below_its_fix_is_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    decision = _decided("4.7.4000.0", monkeypatch)
+    assert decision.record["reason_code"] not in {"version_not_verified", gate.VERSION_NOT_AFFECTED_CODE}
+    assert decision.record["reconcile"]["primary_assets"][0]["version_verified"] is True
