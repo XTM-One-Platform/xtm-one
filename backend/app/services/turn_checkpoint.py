@@ -338,22 +338,43 @@ def in_flight_landed_answer(call: dict[str, Any], landed: str, *, reworded: bool
     )
 
 
-def landed_note_lines(content: str, writes: dict[str, dict[str, Any]], landed: dict[str, str]) -> str:
+def landed_note_lines(
+    content: str,
+    writes: dict[str, dict[str, Any]],
+    landed: dict[str, str],
+    *,
+    rechecks: frozenset[str] = frozenset(),
+) -> str:
     """The resume note *content* with what each interrupted write of *landed* created, read back.
 
     *writes* are the in-flight writes by digest (:func:`in_flight_writes`),
     *landed* what the tool's ``landed_probe`` named for some of them, read at
     the start of the resumed turn. One sentence is added before the clock
     sentence that closes the note; the note is unchanged without a verdict.
+    *rechecks* are the tools that check what other writes change
+    (``ToolDefinition.recheck_after_write``): their result gets its own
+    sentence, which says it holds until something it checked changes.
     """
-    lines = [
-        f"{writes[digest].get('name') or 'tool'} landed: {what.strip()}"
-        for digest, what in landed.items()
-        if digest in writes and what.strip()
-    ]
-    if not lines:
+    created: list[str] = []
+    checked: list[str] = []
+    for digest, what in landed.items():
+        if digest in writes and what.strip():
+            name = str(writes[digest].get("name") or "tool")
+            (checked if name in rechecks else created).append(f"{name} landed: {what.strip()}")
+    sentences = []
+    if created:
+        sentences.append(
+            "Read back since: " + "; ".join(created) + ". Use each as that call's outcome; do not create it again."
+        )
+    if checked:
+        sentences.append(
+            "Read back since: " + "; ".join(checked) + "\nEach of these results holds for the files as they were at "
+            "this resume. Use it as that call's outcome while they are unchanged; after a change to them, make the "
+            "same call again and it runs on the files as they are then."
+        )
+    if not sentences:
         return content
-    sentence = "Read back since: " + "; ".join(lines) + ". Use each as that call's outcome; do not create it again."
+    sentence = "\n".join(sentences)
     body, sep, tail = content.rpartition("\n")
     return f"{body}\n{sentence}{sep}{tail}" if sep else f"{sentence}\n{content}"
 
