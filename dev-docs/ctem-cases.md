@@ -1424,7 +1424,20 @@ then the existing AI assessment and facts grid unchanged.
   one device whose records were never reconciled count as two, on purpose. The scope is the case, on the list too
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
-  what they are (`unreconciled_note`). Routing version 9 re-routes and re-titles the open cases once.
+  what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
+  row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
+- **A coverage title gives `open_asset_count` (#6682)**: `ctem_case_devices.case_devices` reads every member of a case
+  and folds its names as the page does, whoever looks, and `CaseDevices.open_count` counts the open ones. Use it for any
+  stored text that carries the devices of a case. `read` is false when the inventory did not answer (`name_candidates`
+  with `strict`): keep what is stored, since names counted as given would go up and back. A roll-up of
+  `restore_coverage:cause/...` reads `Restore EDR coverage: no sensor reports on N devices` while its open members share
+  one cause, `Restore coverage on N devices` when they have several (a control never measured included). Only a title in
+  those words is rewritten (`is_coverage_title`), with one `title` event by `system`; any other was set by someone and is
+  kept. A member of another product is read with a viewer's credentials, so the title does not count it.
+- **An earlier coverage reading closes on a certain match only (#6682)**: `replace_earlier_readings` keeps one open
+  member per device and cause. The device is the source's own asset ids, else the inventory asset the signal is about
+  (`CaseDevices.asset_of`: the asset it was raised on while the inventory holds it, else the only one its name matches);
+  the cause is `coverage_cause`. An ambiguous name closes nothing, and a server with two causes keeps two members.
 - **The owners step keeps what it did (#6596)**: under the sweep's deadline `route_open_cases` commits each case as
   it is routed and stops before the next one past the deadline, one case at least, so a stop or a cancellation
   loses the case in hand alone. Each case is read again under its row lock (`SKIP LOCKED`): one another writer
