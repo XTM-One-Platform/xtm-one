@@ -253,6 +253,7 @@ export const STATE_REASON = {
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
+  noSoftware: "The inventory lists no software on this device, so it cannot say whether the product is on it",
   noSource: "No source reports this product on the device",
   checkActive: "An active check by {source} proved the exposure",
   checkFailed: "A check by {source} proved the exposure",
@@ -361,7 +362,8 @@ export function stateReason(
     }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
-      return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };
+      if (row.state_at) return { key: STATE_REASON.silent, values: { date: date(row.state_at) } };
+      return { key: row.unread_reason === "no_software_listed" ? STATE_REASON.noSoftware : STATE_REASON.noSource };
     // The three states only a check gives (#6581); a row to check with no check at all has its own sentence.
     case "to_check": {
       const listed = row.sources.find((s) => s.state === "listed");
@@ -384,13 +386,16 @@ const TO_CHECK_SHORT = {
 export const NO_DATA_SHORT = {
   not_in_inventory: "Not in inventory (no data reason)",
   silent: "Silent (no data reason)",
+  // #6772: the inventory holds the device without any software, so a product missing from it proves nothing.
+  no_software: "No software listed (no data reason)",
   no_source: "No source (no data reason)",
 } as const;
 
 export function noDataShort(row: CtemCaseAssetRow): keyof typeof NO_DATA_SHORT | null {
   if (row.state !== "no_data") return null;
   if (!row.in_inventory) return "not_in_inventory";
-  return row.state_at ? "silent" : "no_source";
+  if (row.state_at) return "silent";
+  return row.unread_reason === "no_software_listed" ? "no_software" : "no_source";
 }
 
 /** The catalog key of the short reason drawn beside a "To check" or "No data" badge, null on any other state. */
