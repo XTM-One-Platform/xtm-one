@@ -25350,5 +25350,5 @@
   "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "露出は未確認: ポートスキャンで開いているポートが見つかりましたが、OpenAEV ではまだ特定されていません",
   "No port open among the ports scanned": "スキャンしたポートに開いているものはありません",
   "Port open, not named by OpenAEV yet": "開いているポートあり、OpenAEV ではまだ特定されていません",
-  "Waiting for the port name": "ポートの特定待ち"
+  "Waiting for port name": "ポートの特定待ち"
 }
