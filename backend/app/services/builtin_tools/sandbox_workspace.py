@@ -262,6 +262,16 @@ def _archive_commit(root: str) -> str:
     return match.group(1) if match else ""
 
 
+def _tree_commit(named: object, root: str) -> str:
+    """The commit an archive holds: the full id its tool *named*, else the one its top directory *root* names.
+
+    A named id the top directory contradicts is not believed: the tree is what the archive says it is.
+    """
+    short = _archive_commit(root)
+    full = str(named or "").strip().casefold()
+    return full if checkouts.is_full_commit(full) and (not short or _same_commit(full, short)) else short
+
+
 async def _resolve_put_ref(
     file_context: FileContext | None,
     file_id: object,
@@ -1820,6 +1830,7 @@ def build_sandbox_workspace_tools(
                     exact_files=exact_files,
                 )
                 structured = result.structured if isinstance(result.structured, dict) else {}
+                tree.commit = _tree_commit(structured.get("commit"), tree.root)
                 left_out = structured.get("left_out")
                 if left_out:
                     tree.skipped.extend(f"{p} (outside the sub_paths of an archive over its limit)" for p in left_out)
@@ -1891,8 +1902,9 @@ def build_sandbox_workspace_tools(
             )
         # The checkout record (checkout.py): what was checked out and the
         # hash of every file, so create_github_commit(from_checkout=...)
-        # can tell what the sandbox changed. The archive's top directory
-        # names the commit the ref resolved to (GitHub: <owner>-<repo>-<sha>).
+        # can tell what the sandbox changed. The archive tool names the commit
+        # the ref resolved to, in full; else the archive's top directory does,
+        # abbreviated (GitHub: <owner>-<repo>-<sha7>).
         # The files an earlier, wider tree left outside the sub_paths are its
         # out-of-scope baseline: an edit to one is named later (#10144).
         outside = (
@@ -1908,7 +1920,7 @@ def build_sandbox_workspace_tools(
             provider=provider,
             repository=repository,
             ref=ref,
-            commit=_archive_commit(tree.root),
+            commit=tree.commit,
             path=destination,
             sub_paths=subs,
             files=tree.files,
@@ -2189,8 +2201,17 @@ def build_sandbox_workspace_tools(
             record.provider, record.repository, base, new, operation="materialize_repository", exact_files=True
         )
         if isinstance(fetched, ToolResult):
-            return fetched
+            recovered = await _recovered(record, operation="materialize_repository")
+            if recovered is None:
+                return fetched
+            record, base = recovered, recovered.commit
+            fetched = await _archive_tree(
+                record.provider, record.repository, base, new, operation="materialize_repository", exact_files=True
+            )
+            if isinstance(fetched, ToolResult):
+                return fetched
         tree, tool_name = fetched
+        record = checkouts.at_full_commit(record, tree.commit)
         if not tree.files:
             return _error(
                 f"{record.repository}@{base or 'default branch'} has no file under {', '.join(new)}: nothing was written."
@@ -2339,6 +2360,65 @@ def build_sandbox_workspace_tools(
                 last_error = f"the file could not be read ({format_exception_message(exc)})"
         return last_error or "the file could not be read"
 
+    async def _compare_refs(record: checkouts.CheckoutRecord, base: str, head: str) -> tuple[dict[str, Any], str]:
+        """``(structured result, why no merge base)`` of the provider's ``repository_compare`` tool on two refs."""
+        composite = executor.composite
+        if composite is None:
+            return {}, "no integration is connected to this run"
+        surface = offered_tools() or tuple(composite.all_tools)
+        wanted = record.provider.strip().casefold()
+        candidates = [d for d in surface if d.repository_compare and wanted in _provider_of(d)]
+        if not candidates:
+            return {}, f"no {record.provider!r} integration that compares refs is connected"
+        structured: dict[str, Any] = {}
+        last_error = ""
+        for definition in candidates:
+            call = ToolCall(
+                id=f"checkout-rebase-{uuid.uuid4().hex[:12]}",
+                name=definition.name,
+                arguments={"repo": record.repository, "base": base, "head": head},
+            )
+            # The checkout tool passed the approval gate (when the run has
+            # one): the read it makes is the one that was approved.
+            bypass = getattr(composite, "bypass_approval_for", None)
+            if callable(bypass):
+                bypass({call.id})
+            result = await composite.execute_tool(call)
+            structured = result.structured if isinstance(result.structured, dict) else {}
+            if not result.is_error and str(structured.get("merge_base") or "").strip():
+                return structured, ""
+            last_error = (result.content or f"{definition.name} named no merge base").removeprefix("Error: ")[:200]
+        return structured, last_error or "the merge base could not be read"
+
+    async def _recovered(
+        record: checkouts.CheckoutRecord, *refs: str, operation: str, verify: bool = True
+    ) -> checkouts.CheckoutRecord | None:
+        """*record* with the full id of a commit it names by a short id the provider refuses (#6733), or ``None``.
+
+        Never a guess: exactly one of the newest commits of *refs* and of the
+        recorded ref starts with the short id, and its tree holds every
+        recorded file with its recorded hash. *verify* false leaves the hashes
+        to the caller, for one that compares each file it reads.
+        """
+        if not record.commit or checkouts.is_full_commit(record.commit):
+            return None
+        named: set[str] = set()
+        for ref in dict.fromkeys((*refs, record.ref)):
+            structured, _why = await _compare_refs(record, ref or "HEAD", record.commit)
+            named.update(str(c) for c in structured.get("candidates") or [])
+        if len(named) != 1:
+            return None
+        recovered = checkouts.at_full_commit(record, named.pop())
+        if not checkouts.is_full_commit(recovered.commit):
+            return None
+        if verify:
+            fetched = await _archive_tree(
+                record.provider, record.repository, recovered.commit, list(record.sub_paths), operation=operation
+            )
+            if isinstance(fetched, ToolResult) or not checkouts.holds_tree(record, fetched[0].files):
+                return None
+        return recovered
+
     async def _compare_with(
         record: checkouts.CheckoutRecord, target: str
     ) -> tuple[str, str, str, rebasing.BranchChanges | None]:
@@ -2354,33 +2434,11 @@ def build_sandbox_workspace_tools(
         """
         if not record.commit:
             return "", "the checkout record names no commit", "", None
-        composite = executor.composite
-        if composite is None:
-            return "", "no integration is connected to this run", "", None
-        surface = offered_tools() or tuple(composite.all_tools)
-        wanted = record.provider.strip().casefold()
-        candidates = [d for d in surface if d.repository_compare and wanted in _provider_of(d)]
-        if not candidates:
-            return "", f"no {record.provider!r} integration that compares refs is connected", "", None
-        last_error = ""
-        for definition in candidates:
-            call = ToolCall(
-                id=f"checkout-rebase-{uuid.uuid4().hex[:12]}",
-                name=definition.name,
-                arguments={"repo": record.repository, "base": target, "head": record.commit},
-            )
-            # sandbox_checkout_rebase passed the approval gate (when the run
-            # has one): the read it makes is the one that was approved.
-            bypass = getattr(composite, "bypass_approval_for", None)
-            if callable(bypass):
-                bypass({call.id})
-            result = await composite.execute_tool(call)
-            structured = result.structured if isinstance(result.structured, dict) else {}
-            sha = str(structured.get("merge_base") or "").strip()
-            if not result.is_error and sha:
-                return sha, "", str(structured.get("status") or ""), rebasing.branch_changes(structured)
-            last_error = (result.content or f"{definition.name} named no merge base").removeprefix("Error: ")[:200]
-        return "", last_error or "the merge base could not be read", "", None
+        structured, why = await _compare_refs(record, target, record.commit)
+        if why:
+            return "", why, "", None
+        sha = str(structured.get("merge_base") or "").strip()
+        return sha, "", str(structured.get("status") or ""), rebasing.branch_changes(structured)
 
     async def sandbox_diff_files(
         path: str = "",
@@ -2510,6 +2568,12 @@ def build_sandbox_workspace_tools(
             return checkouts.file_diff(repo_path, before, after, context=context), None
 
         results = await asyncio.gather(*(one(p, m) for p, m in selected))
+        if any(reason is not None and "(base not read: " in reason for _text, reason in results):
+            # A short recorded id the provider refuses: read at its full id, each file checked against the record.
+            recovered = await _recovered(record, operation="checkout_diff", verify=False)
+            if recovered is not None:
+                record = recovered
+                results = await asyncio.gather(*(one(p, m) for p, m in selected))
         parts: list[str] = []
         not_diffed: list[str] = []
         used = 0
@@ -2652,9 +2716,25 @@ def build_sandbox_workspace_tools(
         # the ref's commit, or ahead of it, and writes nothing, before any
         # download of the ref's tree.
         merge_base, why, compared, branch = await _compare_with(record, target)
+        recovered = None if merge_base else await _recovered(record, target, operation="checkout_rebase")
+        if recovered is not None:
+            record = recovered
+            merge_base, why, compared, branch = await _compare_with(record, target)
         if compared in ("identical", "ahead"):
-            metrics.operation("checkout_rebase", "ok")
             where = "on" if compared == "identical" else "ahead of"
+            if recovered is not None:
+                try:
+                    await checkouts.write_record(session, record, operation="checkout_rebase")
+                except (QuotaExceededError, WorkspaceUnavailableError) as exc:
+                    metrics.operation("checkout_rebase", "refused")
+                    return _error(f"{display(record.path)}/ was not rebased: {exc}.")
+                metrics.operation("checkout_rebase", "ok")
+                return (
+                    f"{display(record.path)}/ already sits {where} {record.repository}@{target}: no file was written. "
+                    f"Its record named the commit by a short id the provider refuses; it now holds the full id "
+                    f"{record.commit}, checked against the recorded files, so create_github_commit(from_checkout) works.\n"
+                )
+            metrics.operation("checkout_rebase", "ok")
             return (
                 f"{display(record.path)}/ already sits {where} {record.repository}@{target} (commit "
                 f"{record.commit[:12]}): nothing to rebase, nothing was written. A rebase this run started and lost "
@@ -2750,7 +2830,7 @@ def build_sandbox_workspace_tools(
         # checkout is behind the ref) the record is the base, as before.
         base_files: dict[str, bytes] | None = None
         base_note = ""
-        theirs_commit = _archive_commit(tree.root)
+        theirs_commit = tree.commit
         if merge_base and not _same_commit(merge_base, record.commit):
             if theirs_commit and _same_commit(merge_base, theirs_commit):
                 base_files = theirs
@@ -2884,9 +2964,7 @@ def build_sandbox_workspace_tools(
                     summary.merged.append(step.path)
                     if outcome.validated:
                         summary.validated.append((step.path, outcome.validated))
-        moved = rebasing.rebased_record(
-            record, ref=target, commit=_archive_commit(tree.root), theirs=theirs, in_scope=record.covers
-        )
+        moved = rebasing.rebased_record(record, ref=target, commit=tree.commit, theirs=theirs, in_scope=record.covers)
         # The writes, the removals and the moved record in one change set: the
         # quota is checked after the removals, and a refusal or a failure
         # leaves every file and the old record as they were.

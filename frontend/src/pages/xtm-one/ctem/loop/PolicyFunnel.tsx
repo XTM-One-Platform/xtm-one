@@ -25,6 +25,7 @@ import {
   severityLevelLabel,
   signalStateLabel,
 } from "./DecisionReason";
+import { ExactSentence } from "./ExactSentence";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 import { parkedAfterGate } from "./loop-stages";
 
@@ -85,6 +86,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
   const parked = parkedAfterGate(state, decision);
   const stopped = !parked && decision?.outcome && decision.outcome !== "case";
   const gateResult = parked ? t_i18n("In scope") : t_i18n(signalStateLabel(state, decision));
+  const sentence = (exact: boolean) => decisionSentence(decision, t_i18n, (iso) => formatDayIntl(intl, iso), { locale: intl.locale, exact });
   return (
     <ol className="flex min-w-0 flex-col gap-1" aria-label={t_i18n("Policy funnel")} data-testid="ctem-policy-funnel">
       {checks.map((check, index) => {
@@ -139,7 +141,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
             {t_i18n("Scope gate")}: {gateResult}
           </span>
           <span className="block content-caption text-default-secondary">
-            {decisionSentence(decision, t_i18n, (iso) => formatDayIntl(intl, iso))}
+            <ExactSentence text={sentence(false)} exact={sentence(true)} />
             {threshold ? ` · ${t_i18n("Scope threshold")}: ${threshold}` : ""}
           </span>
         </span>

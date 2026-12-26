@@ -357,6 +357,11 @@ def register(
                 outcome = "merged" if pr["merged"] else pr["state"]
                 line += f" Last pull request with it as head: #{pr['number']} ({outcome})."
             lines.append(line)
+        candidates: list[str] = []
+        if head in missing and base not in missing and _SHA_RE.fullmatch(head) and len(head) < 40:
+            candidates = await _commits_starting_with(client, owner, name, base, head)
+        if candidates:
+            lines.append(f"Commits of {base} whose id starts with {head}: {', '.join(candidates)}. Pass the full id.")
         lines.append("Nothing to compare: a branch deleted after its pull request merged or closed is the usual cause.")
         return ToolResult(
             tool_call_id="",
@@ -366,8 +371,28 @@ def register(
                 "missing": missing,
                 "pull_requests": pulls,
                 "merge_base": "",
+                "candidates": candidates,
             },
         )
+
+    async def _commits_starting_with(client: Any, owner: str, name: str, ref: str, short: str) -> list[str]:
+        """The full ids of the newest commits of *ref* that start with *short*; empty when none or unread.
+
+        GitHub refuses some short ids of commits that exist (#6733): the caller of a compare tells which
+        commit it meant.
+        """
+        resp, err = await _common.safe_request(
+            client,
+            "get",
+            f"{_BASE_URL}/repos/{owner}/{name}/commits",
+            _PROVIDER,
+            f"list the commits of {ref} in {owner}/{name}",
+            headers=headers,
+            params={"sha": ref, "per_page": 100},
+        )
+        listed = resp.json() if not err and resp is not None else None
+        ids = [str(c.get("sha") or "") for c in listed if isinstance(c, dict)] if isinstance(listed, list) else []
+        return [sha for sha in ids if sha.startswith(short)]
 
     async def compare_github_commits(repo: str, base: str, head: str, file_offset: int = 0) -> str | ToolResult:
         """Compare two commits/branches/tags (base...head): ahead/behind counts, commits, and changed files.
@@ -384,7 +409,9 @@ def register(
         it without the text (``sandbox_checkout_rebase``: the files a branch
         changes outside a narrow checkout). A ref that does not exist (a
         branch deleted after its pull request merged) answers a non-error
-        ``ref_not_found`` result; a missing repository stays an error.
+        ``ref_not_found`` result; a missing repository stays an error. When
+        the missing head is a short commit id, ``candidates`` lists the newest
+        commits of the base whose id starts with it.
         """
         owner, name, rerr = parse_repo(repo)
         if rerr:

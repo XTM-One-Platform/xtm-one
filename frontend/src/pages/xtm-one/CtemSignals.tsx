@@ -389,7 +389,7 @@ function SignalsTab() {
       width: COLUMN_WIDTH.state,
       cell: (s) => <DecisionReason state={signalShownState(s)} decision={s.decision} />,
       sortValue: (s) => CTEM_SIGNAL_FILTER_STATES.indexOf(signalShownState(s)),
-      csv: (s) => `${signalShownState(s)}: ${decisionSentence(s.decision, t_i18n, (iso) => iso.slice(0, 10))}`,
+      csv: (s) => `${signalShownState(s)}: ${decisionSentence(s.decision, t_i18n, (iso) => iso.slice(0, 10), { locale: intl.locale, exact: true })}`,
     },
     {
       key: "first_seen",

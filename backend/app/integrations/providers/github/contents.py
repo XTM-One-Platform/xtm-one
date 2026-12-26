@@ -1268,19 +1268,29 @@ async def _note_pending_commit(
 _SHORT_OBJECT_ID_RE = re.compile(r"[0-9a-f]{7,40}(?:[0-9a-f]{24})?")
 
 
-async def _full_commit_id(client: Any, headers: dict[str, str], repo: str, repo_url: str, short: str) -> str:
-    """The full id of commit *short* in *repo*, ``""`` when GitHub does not name exactly one that starts with it."""
+async def _ref_commit_id(client: Any, headers: dict[str, str], repo: str, repo_url: str, ref: str) -> str:
+    """The full id of the commit *ref* (a branch, a tag, a commit id) names in *repo*, ``""`` when GitHub names none."""
+    if _GIT_OBJECT_ID_RE.fullmatch(ref.lower()):
+        return ref.lower()
     resp, err = await _common.safe_request(
         client,
         "get",
-        f"{repo_url}/commits/{_enc(short)}",
+        f"{repo_url}/commits/{_enc(ref)}",
         _PROVIDER,
-        f"read commit {short} of {repo}",
+        f"read commit {ref} of {repo}",
         headers=headers,
+        # One file of the commit's diff: only its id is read.
+        params={"per_page": "1"},
         expected_statuses={404, 422},
     )
     sha = _coerce_str(_json_object(resp).get("sha")).lower() if not err else ""
-    return sha if _GIT_OBJECT_ID_RE.fullmatch(sha) and sha.startswith(short) else ""
+    return sha if _GIT_OBJECT_ID_RE.fullmatch(sha) else ""
+
+
+async def _full_commit_id(client: Any, headers: dict[str, str], repo: str, repo_url: str, short: str) -> str:
+    """The full id of commit *short* in *repo*, ``""`` when GitHub does not name exactly one that starts with it."""
+    sha = await _ref_commit_id(client, headers, repo, repo_url, short)
+    return sha if sha.startswith(short) else ""
 
 
 async def _reconcile_checkout_drift(
@@ -1317,9 +1327,9 @@ async def _reconcile_checkout_drift(
         baseline = ""
     repo_url = f"{_BASE_URL}/repos/{owner}/{name}"
     async with egress_client(timeout=60) as client:
-        # A checkout record written from an archive names the commit by the archive's short id
-        # (``<owner>-<repo>-<sha7>``): read the full id, or the drift merge below never runs and the
-        # workspace files are written whole over a tip that moved, reverting it (#2152).
+        # A checkout record written before #6733, or while the ref could not be resolved, names the commit by
+        # the archive's short id (``<owner>-<repo>-<sha7>``): read the full id, or the drift merge below never
+        # runs and the workspace files are written whole over a tip that moved, reverting it (#2152).
         for label in ("recorded", "baseline"):
             short = recorded if label == "recorded" else baseline
             if not short or _GIT_OBJECT_ID_RE.fullmatch(short):
@@ -1330,7 +1340,8 @@ async def _reconcile_checkout_drift(
                     f"Error: the checkout record of {directory} names commit {short}, which could not be read in "
                     f"{repo}, so its files cannot be merged with branch '{branch}' and nothing was committed: "
                     "writing them whole could revert the branch's changes. "
-                    f'Run sandbox_checkout_rebase(checkout="{directory}", ref="{branch}"), then commit again.'
+                    f'Run sandbox_checkout_rebase(checkout="{directory}", ref="{branch}"), then commit again: the '
+                    "rebase records the full commit id, also when the checkout is already on the branch's tip."
                 )
             if label == "recorded":
                 recorded = full
@@ -1756,16 +1767,16 @@ def register(
         )
 
     async def _narrowed_archive(
-        repo: str, owner: str, name: str, ref: str, paths: list[str]
+        repo: str, owner: str, name: str, ref: str, paths: list[str], *, commit: str = ""
     ) -> tuple[bytes, list[str], int] | str:
-        """The tarball at *ref* streamed to a temporary file: whole when it is within the in-memory limit, else
-        repacked with what a checkout under *paths* reads (``repository.narrow_archive``). ``(bytes, the files
-        left out, their total bytes)``, or the error."""
+        """The tarball at *commit* (at *ref* when it was not resolved) streamed to a temporary file: whole when it
+        is within the in-memory limit, else repacked with what a checkout under *paths* reads
+        (``repository.narrow_archive``). ``(bytes, the files left out, their total bytes)``, or the error."""
         import tempfile
 
         from app.services.sandbox_workspace.repository import ArchiveTooLargeError, narrow_archive
 
-        url = f"{_BASE_URL}/repos/{owner}/{name}/tarball/{_enc(ref)}"
+        url = f"{_BASE_URL}/repos/{owner}/{name}/tarball/{_enc(commit or ref)}"
         if err := _common.request_path_error(url):
             return err
         with tempfile.TemporaryFile(prefix="github-archive-") as spool:
@@ -1858,6 +1869,13 @@ def register(
         under them plus the small non-media files a checkout's check
         detection reads, so a repository whose whole archive is over the
         in-memory limit can still be checked out narrowly.
+
+        The ref is resolved to its full commit id first and the archive is
+        fetched at that id (``structured.commit``): the archive itself names
+        seven characters, which GitHub may refuse later (#6733), and a branch
+        that moves meanwhile cannot part the tree from the id. A ref GitHub
+        does not resolve is fetched by its name. The history keeps the ref's
+        name, which says the branch checked out.
         """
         from app.llm.base import FileRef
 
@@ -1868,10 +1886,11 @@ def register(
         if wanted:
             async with egress_client(timeout=30) as client:
                 resolved, ref_err = await _resolve_branch(client, headers, repo, owner, name, ref)
-            if ref_err or not resolved:
-                return ref_err or f"Error: the ref of {repo} could not be resolved."
-            ref = resolved
-            narrowed = await _narrowed_archive(repo, owner, name, ref, wanted)
+                if ref_err or not resolved:
+                    return ref_err or f"Error: the ref of {repo} could not be resolved."
+                ref = resolved
+                commit = await _ref_commit_id(client, headers, repo, f"{_BASE_URL}/repos/{owner}/{name}", ref)
+            narrowed = await _narrowed_archive(repo, owner, name, ref, wanted, commit=commit)
             if isinstance(narrowed, str):
                 return narrowed
             data, left_out, left_out_bytes = narrowed
@@ -1897,15 +1916,18 @@ def register(
                 left_out=left_out,
                 history_file=history_file,
                 history_note=history_note,
+                commit=commit,
             )
         async with egress_client(timeout=300) as client:
-            ref, ref_err = await _resolve_branch(client, headers, repo, owner, name, ref)
-            if ref_err:
-                return ref_err
+            resolved, ref_err = await _resolve_branch(client, headers, repo, owner, name, ref)
+            if ref_err or not resolved:
+                return ref_err or f"Error: the ref of {repo} could not be resolved."
+            ref = resolved
+            commit = await _ref_commit_id(client, headers, repo, f"{_BASE_URL}/repos/{owner}/{name}", ref)
             resp, err = await _common.safe_request(
                 client,
                 "get",
-                f"{_BASE_URL}/repos/{owner}/{name}/tarball/{_enc(ref)}",
+                f"{_BASE_URL}/repos/{owner}/{name}/tarball/{_enc(commit or ref)}",
                 _PROVIDER,
                 f"download the archive of {repo} at {ref}",
                 headers=headers,
@@ -1924,7 +1946,15 @@ def register(
             await _history_file(repo, owner, name, ref) if history and workspace_ingest_requested() else (None, "")
         )
         return await _archive_result(
-            data, repo, name, ref, FileRef, note=history_note, history_file=history_file, history_note=history_note
+            data,
+            repo,
+            name,
+            ref,
+            FileRef,
+            note=history_note,
+            history_file=history_file,
+            history_note=history_note,
+            commit=commit,
         )
 
     async def _archive_result(
@@ -1938,6 +1968,7 @@ def register(
         left_out: list[str] | None = None,
         history_file: Any = None,
         history_note: str = "",
+        commit: str = "",
     ) -> str | ToolResult:
         filename = f"{name}-{ref.replace('/', '-')}.tar.gz"
         if workspace_ingest_requested():
@@ -1945,7 +1976,8 @@ def register(
             # ``to_workspace_path``): kept in memory, never a conversation file.
             # ``structured.left_out`` names the files a narrowed archive dropped,
             # so the checkout's answer lists them too; ``structured.history`` says
-            # whether the git history bundle follows the archive in ``files``.
+            # whether the git history bundle follows the archive in ``files``;
+            # ``structured.commit`` is the full id the archive was fetched at, "" when unresolved.
             ref_file = FileRef.from_bytes(data=data, filename=filename, content_type="application/gzip")
             register_fetched_file(None, ref_file)
             return ToolResult(
@@ -1953,6 +1985,7 @@ def register(
                 content=f"Archive of {repo} at {ref}: {round(len(data) / 1024, 1)} KB.{note}",
                 files=[ref_file, *([history_file] if history_file is not None else [])],
                 structured={
+                    "commit": commit,
                     "left_out": list(left_out or []),
                     "history": history_file is not None,
                     "history_note": history_note.strip(),

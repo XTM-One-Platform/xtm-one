@@ -361,6 +361,25 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     expect(caseWhyNowReasons(restricted, NOW)).toEqual([]);
   });
 
+  it("counts a CVE once however many devices carry it, and an exploited issue with no CVE for one (#6693)", () => {
+    const issue = (id: string, cve: string | null) => ({ source: "opencti", external_id: id, open: true, cve, kev: true });
+    const twoCves = [issue("v1", "CVE-2026-1"), issue("v2", "CVE-2026-1"), issue("v3", "CVE-2026-2"), issue("v4", "CVE-2026-2")];
+    const kev = (over: Parameters<typeof kase>[0]) => caseWhyFacts(kase({ primary_asset_count: 0, ...over })).facts.find((f) => f.key === "kev")?.value;
+    for (const kev_count of [2, 0, null]) {
+      expect(kev({ kev_count, issues: twoCves })).toBe(2);
+      expect(caseWhyNowReasons(kase({ kev_count, primary_asset_count: 0, issues: twoCves }), NOW)).toContain("exploited");
+    }
+    expect(kev({ kev_count: 5, issues: twoCves })).toBe(5);
+    // A signal names its exploited CVEs in `kev_cves`; its `cve` is only the first it names.
+    const signals = [
+      { ...issue("s1", "CVE-2026-8"), kev_cves: ["CVE-2026-1", "CVE-2026-2"] },
+      { ...issue("s2", "CVE-2026-9"), kev_cves: ["CVE-2026-2"] },
+    ];
+    expect(kev({ kev_count: null, issues: signals })).toBe(2);
+    expect(kev({ kev_count: null, issues: [issue("v1", null), issue("v2", null)] })).toBe(1);
+    expect(kev({ kev_count: null, aggregates_restricted: true, issues: twoCves })).toBeUndefined();
+  });
+
   it("a threat: relevant above the bar, exposure proven, SLA close", () => {
     const c = kase({ ...THREAT, scoping: { verdict: "proven affected", score: 57, bar: 50, at: "2026-11-21T12:00:00Z" }, sla_due_at: "2026-11-23T12:00:00Z" });
     expect(caseWhyNowReasons(c, NOW)).toEqual(["exposure_proven", "relevant", "sla_soon"]);

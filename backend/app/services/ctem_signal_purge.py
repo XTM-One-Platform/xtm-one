@@ -291,13 +291,16 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
 
     With *keep_manual*, a case made by hand (:func:`_hand_made`) is never one of them (#3114).
     A demo copy (#3475) never is either: it copies its source's ``signal`` members and history
-    but no signal points to it; only the demo-case delete removes it.
+    but no signal points to it; only the demo-case delete removes it. A case that only held a
+    signal never is on that event alone (#6729), as ``ctem_case_delete.origin`` reads it.
     """
+    from app.services.ctem_cases_store import signal_joined_clause
+
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
     history = exists().where(
         CtemCaseEvent.case_id == CtemCase.id,
-        or_(CtemCaseEvent.kind == "signal", (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %")),
+        or_(signal_joined_clause(), (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %")),
     )
     found = and_(CtemCase.demo.is_(False), or_(CtemCase.id.in_(named), member, history))
     return and_(found, ~_hand_made()) if keep_manual else found
