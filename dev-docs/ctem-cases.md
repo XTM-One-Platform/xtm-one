@@ -1070,10 +1070,27 @@ explained. A single-platform answer draws the card as before.
   `Patch <N> CVEs`) is retitled from what it holds
   (`ctem_patch_case_title.retitle_patch_case`): up to three CVEs listed
   (`Patch CVE-A and CVE-B`), past that counted with the product, then
-  `on <host>` for one device or `on <N> devices`; its open decisions follow
-  (`ctem_decision_retitle.refresh_open_decisions`). A title set by hand is
-  kept. `update_ctem_case` `title` (with a `reason`) sets one: a `title`
-  event, old to new, and the open decisions retitled.
+  `on <host>` for one device or `on <N> devices`; one `title` event by
+  `system`, and its open decisions follow
+  (`ctem_decision_retitle.refresh_open_decisions`). `update_ctem_case` `title`
+  (with a `reason`) sets a title: a `title` event, old to new, and the open
+  decisions retitled. Its words are kept.
+- Device count of any title (#6683, `ctem_case_title_count`): a final
+  `on <N> devices` follows the case, whoever wrote the title and whatever the
+  remediation kind: `asset_count`, or `open_asset_count` on a coverage case.
+  `follow_devices` runs on a join, a merge and a split; the sweep's last step
+  `titles` (`recount_open_titles`, 200 cases per pass, resumed by a cursor)
+  picks up what the inventory changed since. Only the number is written
+  (`on 1 device`, `on 2 devices`), with one `title` event by `system`. Kept: a
+  title that ends another way (`on 11 laptops` may name a part of the case), a
+  case with no device, and any title while the inventory or the assets of a
+  product's member could not be read (`CaseDevices.countable`).
+- `update_ctem_case` refuses a `title` that counts more devices than the case can
+  hold (#6683, `too_many_devices`): a number right after `on`, `across` or `for`
+  with a device noun within three words. The case is given every device an
+  ambiguous name may stand for and the hosts its evidence names outside the
+  inventory; nothing is refused when it lists no device or could not all be read.
+  The answer of an accepted title says what the case holds (`case_devices`).
 - Manual merge: the surviving case lists the merged keys; recompute maps all
   of them to it. The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
@@ -1438,8 +1455,9 @@ then the existing AI assessment and facts grid unchanged.
   with `strict`): keep what is stored, since names counted as given would go up and back. A roll-up of
   `restore_coverage:cause/...` reads `Restore EDR coverage: no sensor reports on N devices` while its open members share
   one cause, `Restore coverage on N devices` when they have several (a control never measured included). Only a title in
-  those words is rewritten (`is_coverage_title`), with one `title` event by `system`; any other was set by someone and is
-  kept. A member of another product is read with a viewer's credentials, so the title does not count it.
+  those words is rewritten (`is_coverage_title`), with one `title` event by `system`; any other was set by someone and
+  keeps its words, its final device count following the same number (#6683). A member of another product counts with
+  the assets its source reader recorded on its signal (`evidence.source_issue`, `evidence.assets`).
 - **An earlier coverage reading closes on a certain match only (#6682)**: `replace_earlier_readings` keeps one open
   member per device and cause. The device is the source's own asset ids, else the inventory asset the signal is about
   (`CaseDevices.asset_of`: the asset it was raised on while the inventory holds it, else the only one its name matches);
@@ -1917,6 +1935,21 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `joined` from the inventory below the fix, `joined_from` inventory) apart from
   `member_count` (the devices the case's signals name, the scope its running
   versions count).
+- Release lines and names of macOS (#6694): a product fixed on several release
+  lines keeps one fix per line in the table (never a joined text), and a retest
+  or a finding's `installed_version` is compared with the fix of its own line by
+  `ctem_case_versions.status_on_own_line`, the rule of the inventory reads
+  (`FixResolver`). macOS follows `macos_status`: a version on a line no fix
+  names, or an incomplete one (`Tahoe 26.7`), is never `fixed`; the version is
+  the one the source gave, not the displayed label. The row's `fixed_version`
+  is the fix of its own line, empty when none is known. `macOS`, `mac_os` and
+  `Apple Mac OS X` are one product (`names_macos_alone`) in the inventory read,
+  in `matches_case`, and when fixes are merged or a stored map is read
+  (`product_fixes`), so stored cases need no edit. A label naming a release
+  (`macOS 26`) keeps to that line; `macOS Server` is another product. Every
+  fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
+  per CVE, its fixes under `fixes`. An issue settles on a fix below the running
+  versions (`ctem_cases.fixed_below_running`) under the same rule.
 - No device is never "fixed" (#6414): a table with no row, no device known by
   id only and none past the cap gets `closable` false, the blocker "no device
   on the case" and a `decision`; it never says "Every device is fixed". When
