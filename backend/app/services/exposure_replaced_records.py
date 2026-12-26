@@ -8,8 +8,9 @@ activity says nothing of the computer: a finding on it is judged on the CURRENT 
 (:func:`judge`, pure). It is settled when that record does not hold the same finding, and
 
 - the EDR assessed that record: it has listed at least one finding on it, whatever the CVE; or
-- the current record runs a version at or above the fix of its own release line (the comparison of the case's table,
-  ``ctem_case_versions.patch_product_states``); a line no fix names proves nothing.
+- the computer runs a version at or above the fix of its own release line (the comparison of the case's table,
+  ``ctem_case_versions.patch_product_states``), read since the old record's last contact; a line no fix names proves
+  nothing.
 
 Otherwise it is not settled: the new record is not assessed yet, or lists the finding itself.
 
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -199,6 +200,8 @@ class _Records:
 
     #: ``(provider, replaced external id)`` -> its asset.
     replaced: dict[tuple[str, str], uuid.UUID] = field(default_factory=dict)
+    #: ``(provider, replaced external id)`` -> its last contact.
+    last_contact: dict[tuple[str, str], datetime | None] = field(default_factory=dict)
     #: ``(provider, asset)`` -> the external ids of its current records.
     current: dict[tuple[str, uuid.UUID], list[str]] = field(default_factory=dict)
 
@@ -222,14 +225,16 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, keys: Iterable[
     for provider, ids in by_provider.items():
         for batch in _batches(ids):
             found = await db.execute(
-                select(Src.external_id, Src.asset_id).where(
+                select(Src.external_id, Src.asset_id, Src.last_seen_at).where(
                     Src.organization_id == organization_id,
                     Src.source == provider,
                     Src.external_id.in_(batch),
                     Src.fields.has_key(REPLACED),
                 )
             )
-            out.replaced.update({(provider, str(e)): a for e, a in found.all()})
+            for external_id, asset_id, at in found.all():
+                out.replaced[provider, str(external_id)] = asset_id
+                out.last_contact[provider, str(external_id)] = _aware(at)
         for assets in _batches(a for (p, _e), a in out.replaced.items() if p == provider):
             found = await db.execute(
                 select(Src.asset_id, Src.external_id).where(
@@ -329,11 +334,12 @@ async def _judge_all(
     products_of: Callable[[OldFinding], Iterable[Products]],
     listed: Mapping[str, Collection[str]] | None = None,
     activity: Mapping[str, DeviceActivity] | None = None,
+    show_versions: bool = False,
 ) -> dict[OldFinding, Judgement]:
     """:func:`judge` for each of the *findings* that sit on a replaced record.
 
     *listed* (a read): per record read whole, the finding keys it lists now; it wins over what is stored, and a stored
-    finding it no longer lists counts as held until *activity* proves it gone, as ``exposure_finding_holds`` says.
+    finding it no longer lists counts as held until *activity* proves it gone, as ``exposure_finding_holds`` says. *show_versions*: the caller shows what the computer runs.
     """
     old = [f for f in findings if (f.ref.provider, f.ref.asset_key) in records.replaced]
     if not old:
@@ -367,15 +373,24 @@ async def _judge_all(
         ]
 
     products = {f: [p for group in products_of(f) for p in group] for f in old}
-    assets = {records.replaced[f.ref.provider, f.ref.asset_key] for f in old if f.software_product or products[f]}
-    software = any(_family(f) is None and (f.software_product or products[f]) for f in old)
+    out = {f: judge(_current(f), asset_id=records.replaced[f.ref.provider, f.ref.asset_key]) for f in old}
+    # The version is read where it can settle the finding, and on every one for a reader that shows it.
+    wanted = [f for f in old if show_versions or (products[f] and not out[f].settled and not out[f].held_by)]
+    if not wanted:
+        return out
+    assets = {records.replaced[f.ref.provider, f.ref.asset_key] for f in wanted}
+    software = any(_family(f) is None for f in wanted)
     systems, installed = await _inventory(db, organization_id, assets, records, software=software)
-    out: dict[OldFinding, Judgement] = {}
-    for finding in old:
-        asset_id = records.replaced[finding.ref.provider, finding.ref.asset_key]
+    for finding in wanted:
+        record = (finding.ref.provider, finding.ref.asset_key)
+        asset_id = records.replaced[record]
         reading = read_version(
             finding, products[finding], os_row=systems.get(asset_id), software=installed.get(asset_id, ())
         )
+        since = records.last_contact.get(record)
+        if reading.on_fix and (reading.read_at is None or (since is not None and reading.read_at < since)):
+            # Read before the old record's last contact: it says nothing of the computer as enrolled today.
+            reading = replace(reading, on_fix=False)
         out[finding] = judge(_current(finding), reading, asset_id)
     return out
 
@@ -548,7 +563,7 @@ async def current_findings(
         OldFinding(_ref(r), str(r.external_id or ""), str(r.software_vendor or ""), str(r.software_product or ""))
         for r in rows
     ]
-    judged = await _judge_all(db, organization_id, asked, records, products_of=lambda _f: (products,))
+    judged = await _judge_all(db, organization_id, asked, records, products_of=lambda _f: (products,), show_versions=True)
     held = {(j.held_by, f.ref.finding_key): f.ref.provider for f, j in judged.items() if j.held_by}
     twins: dict[tuple[str, str], Any] = {}
     if held:

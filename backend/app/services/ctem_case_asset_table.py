@@ -304,7 +304,9 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
     version = entry["installed_version"]
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
-        if not _has_label(row["running_versions"], version) and not _has_label(row["running_versions"], label):
+        # #6688: a version the inventory read is on the row already, under the inventory's product name.
+        repeated = finding.get("inventory_version") and any(v.endswith(f" {version}") for v in row["running_versions"])
+        if not repeated and not _has_label(row["running_versions"], version) and not _has_label(row["running_versions"], label):
             row["running_versions"].append(label)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
@@ -1181,6 +1183,7 @@ def as_current(finding: Mapping[str, Any], judgement: Any) -> dict[str, Any]:
         **finding,
         "asset_id": str(judgement.asset_id) if judgement.asset_id else finding.get("asset_id"),
         "installed_version": ", ".join(judgement.reading.versions) or None,
+        "inventory_version": True,
     }
     if judgement.settled:
         at = _stamp(judgement.at)
@@ -1221,7 +1224,7 @@ async def _findings_of(
         )
     # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
     current = await replaced.current_findings(db, organization_id, rows, list(products))
-    unique = list({c.row.id: c for c in current}.values())
+    unique = list({id(c.row): c for c in current}.values())
     names = await ef.asset_names(db, organization_id, [c.row for c in unique])
     return [
         as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names)
