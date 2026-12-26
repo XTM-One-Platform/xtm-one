@@ -37,17 +37,15 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column, not_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
-from app.services.ctem_program_names import joined, program_key, program_words
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
@@ -666,10 +664,9 @@ def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) 
     ``not_comparable``, never ``fixed``.
     """
     known = fixed_versions.fixes_of_product(list(fixes))
-    resolver = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product)
-    status, reason = resolver.status(version, None)
-    if reason == FIX_NOT_KNOWN_FOR_LINE:
-        return status, reason, None
+    status, reason = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product).status(
+        version, None
+    )
     own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
     return status, reason, own(version, known)
 
@@ -710,12 +707,7 @@ def os_rows(
     return rows
 
 
-def row_matches(product_label: str | None, row: Mapping[str, Any]) -> bool:
-    """:func:`matches_case` on an inventory row; ``package`` true (:func:`package_flag`) keeps a package's own name."""
-    return matches_case(product_label, row.get("vendor"), row.get("product"), package=bool(row.get("package")))
-
-
-def matches_case(product_label: str | None, vendor: str | None, product: str | None, *, package: bool = False) -> bool:
+def matches_case(product_label: str | None, vendor: str | None, product: str | None) -> bool:
     """Whether a software row (vendor, product) is the case's product.
 
     The publisher is compared without its company form (``Google LLC`` + ``Chrome``
@@ -727,13 +719,11 @@ def matches_case(product_label: str | None, vendor: str | None, product: str | N
     ``Mozilla Thunderbird ESR`` stays its own product. The label is never folded: a label that
     names a version (``Python 3.12``) never widens to every row of the product. #6694: a label that names
     macOS and no version is the product of every row that names macOS (``apple`` / ``mac_os``).
-    #6720: the name of an installed program is compared without its separators (:mod:`ctem_program_names`:
-    ``nodejs`` is ``Node.js``); *package*, a row or a case about a package of a registry, compares it as written.
     """
     label = _key(product_label)
     if not label:
         return False
-    return keys_match(label, publisher_key(vendor), _key(product), package=package)
+    return keys_match(label, publisher_key(vendor), _key(product))
 
 
 def _publisher_prefixed(label: str, vendor_key: str, product_key: str) -> bool:
@@ -764,11 +754,10 @@ def renamed_package_rows(soft: Any) -> tuple[ColumnElement[bool], ...]:
 
 
 def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...]:
-    """The stored product keys the reads of a case select for *keys* (pure, #6303).
+    """The stored product keys :func:`product_filter`'s patterns select for *keys* (pure, #6303).
 
-    An exact key, or the label's key behind a word
-    (``% key``), before one (``key %``) or between two (``% key %``). #6720: and every stored key that
-    writes the program's name otherwise (:func:`_respelled_keys`).
+    The same rule as the SQL patterns: an exact key, or the label's key behind a word
+    (``% key``), before one (``key %``) or between two (``% key %``).
     """
     if not keys:
         return ()
@@ -776,15 +765,12 @@ def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...
     exact = set(keys)
     tail, head, middle = " " + label, label + " ", " " + label + " "
     macos = fixed_versions.names_macos_alone(label)
-    distinct = tuple(dict.fromkeys(stored))
-    respelled = _respelled_keys(distinct, keys)
     return tuple(
         k
-        for k in distinct
+        for k in dict.fromkeys(stored)
         if k
         and (
             k in exact
-            or k in respelled
             or k.endswith(tail)
             or k.startswith(head)
             or middle in k
@@ -804,18 +790,33 @@ async def stored_keys_of(db: AsyncSession, organization_id: uuid.UUID, keys: tup
     """
     from app.services.inventory import software_store
 
-    stored = await software_store.stored_product_keys(db, organization_id)
-    return await asyncio.to_thread(covered_keys, stored, keys)
+    return covered_keys(await software_store.stored_product_keys(db, organization_id), keys)
 
 
-def product_filter(column: Any, stored: tuple[str, ...]) -> ColumnElement[bool]:
-    """The product rows a case stands for: those of the *stored* keys :func:`stored_keys_of` answered (#6303).
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
-    An exact ``IN`` the ``(organization_id, product_key, version)`` index serves, never an unanchored ``LIKE``
-    that scans every software row of the organization. :func:`matches_case` then keeps only the rows whose
-    prefix is a publisher (#1736) and whose trailing words are qualifiers (#2748).
+
+def product_filter(column: Any, keys: tuple[str, ...], stored: tuple[str, ...] | None = None) -> ColumnElement[bool]:
+    """The product rows a case's *keys* stand for: an exact key, or the label behind a publisher.
+
+    Bound patterns beside the key list, so the read stays bounded; :func:`matches_case`
+    then keeps only the rows whose prefix is a publisher (#1736) and whose trailing words are
+    qualifiers (``mozilla thunderbird (x64 fr)``, ``oracle virtualbox 7.2.6``, #2748).
+
+    #6303: with *stored* (:func:`stored_keys_of`, the organization's stored keys the patterns
+    cover), an exact ``IN`` the ``(organization_id, product_key, version)`` index serves, never
+    the unanchored ``LIKE`` that scans every software row of the organization.
     """
-    return column.in_(stored) if stored else false()
+    if stored is not None:
+        return column.in_(stored) if stored else false()
+    label = _like_escape(keys[0])
+    return or_(
+        column.in_(keys),
+        column.like("% " + label, escape="\\"),
+        column.like(label + " %", escape="\\"),
+        column.like("% " + label + " %", escape="\\"),
+    )
 
 
 def running_versions(
@@ -869,7 +870,7 @@ def running_versions(
     single = {str(a) for a in one_reading}
     merged: dict[tuple[str, str | None], dict[str, Any]] = {}
     for row in rows:
-        if not row_matches(product_label, row):
+        if not matches_case(product_label, row.get("vendor"), row.get("product")):
             continue
         version = str(row.get("version") or "").strip() or UNKNOWN
         for asset in (str(a) for a in row.get("asset_ids") or () if a):
@@ -1146,7 +1147,8 @@ def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
 
     ``False`` without a known fixed version, without any asset, or while one
     asset is below the fix or runs a version that cannot be compared: an
-    unknown version is never read as fixed.
+    unknown version is never read as fixed. #6705: nor while the case reaches assets it does not list and
+    one asset out of its totals is not on the fix (:func:`with_whole_product`).
     """
     if not answer or not (
         answer.get("fixed_version")
@@ -1155,7 +1157,7 @@ def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
         or answer.get("fixed_ranges")
     ):
         return False
-    if answer.get("platform_unverified"):
+    if answer.get("platform_unverified") or answer.get("product_on_fixed") is False:
         return False
     if answer.get("fixed_ranges"):
         # #4360: an asset outside every vulnerable range is not exposed, as one on the fix.
@@ -1186,7 +1188,25 @@ def every_running_version(answer: Mapping[str, Any] | None) -> tuple[str, ...] |
         versions.update(str(v) for v in device.get("versions") or () if str(v or "").strip())
         if not device.get("versions"):
             versions.add(UNKNOWN)
+    versions.update(str(v) for v in (answer or {}).get("versions_elsewhere") or ())
     return tuple(sorted(versions)) or None
+
+
+def with_whole_product(
+    answer: dict[str, Any], every: Mapping[str, Any] | None, elsewhere: Iterable[str], *, with_devices: bool
+) -> None:
+    """*answer*, the totals of a case that reaches more assets than it lists, told of the whole product (#6705).
+
+    *every* is the product read on every asset, *elsewhere* the assets out of the totals. One of them may be a
+    device of the case nobody listed, so ``product_on_fixed`` says whether all of them are on the fix
+    (:func:`all_on_fixed` asks for it) and, *with_devices*, ``versions_elsewhere`` what they run
+    (:func:`every_running_version` counts it). The totals keep the listed devices.
+    """
+    answer["product_on_fixed"] = all_on_fixed(every)
+    if with_devices:
+        devices = (every or {}).get("devices") or {}
+        outside = every_running_version({"devices": {a: devices[a] for a in elsewhere if a in devices}})
+        answer["versions_elsewhere"] = list(outside or ())
 
 
 #: The remediation kinds whose running versions the inventory reads: an upgrade, and a patch with a known fix (#3885).
@@ -1509,12 +1529,11 @@ def reading_rows(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     One row per (vendor, product, version, platform) with its distinct asset ids and the sources
     that reported it, so the versions are counted from the newest reading of each asset only.
     """
-    grouped: dict[tuple[str, str, str, str, bool], dict[str, Any]] = {}
+    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for row in found:
         version = str(row.get("version") or "")
         platform = str(row.get("platform") or "")
-        package = bool(row.get("package"))
-        key = (_key(row.get("vendor")), _key(row.get("product")), version, platform, package)
+        key = (_key(row.get("vendor")), _key(row.get("product")), version, platform)
         entry = grouped.setdefault(
             key,
             {
@@ -1524,7 +1543,6 @@ def reading_rows(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "platform": row.get("platform"),
                 "asset_ids": set(),
                 "sources": set(),
-                **({"package": True} if package else {}),
             },
         )
         if row.get("asset_id"):
@@ -1602,7 +1620,7 @@ def component_rows(
     for raw in found:
         row = dict(raw)
         asset = str(row.get("asset_id") or "")
-        if not row_matches(product_label, row):
+        if not matches_case(product_label, row.get("vendor"), row.get("product")):
             kept.append(row)
             continue
         product_assets.setdefault(asset, row)
@@ -1814,7 +1832,7 @@ async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
 
 def without_devices(answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """An answer of :func:`for_case` read ``with_devices``, as it reads without them (pure, #6705)."""
-    inner = {"devices", "devices_elsewhere", GATE_NOT_READ, BUILDS_OFF_LINE}
+    inner = {"devices", "devices_elsewhere", "versions_elsewhere", GATE_NOT_READ, BUILDS_OFF_LINE}
     served = {k: v for k, v in (answer or {}).items() if k not in inner}
     return served or None
 
@@ -1898,10 +1916,12 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     ecosystems, scope = package_case_scope(evidences)
     # A package case keeps its grouped read: its ecosystem and manifest facts are conditions of that read.
     product_case = scope is None and not ecosystems
+    members = CaseMembers([], frozenset(), cut=False)
     if product_case:
-        # #4871: the totals count the case's own assets, the ones its signals name; the other assets
+        # #4871, #6705: the totals count the case's own assets, the ones its page lists; the other assets
         # running the product are ``same_product_elsewhere``. Signals naming no asset keep the product-wide view.
-        scope = await member_asset_names(db, case) or None
+        members = await case_members(db, case)
+        scope = members.names or None
     # #4360: read at view time, so an open case is corrected without a new joining signal.
     ranges = signal_fix_ranges(evidences)
     # #4872: a case keyed on one file or bundle reads that copy only, never the main install.
@@ -1916,6 +1936,8 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         case_id=getattr(case, "id", None),
         ecosystems=ecosystems,
         scope_names=scope,
+        scope_ids=members.ids,
+        members_cut=members.cut,
         fixed_ranges=tuple(ranges),
         # #4871: per asset only its newest reading counts, as a patch case's (#3895).
         newest_reading=product_case,
@@ -1924,10 +1946,27 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     )
 
 
-async def member_asset_names(db: AsyncSession, case: Any) -> list[str]:
-    """#4871: the asset names the signals of *case* name (:func:`signal_member_issues`), first spelling kept."""
-    names = [str(n) for issue in await signal_member_issues(db, case) for n in issue.get("assets") or () if n]
-    return list(dict.fromkeys(names))
+class CaseMembers(NamedTuple):
+    """The devices an upgrade case counts, the ones its page lists (#6705)."""
+
+    #: The names to find in the inventory, first spelling kept.
+    names: list[str]
+    #: The assets a source device id decided (#6688): read by id, their name in the case may be no inventory name.
+    ids: frozenset[str]
+    #: The signals reach more assets than they list.
+    cut: bool
+
+
+async def case_members(db: AsyncSession, case: Any) -> CaseMembers:
+    """#4871, #6705: the devices the signals of *case* name or that their gate decision proved (one list for the
+    totals, the "version not read" marker and the closes, :func:`signal_member_issues` ``matched``).
+    """
+    issues = await signal_member_issues(db, case, matched=True)
+    pinned: dict[str, str] = {}
+    for issue in issues:
+        pinned.update(issue.get("asset_ids") or {})
+    names = dict.fromkeys(str(n) for issue in issues for n in issue.get("assets") or () if n and n not in pinned)
+    return CaseMembers(list(names), frozenset(pinned.values()), any(i.get("assets_cut") for i in issues))
 
 
 def _case_platform_fixes(case: Any) -> dict[str, str]:
@@ -1949,6 +1988,8 @@ async def read_running_versions(
     newest_reading: bool = False,
     ecosystems: frozenset[str] = frozenset(),
     scope_names: list[str] | None = None,
+    scope_ids: frozenset[str] = frozenset(),
+    members_cut: bool = False,
     fixed_lines: tuple[str, ...] = (),
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     case_view: bool = False,
@@ -1989,6 +2030,9 @@ async def read_running_versions(
     *ecosystems* (#3891): a language package row counts only when its purl type is one of them
     (:func:`ecosystem_rows`). *scope_names*: the totals count only the assets of those names, the
     other assets running the product are ``same_product_elsewhere`` (:func:`scoped_rows`).
+    *scope_ids* (#6705): assets of the case known by id, counted with the ones *scope_names* finds.
+    *members_cut* (#6705): the case reaches more assets than it lists, so the answer also says how the
+    product runs outside its totals (:func:`with_whole_product`).
     """
     keys = product_keys(product_label)
     if not keys:
@@ -2008,6 +2052,8 @@ async def read_running_versions(
             fixed_versions_by_platform=fixed_versions_by_platform,
             fixed_ranges=fixed_ranges,
             scope_names=scope_names,
+            scope_ids=scope_ids,
+            members_cut=members_cut,
             case_view=case_view,
             component=component,
             member_ids=member_ids,
@@ -2029,7 +2075,8 @@ async def read_running_versions(
                 read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
                 os_assets = await _read_os_assets(db, organization_id, family) if family else []
                 platforms = await _read_platforms(db, organization_id, keys) if read[0] else {}
-                in_scope = await _read_scope_ids(db, organization_id, scope_names) if read[0] and scope_names else None
+                named_ids = await _read_scope_ids(db, organization_id, scope_names) if read[0] and scope_names else None
+                in_scope = {*scope_ids, *(named_ids or ())} if read[0] and (scope_names or scope_ids) else None
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case running versions unavailable", exc_info=True)
             return None
@@ -2050,13 +2097,15 @@ async def read_running_versions(
             "asset_ids": [str(a) for a in asset_ids or ()],
             "sources": sorted(named.get((vk, pk, version), ())),
             **({"manifests": manifests_of[(vk, pk, version)]} if manifests_of.get((vk, pk, version)) else {}),
-            **({"package": True} if any(package) else {}),
         }
-        for vk, pk, version, vendor, product, asset_ids, *package in counted
+        for vk, pk, version, vendor, product, asset_ids in counted
     ]
-    counted_assets = {a for row in rows if row_matches(product_label, row) for a in row["asset_ids"]}
+    counted_assets = {
+        a for row in rows if matches_case(product_label, row["vendor"], row["product"]) for a in row["asset_ids"]
+    }
     rows += os_rows(os_assets, product_label=product_label, skip=counted_assets)
-    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label, strict=member_ids is not None)
+    all_rows = rows
+    rows, elsewhere_ids = split_scope(all_rows, in_scope, product_label=product_label, strict=member_ids is not None)
     elsewhere = (
         {"asset_count": len(elsewhere_ids), "asset_ids": elsewhere_ids[:MAX_ROW_ASSET_IDS]} if elsewhere_ids else None
     )
@@ -2082,6 +2131,19 @@ async def read_running_versions(
             answer["devices_elsewhere"] = elsewhere_ids
         if ecosystems:
             answer["ecosystems"] = sorted(ecosystems)
+        if elsewhere_ids and members_cut:
+            every = running_versions(
+                all_rows,
+                product_label=product_label,
+                fixed_version=fixed_version,
+                fixed_versions_by_platform=fixed_versions_by_platform,
+                asset_platforms=platforms,
+                with_devices=True,
+                platform_neutral=platform_neutral,
+                fixed_lines=fixed_lines,
+                fixed_ranges=fixed_ranges,
+            )
+            with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
         if elsewhere:
             answer["same_product_elsewhere"] = elsewhere
         if case_view:
@@ -2107,6 +2169,8 @@ async def _read_newest_versions(
     fixed_versions_by_platform: Mapping[str, str] | None = None,
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     scope_names: list[str] | None = None,
+    scope_ids: frozenset[str] = frozenset(),
+    members_cut: bool = False,
     case_view: bool = False,
     component: str | None = None,
     member_ids: frozenset[str] | None = None,
@@ -2115,6 +2179,7 @@ async def _read_newest_versions(
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
 
     *member_ids* (#6325): see :func:`read_running_versions`.
+    *scope_ids*, *members_cut* (#6705): see :func:`read_running_versions`.
     *read_together* (#6303): the rows of the product, when the case's products were read in one statement.
 
     *component* (#4872): only the readings of that file or bundle count, before the newest reading
@@ -2141,7 +2206,8 @@ async def _read_newest_versions(
                 found = await _read_asset_rows(
                     db, organization_id, keys, None, None, case_id, readings=2 if case_view else 1
                 )
-                in_scope = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
+                named_ids = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
+                in_scope = {*scope_ids, *(named_ids or ())} if found and (scope_names or scope_ids) else None
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case newest running versions unavailable", exc_info=True)
             return _NOT_READ
@@ -2153,8 +2219,8 @@ async def _read_newest_versions(
     if component:
         found, others = component_rows(found, component, product_label)
     newest = newest_readings(found)
-    rows = await asyncio.to_thread(reading_rows, newest)
-    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label, strict=member_ids is not None)
+    all_rows = await asyncio.to_thread(reading_rows, newest)
+    rows, elsewhere_ids = split_scope(all_rows, in_scope, product_label=product_label, strict=member_ids is not None)
     answer = running_versions(
         rows,
         product_label=product_label,
@@ -2180,6 +2246,19 @@ async def _read_newest_versions(
         answer["inventory_scope"] = "case" if in_scope else "product"
     if answer is not None and component:
         with_component(answer, component, newest, others, {a for row in rows for a in row["asset_ids"]})
+    if answer is not None and elsewhere_ids and members_cut:
+        every = running_versions(
+            all_rows,
+            product_label=product_label,
+            fixed_version=fixed_version,
+            fixed_versions_by_platform=fixed_versions_by_platform,
+            with_devices=True,
+            platform_neutral=platform_neutral,
+            fixed_lines=fixed_lines,
+            one_reading=one_reading_assets(newest, product_label),
+            fixed_ranges=fixed_ranges,
+        )
+        with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
     if answer is not None and elsewhere_ids:
         if with_devices:
             # Uncapped, for the history only (#3940): never served, like ``devices``.
@@ -2221,7 +2300,7 @@ def reading_disagreements(found: Iterable[Mapping[str, Any]], product_label: str
     by_asset: dict[str, list[Mapping[str, Any]]] = {}
     for row in found:
         asset = str(row.get("asset_id") or "")
-        if asset and row_matches(product_label, row):
+        if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
             by_asset.setdefault(asset, []).append(row)
     out: list[dict[str, Any]] = []
     for asset, rows in by_asset.items():
@@ -2255,7 +2334,7 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
     """
     keys: list[tuple[str, str]] = []
     index: dict[str, list[int]] = {}
-    for i, (vendor, product, *_rest) in enumerate(rows):
+    for i, (vendor, product, _version, _asset_ids) in enumerate(rows):
         vendor_key, product_key = publisher_key(vendor), _key(product)
         keys.append((vendor_key, product_key))
         candidates: set[str] = set()
@@ -2269,8 +2348,6 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
                 candidates.add(" ".join(words[start:]))
         if _is_macos_row(vendor_key, product_key):
             candidates.update(fixed_versions.MACOS_NAMES)
-        # #6720: and the name compared without its separators, marked apart from a name as written.
-        candidates.update(_RESPELLED + program for program in _program_candidates(vendor_key, product_key))
         for candidate in candidates:
             if candidate:
                 index.setdefault(candidate, []).append(i)
@@ -2282,96 +2359,23 @@ def _is_macos_row(vendor_key: str | None, product_key: str) -> bool:
     return (not vendor_key or vendor_key.split(" ")[0] == "apple") and fixed_versions.names_macos(product_key)
 
 
-#: Marks an index entry of :func:`_row_index` as a :func:`program_key`, never a name as written.
-_RESPELLED = "\0"
-
-
-@lru_cache(maxsize=65536)
-def _program_forms(product_key: str) -> tuple[str, ...]:
-    """The :func:`program_words` of a stored program, as written then without its trailing qualifiers (pure, #6720)."""
-    names = (product_key, product_match_key(product_key), product_match_key(product_key.replace("_", " ")))
-    return tuple(dict.fromkeys(words for name in names if (words := program_words(name))))
-
-
-def _program_candidates(vendor_key: str, product_key: str) -> set[str]:
-    """The :func:`program_key` of every label a stored (vendor, product) may stand for (pure, #6720)."""
-    out: set[str] = set()
-    for form in _program_forms(product_key):
-        words = form.split(" ")
-        out.update(joined(" ".join(words[start:])) for start in range(len(words)))
-        if vendor_key:
-            out.add(program_key(f"{vendor_key} {form}"))
-    return out
-
-
-@lru_cache(maxsize=8)
-def _program_index(stored: tuple[str, ...]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """*stored* product keys by the :func:`program_key` of their name, and of what follows each of its words (#6720).
-
-    Kept for the last few lists of stored keys: ``software_store.stored_product_keys`` answers one list per
-    organization and minute, so a case page never folds an organization's software again.
-    """
-    named: dict[str, list[str]] = {}
-    behind: dict[str, list[str]] = {}
-    for key in stored:
-        forms = _program_forms(key)
-        for program in {joined(form) for form in forms}:
-            named.setdefault(program, []).append(key)
-        for program in _program_candidates("", key):
-            behind.setdefault(program, []).append(key)
-    return named, behind
-
-
-def _respelled_keys(stored: tuple[str, ...], keys: tuple[str, ...]) -> set[str]:
-    """The *stored* keys that write one of *keys* otherwise, or the whole label behind a publisher (pure, #6720).
-
-    ``nodejs`` for ``node.js``, ``visual_studio_code`` for ``microsoft visual studio code``. The words *keys* are
-    cut at are the label's own, so ``node.js`` never stands for ``js``.
-    """
-    if not keys:
-        return set()
-    named, behind = _program_index(stored)
-    out = {found for key in keys for found in named.get(program_key(key), ())}
-    return out.union(behind.get(program_key(keys[0]), ()))
-
-
-def _same_program(label: str, vendor_key: str, product_key: str) -> bool:
-    """The rule of :func:`keys_match` on names compared without their separators (pure, #6720)."""
-    wanted = program_key(label)
-    if not wanted:
-        return False
-    publishers = {vendor_key, label.split(" ", 1)[0] if " " in label else ""} - {""}
-    for form in _program_forms(product_key):
-        if joined(form) == wanted or (vendor_key and program_key(f"{vendor_key} {form}") == wanted):
-            return True
-        words = form.split(" ")
-        for cut in range(1, len(words)):
-            if joined(" ".join(words[cut:])) == wanted and publisher_key(" ".join(words[:cut])) in publishers:
-                return True
-    return False
-
-
-def keys_match(label: str, vendor_key: str, product_key: str, *, package: bool = False) -> bool:
+def keys_match(label: str, vendor_key: str, product_key: str) -> bool:
     """:func:`matches_case` on keys already folded (*label* folded with :func:`_key`).
 
     The product is tried as stored, then without its trailing qualifiers (:func:`product_match_key`,
-    #2748); the label is compared as given. #6720: then without separators, unless it is a *package*.
+    #2748); the label is compared as given.
     """
     for prod in dict.fromkeys((product_key, product_match_key(product_key))):
         if prod == label or (vendor_key and f"{vendor_key} {prod}" == label):
             return True
         if _publisher_prefixed(label, vendor_key, prod):
             return True
-    if fixed_versions.names_macos_alone(label) and _is_macos_row(vendor_key, product_key):
-        return True
-    return not package and _same_program(label, vendor_key, product_key)
+    return fixed_versions.names_macos_alone(label) and _is_macos_row(vendor_key, product_key)
 
 
 def _label_candidates(index: Mapping[str, list[int]], folded: str) -> list[int]:
     """The rows :func:`_row_index` indexed under a folded label."""
-    if not folded:
-        return []
-    return sorted({*index.get(folded, ()), *index.get(_RESPELLED + program_key(folded), ())})
+    return sorted(set(index.get(folded, ()))) if folded else []
 
 
 def inventory_version_counts(
@@ -2379,8 +2383,7 @@ def inventory_version_counts(
 ) -> dict[str, dict[str, int]]:
     """Per product label, each known version the device inventory reports and its distinct assets (pure, #2038).
 
-    *rows* are ``(vendor, product, version, asset_ids)`` groups of the asset software, true after them for a
-    package compared by its own name (#6720); *os_assets*
+    *rows* are ``(vendor, product, version, asset_ids)`` groups of the asset software; *os_assets*
     the assets of each ``os_family`` (:func:`_read_os_assets`). A row counts for a label by the
     rule :func:`running_versions` reads (:func:`matches_case`), and an OS label also counts the
     assets' ``os_version`` (an asset already counted by a software row is not counted twice). An
@@ -2396,9 +2399,9 @@ def inventory_version_counts(
         folded = _key(label)
         for i in _label_candidates(index, folded):
             vendor_key, product_key = keys[i]
-            _vendor, _product, version, asset_ids, *package = rows[i]
-            if not keys_match(folded, vendor_key, product_key, package=any(package)):
+            if not keys_match(folded, vendor_key, product_key):
                 continue
+            _vendor, _product, version, asset_ids = rows[i]
             ids = {str(a) for a in asset_ids or ()}
             counted |= ids
             text = str(version or "").strip()
@@ -2426,10 +2429,8 @@ def matching_product_keys(stored: Iterable[str], labels: Iterable[str]) -> list[
     Each stored key is indexed by its word suffixes once, so the cost is linear in keys plus labels.
     A stored key with trailing qualifiers (``mozilla thunderbird (x64 fr)``) is also indexed by its
     :func:`product_match_key` form, so it is covered by the label of its product (#2748).
-    #6720: and every stored key that writes the program otherwise (:func:`_respelled_keys`).
     """
     stored = list(dict.fromkeys(k for k in stored if k))
-    distinct = tuple(stored)
     by_form: dict[str, list[str]] = {}
     by_suffix: dict[str, list[str]] = {}
     for key in stored:
@@ -2451,7 +2452,6 @@ def matching_product_keys(stored: Iterable[str], labels: Iterable[str]) -> list[
                 out[found] = None
         for found in by_suffix.get(keys[0], ()):
             out[found] = None
-        out.update(dict.fromkeys(_respelled_keys(distinct, keys)))
     return sorted(out)
 
 
@@ -2491,9 +2491,8 @@ def inventory_version_answers(
     to a case's running versions (#2223), so the issue and the case count the same rows.
     """
     labels = list(labels)
-    # #6720: a CVE of a language package names a package, compared as written; so is any row that carries a purl.
-    every = [(*row[:4], True) for row in rows]
-    server = [(*row[:4], any(row[5:])) for row in rows if not row[4]]
+    every = [tuple(row[:4]) for row in rows]
+    server = [tuple(row[:4]) for row in rows if not row[4]]
     return inventory_version_counts(server, os_assets, labels), inventory_version_counts(every, os_assets, labels)
 
 
@@ -2517,7 +2516,7 @@ async def inventory_versions(
     if cached is not None and time.monotonic() - cached[0] < INVENTORY_CACHE_TTL_SECONDS:
         return cached[1][1 if language_packages else 0]
     soft = OrganizationAssetSoftware
-    package, carried = language_package_row(soft), carried_by_package(soft)
+    package = language_package_row(soft)
     rows: list[Any] = []
     os_assets: dict[str, list[dict[str, Any]]] = {}
     try:
@@ -2534,10 +2533,9 @@ async def inventory_versions(
                                 soft.version,
                                 func.array_agg(func.distinct(soft.asset_id)),
                                 package,
-                                carried,
                             )
                             .where(soft.organization_id == organization_id, soft.product_key.in_(keys))
-                            .group_by(soft.vendor_key, soft.product_key, soft.version, package, carried)
+                            .group_by(soft.vendor_key, soft.product_key, soft.version, package)
                         )
                     ).all()
                 )
@@ -2572,7 +2570,7 @@ def inventory_platform_sets(rows: Iterable[Any], labels: Iterable[str]) -> dict[
         unknown = False
         for i in _label_candidates(index, folded):
             vendor_key, product_key = keys[i]
-            if not keys_match(folded, vendor_key, product_key, package=any(rows[i][4:])):
+            if not keys_match(folded, vendor_key, product_key):
                 continue
             for platform in rows[i][3] or (None,):
                 named = _platform(platform)
@@ -2601,7 +2599,6 @@ async def inventory_platforms(
         return {}
     soft = OrganizationAssetSoftware
     asset = OrganizationAsset
-    carried = carried_by_package(soft)
     rows: list[Any] = []
     try:
         async with db.begin_nested():
@@ -2616,7 +2613,6 @@ async def inventory_platforms(
                                 func.min(soft.product),
                                 func.count(func.distinct(soft.asset_id)),
                                 func.array_agg(func.distinct(asset.fields["os_family"]["value"].astext)),
-                                carried,
                             )
                             .join(asset, asset.id == soft.asset_id)
                             .where(
@@ -2625,7 +2621,7 @@ async def inventory_platforms(
                                 soft.product_key.in_(keys),
                                 ~language_package_row(soft),
                             )
-                            .group_by(soft.vendor_key, soft.product_key, carried)
+                            .group_by(soft.vendor_key, soft.product_key)
                         )
                     ).all()
                 )
@@ -2757,29 +2753,6 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def copy_place(row: Mapping[str, Any]) -> str | None:
-    """Where an inventory row's copy is (pure, #6720): the product it ships in, else its first path, else ``None``."""
-    return str(row.get("bundled_in") or "").strip() or next(iter(install_paths(row)), None)
-
-
-def second_copy(copies: Iterable[Mapping[str, Any]], verdict: str | None) -> dict[str, Any] | None:
-    """The copy that keeps an asset from reading fixed, when the asset also runs one on the fix (pure, #6720).
-
-    *copies* are the asset's ``{version, status, where}``, *verdict* its status. ``{version, where, fixed}``: the
-    lowest version of that status, where it is when the inventory says it, and the versions read on the fix. ``None``
-    when no copy is on the fix, or when the other one's version cannot be read.
-    """
-    held = list(copies)
-    fixed = sorted({str(c["version"]) for c in held if c["status"] == "fixed"})
-    if not fixed or verdict not in {"below_fixed", "not_comparable"}:
-        return None
-    behind = [c for c in held if c["status"] == verdict and fixed_versions.parse_version(c["version"]) is not None]
-    if not behind:
-        return None
-    lowest = min(behind, key=lambda c: (fixed_versions.parse_version(c["version"]) or (), not c["where"]))
-    return {"version": lowest["version"], "where": lowest["where"], "fixed": fixed}
-
-
 def versions_on_assets(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -2809,7 +2782,7 @@ def versions_on_assets(
     platform, so assets of several platforms are compared with it, never
     ``not_comparable``.
     """
-    kept = [r for r in rows if row_matches(product_label, r)]
+    kept = [r for r in rows if matches_case(product_label, r.get("vendor"), r.get("product"))]
     resolver = FixResolver(
         fixed_version,
         fixed_versions_by_platform,
@@ -2822,7 +2795,6 @@ def versions_on_assets(
     single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}
     seen: dict[str, list[tuple[str, str, str | None]]] = {}
-    copies: dict[str, list[dict[str, Any]]] = {}
     for row in kept:
         version = str(row.get("version") or "").strip() or UNKNOWN
         platform = _platform(row.get("platform"))
@@ -2838,7 +2810,6 @@ def versions_on_assets(
         if resolver.known:
             status, reason = resolver.status(version, platform)
             seen.setdefault(name, []).append((version, status, reason))
-            copies.setdefault(name, []).append({"version": version, "status": status, "where": copy_place(row)})
     for name, entry in out.items():
         if name in seen:
             verdict, why, runs = asset_verdict(seen[name], highest=entry["asset_id"] in single)
@@ -2846,8 +2817,6 @@ def versions_on_assets(
             if why:
                 entry["status_reason"] = why
             entry.update(_also_reported(entry["versions"], runs))
-            if copy := second_copy(copies[name], verdict):
-                entry["second_copy"] = copy
         entry["versions"].sort(key=lambda v: (fixed_versions.parse_version(v) is None, v))
         entry["sources"].sort()
     return out
@@ -2889,12 +2858,12 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     family = os_family_of(label)
     try:
         async with db.begin_nested():
-            rows = await _read_running_names(db, case.organization_id, keys, getattr(case, "id", None))
+            rows = await _read_running_names(db, case.organization_id, keys)
             os_assets = await _read_os_assets(db, case.organization_id, family) if family else []
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case running assets unavailable", exc_info=True)
         return []
-    names = [name for name, row in rows if row_matches(label, row)]
+    names = [name for name, vendor, product in rows if matches_case(label, vendor, product)]
     names += [str(a.get("name") or "") for a in os_assets]
     return sorted(dict.fromkeys(n for n in names if n), key=_key)
 
@@ -2933,7 +2902,7 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
-    counted_assets = {str(r["asset_id"]) for r in found if row_matches(label, r)}
+    counted_assets = {str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))}
     found = [*found, *os_rows(os_assets, product_label=label, skip=counted_assets)]
     # #4360: the same vulnerable ranges as the Running versions card, read at view time.
     ranges = signal_fix_ranges(await _signal_evidences(db, case) or [])
@@ -3042,7 +3011,7 @@ def one_reading_assets(rows: Iterable[Mapping[str, Any]], product_label: str | N
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for row in rows:
         asset = str(row.get("asset_id") or "")
-        if asset and row_matches(product_label, row):
+        if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
             grouped.setdefault(asset, []).append(row)
     return sorted(a for a, found in grouped.items() if _one_install_with_registrations(found))
 
@@ -3052,12 +3021,7 @@ def _one_install_with_registrations(found: list[Mapping[str, Any]]) -> bool:
     dates = {_seen_at(r.get("last_seen")) for r in found}
     if len(found) < 2 or len(dates) != 1 or None in dates:
         return False
-    # #6720: a name with a dot that is the product's own (``Node.js``) is an install, never a Store registration.
-    installs = [
-        r
-        for r in found
-        if not is_package_identity(r.get("raw_product")) or _key(r.get("raw_product")) == _key(r.get("product"))
-    ]
+    installs = [r for r in found if not is_package_identity(r.get("raw_product"))]
     if len(installs) != 1:
         return False
     top = fixed_versions.parse_version(str(installs[0].get("version") or ""))
@@ -3135,7 +3099,9 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                     )
             found = on_own_names(found, pinned)
             if product in placed:
-                counted = {str(r["asset_id"]) for r in found if row_matches(product, r)}
+                counted = {
+                    str(r["asset_id"]) for r in found if matches_case(product, r.get("vendor"), r.get("product"))
+                }
                 found = [*found, *os_rows(placed[product], product_label=product, skip=counted)]
             states = await asyncio.to_thread(patch_product_states, product, fixed, found)
             _fold_product_states(merged, shown, product, states)
@@ -3212,9 +3178,6 @@ def _fold_product_states(
         status = seen.get("status")
         if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
             entry["status"] = status
-            # #6720: the older copy that decides, named by its product.
-            copy = seen.get("second_copy")
-            entry["second_copy"] = {**copy, "product": named_as} if copy else None
         if seen.get("status_reason") and entry.get("status") == status:
             entry["status_reason"] = seen["status_reason"]
 
@@ -3256,7 +3219,7 @@ def patch_product_states(
     the older readings the newest one won over, :func:`older_readings`). The rows are grouped by
     asset once, so the cost is linear in the rows read.
     """
-    matching = [r for r in rows if row_matches(product, r)]
+    matching = [r for r in rows if matches_case(product, r.get("vendor"), r.get("product"))]
     found = newest_readings(matching)
     every: dict[str, list[Mapping[str, Any]]] = {}
     for row in matching:
@@ -3423,27 +3386,34 @@ def exposed_device_ids(answer: Mapping[str, Any] | None) -> list[str]:
     return sorted(str(a) for a, d in devices.items() if isinstance(d, dict) and d.get("status") != "fixed")
 
 
-async def signal_member_issues(db: AsyncSession, case: Any) -> list[dict[str, Any]]:
+async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = False) -> list[dict[str, Any]]:
     """#4835: the case's own members as issue rows, from the signals attached to it (no viewer needed).
 
     One open row per signal naming the assets the signal names (its subject, its scope's asset
     sources), what the case opening routed on. A store that cannot be read answers ``[]``.
+    *matched* (#6705) adds the assets its gate decision matched, the list the case page reads
+    (``ctem_case_owner.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
+    the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``).
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import asset_names
+    from app.services.ctem_case_owner import asset_names, case_signal_asset_names, case_signal_assets_cut
     from app.services.ctem_case_signal_devices import signal_names
 
     case_id = getattr(case, "id", None)
     if case_id is None:
         return []
+    names_of = case_signal_asset_names if matched else asset_names
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals, names_of=asset_names)
+            named = await signal_names(db, getattr(case, "organization_id", None), signals, names_of=names_of)
     except Exception:  # the store never breaks a ticket
         logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
         return []
-    return named.issues()
+    issues = named.issues()
+    if matched and any(case_signal_assets_cut(s) for s in signals):
+        issues = [{**issue, "assets_cut": True} for issue in issues]
+    return issues
 
 
 def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -3800,29 +3770,6 @@ def language_package_row(soft: Any) -> ColumnElement[bool]:
     return or_(*(func.lower(soft.purl).like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
 
 
-def carried_by_package(soft: Any) -> ColumnElement[bool]:
-    """A software row a package manager or a manifest names (a purl, a manifest path): its name is its own (#6720)."""
-    return or_(soft.purl != "", soft.manifest_path != "")
-
-
-def package_flag(soft: Any, case_id: uuid.UUID | None) -> ColumnElement[bool]:
-    """Whether a row, or the case that reads it, is about a package: names are then compared as written (#6720)."""
-    carried = carried_by_package(soft)
-    return carried if case_id is None else or_(carried, _is_package_case(case_id))
-
-
-def _is_package_case(case_id: uuid.UUID) -> ColumnElement[bool]:
-    """Whether a signal of the case names a language package (#2223, :func:`package_case_rows`)."""
-    from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
-
-    flag = CtemSignal.evidence["case_fix"]["language_package"].astext
-    purl = func.lower(CtemSignal.evidence["purl"].astext)
-    package_purl = or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
-    names_package = or_(flag == "true", CtemSignal.trigger_path == DEPENDENCY_TRIGGER_PATH, package_purl)
-    return select(CtemSignal.id).where(CtemSignal.case_id == case_id, names_package).limit(1).exists()
-
-
 def package_case_rows(soft: Any, case_id: uuid.UUID | None) -> list[ColumnElement[bool]]:
     """The condition a product case puts on language package rows (#2223), ``[]`` without a case.
 
@@ -3836,7 +3783,15 @@ def package_case_rows(soft: Any, case_id: uuid.UUID | None) -> list[ColumnElemen
     """
     if case_id is None:
         return []
-    return [or_(~language_package_row(soft), _is_package_case(case_id))]
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+
+    flag = CtemSignal.evidence["case_fix"]["language_package"].astext
+    purl = func.lower(CtemSignal.evidence["purl"].astext)
+    package_purl = or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
+    names_package = or_(flag == "true", CtemSignal.trigger_path == DEPENDENCY_TRIGGER_PATH, package_purl)
+    is_package_case = select(CtemSignal.id).where(CtemSignal.case_id == case_id, names_package).limit(1).exists()
+    return [or_(~language_package_row(soft), is_package_case)]
 
 
 #: Dependabot ``ecosystem`` names that differ from the purl type of :data:`ECOSYSTEM_TARGETS` (#3891).
@@ -3919,7 +3874,7 @@ def split_scope(
     for row in copied:
         ids = [str(a) for a in row.get("asset_ids") or () if a]
         inside = [a for a in ids if a in in_scope]
-        if row_matches(product_label, row):
+        if matches_case(product_label, row.get("vendor"), row.get("product")):
             elsewhere.update(a for a in ids if a not in in_scope)
         if inside:
             kept.append({**row, "asset_ids": inside})
@@ -3975,7 +3930,6 @@ def signal_running_versions(
                 "version": version,
                 "asset_ids": [holder],
                 "sources": [SIGNAL_SOURCE],
-                "package": True,
             }
         )
     if not rows:
@@ -4097,14 +4051,12 @@ async def _read_asset_rows(
         # #4872: where the version is installed, so a case keyed on one file reads that copy only.
         soft.install_path.label("install_path"),
         soft.product_key.label("product_key"),
-        soft.bundled_in.label("bundled_in"),
-        package_flag(soft, case_id).label("package"),
     )
     where = (
         soft.organization_id == organization_id,
         asset.organization_id == organization_id,
         *named,
-        product_filter(soft.product_key, stored),
+        product_filter(soft.product_key, keys, stored),
         *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
@@ -4150,8 +4102,6 @@ async def _read_asset_rows(
             "raw_product": raw_product,
             "install_path": install_path or "",
             "product_key": product_key,
-            "bundled_in": more[0] if more else "",
-            "package": bool(more[1]) if more else False,
         }
         for (
             name,
@@ -4166,37 +4116,35 @@ async def _read_asset_rows(
             raw_product,
             install_path,
             product_key,
-            *more,
         ) in result.all()
     ]
 
 
 async def _read_running_names(
-    db: AsyncSession, organization_id: uuid.UUID, keys: tuple[str, ...], case_id: uuid.UUID | None = None
-) -> list[tuple[str, dict[str, Any]]]:
-    """The asset name and the row (vendor, product, package) of every asset with a software row of *keys* (one read, #2047)."""
+    db: AsyncSession, organization_id: uuid.UUID, keys: tuple[str, ...]
+) -> list[tuple[str, str, str]]:
+    """(asset name, vendor, product) of every asset with a software row of *keys* (one read, #2047)."""
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
     stored = await stored_keys_of(db, organization_id, keys)
     if not stored:
         return []
     result = await db.execute(
-        select(asset.name, soft.vendor, soft.product, package_flag(soft, case_id))
+        select(asset.name, soft.vendor, soft.product)
         .join(asset, asset.id == soft.asset_id)
         .where(
             soft.organization_id == organization_id,
             asset.organization_id == organization_id,
-            product_filter(soft.product_key, stored),
+            product_filter(soft.product_key, keys, stored),
         )
         .distinct()
     )
-    return [
-        (str(name or ""), {"vendor": vendor, "product": product, "package": package})
-        for name, vendor, product, package in result.all()
-    ]
+    return [(str(n or ""), str(v or ""), str(p or "")) for n, v, p in result.all()]
 
 
-def _platforms_query(organization_id: uuid.UUID, stored: tuple[str, ...]) -> Select[Any]:
-    """The platform (``os_family``) of every asset running a product of the *stored* keys (#1572).
+def _platforms_query(
+    organization_id: uuid.UUID, keys: tuple[str, ...], stored: tuple[str, ...] | None = None
+) -> Select[Any]:
+    """The platform (``os_family``) of every asset running one of *keys* (#1572).
 
     A join on the software rows, never a list of asset ids: the bind parameters
     are the organization and the product keys, so a product installed on more
@@ -4210,7 +4158,7 @@ def _platforms_query(organization_id: uuid.UUID, stored: tuple[str, ...]) -> Sel
         .where(
             asset.organization_id == organization_id,
             soft.organization_id == organization_id,
-            product_filter(soft.product_key, stored),
+            product_filter(soft.product_key, keys, stored),
         )
         .distinct()
     )
@@ -4224,7 +4172,7 @@ async def _read_platforms(
         stored = await stored_keys_of(db, organization_id, keys) if keys else ()
     if not stored:
         return {}
-    result = await db.execute(_platforms_query(organization_id, stored))
+    result = await db.execute(_platforms_query(organization_id, keys, stored))
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
@@ -4299,14 +4247,13 @@ async def _read_rows(
         return [], {}, {}
     where = (
         soft.organization_id == organization_id,
-        product_filter(soft.product_key, stored),
+        product_filter(soft.product_key, keys, stored),
         *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
         *ecosystem_rows(soft, ecosystems),
     )
     source = func.jsonb_array_elements_text(soft.sources).label("source")
-    package = package_flag(soft, case_id)
     grouped = select(
         soft.vendor_key,
         soft.product_key,
@@ -4314,7 +4261,6 @@ async def _read_rows(
         func.min(soft.vendor),
         func.min(soft.product),
         func.array_agg(func.distinct(soft.asset_id)),
-        package.label("package"),
     )
     sourced = select(soft.vendor_key, soft.product_key, soft.version, source)
     listed = select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path)
@@ -4325,13 +4271,7 @@ async def _read_rows(
         listed = listed.join(asset, asset.id == soft.asset_id)
 
     counted = list(
-        (
-            await db.execute(
-                grouped.where(*where).group_by(
-                    soft.vendor_key, soft.product_key, soft.version, literal_column("package")
-                )
-            )
-        ).all()
+        (await db.execute(grouped.where(*where).group_by(soft.vendor_key, soft.product_key, soft.version))).all()
     )
     named: dict[tuple[str, str, str], set[str]] = {}
     manifests: dict[tuple[str, str, str], list[str]] = {}

@@ -352,7 +352,7 @@ The inventory reads stay bounded on a large estate (#6303): the case's product
 keys resolve to the organization's stored `product_key` values once
 (`ctem_case_versions.stored_keys_of` over `software_store.stored_product_keys`,
 one read per organization and cache window, #6248), and every software read
-binds that exact list (`product_filter(column, stored)`, its only form since #6720), an `IN` the
+binds that exact list (`product_filter(..., stored)`), an `IN` the
 `(organization_id, product_key, version)` index serves, never the unanchored
 `LIKE` patterns that scanned every software row; a product no asset runs reads
 nothing. The REST case read takes `running_versions` from the answer the cases
@@ -379,13 +379,20 @@ what the loop waits on are read beside the other details, never after them (#630
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
 An upgrade case counts its own assets (#4871): the totals read the assets its
-signals name (`inventory_scope` `case`), the other assets running the product
+signals name and the ones their gate decision proved (`inventory_scope` `case`;
+`ctem_case_versions.case_members`, the list the page shows and the "version not
+read" marker checks, #6705), the other assets running the product
 are `same_product_elsewhere` (count, ids, names), never counted; when the
 signals name no asset the read stays product-wide (`inventory_scope`
 `product`) and the card says so. Per asset only its newest reading counts; each
 row names its assets (`asset_names`), and an asset whose older reading by
 another source lists another version is named in `disagreements` with both
 sources and dates, shown on the card and never counted below the fix.
+A decision keeps ten links at most (`ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT`)
+and a signal lists 1,000 assets at most, so a case can reach more assets than it
+lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
+assets, and it closes on the inventory only when every asset running the product
+is on the fix (`product_on_fixed`, served for such a case alone).
 
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
@@ -2062,27 +2069,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
-- One program, several spellings (#6720): an installed program's name is compared
-  without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
-  `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
-  between two digits stays (`Python 3.12`), and so does one that opens a word
-  (`.NET`). `ctem_case_versions.keys_match` holds the rule for every reader: the
-  case page, the gate, the close pass, the replaced records, the cases list and
-  the inventory search; `covered_keys` loads the rows by the same rule, in Python
-  over the stored keys, so no `LIKE` is added. A package of a registry keeps its
-  name as written, since `crossenv` is not `cross-env`: a row with a purl or a
-  manifest path, a row read for a case about a package (`package_flag`), and a
-  finding with a purl or an ecosystem (`names_package`). A finding named by one
-  word of the label (`chrome`) is tested on the label as written, so `node` is
-  not `node-fetch`.
-- Several copies of one product (#6720): every copy must be on its fix.
-  `second_copy` names the oldest one that is not when another copy is; the row
-  then reads "also has Node.js 18.15.0 in Visual Studio Build Tools"
-  (`bundled_in`, else the first install path) and carries `second_copy`
-  (`{name, where}`). Below its fix the device is `exposed`; on a release line
-  with no known fix it is `fix_unknown` and keeps the case open. A retest that
-  read the copy on the fix does not settle the other one; a source that closed
-  its finding on that copy's version after the inventory's reading does.
 - An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
   from the row (`validated` null) once a newer inventory reading of the same
   product is placed: at or above the fix, below it, or on a Windows build line
@@ -2522,7 +2508,25 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
   - the inventory cannot be read: nothing is decided. The member names the new devices beside its own until the settled recheck reads the sighting again.
 - The inventory is read only for a name not compared before. The `covered_devices` event of the case keeps what the signal said at the decision and what each later name was found to be (`same`, `apart`); its `to_value` is `compared` once nothing is left to compare. The event is served to no reader. `note_covered` still writes it when a signal leaves its case for a changed claim (#6416).
 - The settled recheck also reads the events not compared yet, those written before #6728 included (`ix_ctem_case_events_covered_waiting`, same bounds, each marked once): the member gets its devices back and a new device goes to the gate. A close whose members changed before #6703 covers what they name now: nothing recorded what they said.
-- A threat, a blind spot and a member of an open case are updated in place (an open case can lose a device this way: #6739).
+- A threat and a blind spot are updated in place.
+- A member of an open case about a flaw or its fix (`ctem_open_devices`, #6739) loses a device only when its source sends its whole list without it, or when the device is checked:
+  - `SignalInput.whole_device_list` says the sighting names every device the source has for this finding. The reader of a finding the source keeps under an id of its own sets it. The list replaces the stored one. A device it leaves out, whatever name it went by, leaves the evidence and the gate decision, and the case history says so (a `note`). When the inventory cannot be read both lists are kept until a later one can be compared;
+  - any other sighting speaks for the devices it names. A device the signal does not hold gets a signal of its own (the same `<path>:member:<signal id>` chain), which the gate decides and which joins the case. A sighting of some of the devices never changes the running version read for the others: the version and the date of a signal hold for every device it names, and the unaffected close reads them;
+  - who sends what, for a signal whose subject is a flaw or a software:
+
+    | Caller of `record_signal` | List |
+    | --- | --- |
+    | the OpenAEV and OpenCTI case readers (`ctem_source_signals`) | whole (an OpenCTI vulnerability names no device) |
+    | the findings of an asset sync (`ctem_code_findings`: Defender, scanners, Snyk) | whole: one finding, one device |
+    | the Wiz findings (`ctem_wiz_findings`), the dependency matches (`ctem_dependency_matches`) | whole: one finding, one resource or repository |
+    | a webhook delivery under the id of its finding (`ctem_signal_listeners`: Dependabot, Wiz, Aikido issue) | whole |
+    | a delivery keyed on a CVE (OpenCTI `has`) or on an issue group (Aikido) | one part per sighting |
+    | an agent's tool, the API, a side finding of a case | one part per sighting |
+    | a refused signal replayed | as it was sent |
+    | the custom webhook sources | names no device |
+
+  - every other caller records a signal whose subject is the asset, the identity, the supplier or the threat: it never changes device.
+- A signal joining a case folds into an open member only when both name the same devices, those the inventory lacks included (`ctem_case_issue_fold.unmatched_devices`, #6739). A signal that carries a device id is compared by that id, never by the name (#6688).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
   - A row the case settled on an inventory asset is compared by that asset, never by the name the case gives it (`devices_covered(pinned=)`, #6688): `macbook-pro (aaaa1111)` is no inventory name, and the name of a renamed device may be another asset's.
 
