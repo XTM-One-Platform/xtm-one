@@ -1583,11 +1583,13 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
     event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
 
     ``joined_at`` is when the signal *member* (``signal:<id>``) was attached to the case, from its
-    earliest ``signal`` event, and ``case_opened_at`` the case's own opening (#6305): a signal that
+    earliest join event, and ``case_opened_at`` the case's own opening (#6305): a signal that
     joined a case open for days tells the stages the case reached before it from the ones after.
-    Both are ``None`` when unknown (no member named, no ``signal`` event kept for it).
+    An event of a signal the case only held is no join (#6729).
+    Both are ``None`` when unknown (no member named, no join event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
+    from app.services.ctem_cases import signal_joined
 
     state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
@@ -1611,7 +1613,7 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
     if stage != "validate" and not validated:
         reached.pop("validate", None)
-    joins = sorted(e.at for e in events if member and e.kind == "signal" and e.issue == member and e.at)
+    joins = sorted(e.at for e in events if member and signal_joined(e) and e.issue == member and e.at)
     return {
         "stage": stage,
         "status": status,
