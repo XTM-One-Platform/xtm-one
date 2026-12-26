@@ -149,7 +149,7 @@ async def _more_urgent_since(
     from app.services import ctem_cases as rules
     from app.services.ctem_case_scoping_origin import event_time
 
-    joined = {e.issue: event_time(e) for e in history if e.kind == "signal" and event_time(e) > merged_at}
+    joined = {e.issue: event_time(e) for e in history if rules.signal_joined(e) and event_time(e) > merged_at}
     for signal in await db.scalars(select(CtemSignal).where(CtemSignal.case_id == case.id)):
         at = joined.get(f"{loop.SIGNAL_SOURCE}:{signal.id}")
         created = rules.as_utc(signal.created_at)
