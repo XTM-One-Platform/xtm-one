@@ -178,6 +178,20 @@ def test_no_word_on_another_product_settles_one_proven_affected() -> None:
     assert close.member_verdict({**member, **settled}, now=NOW, stale_days=30).verdict == close.EXPOSED
 
 
+def test_an_old_failed_check_gives_way_to_a_patched_build_beside_an_affected_product() -> None:
+    old_check = {
+        "provider": "scan",
+        "ref": "r1",
+        "result": "failed",
+        "conclusive": True,
+        "at": "2027-01-05T00:00:00+00:00",
+        "running_versions": [{"asset": "ws-1", "product": W26, "version": "10.0.26300.9000"}],
+    }
+    row = _row(AFFECTED, validations=[old_check])
+    assert (row["state"], row["validated"], row["missing_fix_lines"]) == ("fix_unknown", None, [])
+    assert row["state_reason"] == table.no_product_fix_reason(["Acme Agent 1.0"])
+
+
 def test_an_open_finding_keeps_a_patched_device_exposed() -> None:
     fixed = {"status": "fixed", "versions": [f"{W26} {F26}", "Acme Agent 1.0"]}
     for product, version in (("windows_11", F26), ("Acme Agent", "1.0")):
