@@ -25152,6 +25152,8 @@
   "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed": "{source} は {product} を報告しなくなりましたが、デバイスは {date} から応答がなく、修正は確認されていません",
   "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed": "{source} は {product} を報告しなくなりましたが、{date} に復帰したデバイスをまだ評価しておらず、修正は確認されていません",
   "{source} no longer lists {product}, but the device sent no newer data: not proven fixed": "{source} は {product} を報告しなくなりましたが、デバイスから新しいデータがなく、修正は確認されていません",
+  "{source} has a new record for this device and has not assessed it yet: not proven fixed": "{source} にはこのデバイスの新しいレコードがありますが、まだ評価しておらず、修正は確認されていません",
+  "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed": "{source} にはこのデバイスの新しいレコードがありますが、{product} をまだ評価しておらず、修正は確認されていません",
   "{product} is still reported open on this device": "このデバイスでは {product} がまだ未対応と報告されています",
   "Another product is still reported open on this device": "このデバイスでは別の製品がまだ未対応と報告されています",
   "Runs a version below the fix": "修正版未満のバージョンを実行しています",
