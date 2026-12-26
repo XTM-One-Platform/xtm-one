@@ -31,7 +31,11 @@ built from it, in the container only (``IGNORED_PATTERNS`` keeps ``.git/``
 out of the manifest): ``origin/*``, ``origin/HEAD``, ``HEAD`` on the
 checked-out branch at the checked-out commit, the index read from it and the
 files a narrow checkout does not hold marked skip-worktree, so ``git status``
-is clean on an untouched checkout. The bundle is never a change of the
+is clean on an untouched checkout (``core.fileMode`` is off: a checkout does
+not keep the executable bit, and a commit from it never changes a mode).
+The build needs ``git`` in the image the command runs on: without it, or when
+it fails, the command runs with no ``.git`` and its answer says so
+(:func:`not_built_words`). The bundle is never a change of the
 checkout (:func:`is_bundle_name`), so ``create_github_commit(from_checkout)``
 and ``sandbox_checkout_status`` are unchanged.
 
@@ -42,11 +46,17 @@ the HTTP header that authenticates it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import os
 import shutil
+import signal
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from time import monotonic
+
+logger = logging.getLogger(__name__)
 
 #: The file a history checkout carries at its root (one of ``checkout.CHECKOUT_FILES``).
 BUNDLE_NAME = ".xtm-history.bundle"
@@ -54,6 +64,21 @@ BUNDLE_NAME = ".xtm-history.bundle"
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 #: Seconds the server's fetch of the history may take.
 FETCH_TIMEOUT_SECONDS = 300
+#: Bytes of fetched packs over which the server computes the deltas again before it makes the bundle (:func:`_repack`).
+REPACK_OVER_BYTES = 256 * 1024 * 1024
+#: Seconds a repack may take, and the seconds after the start of the fetch by which it has ended: the rest of the
+#: tool call's time writes the checkout.
+REPACK_TIMEOUT_SECONDS, REPACK_DEADLINE_SECONDS = 90, 150
+#: What a repack may use: two threads, 64 MiB of delta window each, no delta search in a file over 64 MiB. A
+#: 528 MB history peaked at 764 MB of memory with them.
+REPACK_LIMITS = (
+    *("-c", "pack.threads=2"),
+    *("-c", "pack.windowMemory=64m"),
+    *("-c", "pack.deltaCacheSize=64m"),
+    *("-c", "core.bigFileThreshold=64m"),
+)
+#: One repack at a time in a process; the wait counts in the repack's seconds.
+_REPACKING = asyncio.Semaphore(1)
 
 
 def is_bundle_name(name: str) -> bool:
@@ -79,24 +104,32 @@ def stale_bundle_paths(root: str, *, writes_bundle: bool) -> list[str]:
     return [] if writes_bundle else [bundle_path(root)]
 
 
-#: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <argv...>``): builds the ``.git``
-#: of the nearest checkout that carries a bundle, then runs the command. A build that fails leaves no ``.git``
-#: and the command runs as it would have (its git calls answer as before). The identity and ``safe.directory``
-#: are given through ``GIT_CONFIG_*`` (the files are owned by another user than the command's).
+#: What :data:`HISTORY_PRELUDE` writes in its note file when it left a history checkout without ``.git``.
+NO_GIT, BUILD_FAILED = "no-git", "failed"
+
+#: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <note file> <argv...>``): builds
+#: the ``.git`` of the nearest checkout that carries a bundle, then runs the command. An image without git and a
+#: build that fails leave no ``.git``: the note file says which, and the command runs as it would have. The identity
+#: and ``safe.directory`` are given through ``GIT_CONFIG_*`` (another user than the command's owns the files).
 HISTORY_PRELUDE = r"""set -u
-ws="$1"; shift
+ws="$1"; note="$2"; shift 2
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
   GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=xtm-one GIT_CONFIG_KEY_2=user.email \
   GIT_CONFIG_VALUE_2=xtm-one@localhost GIT_TERMINAL_PROMPT=0
 d=$(pwd)
 while :; do
   if [ -f "$d/.xtm-history.bundle" ]; then
-    if [ ! -e "$d/.git" ] && command -v git >/dev/null 2>&1; then
-      t=$(mktemp -d "${TMPDIR:-/tmp}/xtm-history.XXXXXX") && (
+    if [ -e "$d/.git" ]; then :
+    elif ! command -v git >/dev/null 2>&1; then echo no-git >"$note"
+    else
+      t=$(mktemp -d "${TMPDIR:-/tmp}/xtm-history.XXXXXX")
+      # Never on the left of && or ||: set -e is ignored there, and a half-built .git would be moved in.
+      (
         set -e
         export GIT_DIR="$t" GIT_WORK_TREE="$d"
         g() { git -c init.defaultBranch=xtm-unborn "$@"; }
         g init -q
+        g config core.fileMode false
         g fetch -q --no-write-fetch-head "$d/.xtm-history.bundle" '+refs/*:refs/*'
         head=$(g rev-parse -q --verify 'refs/xtm/checkout^{commit}')
         default=$(g for-each-ref --format='%(refname:lstrip=3)' refs/xtm/default/ | head -n 1)
@@ -118,8 +151,10 @@ while :; do
         g read-tree HEAD
         g ls-files -z --deleted | xargs -0 -r git update-index --skip-worktree --
         g update-index -q --refresh >/dev/null 2>&1 || true
-      ) && mv "$t" "$d/.git" 2>/dev/null
+      )
+      [ $? -eq 0 ] && mv "$t" "$d/.git" 2>/dev/null
       rm -rf "$t" 2>/dev/null
+      [ -e "$d/.git" ] || echo failed >"$note"
     fi
     break
   fi
@@ -130,9 +165,27 @@ exec "$@"
 """
 
 
-def with_history(argv: Iterable[str], workspace_root: str) -> tuple[str, ...]:
-    """*argv* run after :data:`HISTORY_PRELUDE`, which stops its walk at *workspace_root* (the container path)."""
-    return ("sh", "-c", HISTORY_PRELUDE, "xtm-history", workspace_root, *argv)
+def with_history(argv: Iterable[str], workspace_root: str, note_path: str) -> tuple[str, ...]:
+    """*argv* run after :data:`HISTORY_PRELUDE`, which stops its walk at *workspace_root* and writes why it built
+    no ``.git`` to *note_path* (container paths, the note outside the workspace)."""
+    return ("sh", "-c", HISTORY_PRELUDE, "xtm-history", workspace_root, note_path, *argv)
+
+
+def not_built_words(note: str, image: str) -> str:
+    """The answer line for the prelude's *note* on a command run on *image* (``""`` when it built or found one)."""
+    state = note.strip()
+    if state == NO_GIT:
+        return (
+            f"The checkout's git history was not built: the image {image!r} has no git, so a git call inside this "
+            'command fails. Run git as the program of its own argv (argv=["git", "log", "-1"]): it goes to the first '
+            "configured image that has it. For several git calls in one command, run a .py file with the script check."
+        )
+    if state == BUILD_FAILED:
+        return (
+            f"The checkout's git history was not built: git could not read {BUNDLE_NAME} on the image {image!r}, so "
+            "a git call inside this command finds no repository."
+        )
+    return ""
 
 
 class HistoryError(RuntimeError):
@@ -162,12 +215,17 @@ async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: fl
         env={**env},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except TimeoutError as exc:
-        proc.kill()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        # The whole group: git runs its work in children (pack-objects, index-pack), which outlive it otherwise.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise HistoryError(f"git {args[0]} took over {int(timeout)} s") from exc
     if proc.returncode != 0:
         message = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or ["no output"]
@@ -176,6 +234,34 @@ async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: fl
             text = text.replace(secret, "***")
         raise HistoryError(f"git {args[0]} failed: {text}")
     return out.decode("utf-8", errors="replace")
+
+
+def _packed_bytes(work: str) -> int:
+    """Bytes of the packs of the repository in *work*, what a bundle of it weighs."""
+    with os.scandir(os.path.join(work, "repo.git", "objects", "pack")) as found:
+        return sum(entry.stat().st_size for entry in found if entry.name.endswith(".pack"))
+
+
+async def _repack(env: Mapping[str, str], work: str, *, seconds: float) -> None:
+    """Compute the deltas of a large fetched history again, within *seconds*.
+
+    A provider serves the deltas it has: many versions of one file, each pushed apart, stay stored almost whole,
+    and the bundle would keep them. Only space is at stake: a repack that is refused, fails or runs out of time
+    leaves the fetched pack as it was, and the bundle is made from it.
+    """
+    before = _packed_bytes(work)
+    if before <= REPACK_OVER_BYTES or seconds <= 0:
+        return
+    started = monotonic()
+    try:
+        async with asyncio.timeout(seconds), _REPACKING:
+            await _git(
+                [*REPACK_LIMITS, "repack", "-a", "-d", "-f", "-q", "--window=10"], env=env, cwd=work, timeout=seconds
+            )
+    except (HistoryError, TimeoutError) as exc:
+        logger.warning("history of %d bytes kept as fetched after %.1f s: %s", before, monotonic() - started, exc)
+        return
+    logger.info("history repacked from %d to %d bytes in %.1f s", before, _packed_bytes(work), monotonic() - started)
 
 
 async def make_bundle(
@@ -209,6 +295,7 @@ async def make_bundle(
     if auth_header:
         env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": auth_header}
     secret = auth_header.split(" ", 2)[-1] if auth_header else ""
+    started = monotonic()
     try:
         await _git(["init", "-q", "--bare"], env=env, cwd=work, timeout=30)
         await _git(
@@ -251,6 +338,7 @@ async def make_bundle(
             )
         if _branch_ref(branch):
             await _git(["update-ref", f"refs/xtm/branch/{branch}", resolved], env=env, cwd=work, timeout=30)
+        await _repack(env, work, seconds=min(REPACK_TIMEOUT_SECONDS, started + REPACK_DEADLINE_SECONDS - monotonic()))
         out = os.path.join(work, "history.bundle")
         await _git(["bundle", "create", "-q", out, "--all"], env=env, cwd=work, timeout=timeout)
         size = os.path.getsize(out)
