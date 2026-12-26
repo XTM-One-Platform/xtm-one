@@ -156,6 +156,76 @@ def set_title_error(title: str) -> str | None:
     return None
 
 
+#: #6694: a version a title says: dotted numbers, never a part of a longer word (``macOS 26`` names a line).
+_TITLE_VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)(?![\w.]*\w)", re.IGNORECASE)
+#: Words before a product that make the version the one devices run, or a bound, not the one to install.
+_NOT_THE_TARGET = re.compile(
+    r"\b(?:on|from|running|runs|run|below|before|under|older than|earlier than|prior to)\s+$", re.IGNORECASE
+)
+#: Words after a version that say the same (``macOS 26.5.2 to the latest``, ``26.7.1 and earlier``).
+_NOT_THE_TARGET_AFTER = re.compile(
+    r"^\s*(?:to\b|->|(?:and|or)\s+(?:earlier|older|below|lower|before|prior)\b)", re.IGNORECASE
+)
+
+
+def _version_after(title: str, product: str) -> str | None:
+    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure)."""
+    from app.services import ctem_fixed_version as fixed_versions
+
+    names = fixed_versions.MACOS_NAMES if fixed_versions.names_macos_alone(product) else ()
+    release = "|".join(re.escape(r) for r in fixed_versions.MACOS_RELEASES) if names else ""
+    words = "|".join(re.escape(n) for n in sorted({product, *names}, key=len, reverse=True))
+    found = re.search(rf"(?<!\w)(?:{words})\s+{f'(?:(?:{release})\\s+)?' if release else ''}", title, re.IGNORECASE)
+    if found is None or _NOT_THE_TARGET.search(title[: found.start()]):
+        return None
+    version = _TITLE_VERSION.match(title, found.end())
+    return version[1] if version and not _NOT_THE_TARGET_AFTER.match(title[version.end() :]) else None
+
+
+def title_version_gap(case: Any) -> dict[str, Any] | None:
+    """``{product, named, fixes}`` when the title names another version than the fix of its product (pure, #6694).
+
+    The title is never refused nor rewritten: the case read, the answer of ``update_ctem_case`` and the page say it.
+    *fixes* holds one version per release line, empty when the case holds no fix for the product. In doubt, ``None``:
+    a title with several versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
+    """
+    from app.services import ctem_fixed_version as fixed_versions
+
+    title = " ".join(str(getattr(case, "title", None) or "").split())
+    if getattr(case, "remediation_kind", None) != "patch" or len(_TITLE_VERSION.findall(title)) != 1:
+        return None
+    stored = fixed_versions.product_fixes(getattr(case, "fixed_versions", None))
+    label = " ".join(str(getattr(case, "product_label", None) or "").split())
+    one_fix = str(getattr(case, "fixed_version", None) or "").strip()
+    macos = fixed_versions.names_macos_alone
+    for product in sorted({*stored, label} - {""}, key=len, reverse=True):
+        named = _version_after(title, product)
+        if named is None:
+            continue
+        fixes = [f for p, own in stored.items() if p == product or (macos(p) and macos(product)) for f in own]
+        if one_fix and one_fix not in fixes and (product == label or len(stored) <= 1):
+            fixes.append(one_fix)
+        if any(f == named or f.startswith(f"{named}.") or named.startswith(f"{f}.") for f in fixes):
+            return None
+        if any(fixed_versions.compare_versions(named, f) == 0 for f in fixes):
+            return None
+        return {"product": product, "named": named, "fixes": fixes}
+    return None
+
+
+def title_version_note(case: Any) -> str | None:
+    """What :func:`title_version_gap` tells the agent, with the field that records a missing fix (pure, #6694)."""
+    gap = title_version_gap(case)
+    if gap is None:
+        return None
+    if gap["fixes"]:
+        return f"The title names {gap['named']}; the fix recorded on this case is {' or '.join(gap['fixes'])}."
+    return (
+        f"The title names {gap['named']}; no fix of {gap['product']} is recorded on this case. "
+        "Record it with cves=[{cve, basis, product, fixed_version}]."
+    )
+
+
 async def set_case_title(db: AsyncSession, case: Any, title: str, *, actor: str, reason: str | None, now: Any) -> bool:
     """Set *title* on *case*: one ``title`` event (old to new, the reason), open decisions follow.
 

@@ -173,6 +173,14 @@ export interface CtemCaseSummary {
   /** A running version OpenCTI cannot place (#2004): kept and to validate first; priority and SLA unchanged. */
   version_unverified?: boolean;
   version_unverified_reason?: string | null;
+  /** The version the title names after the case's product when no recorded fix is that version (#6694); `fixes` is empty when none is recorded. */
+  title_version_gap?: CtemCaseTitleVersionGap | null;
+}
+
+export interface CtemCaseTitleVersionGap {
+  product: string;
+  named: string;
+  fixes: string[];
 }
 
 /** A case's place in the catch-up backlog (`ctem_case_routing.catch_up_places`, #2345). */

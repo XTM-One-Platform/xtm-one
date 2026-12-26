@@ -319,6 +319,28 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
+    const rows = table([row("mac-01", "exposed")]);
+    const drawGap = (fixes: string[], locale?: string) =>
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAssetsCard table={rows} titleGap={{ product: "macOS", named: "26.7.1", fixes }} />
+        </MemoryRouter>,
+        locale ? { locale } : undefined,
+      );
+    const english = drawGap(["26.7.3", "27.2.1"]);
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("The title names 26.7.1; the fix recorded on this case is 26.7.3 or 27.2.1.");
+    english.unmount();
+    const french = drawGap(["26.7.3", "27.2.1"], "fr");
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("26.7.3 ou 27.2.1");
+    french.unmount();
+    const none = drawGap([]);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+    none.unmount();
+    draw(rows);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+  });
+
   it("places the label colon from the catalog, with a no-break space in French", () => {
     renderWithProviders(
       <MemoryRouter>

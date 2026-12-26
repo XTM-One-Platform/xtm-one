@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { formatPercent } from "@/lib/number-format";
@@ -259,7 +259,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   );
 }
 
-export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
+/** `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed. */
+export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAssetTable; titleGap?: CtemCaseTitleVersionGap | null }) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
@@ -449,6 +450,14 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {table.rows.length > 0 && <ClosingLine table={table} />}
+        {titleGap && titleGap.fixes.length > 0 && (
+          <p data-testid="ctem-case-title-version-gap">
+            {t_i18n("The title names {named}; the fix recorded on this case is {fixes}.", {
+              named: titleGap.named,
+              fixes: formatList(titleGap.fixes, intl.locale, "disjunction"),
+            })}
+          </p>
+        )}
         {table.ids_only && table.ids_only.count > 0 && (
           <p data-testid="ctem-case-asset-table-ids-only" className="content-compact text-default-secondary">
             {table.ids_only.providers.length > 0
