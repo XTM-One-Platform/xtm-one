@@ -220,7 +220,7 @@ async def recount_open_titles(
         if deadline is not None and time.monotonic() >= deadline:
             break
         last = str(case_id)
-        case = await db.get(CtemCase, case_id, populate_existing=True)
+        case = await db.get(CtemCase, case_id)
         if case is None:
             continue
         org = case.organization_id
