@@ -21265,6 +21265,7 @@
   "Version source: read by the analyst (see Exposure)": "バージョンの出典: アナリストが確認 (公開範囲を参照)",
   "Not in the inventory": "インベントリにありません",
   "Several matches": "複数一致",
+  "Several matches (short reason)": "複数一致",
   "Other name": "別名",
   "{previous}, {next}": "{previous}、{next}",
   "Product not seen on this asset": "製品未検出",
