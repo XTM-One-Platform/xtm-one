@@ -176,6 +176,7 @@ async def test_a_member_signal_with_no_new_fact_is_held_on_the_accepted_cve_case
     assert decision["reason_params"] == {"owner": "Owner", "until": "2027-03-16", "case_id": str(case.id)}
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.MEMBER_SIGHTING_NOTE)]
+    assert events[0].to_value == "held_accepted"
     assert events[0].issue == f"signal:{signal.id}"
     # No state change, no member added, no case written.
     assert case.state == "accepted_risk"

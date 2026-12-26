@@ -137,15 +137,18 @@ async def _world(session) -> dict[str, Any]:
     return {"org": org.id, "admin": admin, "legacy": legacy.id, "kept": kept.id, "signal": signal.id}
 
 
-async def test_origin_reads_the_history_as_the_cases_page():
+async def test_origin_reads_the_history_as_the_cases_page() -> None:
     class E:
-        def __init__(self, kind, to_value=None, reason=None):
+        def __init__(self, kind: str, to_value: str | None = None, reason: str | None = None) -> None:
             self.kind, self.to_value, self.reason = kind, to_value, reason
 
     assert case_delete.origin([E("created", "k")]) == "legacy"
     assert case_delete.origin([E("created", "k", "signal abc")]) == "signal"
     assert case_delete.origin([E("created", "manual")]) == "split"
     assert case_delete.origin([E("created", "k"), E("signal")]) == "signal"
+    for held in ("held_closed", "held_accepted"):
+        assert case_delete.origin([E("created", "k"), E("signal", held)]) == "legacy"
+        assert case_delete.origin([E("created", "k"), E("signal", held), E("signal")]) == "signal"
 
 
 async def test_a_dry_run_lists_what_goes_and_writes_nothing():

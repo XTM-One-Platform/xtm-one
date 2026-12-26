@@ -191,6 +191,7 @@ async def hold_on_decided(db: AsyncSession, signal: Any, *, vertical: str, keys:
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+            to_value=rules.SIGNAL_HELD_CLOSED,
             reason=SIGHTING_NOTE,
         )
     )

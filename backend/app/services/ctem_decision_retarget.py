@@ -471,7 +471,7 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             late = [
                 (at, str(e.issue).partition(":")[2])
                 for e in history
-                if e.kind == "signal" and str(e.issue or "").startswith("signal:")
+                if rules.signal_joined(e) and str(e.issue or "").startswith("signal:")
                 if (at := rules.as_utc(e.at)) is not None and at > started
             ]
             late = [(at, signal) for at, signal in late if signal not in told]

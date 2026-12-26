@@ -153,6 +153,18 @@ async def test_the_repair_folds_stored_duplicates_once_and_counts_the_joins() ->
                     case_id=case.id, actor="system", kind="issue_closed", at=NOW, issue=f"signal:{dupes[1].id}"
                 )
             )
+            # #6729: the case held the kept signal before it joined; that event is not its join row.
+            session.add(
+                CtemCaseEvent(
+                    case_id=case.id,
+                    actor="system",
+                    kind="signal",
+                    at=NOW - timedelta(days=30),
+                    issue=f"signal:{oldest.id}",
+                    to_value="held_closed",
+                    reason="held",
+                )
+            )
             await session.commit()
             org_id, case_id, oldest_id = org.id, case.id, oldest.id
         async with sessions() as session:
@@ -164,20 +176,20 @@ async def test_the_repair_folds_stored_duplicates_once_and_counts_the_joins() ->
             assert await _count(session, CtemCaseIssue, case_id) == 7, "the dry run writes nothing"
             done = await fold.repair_duplicate_members(session, org_id, dry_run=False)
             await session.commit()
-        assert (done["members_after"], done["signal_events_before"], done["signal_events_after"]) == (2, 7, 2)
+        assert (done["members_after"], done["signal_events_before"], done["signal_events_after"]) == (2, 8, 3)
         async with sessions() as session:
             members = list(
                 (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id))).scalars()
             )
             assert {m.external_id for m in members} == {str(oldest_id), str(apart.id)}
-            row = (
+            rows = (
                 await session.execute(
-                    select(CtemCaseEvent).where(
+                    select(CtemCaseEvent.to_value, CtemCaseEvent.reason).where(
                         CtemCaseEvent.case_id == case_id, CtemCaseEvent.issue == f"signal:{oldest_id}"
                     )
                 )
-            ).scalar_one()
-            assert row.reason == "6 signals joined (#6301)"
+            ).all()
+            assert {tuple(row) for row in rows} == {("held_closed", "held"), (None, "6 signals joined (#6301)")}
             assert await _count(session, CtemCaseEvent, case_id, kind="issue_closed") == 0
             linked = await session.scalar(select(func.count(CtemSignal.id)).where(CtemSignal.case_id == case_id))
             assert linked == 7, "the member signals stay linked to the case"

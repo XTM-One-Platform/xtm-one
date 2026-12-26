@@ -548,14 +548,14 @@ async def test_the_connection_hands_the_hook_to_the_transport(monkeypatch, trans
     handed: list = []
 
     @asynccontextmanager
-    async def _transport(*, url, headers, auth=None, httpx_client_factory=None):
+    async def _transport(*, url, headers, auth=None, httpx_client_factory=None, report=None):
         # The platform's client factory rides along (the MCP server URL policy).
         handed.append(auth)
         raise ConnectionError("stop here")
         yield  # pragma: no cover
 
     monkeypatch.setattr(mcp_client, "sse_client", _transport)
-    monkeypatch.setattr(mcp_client, "streamablehttp_client", _transport)
+    monkeypatch.setattr(mcp_client, "_streamable_http_client", _transport)
     auth = StoredMCPOAuthToken(SERVER_ID, "at-1", None)
     config = mcp_client.MCPServerRuntime(name=f"hook-handover-{transport}", transport=transport, url=MCP_URL, auth=auth)
 
