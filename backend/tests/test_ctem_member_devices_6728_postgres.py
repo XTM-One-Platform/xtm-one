@@ -259,10 +259,10 @@ async def test_the_inventory_not_read_waits_for_the_pass(
     await _sight(world, "srv-a")
     assert await _waiting(world) == 1
     seen = await _seen(world, signal)
-    assert await world.recheck(after=600) == {"still_held": 1}
+    assert await world.recheck(after=600) == {"confirmed": 1}
     assert await _waiting(world) == 0 and await _seen(world, signal) == seen
-    # The older sighting adds its device to the open case and takes none from it.
-    assert await _state(world, signal, case) == _expected("lap-b", opened=(("srv-a", "lap-c"),))
+    # The older sighting adds its device to the open case and takes none from it (#6739: under its own signal).
+    assert await _state(world, signal, case) == _expected("lap-b", opened=(("lap-c",), ("srv-a",)))
     assert await world.recheck(after=1200) == {}
 
 
@@ -312,11 +312,11 @@ async def test_a_threat_or_a_blind_spot_is_updated_in_place(world: Any, trigger:
     assert (await _state(world, signal, case))["member"] == (True, "case_opened", ["lap-c"])
 
 
-async def test_a_member_of_an_open_case_is_updated_in_place(world: Any) -> None:
-    """Unchanged here: the open case loses ``srv-a`` (#6739)."""
+async def test_a_member_of_an_open_case_keeps_its_device(world: Any) -> None:
+    """#6739: the new device has a signal of its own, on the same case."""
     row = await _sight(world, "srv-a")
     again = await _sight(world, "lap-b")
-    assert again.id == row.id and again.case_id == row.case_id and again.evidence["assets"] == ["lap-b"]
+    assert again.id != row.id and again.case_id == row.case_id and again.evidence["assets"] == ["lap-b"]
 
 
 def test_a_renamed_repository_or_device_is_the_same_object() -> None:

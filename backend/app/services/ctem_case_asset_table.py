@@ -135,6 +135,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_builds": [],
         "_windows": False,
         "_closed_on": [],
+        # #6721: every product of the case was read on the device at this time or later; ``None``: not known.
+        "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
         "missing_fix_lines": [],
         "fixed_version": None,
@@ -1054,6 +1056,47 @@ def _validated_by_asset(
     return out
 
 
+def _retest_overruled(
+    row: Mapping[str, Any],
+    builds: Iterable[str],
+    *,
+    contact: str | None,
+    labels: Iterable[str],
+    fix_keys: Mapping[str, Fix],
+) -> bool:
+    """Whether a newer inventory reading replaces the retest that read *row* below the fix (pure, #6721).
+
+    The reading must be dated after the retest, of the product the retest read, and placed: at or above the fix, below
+    it, or on a Windows build line the case holds no fix for. Doubt keeps the retest:
+
+    - the inventory's date is its sync's, on a silent device too: a device whose last *contact* is before the retest
+      sent nothing since;
+    - the row's date is the newest of its products: unless every one was read since the retest (``_read_since``, the
+      date the close pass reads), only a Windows build above the retest's proves it, a device never goes back.
+    """
+    from app.services import ctem_fixed_version as fixed_versions
+
+    retest = row.get("validated") or {}
+    if retest.get("status") != "below_fixed":
+        return False
+    if row["version_status"] not in {"below_fixed", "fixed"} and not row["missing_fix_lines"]:
+        return False
+    at, read = retest["at"], list(builds)
+    if not _older(at, row["reading_at"]) or _older(contact, at):
+        return False
+    build = fixed_versions.windows_build(retest["version"])
+    if build:
+        same = bool(read)
+    else:
+        own = fix_of_reading(retest.get("product"), fix_keys)
+        same = len(set(fix_keys.values())) <= 1 or (
+            own is not None and any(fix_of_reading(label, fix_keys) == own for label in labels)
+        )
+    if not same or _older(at, row["_read_since"]):
+        return same
+    return build is not None and all(fixed_versions.compare_versions(b, build) == 1 for b in read)
+
+
 def fold(
     *,
     affected: Mapping[str, Any] | None,
@@ -1081,9 +1124,10 @@ def fold(
 
     #6338: *products* (``(product, fix)``, :func:`case_products`) split each row per product: a finding of
     another product is a sub-line (``other_products``); *validations* (the case's) give the newest reading
-    a retest made, newer than a source's word; *accepted_assets* are the names of the assets whose risk a
-    person accepted. Each row then carries ``state``, ``state_reason`` and ``state_at`` (:func:`row_state`),
-    and the table ``closing`` (:func:`closing`).
+    a retest made, newer than a source's word (#6721: one below the fix is dropped once a newer inventory reading
+    replaces it, :func:`_retest_overruled`); *accepted_assets* are the names of the assets whose risk a person
+    accepted. Each row then carries ``state``, ``state_reason`` and ``state_at`` (:func:`row_state`), and the table
+    ``closing`` (:func:`closing`).
 
     #6581: *remediation_kind* says whether a version can close the case at all
     (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
@@ -1175,6 +1219,7 @@ def fold(
             row["version_status"] = status
         reading = asset.get("version_reading") or {}
         row["reading_at"] = reading.get("synced_at") if isinstance(reading, Mapping) else None
+        row["_read_since"] = asset.get("products_read_at", row["reading_at"])
         if asset.get("affected") is False:
             row["affected"] = False
             row["apart_reason"] = asset.get("apart_reason") or None
@@ -1217,7 +1262,7 @@ def fold(
         _with_source(rows[key], finding, product_names)
         if finding.get("reading_at") and not rows[key]["reading_at"]:
             # #6688: what the computer runs today, read with the finding of its replaced record.
-            rows[key]["reading_at"] = finding["reading_at"]
+            rows[key]["reading_at"] = rows[key]["_read_since"] = finding["reading_at"]
 
     # #6414: a case whose issues, validations and findings name no device (a software-subject signal) keeps the
     # devices the scope gate matched for its signals, each flagged inferred, never an empty table read as fixed.
@@ -1325,6 +1370,12 @@ def fold(
             unproven = by_source or _windows_gap(row, builds)
             lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
             row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
+        labels = [label for label, _v in given_readings]
+        if _retest_overruled(
+            row, builds, contact=(contacts or {}).get(str(row["asset_id"])), labels=labels, fix_keys=fix_keys
+        ):
+            row["validated"] = None
+        row.pop("_read_since")
         row.pop("_closed_on")
         checked = None
         if led_by_checks:

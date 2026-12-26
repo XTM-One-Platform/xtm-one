@@ -329,6 +329,42 @@ async def test_a_check_that_proved_the_exposure_holds_the_close(
         assert await _settle(session, case) is closes
 
 
+@pytest.mark.parametrize(
+    ("version", "read_at", "contact", "state"),
+    [
+        pytest.param("6.6.124", READ_SINCE, READ_SINCE, "fixed", id="on the fix since"),
+        pytest.param("6.6.124", READ_BEFORE, READ_BEFORE, "exposed", id="on the fix before"),
+        pytest.param("6.6.124", READ_SINCE, READ_BEFORE, "exposed", id="synced since, silent before"),
+        pytest.param("6.6.100", READ_SINCE, READ_SINCE, "exposed", id="below the fix since"),
+    ],
+)
+async def test_the_page_and_the_pass_agree_on_a_device_a_check_read_below_the_fix(
+    version: str, read_at: datetime, contact: datetime, state: str
+) -> None:
+    """#6721: the page kept the device exposed on the older check while the pass closed the case."""
+    async with _database() as sessions, sessions() as session:
+        case = await _patched(session, await _org(session), version, read_at)
+        record = (await session.execute(select(OrganizationAssetSource))).scalar_one()
+        record.last_seen_at = contact
+        case.validations = [
+            {
+                "provider": "scan",
+                "ref": "r1",
+                "result": "failed",
+                "conclusive": True,
+                "evidence_type": "exposure",
+                "at": VERDICT_AT.isoformat(),
+                "running_versions": [{"asset": "srv-1", "product": "linux kernel", "version": "6.6.100"}],
+            }
+        ]
+        await session.commit()
+        rendered = {"issues": [{"assets": ["srv-1"], "open": True}]}
+        affected = await asset_table.affected_for_case(session, case, rendered)
+        (row,) = (await asset_table.read(session, case, affected))["asset_table"]["rows"]
+        assert row["state"] == state
+        assert await _settle(session, case) is (state == "fixed")
+
+
 async def test_an_operating_system_build_is_dated_by_the_source_that_read_it() -> None:
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
