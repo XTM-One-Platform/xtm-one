@@ -343,7 +343,7 @@ def test_the_closing_line_counts_the_devices_the_named_fix_does_not_settle() -> 
     mixed = table.closing([unknown("10.0.26300"), unknown(), unknown("10.0.26100", "10.0.26300")])
     assert mixed["missing_fix_lines"] == ["10.0.26100", "10.0.26300"]
     assert mixed["fix_unknown_without_line"] == 1
-    assert "build lines 10.0.26100, 10.0.26300; 1 other device not covered)" in mixed["text"]
+    assert "build lines 10.0.26100, 10.0.26300; 1 device not settled by it)" in mixed["text"]
     # No line to name: the generic decision covers every device, so none is counted apart.
     assert table.closing([unknown(), unknown()])["fix_unknown_without_line"] == 0
 

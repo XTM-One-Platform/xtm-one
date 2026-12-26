@@ -190,6 +190,34 @@ def test_only_a_line_with_no_fix_on_the_case_is_missing_one() -> None:
     assert (row["state"], row["missing_fix_lines"]) == ("fix_unknown", ["10.0.28000"])
 
 
+def test_an_affected_product_with_no_fix_leads_the_row_and_no_other_fix_is_beside_it() -> None:
+    row = _row(AFFECTED)
+    assert (row["running_versions"], row["fixed_version"]) == (["Acme Agent 1.0", f"{W26} {F26}"], None)
+    # A patched device keeps its own order and its fix.
+    patched = _row({**AFFECTED, "status": "fixed", "affected_no_fix": []})
+    assert (patched["running_versions"], patched["fixed_version"]) == ([f"{W26} {F26}", "Acme Agent 1.0"], F26)
+
+
+def test_a_device_missing_two_fixes_names_both_and_is_not_settled_by_one() -> None:
+    both = _row({**AFFECTED, "versions": ["Windows 11 10.0.28000.1", "Acme Agent 1.0"]})
+    assert (both["state"], both["missing_fix_lines"]) == ("fix_unknown", ["10.0.28000"])
+    assert (both["affected_no_fix"], both["fixed_version"]) == (["Acme Agent 1.0"], None)
+    assert both["state_reason"] == (
+        "no fix recorded for Windows build line 10.0.28000; "
+        "runs Acme Agent 1.0, an affected version with no fix recorded on the case"
+    )
+    line_only = _row({"status": "not_comparable", "versions": ["Windows 11 10.0.28000.1"]})
+    closing = table.closing([both, line_only, _row(AFFECTED)])
+    assert (closing["counts"]["fix_unknown"], closing["fix_unknown_without_line"]) == (3, 2)
+    assert "build line 10.0.28000; 2 devices not settled by it)" in closing["text"]
+    assert table.closing([_row(AFFECTED)])["fix_unknown_without_line"] == 0
+
+
+def test_several_affected_products_are_named_in_the_plural() -> None:
+    named = table.no_product_fix_reason(["Acme Agent 1.0", "Beta Tool 3.1"])
+    assert named == "runs Acme Agent 1.0, Beta Tool 3.1, affected versions with no fix recorded on the case"
+
+
 def test_the_reading_below_its_fix_is_named_only_beside_another() -> None:
     row = _row({"status": "below_fixed", "versions": [f"{W26} {F26}", "Editor 1.4"]})
     assert (row["state_reason"], row["fixed_version"]) == ("runs Editor 1.4, below its fix", "2.0")

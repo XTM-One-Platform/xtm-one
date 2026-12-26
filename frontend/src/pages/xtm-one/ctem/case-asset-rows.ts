@@ -241,7 +241,9 @@ export const STATE_REASON = {
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
-  noProductFix: "Runs {versions}, an affected version: no fix recorded on the case",
+  noProductFix: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
+  noLineAndProductFix:
+    "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -341,8 +343,13 @@ export function stateReason(
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
+      const affected = row.affected_no_fix ?? [];
+      if (lines.length > 0 && affected.length > 0)
+        return { key: STATE_REASON.noLineAndProductFix, values: { count: lines.length, lines: list(lines), versions: list(affected) } };
       if (lines.length > 0) return { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } };
-      return row.affected_no_fix?.length ? { key: STATE_REASON.noProductFix, values: { versions: list(row.affected_no_fix) } } : { key: STATE_REASON.fixUnknown };
+      return affected.length > 0
+        ? { key: STATE_REASON.noProductFix, values: { count: affected.length, versions: list(affected) } }
+        : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };

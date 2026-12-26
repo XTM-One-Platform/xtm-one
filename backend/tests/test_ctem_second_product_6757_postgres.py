@@ -78,6 +78,7 @@ async def test_a_product_proven_affected_with_no_fix_keeps_the_device_out_of_fix
     row, status, closed = await _read(F26, [AGENT], [_agent_hop(basis)])
     assert (row["state"], row["missing_fix_lines"], row["affected_no_fix"]) == ("fix_unknown", [], ["Acme Agent 1.2.0"])
     assert "Acme Agent 1.2.0" in row["state_reason"]
+    assert (row["running_versions"][0], row["fixed_version"]) == ("Acme Agent 1.2.0", None)
     assert (status, closed) == ("not_comparable", False)
 
 

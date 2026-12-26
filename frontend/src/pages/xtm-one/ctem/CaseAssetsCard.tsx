@@ -268,7 +268,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           : null;
   if (decision && withoutLine > 0)
     decision = t_i18n(
-      "{count, plural, one {{decision} # other device stays without a known fix.} other {{decision} # other devices stay without a known fix.}}",
+      "{count, plural, one {{decision} Once recorded, # device still has no known fix.} other {{decision} Once recorded, # devices still have no known fix.}}",
       { count: withoutLine, decision },
     );
   return (

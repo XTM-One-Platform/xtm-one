@@ -653,8 +653,9 @@ def row_state(
     kept_open = other_open or unproven({"other_products": row.get("other_products")})
     if not kept_open and row.get("affected_no_fix"):
         # #6757: the gate proved this product affected and the case holds no fix for it: no word on another settles it.
-        lines = row.get("missing_fix_lines")
-        why = no_line_reason(lines) if lines else no_product_fix_reason(row["affected_no_fix"])
+        why = no_product_fix_reason(row["affected_no_fix"])
+        if lines := row.get("missing_fix_lines"):
+            why = f"{no_line_reason(lines)}; {why}"
         kept_open = ("fix_unknown", why, row.get("reading_at"))
     # #6720: a retest that read the copy on the fix says nothing of the older one beside it.
     copy = row.get("_second_copy")
@@ -752,7 +753,8 @@ def row_state(
 
 def no_product_fix_reason(readings: Sequence[str]) -> str:
     """Why a device runs an affected product the case holds no fix for (#6757, pure); *readings* name it."""
-    return f"runs {', '.join(readings)}, an affected version with no fix recorded on the case"
+    affected = "an affected version" if len(readings) == 1 else "affected versions"
+    return f"runs {', '.join(readings)}, {affected} with no fix recorded on the case"
 
 
 def no_line_reason(lines: list[str]) -> str:
@@ -912,10 +914,17 @@ def closing(
     blockers: list[str] = []
     # #6721: the Windows build lines the case holds no fix for, the missing fact a person or a source must give.
     missing = sorted({line for r in rows for line in r.get("missing_fix_lines") or ()})
-    # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them.
-    no_line = sum(1 for r in rows if r["state"] == "fix_unknown" and not r.get("missing_fix_lines")) if missing else 0
+    # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them, or they also
+    # run an affected product (#6757) or an older copy (#6720) with no known fix.
+    no_line = sum(
+        1
+        for r in rows
+        if missing
+        and r["state"] == "fix_unknown"
+        and (not r.get("missing_fix_lines") or r.get("affected_no_fix") or r.get("second_copy"))
+    )
     if counts["fix_unknown"]:
-        others = f"; {no_line} other device{'s' if no_line != 1 else ''} not covered" if no_line else ""
+        others = f"; {_devices(no_line)} not settled by it" if no_line else ""
         what = f" ({no_line_reason(missing)}{others})" if missing else ""
         blockers.append(
             f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
@@ -1551,6 +1560,10 @@ def fold(
         )
         if row["state"] != "fix_unknown":
             row["missing_fix_lines"], row["affected_no_fix"] = [], []
+        elif unfixed := row["affected_no_fix"]:
+            # #6757: the product that explains the state leads the row, and another product's fix is never beside it.
+            row["running_versions"] = sorted(row["running_versions"], key=lambda v: v not in unfixed)
+            row["fixed_version"] = None
         if row["state"] != "exposed":
             row["below_fix"] = []
         if (copy := row.pop("_second_copy")) and row["state_reason"].startswith(_ALSO_HAS):
