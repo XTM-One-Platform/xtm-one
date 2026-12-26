@@ -72,9 +72,14 @@ class Reading:
 
 
 def compares_devices(signal: Any, key: str) -> bool:
-    """Whether a decision on *signal*, whose fix key is *key*, is about a flaw or a fix on devices (pure)."""
+    """Whether a decision on *signal*, whose fix key is *key*, is about a flaw or a fix on devices (pure).
+
+    Coverage or a control to restore is about its subject, whatever the subject is.
+    """
     from app.services import ctem_case_loop as loop
 
+    if key.startswith(("restore_coverage:", "restore_control:")):
+        return False
     kind = str(getattr(signal, "subject_kind", None) or "")
     if kind == "asset":
         return key.startswith(loop.FIX_KEY_PREFIX) or (key.startswith("patch:") and bool(loop.signal_cves(signal)))

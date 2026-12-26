@@ -110,6 +110,10 @@ const REASON_SENTENCE = {
   not_relevant_several_cases: "Seen again with nothing new since its cases were closed as not relevant to your organization",
   // #5961: a member's signal that adds nothing to a case a person closed by decision.
   decided_no_new_fact: "Seen again with nothing new since a person closed its case by decision",
+  // #6703: a decision about a flaw holds the devices its case covered.
+  decided_same_devices: "Seen again on the same devices with nothing new since a person closed its case by decision",
+  accepted_same_devices: "Accepted risk on the same devices, owned by {owner} until {until}",
+  accepted_no_new_fact: "Accepted risk owned by {owner} until {until}",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
 
@@ -181,10 +185,16 @@ const NEXT_STEP = {
     "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   decided_no_new_fact:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  decided_same_devices:
+    "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  accepted_same_devices:
+    "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  accepted_no_new_fact:
+    "Becomes a case when the accepted risk ends on {until}, or before if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
-/** #6685: the next step of a flaw already known exploited (`reason_params.known_exploited`): that fact opens nothing. @i18n-keys */
+/** #6685, #6703: the next step of a flaw already known exploited (`reason_params.known_exploited`): that fact opens nothing. @i18n-keys */
 const KNOWN_EXPLOITED_STEP = {
   settled_not_relevant:
     "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device",
@@ -192,6 +202,14 @@ const KNOWN_EXPLOITED_STEP = {
     "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   not_relevant_several_cases:
     "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  decided_no_new_fact:
+    "Becomes a case if it matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  decided_same_devices:
+    "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  accepted_same_devices:
+    "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  accepted_no_new_fact:
+    "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = KNOWN_EXPLOITED_STEP;
 

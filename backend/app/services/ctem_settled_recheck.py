@@ -10,9 +10,9 @@ retention window is deleted. :func:`recheck_settled_holds` reads each one again 
 :func:`app.services.ctem_settled_relevance.read_hold`, or for a person's decision with
 :func:`app.services.ctem_accepted_device.read_accepted` then :func:`app.services.ctem_decided_hold.read_decided`:
 
-- held for a device no close or acceptance covered: it goes back through the scope gate, and the case sweep opens or joins its
-  case. At most :data:`OPEN_MAX` signals a run, so a run leads to that many new cases at most; several devices of one
-  key give one case. The per-minute opening budget still applies;
+- held for a device no close or acceptance covered: it goes back through the scope gate, and the case sweep opens or
+  joins its case. At most :data:`OPEN_MAX` signals a run, so a run leads to that many new cases at most; several
+  devices of one key give one case. The per-minute opening budget still applies;
 - still held: its reason is written again, true for each case that holds it, the decision names the rule, and the
   closed case gets no event. It is never selected again;
 - the inventory cannot be read: nothing is decided, the signal waits behind the others.
