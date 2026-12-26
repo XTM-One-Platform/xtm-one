@@ -352,7 +352,7 @@ The inventory reads stay bounded on a large estate (#6303): the case's product
 keys resolve to the organization's stored `product_key` values once
 (`ctem_case_versions.stored_keys_of` over `software_store.stored_product_keys`,
 one read per organization and cache window, #6248), and every software read
-binds that exact list (`product_filter(..., stored)`), an `IN` the
+binds that exact list (`product_filter(column, stored)`, its only form since #6720), an `IN` the
 `(organization_id, product_key, version)` index serves, never the unanchored
 `LIKE` patterns that scanned every software row; a product no asset runs reads
 nothing. The REST case read takes `running_versions` from the answer the cases
@@ -2069,6 +2069,27 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
+- One program, several spellings (#6720): an installed program's name is compared
+  without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
+  `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
+  between two digits stays (`Python 3.12`), and so does one that opens a word
+  (`.NET`). `ctem_case_versions.keys_match` holds the rule for every reader: the
+  case page, the gate, the close pass, the replaced records, the cases list and
+  the inventory search; `covered_keys` loads the rows by the same rule, in Python
+  over the stored keys, so no `LIKE` is added. A package of a registry keeps its
+  name as written, since `crossenv` is not `cross-env`: a row with a purl or a
+  manifest path, a row read for a case about a package (`package_flag`), and a
+  finding with a purl or an ecosystem (`names_package`). A finding named by one
+  word of the label (`chrome`) is tested on the label as written, so `node` is
+  not `node-fetch`.
+- Several copies of one product (#6720): every copy must be on its fix.
+  `second_copy` names the oldest one that is not when another copy is; the row
+  then reads "also has Node.js 18.15.0 in Visual Studio Build Tools"
+  (`bundled_in`, else the first install path) and carries `second_copy`
+  (`{name, where}`). Below its fix the device is `exposed`; on a release line
+  with no known fix it is `fix_unknown` and keeps the case open. A retest that
+  read the copy on the fix does not settle the other one; a source that closed
+  its finding on that copy's version after the inventory's reading does.
 - An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
   from the row (`validated` null) once a newer inventory reading of the same
   product is placed: at or above the fix, below it, or on a Windows build line
