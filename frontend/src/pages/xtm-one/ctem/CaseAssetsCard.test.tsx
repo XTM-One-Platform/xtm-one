@@ -10,6 +10,7 @@ import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
+import drawerSource from "./CaseAssetFindingDrawer.tsx?raw";
 import cardSource from "./CaseAssetsCard.tsx?raw";
 import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
@@ -273,6 +274,14 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).getByTestId("ctem-case-asset-drawer-device").getAttribute("href")).toMatch(/assets\/id-lapt-fili-0022$/);
     fireEvent.click(within(panel).getByTestId("ctem-case-asset-drawer-close"));
     expect(screen.queryByTestId("ctem-case-asset-drawer")).toBeNull();
+  });
+
+  it("wraps a reason that names a long install path inside the panel, never past its edge (#6720)", () => {
+    const at = drawerSource.indexOf('data-testid="ctem-case-asset-drawer-reason"');
+    const tag = drawerSource.slice(drawerSource.lastIndexOf("<span", at), at);
+    expect(tag).toMatch(/\bmin-w-0\b/);
+    expect(tag).toMatch(/\bbreak-words\b/);
+    expect(tag).not.toMatch(/\btruncate\b/);
   });
 
   it("never follows an unsafe source link", () => {
