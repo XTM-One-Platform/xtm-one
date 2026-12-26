@@ -239,7 +239,9 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // Never settled: it is in the view the table opens on.
     const { unmount } = draw(closing([lap("lap-old", old), released, row("ok-01", "fixed")], 1, 1));
     expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("data-state"))).toEqual(["old_reading", "old_reading"]);
-    expect(screen.getAllByTestId("ctem-case-asset-state")[0].textContent).toMatch(/Old reading \(asset state\)Below the fix, .*2026/);
+    const badge = screen.getAllByTestId("ctem-case-asset-state")[0];
+    expect(badge.textContent).toBe("Old reading (asset state)Nov 10, 2026");
+    expect(badge.getAttribute("aria-label")).toBe("Old reading (asset state): Last read below the fix on Nov 10, 2026");
     const line = () => screen.getByTestId("ctem-case-asset-closing");
     expect(line().getAttribute("data-closable")).toBe("false");
     expect(line().textContent).toContain("No device is left to fix, but 1 device was last read below the fix and needs a new reading: a person decides.");
