@@ -670,6 +670,10 @@ async def settle_coverage_case(db: AsyncSession, case: CtemCase, *, now: datetim
     devices = await case_devices(db, case)
     closed = replace_earlier_readings(db, case, devices, now=now)
     await retitle_coverage_cause(db, case, now=now, devices=devices)
+    from app.services.ctem_case_title_count import recount_title
+
+    # #6683: a title someone set that ends with a device count follows the same count.
+    await recount_title(db, case, now=now, devices=devices)
     return closed
 
 
@@ -738,16 +742,27 @@ def is_coverage_title(title: object, cause: tuple[str, str]) -> bool:
     )
 
 
+def is_coverage_case(case: Any) -> bool:
+    """Whether *case* restores coverage: its titles count its open devices (#6682, #6683, pure)."""
+    return getattr(case, "remediation_kind", None) == "restore_coverage" or _cause_of_key(case.keys or []) is not None
+
+
 async def _title_set_by_someone(db: AsyncSession, case: CtemCase) -> bool:
-    """Whether the title *case* carries is one a person or an agent set (``update_ctem_case``), per its history."""
+    """Whether the title *case* carries is one a person or an agent set (``update_ctem_case``), per its history.
+
+    #6683: whatever its device count, which the platform keeps current.
+    """
+    from app.services.ctem_case_title_count import recounted_title
+
+    def words(title: str | None) -> str:
+        return recounted_title(title or "", 10**9) or title or ""
+
     event = CtemCaseEvent
-    query = select(event.id).where(
-        event.case_id == case.id,
-        event.kind == "title",
-        event.actor != rules.SYSTEM_ACTOR,
-        event.to_value == case.title,
+    query = select(event.to_value).where(
+        event.case_id == case.id, event.kind == "title", event.actor != rules.SYSTEM_ACTOR
     )
-    return (await db.execute(query.limit(1))).first() is not None
+    held = words(case.title)
+    return any(words(title) == held for title in (await db.execute(query)).scalars())
 
 
 async def retitle_coverage_cause(
@@ -762,8 +777,8 @@ async def retitle_coverage_cause(
 
     The number is the ``open_asset_count`` of the case page (:mod:`app.services.ctem_case_devices`). The words name
     the cause the open members share, none when they have several. Kept as it is: the title of any other case, a
-    title someone set, and any title while the inventory cannot be read (its count would go up and back). One
-    ``title`` event per change, and the open decisions follow.
+    title someone set (its final device count follows apart, #6683), and any title while the devices cannot all be
+    read (its count would go up and back). One ``title`` event per change, and the open decisions follow.
 
     *rolled_up*: the case has just become the roll-up of its cause, so its title still names one device. It is
     replaced unless someone set it, on the names as given when the inventory cannot be read; the next pass
@@ -778,7 +793,7 @@ async def retitle_coverage_cause(
         from app.services.ctem_case_devices import case_devices
 
         devices = await case_devices(db, case)
-    if not devices.read and not rolled_up:
+    if not devices.countable and not rolled_up:
         return
     count = devices.open_count()
     if not count:
@@ -2321,11 +2336,12 @@ async def open_from_signal(
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
-    elif not created and case.remediation_kind == "patch":
+    elif not created and _cause_of_key(case.keys or []) is None:
         # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
-        from app.services.ctem_patch_case_title import retitle_patch_case
+        # #6683: any other title that ends with a device count follows it.
+        from app.services.ctem_case_title_count import follow_devices
 
-        await retitle_patch_case(db, case)
+        await follow_devices(db, case, now=now)
     if not created:
         # #5587, #6497: a cause roll-up counts its devices; a newer reading of one replaces the earlier member.
         # #6682: a signal of another kind that joins it changes the count and the words too.
@@ -6087,6 +6103,7 @@ async def sweep(
         "deadline_risks": 0,
         "data_context_read": 0,
         "demo_cards_expired": 0,
+        "titles_recounted": 0,
     }
     postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
@@ -6218,6 +6235,14 @@ async def sweep(
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
         counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
 
+    async def _titles() -> None:
+        # #6683: a title that ends with a device count follows the case, the inventory's later merges included.
+        from app.services.ctem_case_title_count import recount_open_titles
+
+        counts["titles_recounted"] = await recount_open_titles(
+            db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+        )
+
     # #4084: the deadline the step running now reads (the sweep's own, or a forced step's floor).
     step_deadline: list[float | None] = [deadline]
 
@@ -6234,6 +6259,7 @@ async def sweep(
         "stall": _stall,
         "data context": _data_context,
         "deadline risks": _deadline_risks,
+        "titles": _titles,
     }
     if deadline is None:
         for step in steps.values():
@@ -6312,6 +6338,7 @@ SWEEP_STEPS = (
     "stall",
     "data context",
     "deadline risks",
+    "titles",
 )
 #: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
 #: that read a deadline; well under the pass grace (ctem_background_passes.PASS_GRACE_SECONDS).
@@ -7070,7 +7097,7 @@ async def merge_open_duplicates(
                 # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
                 from app.services.ctem_patch_case_title import retitle_patch_case
 
-                await retitle_patch_case(db, survivor)
+                await retitle_patch_case(db, survivor, now=now)
             await supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
