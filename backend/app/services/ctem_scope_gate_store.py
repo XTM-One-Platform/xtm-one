@@ -1614,13 +1614,15 @@ async def _with_cve_fixes(
         return facts
 
     def fixed(found: Any, how: str) -> gate.SignalFacts:
-        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3) else ((), "")
+        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3, 4) else ((), "")
         return replace(
             facts,
             cve_fixes=tuple(str(v) for v in versions or ()),
             cve_fix_source=str(source or "") if versions else "",
             # #6609: the product each fix is of, when OpenCTI names it.
             cve_product_fixes=tuple(named[0]) if named else (),
+            # #6750: the affected ranges the sources state.
+            cve_ranges=tuple(named[1]) if len(named) > 1 else (),
             fix_lookup=how,
         )
 

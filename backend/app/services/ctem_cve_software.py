@@ -108,6 +108,16 @@ query CtemGateCveFixSoftware($to: [String], $first: Int) {
 }
 """
 
+# #6750: the affected ranges a source states: the Software name ends with the start of the range, its version closes it.
+_OCTI_CVE_RANGES = """
+query CtemGateCveRanges($to: [String], $first: Int, $after: ID) {
+  stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    edges { node { from { ... on Software { name version } } } }
+  }
+}
+"""
+
 _OCTI_CVE_FIX_COURSES = """
 query CtemGateCveFixCourses($to: [String], $first: Int) {
   stixCoreRelationships(toId: $to, relationship_type: ["remediates", "mitigates"], fromTypes: ["Course-Of-Action"], first: $first) {
@@ -837,8 +847,51 @@ def _relations(data: Any) -> list[dict[str, Any]]:
     return [(e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []]
 
 
-#: What :func:`read_cve_fixes` answers: the versions, their source and, for a Software, the products they are of.
-type CveFixes = tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]
+type Pairs = tuple[tuple[str, str], ...]
+#: What :func:`read_cve_fixes` answers: the versions, their source, the products they are of when a Software names
+#: them and (#6750) the affected ranges stated, as ``(Software name, version)``, when there are any.
+type CveFixes = tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, Pairs] | tuple[tuple[str, ...], str, Pairs, Pairs]
+
+
+def affected_ranges(relations: list[dict[str, Any]]) -> Pairs:
+    """#6750: the ``(name, version)`` of each affected Software in *relations* that states a range, each once (pure)."""
+    from app.services.ctem_version_verdict import stated_ranges
+
+    out: dict[tuple[str, str], None] = {}
+    for rel in relations:
+        node = (rel or {}).get("from") or {}
+        name = " ".join(str(node.get("name") or "").split())[:200]
+        version = str(node.get("version") or "").strip()[:100]
+        if name and version and stated_ranges(name, version)[1]:
+            out[name, version] = None
+    return tuple(out)
+
+
+async def read_cve_ranges(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
+) -> Pairs | None:
+    """#6750: :func:`affected_ranges` of the vulnerabilities *ids*, every page read; ``None`` when OpenCTI fails.
+
+    A list cut at :data:`BULK_PAGED_RELATIONS_MAX` proves nothing, so it states no range: ``()``.
+    """
+    from app.integrations.providers.opencti._common import _graphql
+
+    variables: dict[str, Any] = {"to": ids, "first": BULK_PAGE_RELATIONS}
+    relations: list[dict[str, Any]] = []
+    while True:
+        data, err = await _graphql(client, base_url, headers, _OCTI_CVE_RANGES, variables)
+        if err:
+            logger.info("CTEM scope gate: OpenCTI affected ranges unavailable: %s", err)
+            return None
+        relations += _relations(data)
+        info = ((data or {}).get("stixCoreRelationships") or {}).get("pageInfo") or {}
+        after = info.get("endCursor") if info.get("hasNextPage") else None
+        if not after or after == variables.get("after"):
+            return affected_ranges(relations)
+        if len(relations) >= BULK_PAGED_RELATIONS_MAX:
+            logger.warning("CTEM scope gate: more than %d affected Software, no range is read", len(relations))
+            return ()
+        variables = {**variables, "after": after}
 
 
 async def read_cve_fixes(
@@ -849,7 +902,8 @@ async def read_cve_fixes(
     The Software versions that ``remediates`` the vulnerabilities first (one per release
     branch when several, #2777), else the versions a Course of Action names; the source
     says which (``opencti_remediates``, ``course_of_action``, ``none`` when neither). #6609: the Software
-    answer carries a third part, the ``(product, version)`` pairs, so a fix keeps the product it is of.
+    answer carries a third part, the ``(product, version)`` pairs, so a fix keeps the product it is of. #6750: a
+    fourth part holds the affected ranges stated (:func:`read_cve_ranges`), left out when there are none.
     """
     from app.integrations.providers.opencti._common import _graphql
     from app.services.ctem_metrics_collector import _fg
@@ -879,14 +933,21 @@ async def read_cve_fixes(
         return None
     relations = _relations(data)
     versions = remediating_versions(relations)
+    ranges = await read_cve_ranges(client, base_url, headers, ids)
+    if ranges is None:
+        return None
     if versions:
-        return tuple(versions), FIX_SOURCE_REMEDIATES, remediating_products(relations)
+        products = remediating_products(relations)
+        if ranges:
+            return tuple(versions), FIX_SOURCE_REMEDIATES, products, ranges
+        return tuple(versions), FIX_SOURCE_REMEDIATES, products
     data, err = await _graphql(client, base_url, headers, _OCTI_CVE_FIX_COURSES, {"to": ids, "first": MAX_RELATIONS})
     if err:
         logger.info("CTEM scope gate: OpenCTI courses of action unavailable: %s", err)
         return None
     versions = course_of_action_versions(_relations(data))
-    return (tuple(versions), FIX_SOURCE_COURSE_OF_ACTION) if versions else ((), FIX_SOURCE_NONE)
+    source = FIX_SOURCE_COURSE_OF_ACTION if versions else FIX_SOURCE_NONE
+    return (tuple(versions), source, (), ranges) if ranges else (tuple(versions), source)
 
 
 async def _read_with_access(

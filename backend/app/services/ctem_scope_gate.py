@@ -212,6 +212,8 @@ class SignalFacts:
     #: #6609: the ``(product, fixed version)`` of each remediating Software OpenCTI names: one CVE often covers
     #: iOS, Safari and macOS, whose versions share a major number, so macOS takes the fixes of macOS alone.
     cve_product_fixes: tuple[tuple[str, str], ...] = ()
+    #: #6750: the ``(name, version)`` of each affected Software that states a range (``OpenSSL 3.0.0``, ``<3.0.21``).
+    cve_ranges: tuple[tuple[str, str], ...] = ()
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
     #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
