@@ -168,6 +168,27 @@ def test_the_note_names_the_read_back_before_its_clock_sentence():
     )
     assert out.endswith("It is now 16:00 UTC.]")
     assert landed_note_lines(content, writes, {}) == content
+    # A check's result is for the files it read: its own sentence, never "do not create it again".
+    writes["d2"] = {"name": "run_check"}
+    both = landed_note_lines(
+        content, writes, {"d1": "pull request #6", "d2": "exit code 0"}, rechecks=frozenset({"run_check"})
+    )
+    created, checked = both.split("\nRead back since: run_check landed: exit code 0\n")
+    assert created.endswith("do not create it again.") and "run_check" not in created
+    assert checked.startswith("Each of these results holds for the files as they were at this resume.")
+
+
+async def test_a_write_that_creates_is_never_probed_again_after_the_resume_but_a_recheck_is():
+    for rechecks in (False, True):
+        verdicts: list[str | bool] = [False, "landed"]
+
+        async def probe(_arguments, verdicts=verdicts):
+            return verdicts.pop()
+
+        tool = ToolDefinition(name="write", description="w", landed_probe=probe, recheck_after_write=rechecks)
+        answers, _ran, _note = await _resumed_loop(tool, FIRST, FIRST)
+        # The state moved after the resume: a creation keeps its verdict (never a second one), a check runs.
+        assert answers[0].not_run == (None if rechecks else "in_flight_landed")
 
 
 def test_the_github_writes_declare_their_probe_and_key():

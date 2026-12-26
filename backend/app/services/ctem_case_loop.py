@@ -6964,7 +6964,8 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
     """#4331: one ``note`` event naming the members of a patch case no affected product runs on, when it changed.
 
     The members are the inventory assets the attached signals name; one is set apart when the
-    inventory holds it and reads none of the case's products on it (the case page shows it apart).
+    inventory holds it, lists software on it and reads none of the case's products there (the case page
+    shows it apart).
     Nothing is removed from the signal links. Answers 1 when a note was written. Never raises.
     """
     from app.services import ctem_case_assets, ctem_case_owner
@@ -6979,7 +6980,10 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
         if resolved is None or running is None or running.get(case_versions.GATE_NOT_READ):
             return 0
         devices = set((running.get("devices") or {}).keys())
-        apart = sorted(str(hit["name"]) for hit in resolved.values() if hit["asset_id"] not in devices)
+        unseen = [hit for hit in resolved.values() if hit["asset_id"] not in devices]
+        # #6772: a member the inventory lists no software on is not set apart: nothing was read there.
+        known = await case_versions.assets_with_known_software(db, case, [str(hit["asset_id"]) for hit in unseen])
+        apart = sorted(str(hit["name"]) for hit in unseen if str(hit["asset_id"]) in known)
         async with db.begin_nested():
             last = (
                 await db.execute(

@@ -115,6 +115,8 @@ from app.models.a2a import (
 if TYPE_CHECKING:
     from sqlalchemy import Select
 
+    from app.services.consult_partner_tasks import ConsultPartnerTasks, PartnerSend
+
 logger = logging.getLogger(__name__)
 
 #: How often to ask a partner whether it is done. Polling does not consume a
@@ -242,8 +244,14 @@ class CallingRun:
     #: The work item the inbox dispatched the calling run for, from the
     #: dispatcher's own record (never the payload). A later run of the same
     #: agent for the same item may collect a task an earlier run of that item
-    #: started, while the earlier run is still recorded as running (#600).
+    #: started, while the earlier run is still recorded as running (#600), and
+    #: the run of a consult's durable ask the tasks tied to that ask (#6768).
     work_item_ref: uuid.UUID | None = None
+    #: The calling agent's name, for the reader of a cut consult's tasks.
+    agent_name: str | None = None
+    #: Set on a consulted turn: where its delegation tools record what they
+    #: sent, for the durable ask written if the consult is cut (#6768).
+    partner_tasks: ConsultPartnerTasks | None = None
 
 
 @dataclass
@@ -1087,7 +1095,9 @@ def _scoped_to_caller(stmt: Select[Any], calling: object) -> Select[Any]:
     SAME work item may also collect it (#600): a run wound down by the
     iteration backstop releases its item before its own end is written, so
     the next run of that item starts while the starting run still reads as
-    running. Another agent, another user, another conversation's or another
+    running. A task tied to a work item (a consult cut while its agent had
+    sent it, #6768) may be collected by the same agent dispatched for THAT
+    item. Another agent, another user, another conversation's or another
     work item's run still going stays refused.
     """
     from sqlalchemy import and_, or_, select
@@ -1133,6 +1143,12 @@ def _scoped_to_caller(stmt: Select[Any], calling: object) -> Select[Any]:
             and_(
                 A2ADelegation.agent_id == agent_id,
                 A2ADelegation.run_ref.in_(same_item_runs),
+            )
+        )
+        allowed.append(
+            and_(
+                A2ADelegation.agent_id == agent_id,
+                A2ADelegation.work_item_ref == work_item_ref,
             )
         )
     return stmt.where(or_(*allowed))
@@ -2150,8 +2166,12 @@ async def delegate(
     continue_task_id: str | None = None,
     calling: CallingRun | None = None,
     ceiling_seconds: float | None = None,
+    track: PartnerSend | None = None,
 ) -> DelegationResult:
     """Submit one unit of work and follow it to an outcome. Never raises.
+
+    *track* is told when the request leaves and when the partner names the
+    task: what a consult cut in the middle of this call has to hand over.
 
     Never raising is the contract the tool depends on: a calling agent must
     get an outcome it can reason about for every case, and an exception
@@ -2345,6 +2365,10 @@ async def delegate(
                         "token": callback_secret,
                     }
 
+            if track is not None:
+                # Past the ownership check: ``task_id`` is this caller's.
+                track.submitting(delegation_id, task_id)
+
             # The wire shapes its own message: what goes in the body is a
             # property of the binding, and only partly of the version.
             if collecting:
@@ -2387,6 +2411,8 @@ async def delegate(
                 # id at all: a second row, and the published one left
                 # outstanding with its claim held.
                 owned_task_id = task_id or owned_task_id
+                if track is not None:
+                    track.named(task_id)
                 state = _task_state(payload)
 
                 if callback_secret and task_id and calling is not None:

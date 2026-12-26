@@ -25,8 +25,9 @@ SharePoint and To Do for the signed-in user. Split by domain (mirrors the
                        Teams file sends.
 * ``drive_ops``      - drive file upkeep: rename, move, delete (recycle bin),
                        export to PDF.
-* ``drive_sharing``  - share a drive item with people, list its permissions,
-                       revoke one (external recipients refused by default).
+* ``drive_sharing``  - share a drive item with people or by link, list its
+                       permissions, revoke one (external recipients refused by
+                       default, a link limited to the organization by default).
 * ``workbook``       - Excel workbooks edited in place (Graph workbook API):
                        sheets, ranges, tables, while the file is open in Excel.
 * ``sharepoint``     - sites and their files.

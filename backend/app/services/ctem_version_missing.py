@@ -244,9 +244,20 @@ def marks_of(
         "requests": [],
         # #6688: per name the case gives a device its source names by id, the inventory asset it is.
         "assets": {_key(n): asset_id for m in every for n, asset_id in getattr(m, "asset_ids", None) or ()},
+        # Per name, the other names the members give that device: they may tell which asset a shared name is.
+        "aliases": _aliases_of(every),
     }
     out["marks"] = _unread_marks(out, {"assets": out["assets"]})
     return out
+
+
+def _aliases_of(members: Iterable[Any]) -> dict[str, list[str]]:
+    """Per folded device name, the other folded names *members* give that device (pure)."""
+    out: dict[str, dict[str, None]] = {}
+    for member in members:
+        for name, aliases in getattr(member, "asset_aliases", None) or ():
+            out.setdefault(_key(name), {}).update(dict.fromkeys(k for a in aliases if (k := _key(a))))
+    return {name: list(aliases) for name, aliases in out.items() if name and aliases}
 
 
 def _products_wanted(mark: Mapping[str, Any], state: Mapping[str, Any]) -> list[str]:
@@ -261,8 +272,37 @@ def _asset_of(item: Mapping[str, Any], names: Mapping[str, Any]) -> str | None:
         return str(item["asset_id"])
     found = (names.get("assets") or {}).get(_key(item.get("name")))
     if found == AMBIGUOUS:
-        return (names.get("devices") or {}).get(str(item.get("device") or "")) or AMBIGUOUS
+        # A source device id decides alone: one the inventory does not hold is a device it does not know (#6688).
+        settled, by = ("devices", item["device"]) if item.get("device") else ("settled", _key(item.get("name")))
+        return (names.get(settled) or {}).get(str(by)) or AMBIGUOUS
     return str(found) if found else None
+
+
+def _settled(names: Mapping[str, Any], aliases: Mapping[str, list[str]]) -> dict[str, str]:
+    """Per shared name, the asset the case settled it on (``ctem_case_assets.settle_ambiguous``, the page's rule; pure)."""
+    from app.services.ctem_case_assets import settle_ambiguous
+
+    assets = names.get("assets") or {}
+    out: dict[str, str] = {}
+    for name, several in (names.get("shared") or {}).items():
+        given = [name, *aliases.get(name, ())]
+        certain = {n: (str(a), n) for n in given if (a := assets.get(n)) and a != AMBIGUOUS}
+        if hit := settle_ambiguous(given, certain, {name: [(i, name) for i in several["asset_ids"]]}).get(name):
+            out[name] = hit[0]
+    return out
+
+
+def _stand_ins(item: Mapping[str, Any], names: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """*item* once per asset its shared name may be, ``[]`` when that is not the question (pure, #6705).
+
+    Nobody knows which of them *item* is about: its version is read once the version of every one is. Not asked of
+    an item its source names by id, nor when the inventory lists more assets of that name than the read keeps.
+    """
+    if item.get("device") or _asset_of(item, names) != AMBIGUOUS:
+        return []
+    several = (names.get("shared") or {}).get(_key(item.get("name"))) or {}
+    ids = several.get("asset_ids") or ()
+    return [{**item, "asset_id": i} for i in ids] if len(ids) == several.get("count") else []
 
 
 def same_device(left: Mapping[str, Any], right: Mapping[str, Any], names: Mapping[str, Any]) -> bool:
@@ -298,7 +338,10 @@ def _unread_marks(state: Mapping[str, Any], names: Mapping[str, Any]) -> list[di
     def is_read(mark: Mapping[str, Any]) -> bool:
         near = state["readings"] if mark["name"] is None else index.get("", [])
         same = (r for identity in _identities(mark, names) for r in index.get(identity, ()))
-        return any(_answers(r, mark, state, names) for group in (near, same) for r in group)
+        if any(_answers(r, mark, state, names) for group in (near, same) for r in group):
+            return True
+        several = _stand_ins(mark, names)
+        return bool(several) and all(is_read(m) for m in several)
 
     return [m for m in state["marks"] if not is_read(m)]
 
@@ -456,7 +499,8 @@ def _host_is_read(host: str, request: Mapping[str, Any], state: Mapping[str, Any
             return True
         if _answers(reading, asked, state, names):
             return True
-    return False
+    several = _stand_ins(asked, names)
+    return bool(several) and all(any(_answers(r, a, state, names) for r in state["readings"]) for a in several)
 
 
 # --------------------------------------------------------------------------- the verdict
@@ -483,6 +527,7 @@ def clear(
     names = dict(facts.get("names") or {})
     # A name of the case's own is its device's, never the asset the inventory knows by that name (#6688).
     names["assets"] = {**(names.get("assets") or {}), **state["assets"]}
+    names["settled"] = _settled(names, state["aliases"])
     state["marks"] = _unread_marks(state, names)
     unread: list[str] = []
     for request in state["requests"]:
@@ -580,7 +625,7 @@ def wanted_names(state: Mapping[str, Any]) -> set[str]:
     """The folded device names :func:`clear` compares for a case (pure)."""
     items = [*state["marks"], *state["readings"]]
     found = {_key(i["name"]) for i in items} | {_key(h) for r in state["requests"] for h in r["hosts"]}
-    return found - {""}
+    return (found | {a for n in found for a in state["aliases"].get(n, ())}) - {""}
 
 
 async def read_facts(
@@ -620,7 +665,11 @@ async def read_facts(
         devices = await _assets_by_device(db, organization_id, ids) if several else {}
         for case_id in ids:
             own = names.get(case_id) or set()
-            out[case_id]["names"] = {"assets": {n: assets[n] for n in own}, "devices": devices}
+            out[case_id]["names"] = {
+                "assets": {n: assets[n] for n in own},
+                "devices": devices,
+                "shared": {n: several[n[:300]] for n in own if assets[n] == AMBIGUOUS},
+            }
     return out
 
 

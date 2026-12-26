@@ -451,6 +451,7 @@ ee:
   - backend/app/services/wait_settings.py
   - backend/app/services/frictions.py
   - backend/app/services/background_checkpoint.py
+  - backend/app/services/consult_partner_tasks.py
   - backend/app/services/consult_watchdog.py
   - backend/app/services/company_managed_writes.py
   - backend/app/services/coordination_scope.py

@@ -1879,7 +1879,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 people = await write_guard.people_among(db, before)
                 for guard_refusal in (
                     write_guard.stale_state_refusal(expected_state, case.state, before, people),
-                    write_guard.person_close_refusal(case.state, target, before, people),
+                    write_guard.person_close_refusal(case.state, target, before, people, case.validations),
                     write_guard.closed_gate_refusal(case.state, target, gate),
                 ):
                     if guard_refusal:

@@ -885,6 +885,12 @@ class A2ADelegation(Base):
         nullable=True,
         index=True,
     )
+    # The durable ask of a consult cut after its agent had sent this work
+    # (#6768): the consulted turn has neither a run nor a conversation, so the
+    # run dispatched for that work item is the one allowed to collect it. A
+    # bare id, no foreign key and no index: it is only compared on rows already
+    # found by their task, and an item deleted since matches no run.
+    work_item_ref: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # The partner's machine-readable reason, preserved rather than flattened
     # into free text (FR-029).
     partner_reason: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -394,6 +394,17 @@ lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
 assets, and it closes on the inventory only when every asset running the product
 is on the fix (`product_on_fixed`, served for such a case alone).
 
+One function says which assets a name of a case is, for the page, the totals of an
+upgrade or patch case, the "version not read" marker and the closes
+(`ctem_case_assets.matches_of_names`, #6705): the name an asset shows, then that
+name without apostrophes, hyphens and spaces, then the names of its source records.
+A decision keeps the name a computer had that day, so a renamed computer is still
+counted, and a former name another computer shows today is that computer's. When
+several assets carry the name and the case settles it on none of them
+(`settle_ambiguous`), all are counted and the case never closes while the product is
+read on some of them only (`shared_name_unread`). An inventory that cannot be read
+closes nothing.
+
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
@@ -433,8 +444,9 @@ the list, the case page and the agents:
   One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
   (`ctem_case_asset_table.is_case_product`) only when both sides give one;
-- the inventory asset decides which device it is. A name several assets carry
-  proves nothing, unless both sides carry the same source device id;
+- the inventory asset decides which device it is. A name several assets carry is
+  the asset the case settles it on, by the source device id or by another name of
+  the device; settled on none, it is read once every asset of that name is;
 - a placeholder ("unknown", "Windows unknown", "N/A") is no version. The known
   version may be old or below the fix: the marker only says whether one was read;
 - an open evidence request that asks for a version names the machine to read. It
@@ -1985,7 +1997,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   the fix read since the old record went silent makes that row `exposed`),
   `fix_unknown` (a version is read, no fix is known for that product or
   platform), `no_data` (no source reads the product on the device: not in the
-  inventory, silent past `SILENT_DAYS`, or no source reports it), `accepted` (a valid per-device acceptance of the case's
+  inventory, silent past `SILENT_DAYS`, no software listed on it (`unread_reason`
+  `no_software_listed`, #6772), or no source reports it), `accepted` (a valid per-device acceptance of the case's
   CVE, or the case itself accepted), `fixed`, `not_affected`. The latest dated
   reading wins: a conclusive retest (`validations[].running_versions`) newer
   than an open finding makes the row `fixed`; a source's `fixed` newer than the
@@ -2068,7 +2081,28 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   own findings there too (#6688). Else the row stays `fix_unknown`, its
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
-  fixes of those lines do not settle.
+  fixes of those lines do not settle, one that also runs an affected product with
+  no fix included (#6757).
+- The newest reading decides (#6721, #6749, `_current_retest`): a retest and the
+  inventory's reading of the same product are compared by date, whether the retest
+  read the product below the fix or at it. A newer reading replaces the retest
+  (`validated` null): the row is `fixed`, `exposed` or, on a Windows build line
+  with no fix, `fix_unknown`. The retest holds when it is newer, when the reading
+  agrees with it, and when the device's last contact is before it (the reading's
+  date is then its sync's). A retest below the fix also gives way to a source
+  that reported the finding fixed later. A retest of one product never hides
+  another product of the case read below its own fix. Order comes from the date
+  every product of the row was read since (`products_read_at`), or from a Windows
+  build above the retest's; a lower build needs the date.
+- Two readings no date orders (#6749): when the retest and the inventory differ
+  and nothing says which is newer, the row is `not_proven`, its reason gives both
+  readings, `validated.unsettled_by` lists what the inventory reads and the close
+  is held. A source's open finding still speaks first.
+- The close pass compares the same dates: `Verdict.read_at` is never later than
+  the device's last contact, and a member a check read a version of is answered
+  only by a dated reading, a higher Windows build or a source's later fixed
+  finding. `ctem_case_consistency.rests_on_old_check` flags a row whose state
+  rests on a check that a newer reading of the same product contradicts.
 - One program, several spellings (#6720): an installed program's name is compared
   without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
   `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
@@ -2088,16 +2122,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (`bundled_in`, else the first install path) and carries `second_copy`
   (`{name, where}`). Below its fix the device is `exposed`; on a release line
   with no known fix it is `fix_unknown` and keeps the case open. A retest that
-  read the copy on the fix does not settle the other one; a source that closed
-  its finding on that copy's version after the inventory's reading does.
-- An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
-  from the row (`validated` null) once a newer inventory reading of the same
-  product is placed: at or above the fix, below it, or on a Windows build line
-  with no fix. The retest holds when the reading has no date, when the device's
-  last contact is before the retest (the reading's date is then its sync's), or
-  when the products of the row were not all read since (`products_read_at`),
-  unless the Windows build read is higher than the retest's. The close pass dates
-  a reading no later than the device's last contact too, so both agree.
+  read the copy on the fix does not settle the other one, dated or not; a source
+  that closed its finding on that copy's version after the inventory's reading
+  does.
 - Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
   product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
   Windows releases the organization's devices run (`builds_past_bound`) come
@@ -2570,6 +2597,8 @@ A device signal naming several CVEs is keyed on its device or on the shared fix,
 
 **A reader that means "joined" never tests the kind alone (#6729).** `ctem_cases.signal_joined(event)` says whether an event is a join, and `ctem_cases_store.signal_joined_clause()` is the same reading in SQL; both leave out the values of `ctem_cases.SIGNAL_HELD`. They date the "Joined the case" stage of the loop trace and read the origin of a case in the case delete, the cases a signal purge selects, the signals a decision did not count, and the join row of a folded member. A new hold value is added to `SIGNAL_HELD`.
 
+**A person's close holds against an agent until there is new evidence (#4580, #6771).** `ctem_case_write_guard.person_close_refusal` refuses an agent's reopen of a case a person closed or accepted, unless an event written since is new evidence (`brings_new_evidence`): a signal that joined the case (`signal_joined`), a `failed` validation whose entry is not `conclusive: false`, or an issue added or reopened. A held signal, and a pending, inconclusive or passing validation, are none. CVEs an agent records with `update_ctem_case` are a `cve_record` event, never one of these.
+
 **One control case per control or fix (#5584).** A `control_decay` signal in any state but `never_measured` (the #3202 roll-up keeps those) asks for one `restore_control` case across devices (`ctem_case_loop.control_fix_of`): keyed `restore_control:fix/<fix>` on the fleet-wide fix its evidence names (`fleet_fix`, `control_fix`, `recommended_fix`, `fix` or `policy`, a plain short value), else `restore_control:control/<id>` on the control or check it reports (`control_id`, `check_id`, `configuration_id`, `scid`, `control`, `check`, else a Defender `scid-NNNN` written in its text, nested values included), else, for the OpenCRQ states `expired` and `attested_only`, `restore_control:scenario/<state>/<risk scenario>`. Every device is a signal member; the title names the fix, control or scenario, never a device. A signal naming none of them keeps its per-asset key. A `restore_control` or `restore_coverage` case is titled on its subject, never on the reason a source appended to the label ("the version is unknown"). The sweep's duplicate fold (`merge_open_duplicates`) last folds each open per-device control case (`restore_control:asset/...` keys only, not a first-measurement case) whose signals name one control fix into the open case of that fix, or, with none, the per-device cases of one fix into the oldest, re-keyed and retitled, its open decisions retitled (`merge_cases` cancels the cards of the cases folded away; recorded answers stay on the members they were given for). A lone per-device case is re-keyed and retitled the same way, so the next device failing the control joins it by its key. The control of a case is read from the signals that name one (a signal naming none, such as the device's expiry signal, is left out; two different controls leave the case alone), else from its history text (side finding, note, opening reason: `control_fix_of_text`). After each fold or re-key the confirmed `control_decay` signals naming that control and waiting outside any case join it (`join_case`), and `supersede_after_fold` platform-cancels the survivor's open remediation card and asks the loop once for one card naming every member device. A budgeted sweep runs this control fold (`merge_device_control_cases`) before its steps, on a floor of its own (`CONTROL_FOLD_SECONDS`), so a sweep that stops partial at its deadline still completes it; what the floor leaves, the next sweep folds first.
 
 **The members of a control case come from its source when no reading lists them (#5584 reopen 3).** A reading that gives a count alone ("165 of 165 Macs fail scid-5091", "health NoSensorData") names no device. When no signal or side finding of a control case lists its failing devices, `_record_control_members` reads them from Defender (`ctem_control_source_members`): for `restore_control:control/scid-NNNN` the devices whose latest `DeviceTvmSecureConfigurationAssessment` of that configuration is applicable and not compliant (the advanced query API), for `restore_control:control/sensor-health-<state>` the `/machines` in that `healthStatus`. Read on the platform's connected Defender integrations, the answer kept 30 minutes (a failed read 10), nothing written to Defender; each device is recorded as a `control_decay` member side finding naming the same control, bounded per fold, deduped. A recorded device whose signal is attached to another case under a key that does not name this control (recorded before #6543, when two controls of one device shared a signal) is no member: the next sweep records it again under this control's key and it joins the case. A fix, scenario or other control key has no source read and keeps its members.
@@ -2740,8 +2769,10 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 - **A forced step stays inside the pass grace (#4084, reopened after #4086).** A step forced past the deadline by `min_steps` reads a floor of its own, `FORCED_STEP_SECONDS` (5 s, under `PASS_GRACE_SECONDS`), instead of a deadline already past; a step within the budget reads the sweep's deadline. The `declared` step (`close_declared_drift_cases`, #4026) takes that deadline: it stops before the next inventory read or case past it, and it locks each case with `SELECT ... FOR UPDATE SKIP LOCKED`, so a case row another writer holds (or a cancelled sweep whose transaction the server has not ended yet) is left to the next sweep instead of blocking the step until the pass is cancelled. Without it the `declared` step left `running` ran last, forced, on every cycle and the pass was cancelled at its 30 s budget each time.
 - **No step is cancelled into the same overrun twice (#4094).** The `retired` step (`close_retired_asset_cases`) and both merges of the `merge` step (`merge_open_duplicates`, `merge_first_measurement_cases`) read the step's deadline too, and stop before the next organization, case or group past it. A step left `running` runs again last, its cursor marked `running-again` (`STEP_RUNNING_AGAIN`); cancelled inside it once more, the next sweep skips it (logged as a warning, `skipped_step` in the counts), completes the other steps and clears its cursor, and the sweep after runs it again from the start. A slow step therefore costs at most two cancelled passes in three cycles (the first overrun and its `running-again` rerun, then one skip), never one per cycle.
 - **A patch case with no member affected resolves not relevant (#5772).** After the `retired` step, `ctem_case_unaffected_close.close_unaffected_patch_cases` reads each open patch case (signal members only, no validation plan; in id order, `PASS_BATCH` at a time, each batch after the last id read, until the step deadline, so cases left open never hide later ones) as its page reads it (`assets_for_case`, `set_apart_unaffected`). A member is `not_affected` when the inventory holds its asset and reads none of the case's products on it (`product_not_seen`) or reads it on the fix; `stale` when no product reading dates it and no source has seen it for more than `attack_surface.stale_after_days`, with no live record of the same device id (#5625); anything else (outside the inventory, ambiguous, below the fix, unknown, not comparable) is exposed. When every member is `not_affected` or `stale`, the case resolves `not_relevant` with one evidence line per member (asset, verdict, last seen, source, days, signal id), its members closed and its open decisions and timers cancelled as a platform action with that evidence. A gate that waits for a person is closed through only on inventory verdicts; a stale member there is proposed to the gate. Option preconditions, or side findings that cannot be recorded first, keep the case open. The sweep counts it as `unaffected`; the case page's `affected_assets.affected_count` gives the members still affected.
+- **An asset the inventory lists no software on is never "not affected" (#6772).** "Product not seen" is an answer only where something was read. For the members no product is read on, `ctem_case_versions.mark_software_known` asks once whether the inventory lists any software on the asset, dated or not (`ctem_case_gate_products.with_software_listed`); a case whose products are all operating systems is answered by a known `os_family` too. `set_apart_unaffected` leaves the others affected with `unread_reason` `no_software_listed`, for the page, the ticket scope and the close pass alike, and the "set apart" note does not name them. In the pass such a member is `stale` past the threshold, else exposed ("no software listed in the inventory"). A read that fails sets nothing apart. No category is special: a repository, an image or a cloud resource with no software listed reads the same, and as no sync may ever list any there, the closing decision of the case says to check the product on the asset itself or set it apart. A partial list counts as read. A case closed on such a member before this rule is not reopened, by the upgrade repair either (`Verdict.never_read`).
 - **A host the case's decisions are about is on the case, and holds its unaffected close (#6306).** `ctem_case_assets.decision_hosts(events)` reads the hosts the case's open evidence requests were asked on (the request's `assets` text split on commas, semicolons, new lines and "and"; one host-shaped name each, never a sentence, never an opaque device id; at most `MAX_DECISION_HOSTS`), and `merged_assets` adds those no issue or validation names with provenance `decision` (resolved to the inventory row at read like an issue-named row). `ctem_case_unaffected_close.unweighed_hosts` keeps a case open while an evidence request about a host no member verdict weighed is unanswered, so the pass never closes it "obsolete" unweighed.
 - **A patch case is read under the names the scope gate verified too (#6661, `services/ctem_case_gate_products.py`).** An advisory may name a product otherwise (`Linux`) than the inventory (`kernel`), so the fix map's names alone read "product not seen" on a member the gate had verified. `_patch_assets` (page, ticket scope, sweep) and `patch_versions` (running versions, the "set apart" note, the close guards) also read the `software` of every hop with `version_verified` true, on every member of the case and on no other asset: a gate name never joins one. A row already read under a fix-map name keeps its result. A distribution's own build (`is_distribution_build`, by vendor or by how the version is written) is `not_comparable`: fixes are backported under its own numbering. A member a kept hop cites, on which the product is not found, is `not_comparable` as well, until a software reading of the asset newer than the decision no longer lists it. When the gate's record cannot be read, no member is set apart. A server whose release the vendor lists as not impacted therefore stays exposed: a person closes that case.
+- **A product with no fix on the case does not decide for the others (#6757).** A gate-named product the case holds no fix for (`FIX_NOT_KNOWN_FOR_PRODUCT`) stays listed among the running versions, but its state `defers`: it decides and dates the device only when no other product is read on it (`ctem_case_versions._decides`, one rule for the table, `patch_versions` and the close pass). A distribution build and a disagreement between the gate and the inventory still decide. The exception is a product whose installed version the gate compared and found affected (`version_basis` `below_fix`, `exact` or `range`): `affected_no_fix` names it, that product leads the running versions, the fixed version is empty, the row stays `fix_unknown` with that reason (beside the missing build line when there is one), and neither a closed finding, a retest nor the close pass settles the device. A gate hop that proved an operating system on the device's OS build cites that system, not an installed product whose name holds the word; a decision stored before is read the same way, by its `reference`. `missing_fix_lines` names only the lines no fix of the case is on. When a device runs several products and one is below its own fix, that reading leads the row and `below_fix` names it.
 - **What holds an agent's not-relevant close holds the sweep's (#6661, `ctem_case_unaffected_close.close_hold`).** The holds are those of `ctem_not_relevant_close.holds_of`; the pass adds what its inventory read answers. `proven affected`, or a failed check that proves the exposure, is answered only when every member is read on the fix by a reading newer than the verdict (`scoping_since`) or the last failure; a product not seen or a stale device answers neither. A scoping not settled below the bar is answered only when the record names the hosts of its question (evidence requests asked since the verdict, no source recorded unreadable, no decision left without an answer) and all are members read since. A person's decision that chose this close lifts the holds, as for an agent. A held case and its decisions are left as they are, with one history line per reason.
 - **The repair at upgrade reads both rules (#6661).** `ctem_unaffected_close_repair` runs once more (`UPGRADE_REPAIR_VERSION` `6661`) over the cases this pass resolved: it reopens one with an exposed member or a close held today, with the reason on the state event, and logs `cases_read` and `cases_reopened`. A case a person closed, or with a decision answered since the close, is not touched.
 - **The repair at upgrade, with counts (#6306).** `ctem_case_device_id_repair.run_upgrade_repair` (in `ctem_upgrade_repairs`, marker `ctem:case-device-id-repair:6306`) runs two bounded, idempotent passes. Pass 1 rewrites every stored `reconcile.unmatched_assets` without its opaque device ids and without the values the merged inventory now holds by device id, serial or source id (`IdentifierIndex.match(exact_ids=True)`), and logs `signals_read`, `signals_rewritten`, `unmatched_before`, `unmatched_after`. Pass 2 reads the patch cases the unaffected-close pass resolved while an evidence request open at that close asked about a host no member verdict weighed, and writes one history note (`from_value` `6306-open-question-at-close`) naming the host; it never reopens the case (the request names a host, not a proven exposure), and logs `cases_read`, `cases_noted`.

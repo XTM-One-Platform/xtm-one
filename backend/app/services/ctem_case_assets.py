@@ -136,31 +136,14 @@ async def lookup_names(
     keyed by the name as asked, and several loose matches are ambiguous, never guessed.
 
     #6627: a name no asset shows is matched on the source records' names, so a case opened on the name a
-    computer had before its EDR recorded it again still finds its asset.
+    computer had before its EDR recorded it again still finds its asset (:func:`matches_of_names`).
     """
-    from app.models.organization_asset import OrganizationAsset
-
-    keys = list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
+    keys = _name_keys(names)
     if not keys or organization_id is None:
         return None
-    loose_keys = list(dict.fromkeys(k for k in (loose_key(key) for key in keys) if k))
     try:
         async with db.begin_nested():
-            # One read for the exact and the loose keys: the page stays at one name lookup (#2492).
-            rows = (
-                await db.execute(
-                    select(OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.name_key).where(
-                        OrganizationAsset.organization_id == organization_id,
-                        or_(
-                            OrganizationAsset.name_key.in_(keys),
-                            _loose_column(OrganizationAsset.name_key).in_(loose_keys),
-                        ),
-                    )
-                )
-            ).all()
-            by_key = _matches_by_key(keys, rows)
-            if left := [k for k in keys if k not in by_key]:
-                by_key |= await _record_names(db, organization_id, left)
+            by_key = await matches_of_names(db, organization_id, keys)
             single = {k: v[0] for k, v in by_key.items() if len(v) == 1}
             ids = await _source_ids(db, [r[0] for r in single.values()]) if single else {}
     except Exception:  # the store never breaks a validation write
@@ -181,6 +164,50 @@ async def lookup_names(
         if len(v) > 1
     }
     return resolved, ambiguous
+
+
+def _name_keys(names: Iterable[str]) -> list[str]:
+    """The folded *names*, each once (pure)."""
+    return list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
+
+
+async def matches_of_names(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    names: Iterable[str],
+    *,
+    shown_first: bool = False,
+    strict: bool = False,
+) -> dict[str, list[Any]]:
+    """Per folded name, every asset it names, ``(id, name, ...)`` each: the one rule of a case's names (#6705).
+
+    The page, the running versions, the "version not read" marker and the closes all read it. The name an asset
+    shows wins, then that name without apostrophes, hyphens and spaces (#5928), then the names of its source
+    records (#6627): a former name another computer shows today is that computer's.
+
+    *shown_first* reads the shown names alone first, on their index, and the rest only for the names left: the
+    same answer, in one light statement for a case whose devices kept their names. *strict* raises when the source
+    records cannot be read, for a caller that closes: a device not found is never one the inventory does not hold.
+    """
+    from app.models.organization_asset import OrganizationAsset
+
+    asset = OrganizationAsset
+    columns = select(asset.id, asset.name, asset.name_key).where(asset.organization_id == organization_id)
+    left = _name_keys(names)
+    by_key: dict[str, list[Any]] = {}
+    if left and shown_first:
+        for row in (await db.execute(columns.where(asset.name_key.in_(left)))).all():
+            by_key.setdefault(str(row[2]), []).append(row)
+        left = [k for k in left if k not in by_key]
+    if not left:
+        return by_key
+    loose_keys = list(dict.fromkeys(k for k in (loose_key(key) for key in left) if k))
+    # One read for the exact and the loose keys: the page stays at one name lookup (#2492).
+    rows = await db.execute(columns.where(or_(asset.name_key.in_(left), _loose_column(asset.name_key).in_(loose_keys))))
+    by_key |= _matches_by_key(left, rows.all())
+    if left := [k for k in left if k not in by_key]:
+        by_key |= await _record_names(db, organization_id, left, strict=strict)
+    return by_key
 
 
 def _matches_by_key(keys: list[str], rows: Iterable[Any]) -> dict[str, list[Any]]:
@@ -1114,10 +1141,10 @@ async def name_candidates(
 
 
 async def _record_names(
-    db: AsyncSession, organization_id: uuid.UUID, keys: Sequence[str]
+    db: AsyncSession, organization_id: uuid.UUID, keys: Sequence[str], *, strict: bool = False
 ) -> dict[str, list[tuple[uuid.UUID, str]]]:
     """Per folded name, the ``(id, name)`` of the assets whose source records carry it (#6627)."""
-    found = await _record_candidates(db, organization_id, keys)
+    found = await _record_candidates(db, organization_id, keys, strict=strict)
     return {k: [(uuid.UUID(asset_id), name) for asset_id, name in hits] for k, hits in found.items()}
 
 

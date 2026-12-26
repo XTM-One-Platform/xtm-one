@@ -287,13 +287,21 @@ resumed, so for that path:
   in the SAME conversation, since every chat turn is its own run, or, #600, a
   run of that agent dispatched by the inbox for the SAME work item, since a
   run wound down by the iteration backstop releases its item before its own
-  end is written); another agent, another user, or another conversation's or
+  end is written, or, #6768, a run of that agent dispatched for the durable
+  ask the task was handed to, below); another agent, another user, or another conversation's or
   work item's run still going stays refused `continuation_not_owned`
   (FR-046). The refusal never says to resend: when a still-running run of the
   same agent and user holds the task, it names that run and says to collect
   again once it ends or from the `a2a.delegation.completed` run; otherwise it
   says no task the caller may continue has that id and to pass the full task
   id;
+- a **consulted turn** has neither a run nor a conversation on its rows. When a
+  rollout or the caller's budget cuts the consult (#6768,
+  `services/consult_partner_tasks.py`), each task it had started gets its row
+  if the interrupted call had not written one, the row's `work_item_ref` is set
+  to the durable ask, the ask names the task, and the turn's teardown leaves it
+  running at the partner. The answer then raises `a2a.delegation.completed`
+  with `work_item_id`. A consult that ends by itself sets nothing;
 - a `continue_task_id` of 8 characters or more that matches no task exactly
   is resolved as a prefix when it names exactly ONE task the caller may
   continue, under the same `_scoped_to_caller` scoping (#978,

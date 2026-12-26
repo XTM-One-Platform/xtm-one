@@ -292,7 +292,7 @@ def resolve_public(monkeypatch) -> None:
     monkeypatch.setattr(destinations, "_resolve", _resolve)
 
 
-def client_for(handler):
+def client_for(handler: Any) -> Any:
     """An ``httpx.AsyncClient`` subclass pinned to a mock transport.
 
     Dropping ``timeout``/``follow_redirects`` lets it stand in wherever the
