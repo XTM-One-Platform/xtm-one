@@ -143,9 +143,9 @@ class CheckSpec:
     #: With ``affected_by_default``: the seconds a whole run (:data:`WHOLE_ARG` alone in args) gets at most
     #: (``0``: the check's ``timeout``). Declared on a ``tests`` check, it turns ``affected_by_default`` on.
     whole_timeout: int = 0
-    #: With ``files`` or ``lines``: bare paths given as args are narrowed to the change (a modified file to
-    #: ``PATH:A-B,C-D``), so a fixer named a file main never formatted rewrites the change's lines only;
-    #: :data:`WHOLE_ARG` in args turns it off for that call.
+    #: With ``files`` or ``lines``: bare paths given as args are narrowed to the change (a directory to its changed
+    #: files, and with ``lines`` a modified file to ``PATH:A-B,C-D``); :data:`WHOLE_ARG` in args turns it off for
+    #: that call.
     affected_narrows_args: bool = False
     #: With ``files``: the changed files outside ``cwd`` are passed too, relative to it (``../x.yml``), for a
     #: script that maps the whole change to a repository-wide selection (the merge queue's test selection).

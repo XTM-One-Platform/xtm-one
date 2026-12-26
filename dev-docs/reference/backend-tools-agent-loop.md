@@ -6,7 +6,7 @@ How the agentic loop of `backend/app/tools/` is built and run: the generic-loop 
 
 This directory implements the **tool calling** and **MCP (Model Context Protocol)** layer of XTM One. It allows agents to use external tools during assignment execution and chat, making them truly agentic.
 
-The loop and the tool base classes are generic (invariant 18): no tool, vendor or provider name, no list of words or phrases read from the model's answer, no parsing of text a tool of the platform wrote. A behaviour that depends on a tool is a property the tool declares on its `ToolDefinition` (an MCP tool: its MCP annotations); a loop decision reads state, ids and structured results, never prose. `backend/tests/test_no_workarounds.py` lists what is still open and only shrinks.
+The loop and the tool base classes are generic (invariant 18): no tool, vendor or provider name, no list of words or phrases read from the model's answer, no parsing of text a tool of the platform wrote. A behaviour that depends on a tool is a property the tool declares on its `ToolDefinition` (an MCP tool: its MCP annotations); a loop decision reads state, ids and structured results, never prose. `backend/tests/data/no_workaround_baseline.json` lists what is still open and only shrinks (`test_no_workarounds.py`).
 
 ## Architecture Overview
 

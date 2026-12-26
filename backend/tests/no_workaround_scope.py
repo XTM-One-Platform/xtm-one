@@ -1,0 +1,471 @@
+"""What the no-workaround guard (``test_no_workarounds.py``) reads, and what it is told to leave out.
+
+Every module under ``app/`` is checked, so a new one is covered the day it is
+written. A module is left out only when it is named here, with the reason:
+
+* an **adapter**: the module that speaks one vendor's API, protocol or file
+  format, reached through a generic interface;
+* a **catalog**: a table that describes vendors as data, read generically;
+* **seeded data**: the agents, fleets, templates and examples the platform ships;
+* **handled apart**: the module has its own guard and issue.
+
+A module that merely serves several vendors is none of these: it is checked, and
+what it still holds is in ``data/no_workaround_baseline.json``. Inside a checked
+module, only what is named below with its reason is left out: a place where
+adapters register (:data:`REGISTRATION_POINTS`), a literal that is no vendor
+(:data:`NOT_A_VENDOR`) and a list that decides nothing from what somebody wrote
+(:data:`NOT_WORKAROUNDS`).
+"""
+
+from __future__ import annotations
+
+from fnmatch import fnmatchcase
+
+#: Reason -> patterns relative to ``app/`` (``*`` crosses directories). A module
+#: is named one by one unless its whole directory is adapters by construction.
+DECLARED: dict[str, tuple[str, ...]] = {
+    "adapter: the provider's own package, reached through the integration registry": ("integrations/providers/*.py",),
+    "adapter: one messaging vendor's channel, reached through channels.router": (
+        "channels/discord.py",
+        "channels/google_chat.py",
+        "channels/slack.py",
+        "channels/teams.py",
+        "channels/teams_graph_verdict.py",
+        "channels/teams_graph_worker.py",
+        "channels/telegram.py",
+        "channels/whatsapp.py",
+    ),
+    "adapter: one model provider's API, reached through llm.base": (
+        "llm/abliteration_provider.py",
+        "llm/anthropic_provider.py",
+        "llm/anthropic_thinking_replay.py",
+        "llm/azure_openai_provider.py",
+        "llm/bedrock_provider.py",
+        "llm/custom_openai_provider.py",
+        "llm/elevenlabs_provider.py",
+        "llm/gemini_provider.py",
+        "llm/lmstudio_provider.py",
+        "llm/meragpt_provider.py",
+        "llm/mistral_provider.py",
+        "llm/openai_provider.py",
+        "llm/openai_thinking_blocks.py",
+        "llm/openrouter_provider.py",
+        "llm/ovhcloud_ai_endpoints_provider.py",
+        "llm/vertex_ai_provider.py",
+        "llm/xai_provider.py",
+        "services/abliteration_llm_provider.py",
+        "services/lmstudio_llm_provider.py",
+        "services/meragpt_llm_provider.py",
+        "services/openrouter_llm_provider.py",
+        "services/ovhcloud_ai_endpoints_llm_provider.py",
+    ),
+    "adapter: one vendor's identity for an agent account, reached through agent_accounts.providers": (
+        "services/agent_accounts/providers/google_gmail.py",
+        "services/agent_accounts/providers/microsoft_graph.py",
+        "services/agent_accounts/providers/microsoft_outlook.py",
+        "services/agent_accounts/providers/microsoft_teams.py",
+        "services/agent_accounts/providers/whatsapp.py",
+    ),
+    "adapter: one inventory source's reader, reached through inventory.connectors": (
+        "services/inventory/connectors/aws.py",
+        "services/inventory/connectors/azure.py",
+        "services/inventory/connectors/code.py",
+        "services/inventory/connectors/entra.py",
+        "services/inventory/connectors/gcp.py",
+        "services/inventory/connectors/kubernetes.py",
+        "services/inventory/connectors/microsoft.py",
+        "services/inventory/connectors/okta.py",
+        "services/inventory/connectors/opencrq_assets.py",
+        "services/inventory/connectors/opencrq_links.py",
+        "services/inventory/connectors/prisma.py",
+        "services/inventory/connectors/runzero.py",
+        "services/inventory/connectors/sentinelone.py",
+        "services/inventory/connectors/snyk.py",
+        "services/inventory/connectors/wiz.py",
+    ),
+    "adapter: one vendor's events, webhooks or subscriptions": (
+        "api/v1/integration_github_webhooks.py",
+        "services/dealhub_events.py",
+        "services/defender_stream.py",
+        "services/docusign_connect.py",
+        "services/drata_webhooks.py",
+        "services/github_echo.py",
+        "services/graph_event_subscriptions.py",
+        "services/jira_events.py",
+        "services/jira_webhooks.py",
+        "services/netsuite_events.py",
+        "services/notion_webhooks.py",
+        "services/opencrq_job_events.py",
+        "services/openaev_trigger_provisioning.py",
+        "services/opencti_trigger_provisioning.py",
+        "services/pennylane_events.py",
+        "services/slack_events.py",
+        "services/whatsapp_gateway_inbound.py",
+        "services/whatsapp_inbound.py",
+        "services/wordsmith_webhooks.py",
+    ),
+    "adapter: one messaging vendor's cards and formatting": (
+        "services/decision_graph_card_tool.py",
+        "services/decision_graph_cards.py",
+        "services/decision_whatsapp.py",
+        "services/google_chat_decision_cards.py",
+        "services/slack_conversations.py",
+        "services/slack_decision_cards.py",
+        "services/teams_chat_posts.py",
+        "services/teams_format.py",
+        "services/teams_link_cards.py",
+    ),
+    "adapter: one vendor's console, pairing or credentials": (
+        "a2a/google_federation.py",
+        "api/v1/abliteration.py",
+        "api/v1/lmstudio.py",
+        "api/v1/meragpt.py",
+        "api/v1/nova_rules.py",
+        "api/v1/opencrq.py",
+        "api/v1/openrouter.py",
+        "api/v1/ovhcloud_ai_endpoints.py",
+        "api/v1/schemas/abliteration.py",
+        "api/v1/schemas/lmstudio.py",
+        "api/v1/schemas/openrouter.py",
+        "api/v1/supabase_console.py",
+        "api/v1/whatsapp_gateway_pairing.py",
+        "api/v1/xtm_hub_registration.py",
+        "core/xtm_hub_key.py",
+        "integrations/onepassword_connect.py",
+        "services/evaluation/github_dataset_import.py",
+        "services/evaluation/github_dataset_tools.py",
+        "services/github_token_installations.py",
+        "services/nova_calibration.py",
+        "services/nova_engine.py",
+        "services/nova_matching.py",
+        "services/nova_rule_sync.py",
+        "services/vault/gcp.py",
+        "services/vault/hashicorp.py",
+        "services/vault/onepassword.py",
+        "services/xtm_hub_connectivity_email.py",
+        "services/xtm_hub_registration.py",
+    ),
+    "adapter: one suite product's objects, dashboards or checks": (
+        "evaluation_metrics/quality/backends/stix_opencti.py",
+        "services/dashboard_interop/openaev.py",
+        "services/dashboard_interop/opencti.py",
+        "services/dashboard_live/openaev.py",
+        "services/dashboard_live/opencrq.py",
+        "services/dashboard_live/opencti.py",
+        "services/dashboard_live/opencti_entities.py",
+        "services/dashboard_platform/openaev.py",
+        "services/dashboard_platform/opencrq.py",
+        "services/dashboard_platform/opencti.py",
+        "services/health/openaev_checks.py",
+        "services/health/opencrq_checks.py",
+        "services/health/opencti_checks.py",
+        "services/inventory/opencrq_detail_repair.py",
+        "services/inventory/opencrq_primary_assets.py",
+        "services/inventory/outbound_opencrq.py",
+        "services/inventory/outbound_opencti.py",
+        "services/investigation_opencti.py",
+        "services/organization/opencti.py",
+        "services/organization/opencti_pirs.py",
+    ),
+    "adapter: a published file format or standard": (
+        "integrations/word_comments.py",
+        "services/flow_import_n8n.py",
+        "services/openapi_import/*.py",
+        "services/sandbox_workspace/actions_lint.py",
+        "services/sandbox_workspace/kube.py",
+        "services/stix_extraction/bundle.py",
+        "services/stix_extraction/ontology.py",
+    ),
+    "adapter: the storage of one vendor's objects (table and index names)": (
+        "models/integration_openapi_spec.py",
+        "models/nova_rule.py",
+        "models/nova_rule_source.py",
+        "models/whatsapp_inbound_message.py",
+        "models/whatsapp_poll_tally.py",
+        "models/xtm_hub_registration.py",
+    ),
+    "catalog: vendors, their limits or their settings described as data, read generically": (
+        "api/v1/integration_catalog.py",
+        "core/config.py",
+        "core/security_controls.py",
+        "llm/model_limits.py",
+        "services/flow_import_n8n_apps.py",
+        "services/hitl_whitelist_platform.py",
+        "services/model_catalog_announcements.py",
+        "services/presentation_icons.py",
+    ),
+    "seeded data: the agents, fleets, skills, templates and examples the platform ships": (
+        "core/migration_builtin_fold.py",
+        "agents/builtin_agents.py",
+        "agents/builtin_fleet_docs.py",
+        "agents/builtin_fleets.py",
+        "agents/builtin_roi_units.py",
+        "agents/ctem_ai_security.py",
+        "agents/ctem_third_party_risk.py",
+        "agents/cti_skills.py",
+        "agents/cti_templates.py",
+        "agents/fimi_skills.py",
+        "agents/openaev_detection_desk.py",
+        "agents/opencrq_risk_budget_desk.py",
+        "agents/opencti_pir_desk.py",
+        "agents/templates.py",
+        "services/flow_examples.py",
+        "services/health/fleet_seed.py",
+        "services/template_container_seed.py",
+    ),
+    "handled apart: the CTEM modules, whose own guard is #6760": (
+        "services/ctem_*.py",
+        "services/exposure_*.py",
+    ),
+}
+
+#: The layers every agent, integration, language and model goes through (``*``
+#: stays in its directory). No module of them is ever declared: they hold no
+#: adapter, catalog or seed. A vendor named in a sentence is refused in them
+#: too; elsewhere a message to a person may name the product it is about.
+CORE_LAYERS: tuple[str, ...] = (
+    "llm/router.py",
+    "services/url_guard.py",
+    "tools/*.py",
+    "services/builtin_tools/*.py",
+    "services/agent_*.py",
+    "services/assignment_*.py",
+    "services/autonomous.py",
+    "services/channel_*.py",
+    "services/chat_*.py",
+    "services/content_safety.py",
+    "services/conversation_*.py",
+    "services/delegation.py",
+    "services/general_chat.py",
+    "services/mcp_tool_*.py",
+    "services/memory_*.py",
+    "services/parent_wake.py",
+    "services/persistent_memory.py",
+    "services/presentations.py",
+    "services/prompt_*.py",
+    "services/sub_agent*.py",
+    "services/tool_*.py",
+    "services/user_memory*.py",
+)
+
+
+#: Module -> the module-level names (a table, a function) where an adapter is
+#: registered, as ``backend-integrations-adding.md`` asks: a new provider adds
+#: its line there and nowhere else. Every other line of the module is checked,
+#: and an import is left out when only these names use it. A function here still
+#: branches per provider: it leaves the list when the provider declares it.
+REGISTRATION_POINTS: dict[str, frozenset[str]] = {
+    # The tools of each integration, and how its stored credential becomes the
+    # token its builder takes.
+    "services/integration_tools.py": frozenset(
+        {
+            "CHANNEL_BOT_TOOLS",
+            "PROVIDER_MEDIA_HOSTS",
+            "PROVIDER_TOOLS",
+            "_PERSIST_FILE_CHANNEL_BOTS",
+            "_PERSIST_FILE_PROVIDERS",
+            "_USER_FACING_BASE_URL_PROVIDERS",
+            "_resolve_token",
+        }
+    ),
+    # Test Connection, one call per provider.
+    "api/v1/integration_testing.py": frozenset({"test_provider_connectivity"}),
+    "api/v1/integrations.py": frozenset({"_test_integration"}),
+    # The OAuth dialect of each provider.
+    "integrations/oauth.py": frozenset(
+        {
+            "_BASIC_AUTH_FORM_PROVIDERS",
+            "_BASIC_AUTH_TOKEN_PROVIDERS",
+            "_DOCUSIGN_HOSTS",
+            "_ENTRA_ID_PROVIDERS",
+            "_PKCE_PROVIDERS",
+        }
+    ),
+    "services/token_refresh.py": frozenset({"_JSON_REFRESH_PROVIDERS"}),
+    # The poller and the webhook provisioning of each provider.
+    "services/event_poller.py": frozenset({"POLL_INTERVALS", "_poll_provider"}),
+    # The routes of each adapter, mounted by the composition root.
+    "main.py": frozenset({"application.include_router"}),
+    # The tools each suite product may call over MCP: allow lists, a security boundary.
+    "api/v1/mcp_platform.py": frozenset(
+        {
+            "MCP_TOOL_ALLOW_LISTS",
+            "MCP_TOOL_READ_LISTS",
+            "OPENAEV_MCP_READ_TOOLS",
+            "OPENAEV_MCP_TOOLS",
+            "OPENCRQ_MCP_READ_TOOLS",
+            "OPENCRQ_MCP_TOOLS",
+            "OPENCTI_MCP_READ_TOOLS",
+            "OPENCTI_MCP_TOOLS",
+            "PLATFORM_MCP_DESCRIPTIONS",
+            "PLATFORM_MCP_PROVIDERS",
+        }
+    ),
+}
+
+#: Module -> literals spelled like a provider that name something else.
+NOT_A_VENDOR: dict[str, frozenset[str]] = {
+    # OpenCTI's own ``/dashboard/xtm-hub`` route section, in the table of
+    # OpenCTI routes a link may point at: a path segment, not the integration.
+    "services/url_guard.py": frozenset({"xtm-hub"}),
+    # Redis Sentinel, and a process sentinel; not Microsoft Sentinel.
+    "core/queue.py": frozenset({"sentinel"}),
+    "core/redis.py": frozenset({"sentinel"}),
+    "core/worker_process.py": frozenset({"sentinel"}),
+    # The voice called Nova; not the Nova rule engine.
+    "llm/speech.py": frozenset({"nova"}),
+    "services/video_studio/voice.py": frozenset({"nova"}),
+    # The platform's own OpenAPI document; not the OpenAPI integration.
+    "main.py": frozenset({"/api/openapi.json"}),
+    "services/work_item_blocked_refs.py": frozenset({"/api/openapi.json"}),
+    "api/v1/settings.py": frozenset({"refresh_openapi_branding"}),
+    # The slack left at a scene's held end.
+    "services/video_studio/compositor_page.py": frozenset({"__HELD_END_SLACK__"}),
+    # Registered media types and a Kubernetes label key.
+    "services/branding.py": frozenset({"image/vnd.microsoft.icon"}),
+    "services/file_responses.py": frozenset({"image/vnd.microsoft.icon"}),
+    "services/sandbox_workspace/labs.py": frozenset({"app.kubernetes.io/managed-by"}),
+    # The cloud metadata host the sandbox may never reach: a security boundary.
+    "services/_sandbox_selector.py": frozenset({"metadata.google.internal"}),
+    # The variables a CI runner sets and the directory it reads its workflows from.
+    "services/telemetry.py": frozenset({"GITHUB_ACTIONS", "GITLAB_CI"}),
+    "services/sandbox_workspace/commands.py": frozenset({"GITHUB_"}),
+    "services/sandbox_workspace/detect.py": frozenset(
+        {".github/workflows", ".github/workflows/*.yaml", ".github/workflows/*.yml", "GITHUB_"}
+    ),
+    # Where the platform publishes its own releases.
+    "services/health/platform_checks.py": frozenset({"https://api.github.com/repos/XTM-One-Platform/xtm-one/releases"}),
+    # The icon of the company's own page in the footer of an email.
+    "services/email.py": frozenset({"https://www.linkedin.com/company/filigran", "linkedin.png", "slack.png"}),
+    # The column of the platform's own registration key.
+    "models/platform_settings.py": frozenset({"ck_platform_settings_xtm_hub_key_version_positive"}),
+    # The published names of the STIX extension properties.
+    "agents/output_schema.py": frozenset(
+        {
+            "x_opencti_additional_names",
+            "x_opencti_cisa_kev",
+            "x_opencti_cvss_attack_vector",
+            "x_opencti_cvss_availability_impact",
+            "x_opencti_cvss_base_score",
+            "x_opencti_cvss_base_severity",
+            "x_opencti_cvss_confidentiality_impact",
+            "x_opencti_cvss_integrity_impact",
+            "x_opencti_description",
+            "x_opencti_detection",
+            "x_opencti_epss_percentile",
+            "x_opencti_epss_score",
+            "x_opencti_main_observable_type",
+            "x_opencti_organization_type",
+            "x_opencti_score",
+        }
+    ),
+    "evaluation_metrics/quality/families/stix_bundle/alignment.py": frozenset(
+        {"x_opencti_aliases", "x_opencti_location_type"}
+    ),
+    "services/evaluation/bundle_review.py": frozenset({"x_opencti_aliases"}),
+    "services/investigation_queriers.py": frozenset({"x_opencti_score"}),
+    # The error details of the published google.rpc.Status, and the format markers
+    # of an imported flow, dashboard or card.
+    "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),
+    "services/flow_import.py": frozenset({"n8n"}),
+    "services/dashboard_interop/__init__.py": frozenset({"openCTI_version"}),
+    # The loggers of the model SDKs, by the name each library logs under.
+    "core/logging.py": frozenset({"anthropic", "google", "openai"}),
+    # The kinds of profile a contact slide links to.
+    "services/presentation_layout_switch.py": frozenset({"GitHub", "LinkedIn", "github", "linkedin"}),
+    "services/presentation_spec.py": frozenset({"github", "linkedin"}),
+    # A kind of integration in the catalog's taxonomy, and the platform's own tool.
+    "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
+    "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
+    # The claim URIs of the SAML and WS-Federation profile.
+    "api/auth_sso.py": frozenset(
+        {
+            "http://schemas.microsoft.com/identity/claims/displayname",
+            "http://schemas.microsoft.com/identity/claims/jobtitle",
+        }
+    ),
+}
+
+#: Reason -> module -> the lists that are not workarounds.
+NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
+    "a security boundary: it matches identifiers, secrets or known attack phrasings, never what a request asks for": {
+        "core/redaction.py": frozenset({"REDACT_PATTERNS"}),
+        "core/utils.py": frozenset(
+            {"_AUTH_SCHEME_RE", "_REFERENCE_NAME_WORDS", "_SECRET_NAME_WORDS", "_SETTING_NAME_WORDS"}
+        ),
+        "services/persistent_memory.py": frozenset({"_TRADECRAFT_FORBIDDEN_PATTERNS"}),
+        "services/prompt_guard.py": frozenset({"_PATTERNS"}),
+    },
+    "a content filter: the words an audience may not put on a public word cloud": {
+        "services/presentation_polls.py": frozenset({"BLOCKED_WORDS"}),
+    },
+    "the syntax of a published format, protocol or command-line tool": {
+        "core/index_maintenance.py": frozenset({"_CREATE_INDEX_RE"}),
+        "integrations/ci_logs.py": frozenset({"_CUE", "_GIT_HEADER"}),
+        "services/builtin_tools/image_assets.py": frozenset({"_SVG_ATTR_RE"}),
+        "services/csp_reports.py": frozenset({"_BLOCKED_KEYWORDS"}),
+        "services/email_html.py": frozenset({"_MARGIN_RE"}),
+        "services/nova_guard.py": frozenset({"_SECTION_RE"}),
+        "services/output_schema_validation.py": frozenset({"_NON_MONOTONE_KEYWORDS"}),
+        "services/pir_desk_case_fold.py": frozenset({"_THREAT_TYPE_PREFIXES"}),
+        "services/platform_chat_artifacts.py": frozenset({"_PARTIAL_MARKER_RE"}),
+        "services/sandbox_workspace/affected.py": frozenset({"SCHEMA_KEYWORDS"}),
+        "services/sandbox_workspace/checks.py": frozenset({"_COVERAGE_START", "_MISSING_FILE", "_VITEST_TOTALS"}),
+        "services/sandbox_workspace/commands.py": frozenset({"_MISSING_LINE"}),
+        "services/sandbox_workspace/detect.py": frozenset({"_NODE_CODEGEN", "_SCRIPT_STEP"}),
+        "services/sandbox_workspace/reading.py": frozenset({"_DECLARATIONS"}),
+        "services/skill_package_manager.py": frozenset({"_YAML_NON_STRING_WORDS"}),
+        "services/skill_source.py": frozenset({"_WEB_REF_MARKERS"}),
+        "services/stix_extraction/iocs.py": frozenset({"_DEFANGED", "_PATTERNS"}),
+        "services/structured_output.py": frozenset({"_LITERAL_WORDS", "_STRICT_UNSUPPORTED_KEYWORDS"}),
+        "services/svg_raster.py": frozenset({"_CSS_BOUND_SAFE_PREFIXES", "_CSS_LENGTH", "_DATA_IMAGE"}),
+        "services/video_studio/themes.py": frozenset({"_FUNC"}),
+    },
+    "words the platform writes for a person or a model, never compared with what one wrote": {
+        "api/v1/chat_web_stream.py": frozenset({"PICKER_WORDS"}),
+        "api/v1/settings.py": frozenset({"_GA_PROVIDER_ID_FIELDS"}),
+        "llm/env_capability_defaults.py": frozenset({"ROLES"}),
+        "services/code_interpreter.py": frozenset({"_STAGE_HINTS"}),
+        "services/fleet_doc_generation.py": frozenset({"TRIGGER_WORDS"}),
+        "services/flow_catalog.py": frozenset({"NODE_KINDS"}),
+        "services/kb_figure_pass.py": frozenset({"_REASON_WORDS"}),
+        "services/organization/profile.py": frozenset({"CONTRACT_FIELDS"}),
+        "services/organizations.py": frozenset({"TRACKED_CONTRACT_FIELDS"}),
+        "services/quota_exhausted_notice.py": frozenset({"_PERIOD_WORDS"}),
+        "services/template_package.py": frozenset({"_FIELD_TYPES"}),
+        "services/video_studio/capture_rate.py": frozenset({"_PROBE_SPANS"}),
+        "services/video_studio/frame_qc.py": frozenset({"_FRAME_WORDS"}),
+        "services/video_studio/insert_checks.py": frozenset({"_BAND_FILL_WORDS"}),
+        "services/video_studio/insert_tracking.py": frozenset({"_CORNERS"}),
+        "services/video_studio/jobs.py": frozenset({"_PREVIEW_NOUNS"}),
+        "services/video_studio/logo_integration.py": frozenset({"MEASURE_WORDS"}),
+        "services/video_studio/music.py": frozenset({"_PLAYED_WORDS"}),
+        "services/video_studio/phonetics.py": frozenset({"TEN_WORDS", "UNIT_WORDS"}),
+        "services/video_studio/pronunciation_check.py": frozenset({"_READING_WORDS"}),
+        "services/video_studio/quality.py": frozenset({"_CORNERS", "_OVERLAYS"}),
+        "services/video_studio/reference_drift.py": frozenset({"FRAME_WORDS"}),
+        "services/video_studio/render_preflight.py": frozenset({"PRICED_WORDS"}),
+        "services/video_studio/render_retry.py": frozenset({"CAUSE_WORDS"}),
+        "services/video_studio/score.py": frozenset({"STYLES"}),
+        "services/video_studio/spec.py": frozenset({"_MUSIC_SOURCE_WORDS", "_SOUND_REASON_WORDS"}),
+        "services/video_studio/voice_check.py": frozenset({"_KIND_WORDS"}),
+    },
+}
+
+
+def not_workarounds(relative: str) -> frozenset[str]:
+    """The lists of *relative* declared as deciding nothing from what somebody wrote."""
+    return frozenset().union(*(modules.get(relative, frozenset()) for modules in NOT_WORKAROUNDS.values()))
+
+
+def is_core(relative: str) -> bool:
+    """Whether *relative* is a layer every agent, integration, language and model goes through."""
+    return any(fnmatchcase(relative, pattern) and relative.count("/") == pattern.count("/") for pattern in CORE_LAYERS)
+
+
+def declared_reason(relative: str) -> str | None:
+    """Why *relative* (a path under ``app/``) is left out, or ``None`` when it is checked."""
+    for reason, patterns in DECLARED.items():
+        if any(fnmatchcase(relative, pattern) for pattern in patterns):
+            return reason
+    return None
