@@ -1943,9 +1943,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   row whose state is not settled (`SETTLED_STATES`: `fixed`, `not_exposed`,
   `not_affected`, `accepted`), so `to_check` and `mitigated` are in view and a
   state added later is too until it is listed as settled. One switch, "Show
-  assets with nothing left to do (N)", adds the settled rows; it keeps the URL
-  key `at_apart` of the switch it replaces, and N is read from `state_counts`,
-  so rows past the cap count. Every row is given when none is left to act on, when
+  settled (N)", its tooltip naming the four states, adds the settled rows; it
+  keeps the URL key `at_apart` of the switch it replaces, and N is read from
+  `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
   a search or a State filter is on, and when the Source filter names a source
   only settled rows have: the switch is then on and locked, and says why. The
   closing line and the total read every row, whatever is shown. When the

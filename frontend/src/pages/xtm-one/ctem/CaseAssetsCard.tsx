@@ -27,7 +27,7 @@ import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { InfoTip } from "@/components/ui/info-tip";
+import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
@@ -290,7 +290,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
     states: searchParams.getAll(`${URL_PREFIX}f_state`).filter(Boolean),
     providers: searchParams.getAll(`${URL_PREFIX}f_source`).filter(Boolean),
   });
-  const switchLabel = t_i18n("Show assets with nothing left to do ({count, number})", { count: view.settled });
+  const switchLabel = t_i18n("Show settled ({count, number})", { count: view.settled });
   const added = addedAssets(table, headerCount);
   const reasonText = (r: CtemCaseAssetRow): string => {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
@@ -500,6 +500,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
           rowHref={assetHref}
           searchFields={(r) => [r.name, ...line(r).running]}
           searchPlaceholder={t_i18n("Search asset")}
+          compactSearch
           defaultSort={{ key: "state", direction: "asc" }}
           defaultPageSize={10}
           exportName="ctem-case-assets"
@@ -511,7 +512,11 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
                 {view.settled > 0 && (
                   <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                     <label className="flex items-center gap-2">
-                      <span>{switchLabel}</span>
+                      {view.everyRow ? (
+                        <span>{switchLabel}</span>
+                      ) : (
+                        <InfoLabel content={t_i18n("Assets with nothing left to do: fixed, not exposed, not affected or accepted.")}>{switchLabel}</InfoLabel>
+                      )}
                       <Switch
                         checked={showSettled || view.everyRow}
                         disabled={view.everyRow}
@@ -521,7 +526,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
                       />
                     </label>
                     {view.everyRow && (
-                      <InfoTip label={t_i18n("Why this switch is on")} content={t_i18n("The search or filter in use covers every asset, these included.")} />
+                      <InfoTip label={t_i18n("Why this switch is on")} content={t_i18n("The search or filter in use covers every asset, the settled ones included.")} />
                     )}
                   </span>
                 )}

@@ -397,7 +397,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     it("shows the exposed rows, and the fixed ones behind the switch with their number", () => {
       draw(mixed());
       expect(names()).toEqual(["open-01", "open-02", "open-03"]);
-      expect(screen.getByRole("switch", { name: "Show assets with nothing left to do (3)" })).toBeTruthy();
+      expect(screen.getByRole("switch", { name: "Show settled (3)" })).toBeTruthy();
       const closing = screen.getByTestId("ctem-case-asset-closing").textContent;
       fireEvent.click(screen.getByTestId(SWITCH));
       expect(names()).toHaveLength(6);
@@ -453,7 +453,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     it("counts the settled rows past the server's cap, and totals every asset", () => {
       const t = table([row("open-01", "exposed"), row("ok-01", "fixed")], { total: 9, more: 7, state_counts: { exposed: 1, fixed: 6, accepted: 2 } });
       draw(t);
-      expect(screen.getByRole("switch", { name: "Show assets with nothing left to do (8)" })).toBeTruthy();
+      expect(screen.getByRole("switch", { name: "Show settled (8)" })).toBeTruthy();
       expect(screen.getByTestId("data-table-total").textContent).toMatch(/1.*9/);
       expect(screen.getByLabelText("Assets not listed")).toBeTruthy();
     });
