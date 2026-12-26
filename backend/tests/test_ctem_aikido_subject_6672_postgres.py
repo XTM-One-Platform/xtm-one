@@ -90,6 +90,23 @@ async def test_an_unread_image_holds_the_inventory_close_until_its_source_closes
         assert closed == 1 and case.state == "resolved", "the source closing the issue closes the case"
 
 
+async def test_an_id_only_the_stored_decision_holds_is_no_member_of_a_patch_case() -> None:
+    org = uuid.uuid4()
+    async with _database() as db, db.sessions() as session:
+        finding = _finding(org, "1", image=True)
+        stored = ["portal", "1230000", IMAGE, "7650000"]
+        finding.decision = {
+            **finding.decision,
+            "reconcile": {**finding.decision["reconcile"], "unmatched_assets": stored},
+        }
+        case = await _case(session, finding, state="analyzing")
+        await _inventory(session, org, _row("acme/portal", "github", "42"))
+        members = await versions.patch_member_rows(session, case)
+        assert members is not None
+        assert {r["name"] for r in members[1]} == {"acme/portal", IMAGE}
+        assert {"name": IMAGE, "image": True} in members[1]
+
+
 async def test_an_image_the_inventory_reads_later_is_an_asset_row() -> None:
     org = uuid.uuid4()
     async with _database() as db, db.sessions() as session:
