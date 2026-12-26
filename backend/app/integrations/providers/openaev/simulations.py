@@ -72,7 +72,9 @@ from ._common import (
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .core import _SCENARIO_UPDATE_FIELDS
-from .export_targets import ExportNeutraliseError, neutralise_export
+from .export_archive import ExportArchiveError
+from .export_personal_data import remove_personal_data
+from .export_targets import neutralise_export
 from .injects import stored_inject_input, superseded_by
 from .read_scope import area_scope, count_text, with_scope
 from .run_lists import EXERCISE_STATUSES, empty_list, list_header, newest_first, read_status, status_filter
@@ -2031,13 +2033,31 @@ def register(
         content_type = (fetched.content_type or "").split(";", 1)[0].strip() or "application/zip"
         data = fetched.data
         notes: list[str] = []
+        # OpenAEV writes the people and the variable values of a chained scenario whatever the
+        # two flags above say: they leave here, for every export.
+        try:
+            data, removed = await asyncio.to_thread(remove_personal_data, data)
+        except ExportArchiveError as exc:
+            return ToolResult(
+                tool_call_id="",
+                content=f"Error: the export of scenario {safe_id} could not be checked for player "
+                f"data and variable values ({exc}); it was not delivered.",
+                is_error=True,
+            )
+        if removed:
+            notes.append(
+                f"Removed from the scope definition: {removed.team_members} team member(s), "
+                f"{removed.player_labels} player name(s) and {removed.variable_values} variable "
+                "value(s). An import does not restore them: a team it creates is empty, and the "
+                "variables are to be filled in."
+            )
         if _as_bool(neutralise_targets):
             # The lab keeps its real target; the archive that leaves XTM One for a public
             # catalogue names example hosts instead. An export that cannot be read is never
             # delivered as is: the caller asked for a neutralised one.
             try:
                 neutralised = await asyncio.to_thread(neutralise_export, data)
-            except ExportNeutraliseError as exc:
+            except ExportArchiveError as exc:
                 return ToolResult(
                     tool_call_id="",
                     content=f"Error: the lab targets of scenario {safe_id} could not be "
@@ -2054,7 +2074,7 @@ def register(
                 )
                 + f" Checked: the target fields of {neutralised.injects} inject(s) and {neutralised.steps} "
                 f"chained step(s), {neutralised.scope_rules} typed scope rule(s) and the sender. Not searched: "
-                "any other host in a payload, a free text, an e-mail address, a scope variable or a document."
+                "any other host in a payload, a free text, an e-mail address or a document."
             )
         return await deliver_file(
             data=data,
