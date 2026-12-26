@@ -38,6 +38,7 @@ ROW_CONTRADICTIONS = (
     "exposed_without_input",
     "closed_over_open_source",
     "fixed_over_unproven",
+    "old_reading_without_input",
     "counted_affected_when_not",
     "not_read_beside_version",
     "fix_not_a_version",
@@ -145,6 +146,11 @@ def row_contradictions(row: Mapping[str, Any]) -> list[str]:
         at = str(row.get("state_at") or "")
         if not at or any(str(s.get("last_seen") or "") > at for s in held):
             out.append("fixed_over_unproven")
+    if state == "old_reading" and (
+        # #6723: it rests on a dated reading below the fix, and a finding still open at a source wins over it.
+        not row.get("old_reading") or row.get("version_status") != "below_fixed" or open_sources or _sub_open(row)
+    ):
+        out.append("old_reading_without_input")
     if rests_on_old_check(row):
         out.append("rests_on_old_check")
     if state in _DONE and row.get("affected"):
@@ -242,7 +248,17 @@ def table_contradictions(
         if any(int(counts.get(s) or 0) != recount.get(s, 0) for s in set(counts) | set(recount)):
             out.append("state_counts_mismatch")
     text = str((answer.get("closing") or {}).get("text") or "")
-    if text.startswith("Every device is fixed") and any(r.get("state") not in _DONE for r in rows):
+    # #6723: "every other device" leaves out the devices no source can read again, and those alone.
+    aside = text.startswith("Every other device is fixed")
+    left = [
+        r
+        for r in rows
+        if r.get("state") not in _DONE
+        and not (
+            aside and r.get("state") == "old_reading" and not (r.get("old_reading") or {}).get("holds_close", True)
+        )
+    ]
+    if (aside or text.startswith("Every device is fixed")) and left:
         out.append("closing_says_fixed_over_open")
     if case_state == "resolved" and int(answer.get("open_at_source") or 0) > 0:
         out.append("resolved_over_open")
