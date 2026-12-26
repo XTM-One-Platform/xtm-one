@@ -1440,42 +1440,15 @@ def known_fix(case: Any) -> str | None:
     return None
 
 
-#: The most accepted-risk cases one table read looks at.
-_ACCEPTED_READ_LIMIT = 50
+async def _accepted_assets_of(db: AsyncSession, case: Any, names: Iterable[str]) -> list[str]:
+    """The devices a person accepted as a risk for this case's CVE (#6338, #6703), by name.
 
-
-async def _accepted_assets_of(db: AsyncSession, case: Any) -> list[str]:
-    """The devices a person accepted as a risk for this case's CVE (#6338): one statement, names only.
-
-    A per-device copy closed ``accepted_risk`` holds ``patch:asset/<device>`` and the CVE key of the case
-    (``patch:vulnerability/<cve>``); its acceptance counts while ``accepted_until`` is ahead.
+    A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
+    named. *names* are the devices the table lists.
     """
-    from sqlalchemy import String, cast, or_
+    from app.services.ctem_accepted_device import accepted_names
 
-    from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_loop as loop
-
-    cve_keys = [k for k in getattr(case, "keys", None) or [] if isinstance(k, str) and loop.cve_of_key(k)]
-    if not cve_keys:
-        return []
-    found = await db.execute(
-        select(CtemCase.keys)
-        .where(
-            CtemCase.organization_id == case.organization_id,
-            CtemCase.state == "accepted_risk",
-            CtemCase.demo.is_(False),
-            CtemCase.accepted_until > datetime.now(UTC),
-            or_(*(cast(CtemCase.keys, String).contains(f'"{k}"', autoescape=True) for k in cve_keys)),
-        )
-        .limit(_ACCEPTED_READ_LIMIT)
-    )
-    out: list[str] = []
-    for (keys,) in found.all():
-        held = [k for k in keys or [] if isinstance(k, str)]
-        if not any(k in cve_keys for k in held):
-            continue
-        out += [k[len(loop.DEVICE_KEY_PREFIX) :] for k in held if k.startswith(loop.DEVICE_KEY_PREFIX)]
-    return out
+    return await accepted_names(db, case, names, now=datetime.now(UTC))
 
 
 #: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
@@ -1566,7 +1539,9 @@ async def read(
         findings_unread = True
     try:
         async with db.begin_nested():
-            accepted = await _accepted_assets_of(db, case)
+            listed = [a.get("name") for a in (affected or {}).get("assets") or [] if isinstance(a, Mapping)]
+            listed += [f.get("asset_name") for f in findings]
+            accepted = await _accepted_assets_of(db, case, [n for n in listed if isinstance(n, str)])
     except Exception:  # an unread acceptance never hides a row: it shows its own state
         logger.info("CTEM case asset table: accepted devices unread for case %s", getattr(case, "id", None))
     if _names_a_reference(findings, accepted):
