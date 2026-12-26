@@ -1953,7 +1953,6 @@
     "services/inventory/sync.py": {
       "family": "error_wording",
       "literals": {
-        "github": 2,
         "opencrq": 1
       },
       "phrase_lists": [
