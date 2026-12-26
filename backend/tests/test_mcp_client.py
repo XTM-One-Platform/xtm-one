@@ -1243,7 +1243,7 @@ def _remote_transport(monkeypatch):
     seen_urls: list[str] = []
 
     @asynccontextmanager
-    async def fake_remote_client(*, url: str, headers: dict, auth=None, httpx_client_factory=None):
+    async def fake_remote_client(*, url: str, headers: dict, auth=None, httpx_client_factory=None, report=None):
         # Every remote server gets the platform's client factory (for a
         # routed one, the MCP server URL policy for a direct one).
         assert httpx_client_factory is not None
@@ -1270,7 +1270,7 @@ def _remote_transport(monkeypatch):
             return _EmptyToolList()
 
     monkeypatch.setattr(mcp_client, "sse_client", fake_remote_client)
-    monkeypatch.setattr(mcp_client, "streamablehttp_client", fake_remote_client)
+    monkeypatch.setattr(mcp_client, "_streamable_http_client", fake_remote_client)
     monkeypatch.setattr(mcp_client, "ClientSession", FakeSession)
     return seen_urls
 

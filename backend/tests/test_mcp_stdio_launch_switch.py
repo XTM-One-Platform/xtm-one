@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import uuid
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -528,18 +529,30 @@ def test_the_stdio_process_starts_only_after_the_switch_is_read():
     spawns = _calls(module, "stdio_client")
     assert len(spawns) == 1, "one place starts a stdio MCP server process"
 
-    connect = next(
-        fn
+    # connect -> _open -> _hold (the task that holds the connection) -> _enter_contexts.
+    methods = {
+        fn.name: fn
         for cls in module.body
         if isinstance(cls, ast.ClassDef) and cls.name == "MCPConnection"
         for fn in cls.body
-        if isinstance(fn, ast.AsyncFunctionDef) and fn.name == "connect"
-    )
-    assert spawns[0] in list(ast.walk(connect)), "the stdio process starts in MCPConnection.connect"
+        if isinstance(fn, ast.AsyncFunctionDef)
+    }
+    assert spawns[0] in list(ast.walk(methods["_enter_contexts"])), "_enter_contexts starts the stdio process"
+    path = ["connect", "_open", "_hold", "_enter_contexts"]
+    for caller, callee in pairwise(path):
+        callers = [
+            name
+            for name, fn in methods.items()
+            for n in ast.walk(fn)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == callee
+        ]
+        assert callers == [caller], f"only MCPConnection.{caller} reaches {callee}"
 
+    connect = methods["connect"]
     guards = _calls(connect, "_refuse_disabled_stdio")
     assert guards, "MCPConnection.connect reads the stdio switch"
-    assert min(g.lineno for g in guards) < spawns[0].lineno, "the switch is read before the process starts"
+    opens = [n for n in ast.walk(connect) if isinstance(n, ast.Attribute) and n.attr == "_open"]
+    assert min(g.lineno for g in guards) < min(n.lineno for n in opens), "the switch is read before the process starts"
 
 
 def test_the_tripwire_reads_the_mcp_client():

@@ -25,6 +25,12 @@ def _make_connection(name: str = "test-server") -> MCPConnection:
     )
     conn = MCPConnection(config)
     conn._connected = True  # fake connected state
+    # The task that holds the contexts, past its opening: it waits for the
+    # link to end, then closes them.
+    conn._enter_contexts = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    link = conn._link
+    link.opened = True
+    link.holder = asyncio.create_task(conn._hold(link, asyncio.get_running_loop().create_future()))
     # ``_close_exit_stack_best_effort`` has a ``_has_open_contexts``
     # short-circuit so calling ``aclose()`` on an
     # empty exit stack is a no-op.  Tests that mock the exit stack
@@ -91,10 +97,11 @@ async def test_disconnect_reraises_unexpected_runtime_error():
 
 
 @pytest.mark.asyncio
-async def test_disconnect_skipped_when_not_connected():
-    """disconnect() is a no-op when _connected is False."""
-    conn = _make_connection()
-    conn._connected = False
+async def test_disconnect_skipped_when_never_connected():
+    """disconnect() closes nothing when the lazy connection was never opened."""
+    conn = MCPConnection(
+        MCPServerRuntime(name="test-server", transport="streamable_http", url="http://localhost:9999/mcp")
+    )
     conn._exit_stack = AsyncMock(spec=AsyncExitStack)
     await conn.disconnect()
     conn._exit_stack.aclose.assert_not_called()
