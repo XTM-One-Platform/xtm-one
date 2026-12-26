@@ -163,6 +163,26 @@ async def _answer(option: dict[str, Any], *, by: str = PERSON, from_card: bool =
         ("close_not_exposed", None, False),
         ("other", "Do not accept: keep it open", False),
         ("", None, False),
+        # #6752: a close is no accept, whatever its key, read with the label the person saw.
+        ("close_not_relevant", None, False),
+        ("close_not_relevant", "Close as not relevant", False),
+        ("dismiss", "Dismiss the case", False),
+        ("B", "Close as not relevant now", False),
+        ("B", "Close the case", False),
+        ("B", "Close as not relevant, no risk accepted", False),
+        ("B", "Close without accepting the risk", False),
+        ("close_without_accepting", None, False),
+        ("B", "Close the case instead of accepting the risk", False),
+        ("accept", "Close as not relevant", False),
+        # A close by accepting is the accept.
+        ("accept", "Accept the risk and close the case", True),
+        ("B", "Close as accepted risk", True),
+        ("close_accepted_risk", "Close as accepted risk", True),
+        ("close_accepted_risk", None, True),
+        ("B", "Close the case and accept the risk", True),
+        ("B", "Close the case as an accepted risk", True),
+        ("B", "Close it: accept the risk for 90 days", True),
+        ("B", "Close the case - accept the risk", True),
     ],
 )
 def test_every_option_of_the_accept_gate_but_a_refusal_accepts(key: str, label: str | None, accepts: bool) -> None:
@@ -317,6 +337,26 @@ async def test_the_boot_repair_leaves_declines_agents_and_later_closes(writes: l
         now=NOW,
     )
     assert not writes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("option", "label"),
+    [("close_not_relevant", None), ("close_not_relevant", "Close as not relevant"), ("B", "Close as not relevant now")],
+)
+@pytest.mark.parametrize("on_answer", [True, False])
+async def test_the_boot_repair_never_turns_a_close_into_an_accept(
+    writes: list[dict[str, Any]], option: str, label: str | None, on_answer: bool
+) -> None:
+    # #6752: the label is read on the stored answer, else on the card the person answered.
+    case = _case("analyzing")
+    answered_at = NOW - timedelta(days=2)
+    said = {"option": option, "answered_at": answered_at.isoformat(), **({"label": label} if on_answer else {})}
+    card = {"options": [{"key": "accept", "label": "Accept the risk"}, {"key": option, "label": label}]}
+    db = _Session([], [{"answer": said}], [(card, None)])
+    events = [_gate(case, "answered", answered_at, option=option)]
+    assert not await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
+    assert not writes and case.state == "analyzing"
 
 
 def test_the_repair_version_is_bumped() -> None:
