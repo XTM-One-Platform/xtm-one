@@ -103,9 +103,19 @@ def _row(name: str, version: str, product: str = "nodejs", **over: Any) -> dict[
     }
 
 
-def _on(rows: list[dict[str, Any]], *, fixed: str | None = FIX, lines: tuple[str, ...] = ()) -> dict[str, Any]:
+#: The affected range a source states for the flaw: it says 24.23.0 is past it (#6750).
+STATED = versions.CaseFlaw((("Node.js 24.0.0", f"<{FIX}"),))
+
+
+def _on(
+    rows: list[dict[str, Any]],
+    *,
+    fixed: str | None = FIX,
+    lines: tuple[str, ...] = (),
+    flaw: versions.CaseFlaw = versions.NO_FLAW,
+) -> dict[str, Any]:
     return versions.versions_on_assets(
-        rows, product_label="Node.js", fixed_version=fixed, platform_neutral=True, fixed_lines=lines
+        rows, product_label="Node.js", fixed_version=fixed, platform_neutral=True, fixed_lines=lines, flaw=flaw
     )["lapt-1"]
 
 
@@ -120,11 +130,14 @@ def test_an_older_copy_decides_and_is_named_with_its_place() -> None:
     assert seen["second_copy"] == {"version": "18.15.0", "where": "Visual Studio Build Tools", "fixed": ["24.22.1"]}
     # One copy, or every copy on the fix, names none.
     assert "second_copy" not in _on([_row("lapt-1", "18.15.0")])
-    assert "second_copy" not in _on([_row("lapt-1", "24.22.1"), _row("lapt-1", "24.23.0", product="node.js")])
+    both = [_row("lapt-1", "24.22.1"), _row("lapt-1", "24.23.0", product="node.js")]
+    assert "second_copy" not in _on(both, flaw=STATED)
 
 
 def test_a_version_on_its_own_line_is_compared_with_the_fix_of_that_line() -> None:
-    assert _on([_row("lapt-1", "24.23.0")])["status"] == "fixed"
+    assert _on([_row("lapt-1", "24.23.0")], flaw=STATED)["status"] == "fixed"
+    # #6750: with one fix and no stated range, nothing says whether 24.23 is on the line of 24.22.1.
+    assert _on([_row("lapt-1", "24.23.0")])["status"] == "not_comparable"
     assert _on([_row("lapt-1", "20.1.0")])["status"] == "below_fixed"
     lines = ("24.22.1", "26.0.5")
     assert _on([_row("lapt-1", "26.1.0")], fixed=None, lines=lines)["status"] == "fixed"

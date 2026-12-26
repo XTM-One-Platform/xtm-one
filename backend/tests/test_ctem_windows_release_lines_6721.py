@@ -190,7 +190,9 @@ def test_servers_and_windows_10_follow_the_same_rule(product: str, fix: str, bel
 def test_other_products_keep_their_rule() -> None:
     assert verdicts.release_lines(["22.23.4", "24.22.1"]) == {"22.23.4": (22,), "24.22.1": (24,)}
     assert verdicts.release_lines(["3.0.15", "3.1.7"]) == {"3.0.15": (3, 0), "3.1.7": (3, 1)}
-    assert verdicts.fix_for_line("9.9", ["1.2"]) == "1.2"
+    # #6750: one fix says nothing of a version on another first number above it.
+    assert verdicts.fix_for_line("9.9", ["1.2"]) is None
+    assert verdicts.fix_for_line("1.1", ["1.2"]) == "1.2"
 
 
 def test_a_version_stated_beside_the_fix_of_another_line_proves_nothing() -> None:

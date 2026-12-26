@@ -283,9 +283,9 @@ async def close_hold(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_not_relevant_close as not_relevant
+    from app.services.ctem_case_asset_table import _device_build
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_close_decision import not_relevant_answer
-    from app.services.ctem_case_asset_table import _device_build
     from app.services.ctem_fixed_version import compare_versions
     from app.services.ctem_version_match import validated_versions
 

@@ -1352,6 +1352,10 @@ def evidence_ranges(evidence: dict[str, Any]) -> list[tuple[str, str]]:
     """#6750: the ``(name, version)`` of the affected ranges ``evidence.software_versions`` lists (pure)."""
     listed = evidence.get("software_versions")
     entries = listed if isinstance(listed, (list, tuple)) else ()
+    total = evidence.get("software_versions_total")
+    if isinstance(total, int) and total > len(entries):
+        # A cut list may leave out the range a version is in: it states none.
+        return []
     read = (_BRACKETED_RANGE.match(entry) for entry in entries if isinstance(entry, str))
     return list(dict.fromkeys((m[1].strip(), m[2].strip()) for m in read if m))
 
@@ -1369,6 +1373,16 @@ def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
                 if text := str(version or "").strip()[:100]:
                     out.append((str(product), text))
     return out
+
+
+#: The affected ranges a decision keeps. A list past it is not kept: a cut one would clear a version it left out.
+AFFECTED_RANGES_KEPT = 300
+
+
+def kept_ranges(facts: SignalFacts) -> list[list[str]]:
+    """#6750: the ``[name, version]`` of the CVE's affected ranges, as the decision record keeps them (pure)."""
+    ranges = facts.cve_ranges or tuple(evidence_ranges(facts.evidence))
+    return [list(pair) for pair in ranges] if len(ranges) <= AFFECTED_RANGES_KEPT else []
 
 
 def flaw_versions(facts: SignalFacts, software: list[str]) -> FlawVersions:
@@ -2494,6 +2508,8 @@ def decide(
             # and how the OpenCTI fix read went ("" when the store took none).
             "fixed_versions": fixes,
             "fixed_version_source": fix_source,
+            # #6750: the affected ranges the versions were checked on, which the case reads its devices on too.
+            **({"affected_ranges": ranges} if (ranges := kept_ranges(facts)) else {}),
             "fix_lookup": facts.fix_lookup or None,
             "hosted_under": resolution.hosted_domains,
             "primary_assets": _kept_hops(resolution.primary_assets),

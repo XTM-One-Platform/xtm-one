@@ -676,10 +676,12 @@ def case_verdict(
     partial: bool = False,
     system: bool = False,
     own_os: bool = False,
+    at_least: bool = False,
 ) -> CaseVerdict:
     """How *version* stands on the *fixes* of a case, those of all its flaws: every one of a line is needed.
 
     *ranges*, *partial*: as :func:`verdict`. *system*, *own_os*: as :func:`case_reading` and :func:`system_reading`.
+    *at_least*: the one fix is the version an upgrade asks for, so any later version on its numbering meets it.
     """
     known = list(fixes)
     said = verdict(version, known, ranges=ranges, partial=partial, every_fix=True)
@@ -688,9 +690,22 @@ def case_verdict(
         fix = said.fix if status != UNKNOWN or said.reason == INCOMPLETE else None
     else:
         status, fix = _case_reading(said, version, known, system=system)
-    read = bool(read_version(version)[0])
+    text = read_version(version)[0]
+    asked = known[0] if at_least and len(known) == 1 and said.reason == NO_LINE else None
+    if status == UNKNOWN and asked and (compare_versions(text, asked) or 0) > 0:
+        return CaseVerdict(FIXED, asked, False)
+    if status in {FIXED, NOT_AFFECTED} and fix is None:
+        fix = _nearest_passed(text, parts_of(known))
+    read = bool(text)
     no_line = said.reason in _NO_FIX_FOR_IT or said.status != UNKNOWN
     return CaseVerdict(status, fix, status == UNKNOWN and read and no_line)
+
+
+def _nearest_passed(version: str, fixes: Iterable[str]) -> str | None:
+    """The fix a version its ranges clear is at or above, the one it shares most numbers with."""
+    have = numbers(version)
+    passed = [f for f in fixes if (compare_versions(version, f) or 0) >= 0]
+    return max(passed, key=lambda f: (_shared(have, numbers(f)), numbers(f)), default=None)
 
 
 def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
