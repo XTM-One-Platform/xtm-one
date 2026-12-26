@@ -75,6 +75,7 @@ _PLATFORM_RES = tuple(
 _CPE_TARGET_SW, _CPE_TARGET_HW = 10, 11
 
 
+@lru_cache(maxsize=65536)
 def parse_version(value: str | None) -> tuple[Any, ...] | None:
     """A sortable key for *value*, ``None`` when it holds no version.
 
@@ -225,6 +226,8 @@ MACOS_NAMES: tuple[str, ...] = tuple(
     for prefix in ("", "apple ", "apple_")
     for name in ("macos", "mac os", "mac_os", "mac os x", "mac_os_x", "os x")
 )
+
+
 @lru_cache(maxsize=65536)
 def names_macos(product: str | None) -> bool:
     """Whether *product* (a name or a CPE) is macOS itself, whatever its version (pure, #6609)."""

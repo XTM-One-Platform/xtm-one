@@ -95,7 +95,10 @@ class _Range(NamedTuple):
 
 def _visible(value: str | None) -> str:
     """*value* without the characters nobody sees (zero-width spaces, marks): they are no part of a version."""
-    return "".join(ch for ch in str(value or "") if unicodedata.category(ch) != "Cf").strip()
+    text = str(value or "")
+    if not text.isascii():
+        text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return text.strip()
 
 
 @lru_cache(maxsize=65536)
@@ -124,10 +127,16 @@ def parts_of(fixes: Iterable[str]) -> list[str]:
 
     ``>= 8.7.2`` is the fix 8.7.2. ``< 7.13.0`` and ``2.5.3 and earlier`` name older versions, not a fix.
     """
-    texts = (_visible(fix) for fix in fixes)
-    kept = (_FROM.sub("", _ONWARD.sub("", t)) for t in texts if not _OLDER.search(t))
-    split = (part.strip() for text in kept for part in _JOINED.split(text))
-    return list(dict.fromkeys(p for p in split if parse_version(p) is not None and not _COMMIT.fullmatch(p)))
+    return list(dict.fromkeys(part for fix in fixes for part in _parts_of(str(fix or ""))))
+
+
+@lru_cache(maxsize=65536)
+def _parts_of(fix: str) -> tuple[str, ...]:
+    text = _visible(fix)
+    if _OLDER.search(text):
+        return ()
+    split = (part.strip() for part in _JOINED.split(_FROM.sub("", _ONWARD.sub("", text))))
+    return tuple(p for p in split if parse_version(p) is not None and not _COMMIT.fullmatch(p))
 
 
 def _shared(left: Point, right: Point) -> int:
@@ -221,6 +230,12 @@ def stated_ranges(name: str, version: str) -> tuple[str, list[str]]:
     ``("OpenSSL 3.0.0", "<3.0.21")`` is ``("OpenSSL", [">= 3.0.0, < 3.0.21"])``. An end that joins several versions
     (``<2.0.50727.9069 & 4.8.4803.0``) is one range each. Nothing read (``*``, a commit identifier) is ``[]``.
     """
+    product, ranges = _stated_ranges(name, version)
+    return product, list(ranges)
+
+
+@lru_cache(maxsize=65536)
+def _stated_ranges(name: str, version: str) -> tuple[str, list[str]]:
     name, version = _visible(name), _visible(version)
     product, _, low = name.rpartition(" ")
     low = _ANY_LAST.sub("", low)
@@ -265,7 +280,14 @@ def _range(product: str, text: str) -> _Range | None:
         return None
     end = next((v for op, v in bounds if op in {"<", "<="}), None)
     low = next((numbers(v) for op, v in bounds if op in {">", ">="}), ())
-    return _Range(product, bounds, low if any(low) else (), numbers(end) if end else (), end, last[worded.start(2) :] if worded else None)
+    return _Range(
+        product,
+        bounds,
+        low if any(low) else (),
+        numbers(end) if end else (),
+        end,
+        last[worded.start(2) :] if worded else None,
+    )
 
 
 def _holds(version: str, have: Point, op: str, bound: str) -> bool:

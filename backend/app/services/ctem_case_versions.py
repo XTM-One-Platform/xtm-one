@@ -347,6 +347,7 @@ _OS_TAIL = re.compile(
 )
 
 
+@lru_cache(maxsize=16384)
 def os_family_of(product_label: str | None) -> str | None:
     """The ``os_family`` an operating system case's product stands for, else ``None`` (#1430).
 
@@ -372,6 +373,7 @@ def os_family_of(product_label: str | None) -> str | None:
     return "macOS" if fixed_versions.names_macos(key) else None
 
 
+@lru_cache(maxsize=16384)
 def windows_release(name: str | None) -> tuple[bool, str] | None:
     """``(whether it is a server, its release number)`` of a product that is Windows itself, else ``None`` (pure, #6721).
 
@@ -498,6 +500,8 @@ class CaseFlaw(NamedTuple):
 
 
 NO_FLAW = CaseFlaw()
+#: The versions one resolver keeps its answer for: the devices of a fleet run far fewer.
+_COMPARED_KEPT = 4096
 
 
 class FixResolver:
@@ -524,6 +528,7 @@ class FixResolver:
     ) -> None:
         from app.services.ctem_primary_assets import FlawVersions, is_operating_system
 
+        self._compared: dict[tuple[str, tuple[str, ...]], verdicts.CaseVerdict] = {}
         self.upgrade = flaw.upgrade
         # #6750: the affected ranges stated for the product, read as the gate reads them.
         _fixes, self.stated, self.partial = (
@@ -626,6 +631,15 @@ class FixResolver:
         return self._verdict(version, self.lines).fix if self.lines else None
 
     def _verdict(self, version: str, fixes: Iterable[str]) -> verdicts.CaseVerdict:
+        asked = (version, tuple(fixes))
+        held = self._compared.get(asked)
+        if held is None:
+            if len(self._compared) >= _COMPARED_KEPT:
+                self._compared.clear()
+            held = self._compared[asked] = self._compare(*asked)
+        return held
+
+    def _compare(self, version: str, fixes: tuple[str, ...]) -> verdicts.CaseVerdict:
         return verdicts.case_verdict(
             version,
             fixes,
@@ -677,12 +691,18 @@ def status_on_own_line(
     finding. *fix* is the one of the version's line, ``None`` when no fix names it: the status is then
     ``not_comparable``, never ``fixed``.
     """
-    known = fixed_versions.fixes_of_product(list(fixes))
-    resolver = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product, flaw=flaw)
+    resolver = _line_resolver(product, tuple(fixes), flaw)
     status, reason = resolver.status(version, None)
     if reason == FIX_NOT_KNOWN_FOR_LINE:
         return status, reason, None
-    return status, reason, resolver._verdict(version, known).fix
+    return status, reason, resolver._verdict(version, resolver.lines or [resolver.generic or ""]).fix
+
+
+@lru_cache(maxsize=1024)
+def _line_resolver(product: str | None, fixes: tuple[str, ...], flaw: CaseFlaw) -> FixResolver:
+    """The resolver of one product of a case: its devices share it, with the versions it already compared."""
+    known = fixed_versions.fixes_of_product(list(fixes))
+    return FixResolver(None, None, (), platform_neutral=True, lines=known, product=product, flaw=flaw)
 
 
 def os_rows(
