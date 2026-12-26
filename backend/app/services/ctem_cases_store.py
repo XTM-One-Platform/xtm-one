@@ -2265,6 +2265,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     from sqlalchemy import func
 
     from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+    from app.services.ctem_decision_devices import COVERED_KIND
 
     event = CtemCaseEvent
     reason = sql_case(
@@ -2272,7 +2273,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     ).label("reason")
     rows = await db.execute(
         select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
-        .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
+        .where(event.case_id.in_(case_ids), event.kind.not_in((VERSIONS_KIND, COVERED_KIND)))
         .order_by(event.at.asc())
     )
     for row in rows.all():
