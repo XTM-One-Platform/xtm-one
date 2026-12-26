@@ -217,3 +217,45 @@ async def test_the_sync_touches_the_declared_organization_only(monkeypatch):
         async with sessions() as session:
             assert (await session.get(CtemCase, case_id)).tickets
             assert (await session.get(CtemCase, other_case)).tickets in ([], None)
+
+
+async def test_a_case_leaves_a_shared_ticket_and_the_others_keep_it(monkeypatch):
+    """#6692: the cases still following a ticket and those that left it are read from the real rows."""
+    from tests import test_ctem_ticket_leave_shared_6692 as shared
+
+    tracker = shared.Tracker("ITS")
+    async with _database() as sessions:
+        async with sessions() as session:
+            org_id, first_id = await _mobilized_case(session)
+            others = [shared._case(name, n) for n, name in enumerate(("beta", "gamma"))]
+            for case in others:
+                case.organization_id = org_id
+            session.add_all(others)
+            await session.commit()
+            other_ids = [case.id for case in others]
+        _declare(monkeypatch, org_id, tracker)  # type: ignore[arg-type]
+        await _mobilize(sessions, first_id)
+        for case_id in other_ids:
+            async with sessions() as session:
+                case = await session.get(CtemCase, case_id)
+                answer = await tk.sync_one(session, case, adopt_url="ITS-1", by_person=True, now=NOW)
+                assert answer["action"] == "adopted"
+                assert any("is shared" in note for note in answer["notes"])
+                await session.commit()
+
+        async with sessions() as session:
+            case = await session.get(CtemCase, first_id)
+            left = tk.correlation_of(case)
+            assert left in tracker.issues["ITS-1"].labels
+            answer = await tk.sync_one(session, case, recreate=True, by_person=True, now=NOW)
+            assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-2"
+            await session.commit()
+
+        issue = tracker.issues["ITS-1"]
+        assert issue.status == "open" and left not in issue.labels and str(first_id) not in issue.body
+        async with sessions() as session:
+            rows = [await session.get(CtemCase, case_id) for case_id in other_ids]
+            assert [tk.managed_ticket(row)["key"] for row in rows] == ["ITS-1", "ITS-1"]
+            entry = tk.managed_ticket(rows[0])
+            assert [case.id for case, _entry in await tk.left_cases(session, rows[0], entry)] == [first_id]
+            assert [case.id for case in await tk.linked_cases(session, rows[0], entry)] == [other_ids[1]]

@@ -283,6 +283,10 @@ class InputContract:
         unknown, missing = self.issues(procedure, value)
         return self.refusal(procedure, unknown, missing) if unknown or missing else None
 
+    def lists(self, procedure: str, path: str) -> bool:
+        """Whether the schema of *procedure* spells out *path*; False when it has none, or one the walk cannot read."""
+        return path in known_paths(self.manifest.procedures.get(procedure, {}).get("input"))[0]
+
 
 def _collect_paths(
     schema: object, root: Mapping[str, Any], prefix: str, found: set[str], opaque: set[str], depth: int = 0

@@ -50,7 +50,7 @@ from app.services.content_safety import prompt_label, wrap_untrusted
 from app.services.xtm_one_authorship import OPENCRQ, is_xtm_one_authored
 
 from .input_contract import InputContract
-from .procedure_manifest import ManifestProbe
+from .procedure_manifest import INSTANCE_LABEL, ManifestProbe
 
 logger = logging.getLogger(__name__)
 
@@ -497,6 +497,29 @@ async def _refuse_unaccepted_input(headers: Any, procedure: str, input: Any, mut
     refusal = InputContract(manifest).check(procedure, {} if input is None and mutation else input)
     if refusal is not None:
         logger.info("OpenCRQ call refused before it was sent: %s", refusal)
+    return refusal
+
+
+async def _refuse_unless_listed(headers: Any, procedure: str, field: str) -> str | None:
+    """The refusal of a call whose *field* the connected OpenCRQ is not known to accept, ``None`` when it is.
+
+    The fail-closed twin of :func:`_refuse_unaccepted_input`, for a field that narrows a write that
+    cannot be undone: an instance that drops it does more than was asked. A manifest that was not
+    read, a schema the walk cannot read and an object that takes any key all refuse.
+    """
+    probe = getattr(headers, "manifest_probe", None)
+    manifest = await probe.load() if probe is not None else None
+    if manifest is None:
+        why = f"the procedure manifest of {INSTANCE_LABEL} could not be read, so it is not known whether"
+    elif not InputContract(manifest).lists(procedure, field):
+        why = f"{INSTANCE_LABEL} does not list `{field}` in its procedure manifest, so it is not known that"
+    else:
+        return None
+    refusal = (
+        f"Error: nothing was sent to OpenCRQ: {why} {procedure} accepts `{field}`. "
+        "An OpenCRQ version without it ignores it silently and does more than was asked."
+    )
+    logger.info("OpenCRQ call refused before it was sent: %s", refusal)
     return refusal
 
 
