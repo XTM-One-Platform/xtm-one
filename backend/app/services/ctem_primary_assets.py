@@ -152,27 +152,61 @@ def is_opaque_identifier(value: object) -> bool:
     return bool(_OPAQUE_ID.fullmatch(str(value or "").strip()))
 
 
-def decision_unmatched_assets(decision: Any) -> list[str]:
+def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[str]]:
+    """A gate decision's hosts not in the inventory, and apart the images it could not read (#2890, #6672)."""
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    if not isinstance(reconcile, dict):
+        return [], []
+
+    def names(field: str) -> list[str]:
+        raw = reconcile.get(field)
+        return [str(n).strip() for n in raw if isinstance(n, str) and n.strip()] if isinstance(raw, list) else []
+
+    listed = [n for n in dict.fromkeys(names("unmatched_assets")) if not is_opaque_identifier(n)]
+    images = names("images_not_read")
+    if signal is not None:
+        from app.services import ctem_aikido_subject as aikido
+
+        subject = aikido.subject_of(getattr(signal, "source_provider", None), getattr(signal, "evidence", None))
+        if subject is not None:
+            listed, unread = aikido.split_unmatched(subject, listed, looked_up=names("keys"), matched=names("assets"))
+            images += unread
+    return listed, list(dict.fromkeys(images))
+
+
+def decision_unmatched_assets(decision: Any, signal: Any = None) -> list[str]:
     """The hosts a gate decision's evidence named that the inventory lacks, each once, in order (#2890).
 
     Read from ``reconcile.unmatched_assets``, apart from :func:`decision_assets`: they are never
     counted as matched assets, only listed on the case as named in evidence, not in inventory.
     #6306: an opaque identifier (a device's directory id an older decision recorded) is never a host:
     left out at each view build, so the stored decisions need no backfill.
+    #6672: with the *signal* the decision is about, the identifiers of one Aikido finding are left out the
+    same way (:func:`ctem_aikido_subject.split_unmatched`, the rule the gate records new decisions with).
+    """
+    return _unmatched_and_images(decision, signal)[0]
+
+
+def decision_images_not_read(decision: Any, signal: Any = None) -> list[str]:
+    """#6672: the container images of a finding whose repository is held, that no inventory read, in order.
+
+    They are not listed as hosts not in the inventory, but they may still ship the old package: a patch
+    case keeps them as unverified members (``ctem_case_versions.patch_member_rows``).
+    """
+    return _unmatched_and_images(decision, signal)[1]
+
+
+def decision_unmatched_assets_more(decision: Any, signal: Any = None) -> int:
+    """How many more hosts the decision's evidence named past the recorded cap (#2890), 0 when none.
+
+    #6672: 0 as well when the *signal*'s rule leaves none of the recorded values listed.
     """
     reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
-    raw = reconcile.get("unmatched_assets") if isinstance(reconcile, dict) else None
-    names = raw if isinstance(raw, list) else []
-    return list(
-        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not is_opaque_identifier(n))
-    )
-
-
-def decision_unmatched_assets_more(decision: Any) -> int:
-    """How many more hosts the decision's evidence named past the recorded cap (#2890), 0 when none."""
-    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
     raw = reconcile.get("unmatched_assets_more") if isinstance(reconcile, dict) else None
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+    more = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+    if more and signal is not None and decision_unmatched_assets(decision):
+        return more if decision_unmatched_assets(decision, signal) else 0
+    return more
 
 
 def decision_scope_kinds(decision: Any) -> list[str]:
