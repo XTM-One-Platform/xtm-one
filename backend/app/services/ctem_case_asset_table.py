@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -139,6 +139,10 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
         "missing_fix_lines": [],
+        # #6757: the readings (``Acme Agent 1.2``) of a "Fix unknown" row the scope gate proved affected and the case
+        # holds no fix for, and those of an exposed row below their own fix, when it runs several products.
+        "affected_no_fix": [],
+        "below_fix": [],
         "fixed_version": None,
         "version_status": "not_read",
         "sources": [],
@@ -581,6 +585,11 @@ def row_state(
     if others:
         other_open = ("exposed", f"{others[0]['product'] or 'another product'} still reported open", None)
     kept_open = other_open or unproven({"other_products": row.get("other_products")})
+    if not kept_open and row.get("affected_no_fix"):
+        # #6757: the gate proved this product affected and the case holds no fix for it: no word on another settles it.
+        lines = row.get("missing_fix_lines")
+        why = no_line_reason(lines) if lines else no_product_fix_reason(row["affected_no_fix"])
+        kept_open = ("fix_unknown", why, row.get("reading_at"))
     if validated and validated.get("status") == "fixed" and (not listed or _older(_newest(listed), validated["at"])):
         if kept_open:
             return kept_open
@@ -606,7 +615,7 @@ def row_state(
     # below it says nothing new: the inventory's date is its sync's, on a silent device too.
     if status == "below_fixed" and any(s.get("below_fix") for s in held_sources):
         # #6688: a computer enrolled again is not silent: its version was read since, and it is below the fix.
-        return "exposed", "runs a version below the fix", row.get("reading_at")
+        return "exposed", BELOW_FIX_REASON, row.get("reading_at")
     if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
         return other_open or held
     # #6694: a retest read a version no known fix can be compared with (a release line the case holds no fix for).
@@ -620,7 +629,8 @@ def row_state(
         fixed_since = newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed))
         if fixed_since:
             return kept_open or ("fixed", _fixed_reason(fixed_sources[0]), newest_fixed)
-        return "exposed", "runs a version below the fix", row.get("reading_at")
+        named = ", ".join(row.get("below_fix") or ())
+        return "exposed", f"runs {named}, below its fix" if named else BELOW_FIX_REASON, row.get("reading_at")
     if kept_open:
         return kept_open
     if unplaced and not any(_older(unplaced["at"], at) for at in (row.get("reading_at"), newest_fixed)):
@@ -655,6 +665,15 @@ def row_state(
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+#: The reason of a row the inventory reads below the fix, when it need not say on which product.
+BELOW_FIX_REASON = "runs a version below the fix"
+
+
+def no_product_fix_reason(readings: Sequence[str]) -> str:
+    """Why a device runs an affected product the case holds no fix for (#6757, pure); *readings* name it."""
+    return f"runs {', '.join(readings)}, an affected version with no fix recorded on the case"
 
 
 def no_line_reason(lines: list[str]) -> str:
@@ -990,6 +1009,18 @@ def fix_of_reading(reading: Any, fix_keys: Mapping[str, Fix]) -> Fix | None:
     return fix_keys[best] if best else None
 
 
+def _no_line_fix(reading: str, build: str, fix_keys: Mapping[str, Fix]) -> bool:
+    """Whether *reading* is of Windows at *build* and the case holds no fix for its build line (pure, #6757)."""
+    named = reading if build in reading else f"{reading} {build}"
+    return _is_windows(reading) and _windows_line_fix(named, fix_keys) is None
+
+
+def _below_own_fix(reading: str, fix_keys: Mapping[str, Fix]) -> bool:
+    """Whether the version a *reading* names is below the fix of the product it names (pure, #6757)."""
+    fix = fix_of_reading(reading, fix_keys)
+    return fix is not None and _status_of(reading, [reading], fix)[0] == "below_fixed"
+
+
 def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[str | None, str | None, str | None]:
     """``(status, reason, fix)`` of the *versions* one device runs against *fix* (pure, #6694).
 
@@ -1058,7 +1089,7 @@ def _validated_by_asset(
 
 def _retest_overruled(
     row: Mapping[str, Any],
-    builds: Iterable[str],
+    builds: Sequence[str],
     *,
     contact: str | None,
     labels: Iterable[str],
@@ -1067,7 +1098,7 @@ def _retest_overruled(
     """Whether a newer inventory reading replaces the retest that read *row* below the fix (pure, #6721).
 
     The reading must be dated after the retest, of the product the retest read, and placed: at or above the fix, below
-    it, or on a Windows build line the case holds no fix for. Doubt keeps the retest:
+    it, or on a Windows build line. Doubt keeps the retest:
 
     - the inventory's date is its sync's, on a silent device too: a device whose last *contact* is before the retest
       sent nothing since;
@@ -1079,7 +1110,8 @@ def _retest_overruled(
     retest = row.get("validated") or {}
     if retest.get("status") != "below_fixed":
         return False
-    if row["version_status"] not in {"below_fixed", "fixed"} and not row["missing_fix_lines"]:
+    on_line = any(fixed_versions.windows_build_line(b) for b in builds)
+    if row["version_status"] not in {"below_fixed", "fixed"} and not on_line:
         return False
     at, read = retest["at"], list(builds)
     if not _older(at, row["reading_at"]) or _older(contact, at):
@@ -1214,6 +1246,7 @@ def fold(
             if windows:
                 row["_windows"] = True
                 row["_builds"] += [build] if build else []
+        row["affected_no_fix"] = list(asset.get("affected_no_fix") or ())
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
             row["version_status"] = status
@@ -1316,6 +1349,11 @@ def fold(
         by_source = key not in inventory_read
         readings = row.pop("_readings") if by_source else [(v, v) for v in row["running_versions"]]
         row.pop("_readings", None)
+        if per_product and not by_source and row["version_status"] == "below_fixed" and len(readings) > 1:
+            # #6757: the reading below its own fix leads the row, which names it.
+            row["below_fix"] = [v for v, _v in readings if _below_own_fix(v, fix_keys)]
+            readings = sorted(readings, key=lambda r: r[0] not in row["below_fix"])
+            row["running_versions"] = [v for v, _v in readings]
         given_readings = readings
         product, target = fix_product, fix
         if per_product:
@@ -1368,7 +1406,13 @@ def fold(
             windows = bool(builds)
         if windows and row["version_status"] not in {"below_fixed", "fixed"}:
             unproven = by_source or _windows_gap(row, builds)
-            lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
+            # #6757: only a line the case holds no fix for; another product may keep a patched Windows undecided.
+            unheld = [
+                b
+                for label, v in given_readings
+                if (b := fixed_versions.windows_build(v)) and _no_line_fix(label, b, fix_keys)
+            ]
+            lines = sorted({line for b in unheld if (line := fixed_versions.windows_build_line(b))})
             row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
         labels = [label for label, _v in given_readings]
         if _retest_overruled(
@@ -1394,7 +1438,9 @@ def fold(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
         if row["state"] != "fix_unknown":
-            row["missing_fix_lines"] = []
+            row["missing_fix_lines"], row["affected_no_fix"] = [], []
+        if row["state"] != "exposed":
+            row["below_fix"] = []
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
         # conclusive retest at the fix): the row is not counted affected while its state says fixed.
         if row["state"] in SETTLED_STATES:

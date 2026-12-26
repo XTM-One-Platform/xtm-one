@@ -25190,6 +25190,8 @@
   "{product} is still reported open on this device": "{product} is still reported open on this device",
   "Another product is still reported open on this device": "Another product is still reported open on this device",
   "Runs a version below the fix": "Runs a version below the fix",
+  "Runs {versions}, below the fix": "Runs {versions}, below the fix",
+  "Runs {versions}, an affected version: no fix recorded on the case": "Runs {versions}, an affected version: no fix recorded on the case",
   "{source} read {version}, at or above the fix": "{source} read {version}, at or above the fix",
   "A retest read {version}, at or above the fix": "A retest read {version}, at or above the fix",
   "Runs a version at or above the fix": "Runs a version at or above the fix",

@@ -401,6 +401,18 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     );
   });
 
+  it("names the product a row rests on when the device runs several (#6757)", () => {
+    const below = row("a", "exposed", { sources: [], version_status: "below_fixed", below_fix: ["Editor 1.4"] });
+    expect(stateReason(below, String)).toEqual({ key: "Runs {versions}, below the fix", values: { versions: "Editor 1.4" } });
+    expect(stateReason({ ...below, below_fix: [] }, String)).toEqual({ key: "Runs a version below the fix" });
+    const unknown = row("b", "fix_unknown", { affected_no_fix: ["Acme Agent 1.0"], missing_fix_lines: [] });
+    expect(stateReason(unknown, String)).toEqual({
+      key: "Runs {versions}, an affected version: no fix recorded on the case",
+      values: { versions: "Acme Agent 1.0" },
+    });
+    expect(stateReason({ ...unknown, missing_fix_lines: ["10.0.28000"] }, String).values).toEqual({ count: 1, lines: "10.0.28000" });
+  });
+
   it.each([
     [1, "1 other device stays without a known fix."],
     [2, "2 other devices stay without a known fix."],
