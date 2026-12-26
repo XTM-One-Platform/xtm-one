@@ -55,7 +55,10 @@ it.
    :data:`FROZEN_GROWTH_MIN_OBJECTS`) over its smallest size after a whole-heap
    collection: a job of several minutes is alive when a full collection freezes
    it, and its cycles outlived it until memory pressure, when the resident set no
-   longer came down. A heap that does not grow is never thawed.
+   longer came down. A heap that does not grow is never thawed. A job of
+   :data:`LONG_JOB_SECONDS` or more run under :func:`long_job` asks for that
+   collection when it ends: a growth thaw in the middle of it took its working set
+   for the live heap, and what it left dead then stayed under the raised limit.
 5. **Heap census** (#6299). A memory or growth thaw, at most every
    :data:`HEAP_CENSUS_SPACING_SECONDS`, counts the live heap by type between its
    collection and the freeze that follows (the one instant ``gc.get_objects()``
@@ -91,7 +94,8 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any
 
 from app.core.process_memory import release_freed_memory
@@ -117,6 +121,12 @@ MEMORY_THAW_SPACING_SECONDS = 120.0
 #: 6.4 million of them dead cycles, while its container stayed under the memory pressure that thaws it.
 FROZEN_GROWTH_RATIO = 0.5
 FROZEN_GROWTH_MIN_OBJECTS = 1_000_000
+#: #6299: a job run under :func:`long_job` for this long or more has its garbage collected when it ends. On ctem.one
+#: a growth thaw in the middle of the organization syncs raised the limit from 2.5 to 4.7 million frozen objects:
+#: the 1.9 million dead ones found later stayed under it for more than an hour.
+LONG_JOB_SECONDS = 60.0
+#: #6299: why a whole-heap collection runs when a long job ended.
+JOB_END = "job end"
 #: #6299: the frozen objects are counted at most this often (the collector walks their list to count them).
 FROZEN_COUNT_EVERY_SECONDS = 60.0
 #: #4671: the container's memory files are read at most this often. Each read is an ``open`` on
@@ -259,6 +269,10 @@ class GcPolicy:
         #: #6299: the smallest frozen heap a whole-heap collection left, and when the frozen objects were last counted.
         self._frozen_floor = 0
         self._frozen_counted_at: float | None = None
+        #: #6299: the frozen heap measured with no long job running, the long jobs running, whether one just ended.
+        self._settled_floor = 0
+        self._long_jobs = 0
+        self._job_ended = False
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -334,7 +348,7 @@ class GcPolicy:
             self._thawing = False
         self.whole_heap_seconds = seconds
         self._last_thaw_at = self._clock()
-        self._frozen_floor = self._frozen_objects() or 0
+        self._frozen_floor = self._settled_floor = self._frozen_objects() or 0
         logger.info(
             "Garbage collection policy '%s': startup heap collected in %.1fs (%d unreachable object(s) "
             "found) and frozen",
@@ -414,7 +428,7 @@ class GcPolicy:
         reason = self.thaw_reason(now)
         if reason:
             self.thaw(reason)
-        if reason in ("memory", "growth"):
+        if reason in ("memory", "growth", JOB_END):
             self._give_back(now, f"after a {reason} collection")
         elif not self.thaw_interval and now - self._released_at >= MEMORY_RELEASE_INTERVAL_SECONDS:
             self._give_back(now, "periodic")
@@ -488,9 +502,11 @@ class GcPolicy:
         )
 
     def thaw_reason(self, now: float | None = None) -> str | None:
-        """Why a whole-heap collection is due now (``interval``, ``memory`` or ``growth``), or ``None``."""
+        """Why a whole-heap collection is due now (``interval``, ``memory``, ``growth``, ``job end``), or ``None``."""
         if not self._installed:
             return None
+        if self._job_end_due(self._clock() if now is None else now):
+            return JOB_END
         if self.freezes == self._freezes_at_thaw and self.pressure_skips == self._pressure_skips_at_thaw:
             # Nothing was frozen since the last whole-heap collection, and no slow collection was left unfrozen
             # under memory pressure (#6119: the heap a memory thaw froze again can hold cycles that died since; a
@@ -515,9 +531,37 @@ class GcPolicy:
         count = getattr(self._gc, "get_freeze_count", None)
         return int(count()) if callable(count) else None
 
+    @contextmanager
+    def long_job(self) -> Iterator[None]:
+        """#6299: run a job whose working set may be frozen while it runs, and look at the heap when it ends."""
+        started = self._clock()
+        self._long_jobs += 1
+        try:
+            yield
+        finally:
+            self._long_jobs -= 1
+            if not self.thaw_interval and self._clock() - started >= LONG_JOB_SECONDS:
+                self._job_ended = True
+
+    def _job_end_due(self, now: float) -> bool:
+        """#6299: whether a long job that ended left the frozen heap past the limit of the heap measured without one.
+
+        Asked once per job, whatever was frozen since the last whole-heap collection: that one may have frozen the
+        job itself. A heap still under its limit answers no and is not walked.
+        """
+        if not self._job_ended or now - self._last_thaw_at < MEMORY_THAW_SPACING_SECONDS:
+            return False
+        self._job_ended = False
+        frozen = self._frozen_objects()
+        return frozen is not None and frozen >= self._limit_over(self._settled_floor)
+
+    @staticmethod
+    def _limit_over(floor: int) -> float:
+        return floor + max(FROZEN_GROWTH_MIN_OBJECTS, FROZEN_GROWTH_RATIO * floor)
+
     def _frozen_limit(self) -> float:
         """#6299: the frozen objects past which a process with no interval thaw collects its whole heap."""
-        return self._frozen_floor + max(FROZEN_GROWTH_MIN_OBJECTS, FROZEN_GROWTH_RATIO * self._frozen_floor)
+        return self._limit_over(self._frozen_floor)
 
     def _grown(self, now: float) -> bool:
         """#6299: whether the frozen heap is past its limit, counted at most every :data:`FROZEN_COUNT_EVERY_SECONDS`."""
@@ -527,16 +571,22 @@ class GcPolicy:
         frozen = self._frozen_objects()
         return frozen is not None and frozen >= self._frozen_limit()
 
-    def _keep_floor(self, backoff: int) -> None:
+    def _keep_floor(self, backoff: int, reason: str) -> None:
         """#6299: the frozen heap a whole-heap collection just left, as the floor its growth is measured from.
 
         A smaller heap lowers the floor. One still past its limit does not raise it at once: it may be a job still
         running, whose cycles die with it. The next collection waits twice as long, and at the longest wait the
         heap is taken as the live one. Whatever a collection found, only a heap back under its limit ends the wait.
+        After a long job, with no other running, what is left is the live heap: it is the floor, higher or lower.
         """
         frozen = self._frozen_objects()
         if frozen is None:
             return
+        if reason == JOB_END and not self._long_jobs:
+            self._frozen_floor = self._settled_floor = frozen
+            self.thaw_backoff = 1
+            return
+        self._settled_floor = min(self._settled_floor, frozen)
         if not self._frozen_floor or frozen < self._frozen_floor:
             self._frozen_floor = frozen
         if frozen < self._frozen_limit():
@@ -605,7 +655,7 @@ class GcPolicy:
         backoff = self.thaw_backoff
         self.thaw_backoff = 1 if worth_it else min(self.thaw_backoff * 2, MAX_THAW_BACKOFF)
         if not self.thaw_interval:
-            self._keep_floor(backoff)
+            self._keep_floor(backoff, reason)
         # #4671: the spacing is two numbers: the interval, and the shorter one memory pressure allows.
         if self.thaw_interval:
             spacing = (
@@ -642,7 +692,7 @@ class GcPolicy:
         set that climbs is then measured by what holds it, by type, by process, every half hour, in the logs.
         """
         get_objects = getattr(self._gc, "get_objects", None)
-        if reason not in ("memory", "growth") or get_objects is None:
+        if reason not in ("memory", "growth", JOB_END) or get_objects is None:
             return None
         now = self._clock()
         if self._census_at is not None and now - self._census_at < HEAP_CENSUS_SPACING_SECONDS:
@@ -731,6 +781,11 @@ def freeze_startup_heap() -> None:
             _policy.freeze_startup_heap()
         except Exception:
             logger.debug("Garbage collection policy startup freeze failed", exc_info=True)
+
+
+def long_job() -> AbstractContextManager[None]:
+    """#6299: the context a background job of several minutes runs in: its garbage is collected when it ends."""
+    return _policy.long_job() if _policy is not None else nullcontext()
 
 
 def stop_gc_policy() -> None:
