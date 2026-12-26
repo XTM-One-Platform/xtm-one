@@ -30,7 +30,6 @@ const DEFENDER = "microsoft_defender_tvm";
 function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCaseAssetRow> = {}): CtemCaseAssetRow {
   const source = state === "exposed" ? "open" : "fixed";
   return {
-    key: name,
     name,
     asset_id: `id-${name}`,
     in_inventory: true,

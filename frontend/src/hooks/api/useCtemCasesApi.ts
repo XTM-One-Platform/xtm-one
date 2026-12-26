@@ -866,7 +866,6 @@ interface CtemCaseAssetClosing {
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
 export interface CtemCaseAssetRow {
-  key: string;
   name: string;
   asset_id: string | null;
   in_inventory: boolean;

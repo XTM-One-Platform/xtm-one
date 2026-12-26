@@ -496,7 +496,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
           rows={view.rows}
           columns={columns}
           filters={filters}
-          rowKey={(r) => r.key}
+          rowKey={(r) => r.asset_id ?? r.name}
           rowHref={assetHref}
           searchFields={(r) => [r.name, ...line(r).running]}
           searchPlaceholder={t_i18n("Search asset")}
