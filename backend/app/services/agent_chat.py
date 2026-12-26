@@ -151,6 +151,7 @@ from app.tools.base import (
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
+    from app.services.consult_partner_tasks import ConsultPartnerTasks
     from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
@@ -2098,6 +2099,9 @@ async def run_agent_chat(
     max_session_chars_override: int | None = None,
     restrict_openaev_writes: bool = False,
     advisory_consult_specialists: bool = False,
+    # Set on a consulted turn by the consult that runs it: where its A2A tools
+    # record what they sent, for the durable ask of a consult that is cut (#6768).
+    consult_partner_tasks: "ConsultPartnerTasks | None" = None,
     persona_override: str | None = None,
     session_output_schema: dict[str, Any] | None = None,
     # True when ``session_output_schema`` is a caller's per-call schema
@@ -5884,6 +5888,10 @@ async def run_agent_chat(
                 PLATFORM_NAMES_CONTEXT_KEY: _platform_names,
                 ATTACK_SOURCES_CONTEXT_KEY: _attack_sources,
             }
+            if consult_partner_tasks is not None:
+                from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY
+
+                _integration_build_context[CONSULT_PARTNER_TASKS_KEY] = consult_partner_tasks
             from app.services.integration_tools import BindingBasis, ToolBindings
 
             integ_defs, integ_exec = await build_integration_tools(
@@ -6157,6 +6165,7 @@ async def run_agent_chat(
                 _consult_sem = asyncio.Semaphore(max(1, _app_settings.max_concurrent_sub_agent_tasks_per_run))
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
+                from app.services.consult_partner_tasks import ConsultPartnerTasks
                 from app.services.consult_watchdog import (
                     ConsultBudgetCutError,
                     ConsultCutError,
@@ -6367,6 +6376,9 @@ async def run_agent_chat(
                         # orchestration execution: its events are the only
                         # sign it is alive.
                         _watchdog = ConsultWatchdog()
+                        # What it sends to external partners, and what the
+                        # consults it makes send (#6768).
+                        _partner_tasks = ConsultPartnerTasks(consult_partner_tasks)
 
                         async def _consult_on_event(
                             inner_event: dict,
@@ -6479,6 +6491,7 @@ async def run_agent_chat(
                                     # orchestrator is the single author of the path.
                                     restrict_openaev_writes=_consult_restricts_openaev,
                                     unavailable_integrations_out=unavailable_integrations_out,
+                                    consult_partner_tasks=_partner_tasks,
                                 ),
                                 _watchdog,
                                 child_run_id=_consult_run_id,
@@ -6488,6 +6501,7 @@ async def run_agent_chat(
                                 # Stopped before the caller's tool call times
                                 # out, and asked durably (#4784).
                                 budget_check=consult_budget_cut_reason,
+                                partner_tasks=_partner_tasks,
                             )
                             _consult_retries.succeeded(str(target.id))
                             elapsed = int((datetime.now(UTC) - start_ts).total_seconds() * 1000)
@@ -6705,6 +6719,7 @@ async def run_agent_chat(
                                     cuts=1,
                                     parent_run_id=parent_run_id,
                                     cause=e.cause if isinstance(e, ConsultBudgetCutError) else None,
+                                    partner_tasks=_partner_tasks,
                                 )
                                 if _durable:
                                     return _durable
@@ -9199,6 +9214,9 @@ async def run_agent_chat(
                         evaluation_tool_approval=evaluation_tool_approval,
                         approvals_out=approvals_out if _evaluation_chain else None,
                         unavailable_integrations_out=unavailable_integrations_out,
+                        # Still the same consult: what the target sends to a
+                        # partner is lost with it too (#6768).
+                        consult_partner_tasks=consult_partner_tasks,
                         # The same message, so the same references
                         # and the same agents answering after it.
                         reference_brief=reference_brief,
