@@ -55,6 +55,13 @@ def _constant_named_tools() -> set[str]:
         APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
         CREATE_INTEGRATION_APP_SECRET,
     )
+    from app.services.builtin_tools.platform_admin_people import (
+        GET_DEPARTMENTS,
+        GET_USER_QUOTA,
+        SET_MAIN_DEPARTMENT,
+        SET_USER_QUOTA,
+        UPDATE_DEPARTMENTS,
+    )
     from app.services.builtin_tools.stix_extraction import TOOL_NAME as EXTRACT_STIX_FROM_DOCUMENT
     from app.tools.wait_policy import CHECK_TASK_STATUS_TOOL_NAME, WAIT_TOOL_NAME
 
@@ -73,6 +80,11 @@ def _constant_named_tools() -> set[str]:
         CREATE_INTEGRATION_APP_SECRET,
         APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
         EXTRACT_STIX_FROM_DOCUMENT,
+        GET_DEPARTMENTS,
+        UPDATE_DEPARTMENTS,
+        SET_MAIN_DEPARTMENT,
+        GET_USER_QUOTA,
+        SET_USER_QUOTA,
     }
 
 
