@@ -2597,11 +2597,8 @@
       "family": "error_wording",
       "phrase_lists": [
         "_AUTH_FAILURE_KEYWORDS",
-        "_ERROR_PREFIXES",
         "_PERMISSION_VALIDATION_KEYWORDS",
-        "_RATE_LIMIT_ERROR_PHRASES",
-        "_RATE_LIMIT_KEYWORDS",
-        "_RATE_LIMIT_PREFIXES"
+        "_RATE_LIMIT_KEYWORDS"
       ]
     }
   }

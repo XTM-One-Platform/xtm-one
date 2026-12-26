@@ -157,7 +157,10 @@ def test_digest_lead_in_and_closing_are_friendly():
 def test_digest_lead_in_is_a_failure_when_every_result_is_an_error():
     msgs = [
         _tool_msg("upload_notion_file", "Error: file is not available in this conversation"),
-        _tool_msg("delete_notion_block", "Failed to delete block: archived"),
+        # A tool server's own wording: the call's flag says it failed.
+        ChatMessage(
+            role="tool", content="Block is archived", tool_call_id="c2", name="delete_notion_block", is_error=True
+        ),
     ]
 
     digest = summarise_tool_results(msgs)

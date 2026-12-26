@@ -621,68 +621,11 @@ def is_auth_or_permission_error(content: str) -> bool:
 # aliases for the digest and the dedup cache.
 # ---------------------------------------------------------------------------
 
-# Prefixes that mark a tool result as an error.  We deliberately use a precise
-# list (``"error:"`` WITH the colon, ``"failed to"``, ``"timeout:"``, HTTP
-# error status codes) to avoid false positives on benign content such as
-# "Error handling best practices …" while still catching the common shapes
-# seen in integration tool responses.  JSON failure envelopes are handled by
-# ``_is_json_error_envelope`` instead, which reads the ``error`` member's
-# value.  The order is not significant.
-_ERROR_PREFIXES = (
-    "error:",
-    "error -",
-    "failed to ",
-    "failure:",
-    "exception:",
-    "timeout:",
-    "traceback (most recent call last):",
-    # ``{"error": …}`` is handled by ``_is_json_error_envelope`` below, which
-    # reads the member's VALUE rather than just spotting the key.  This
-    # Python-repr variant stays here because it is not valid JSON, so the
-    # parser cannot see it.
-    "{'error'",
-    # OpenCTI (and any other GraphQL provider) returns GraphQL-level failures
-    # as a plain string built by ``providers/opencti/_common._graphql`` — the
-    # exact shape that was silently recorded as a success.
-    "graphql error",
-    "graphql upload error",
-    # Loop-over-ids tools that partially succeeded: the aggregate is an error
-    # because at least one item failed (see ``format_bulk_outcome`` in
-    # ``providers/opencti/_common.py``).
-    "partial failure",
-)
-# Rate limits, split by how much the phrasing proves.  ``is_rate_limit_error``
-# does an unanchored substring search, which is right where it classifies a
-# short error string (the agent loop's cooldown, the dedup cache) but wrong for
-# a whole tool result: a SUCCESSFUL body that merely MENTIONS rate limiting —
-# ``get_vulnintel_status``'s tip "an NVD API key raises the NVD rate limit
-# 10x", a search hit about rate-limit design, a report counting 429 responses —
-# would be stamped as a failure.  Mislabelling a real result is the costly
-# direction here (see ``is_error_shaped_result``), so:
-#
-# * these phrases are failure STATEMENTS only when the result itself states
-#   them (:func:`_states_rate_limit`): in the first paragraph after a
-#   raised-error wrapper (``_RAISED_ERROR_WRAPPER_RE``), after a failure
-#   statement opening the first line ("GitHub API error: 429 Too Many
-#   Requests", a real MCP/provider shape), or in a result that is one short
-#   line led by a few plain words ("API rate limit exceeded for
-#   installation"). Anywhere else they are DATA: a ticket titled "GitHub API
-#   Rate Limit" whose body quotes "API rate limit exceeded", a Notion query
-#   listing it, an issue whose title quotes the phrase (#4869) and a one-line
-#   JSON record whose nested note quotes it (#4869) were all stamped as
-#   failures. A JSON document states a rate limit only through a top-level
-#   ``message`` / ``error`` string that is itself such a statement;
-# * the bare words count only as a prefix, i.e. when they ARE the message.
-_RATE_LIMIT_ERROR_PHRASES = (
-    "rate limit exceeded",
-    "rate_limit_exceeded",
-    "too many requests",
-)
-_RATE_LIMIT_PREFIXES = (
-    "rate limit",
-    "rate_limit",
-    "rate limited",
-)
+#: How a tool of the platform opens the text of a failure, in any case
+#: (``Error: ...``). It is the one form a handler may return a failure in; a
+#: failure worded another way is fixed where it is written, never recognised
+#: here (``tests/test_one_failure_form.py``).
+FAILURE_LEAD = "error:"
 
 _ERROR_HTTP_PREFIXES = (
     "400 ",
@@ -699,94 +642,25 @@ _ERROR_HTTP_PREFIXES = (
 
 
 def looks_like_tool_error(content: str) -> bool:
-    """Return True if *content* looks like an error message from a tool.
+    """Return True if *content* opens as the platform writes a failure.
 
-    ``ToolResult.is_error`` is not propagated onto the ``ChatMessage``
-    representation (the message bus uses the plain OpenAI tool-message
-    shape), so the user-facing digest re-infers it here.  A naive heuristic
-    (``content.lower().startswith("error")``) both misses common error
-    shapes (JSON envelopes, ``"Failed to …"``, HTTP status codes, timeouts)
-    and false-positives on benign prose starting with the word ``Error``.
+    Four forms, all written by the platform or by a standard, never the wording
+    of a server: ``FAILURE_LEAD``, the wrapper around a RAISED tool error
+    (``_RAISED_ERROR_WRAPPER_RE``), the lead of a GraphQL error
+    (``GraphQL error in '<operation>': ...``) and an HTTP error status that
+    opens the text.
 
-    Every rule is anchored to the START of the content, or to a phrase that
-    can only be a failure statement, read in the result's own statement
-    (:func:`_failure_statement`) — see ``_RATE_LIMIT_ERROR_PHRASES``.  An
-    unanchored keyword search would flag any successful result that merely
-    discusses errors, which is the costly direction (see
-    :func:`is_error_shaped_result`).
+    A call whose failure is known otherwise - raised, flagged by its handler or
+    by a tool server (MCP ``isError``) - carries it on ``ToolResult.is_error``
+    and ``ChatMessage.is_error``: read those first.  A result that merely talks
+    about errors, rate limits or timeouts is data.
     """
     lowered = content.lower().lstrip()
-    if not lowered:
-        return False
     return (
-        lowered.startswith(_ERROR_PREFIXES)
-        or lowered.startswith(_ERROR_HTTP_PREFIXES)
-        or lowered.startswith(_RATE_LIMIT_PREFIXES)
-        or _states_rate_limit(lowered)
+        lowered.startswith((FAILURE_LEAD, *_ERROR_HTTP_PREFIXES))
+        or _RAISED_ERROR_WRAPPER_RE.match(lowered) is not None
+        or _GRAPHQL_ERROR_LEAD_RE.match(lowered) is not None
     )
-
-
-# A failure statement opening the first line before the rate-limit phrase:
-# "GitHub API error: 429 Too Many Requests", "request failed (429): ...".
-# Nothing before the failure word may close a clause, so a title echoed from
-# data ("Issue #4869: fix(tools): ... quoting \"rate limit exceeded\"") is not.
-_RATE_LIMIT_STATEMENT_RE = re.compile(r"^[^:(\n]*?\b(?:error|failed|failure|rejected|refused)\s*[:(]")
-# A one-line result led by a few plain words before the phrase ("API rate
-# limit exceeded for installation", "upstream returned rate_limit_exceeded"):
-# no label, number sign, quote or bracket, which would make it a field or a
-# quoted title.
-_RATE_LIMIT_PLAIN_LEAD_RE = re.compile(r"^[\w /-]{0,60}$")
-_RATE_LIMIT_MESSAGE_MAX_CHARS = 300
-_RATE_LIMIT_JSON_MESSAGE_KEYS = ("message", "error")
-
-
-def _states_rate_limit(lowered: str) -> bool:
-    """True when a stripped, lowercased tool result STATES a rate-limit failure.
-
-    A JSON document (an object or array that parses, or one too large to
-    parse) states it only through a top-level ``message`` / ``error`` string
-    that is itself such a statement; its nested values are data (#4869).
-    A plain-text result states it in the first paragraph after a raised-error
-    wrapper the platform put around it, after a failure statement opening its
-    first line (``_RATE_LIMIT_STATEMENT_RE``), or as one short line whose
-    phrase is led by a few plain words (``_RATE_LIMIT_PLAIN_LEAD_RE``). A
-    phrase further into the result, or behind a title, a label or a quote, is
-    data: a ``get_github_issue`` result whose first line is an issue title
-    quoting "rate limit exceeded" succeeded (#4869).
-    """
-    if lowered.startswith(("{", "[")):
-        if len(lowered) > _ERROR_ENVELOPE_MAX_CHARS:
-            return False
-        try:
-            payload = json.loads(lowered)
-        except (ValueError, TypeError):
-            pass
-        else:
-            if not isinstance(payload, dict):
-                return False
-            return any(
-                isinstance(value := payload.get(key), str)
-                and len(value) <= _RATE_LIMIT_MESSAGE_MAX_CHARS
-                and any(phrase in value for phrase in _RATE_LIMIT_ERROR_PHRASES)
-                and looks_like_tool_error(value)
-                for key in _RATE_LIMIT_JSON_MESSAGE_KEYS
-            )
-    wrapped = _RAISED_ERROR_WRAPPER_RE.match(lowered)
-    if wrapped:
-        message = lowered[wrapped.end() :].split("\n\n", 1)[0]
-        return any(phrase in message for phrase in _RATE_LIMIT_ERROR_PHRASES)
-    first_line = lowered.partition("\n")[0]
-    one_short_line = "\n" not in lowered.rstrip() and len(lowered) <= _RATE_LIMIT_MESSAGE_MAX_CHARS
-    for phrase in _RATE_LIMIT_ERROR_PHRASES:
-        at = first_line.find(phrase)
-        if at == -1:
-            continue
-        lead = first_line[:at]
-        if _RATE_LIMIT_STATEMENT_RE.match(lead):
-            return True
-        if one_short_line and _RATE_LIMIT_PLAIN_LEAD_RE.match(lead):
-            return True
-    return False
 
 
 # Upper bound on a body we are willing to JSON-parse for the error-envelope
@@ -810,12 +684,10 @@ _JSON_ERROR_TRUE_RE = re.compile(
 def _is_json_error_envelope(content: str) -> bool:
     """True when *content* is a JSON object whose ``error`` member is ``true``.
 
-    ``_ERROR_PREFIXES`` carries ``'{"error"'`` because handlers that return a
-    structured failure usually put the marker first, but ``json.dumps``
-    preserves insertion order — so the SAME tool can emit
-    ``{"error": true, "message": …}`` for one branch and
-    ``{"operation": …, "error": true}`` for another, and a prefix test sees
-    only the first.  Parsing removes that dependence on key order.
+    A handler that returns a structured failure sets the marker anywhere in
+    the object: ``json.dumps`` preserves insertion order, so the SAME tool can
+    emit ``{"error": true, "message": …}`` for one branch and
+    ``{"operation": …, "error": true}`` for another. Parsing reads both.
 
     Deliberately restricted to the BOOLEAN ``true``: a boolean ``error`` is a
     status flag ("this call failed"), whereas a STRING ``error`` is routinely
@@ -874,11 +746,12 @@ _AUTH_FAILURE_LEAD_RE = re.compile(r"^" + _AUTH_FAILURE_PHRASE)
 # phrase its value ("Title: Access denied - troubleshooting guide").
 _AUTH_FAILURE_LABELLED_RE = re.compile(r"^[\w .()/-]{1,40}:\s*" + _AUTH_FAILURE_PHRASE)
 # A failure STATEMENT that opens the line: "API error: 401", "failed: ...",
-# "rejected (401)". Nothing before the failure word may close a clause, so a
-# result that counts errors ("Found 3 401 errors in the scan") or echoes a
-# title carrying one (YouTrack's "Issue created: SEC-12 — Login failed (401)
-# for SSO users") is not a failure.
-_AUTH_FAILURE_STATEMENT_RE = re.compile(r"^[^:(]*?\b(?:error|failed|failure|rejected|refused)\s*[:(]")
+# "rejected (401)", "failed to get issue: GET https://...: 401 Bad
+# credentials" (a tool server's own words). Nothing before the failure word may
+# close a clause, so a result that counts errors ("Found 3 401 errors in the
+# scan") or echoes a title carrying one (YouTrack's "Issue created: SEC-12 —
+# Login failed (401) for SSO users") is not a failure.
+_AUTH_FAILURE_STATEMENT_RE = re.compile(r"^[^:(]*?\b(?:error|failure|rejected|refused|failed(?:\s+to\b[^:(]*)?)\s*[:(]")
 _AUTH_MESSAGE_MAX_CHARS = 300
 _AUTH_JSON_MESSAGE_KEYS = ("message", "error", "error_description", "detail")
 # The wrappers the platform itself puts around a RAISED tool error: the MCP
@@ -1047,7 +920,12 @@ def is_auth_failure_result(content: str) -> bool:
         # "Cannot build report: column unauthorized_count is missing".
         if _states_auth_failure(message):
             return True
-        return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(_HTTP_401_RE.search(message.lower()))
+        lowered = message.lower()
+        # The wrapper already says the call failed, so a statement of any
+        # length counts ("failed to search: GET https://...: 422 ...").
+        if not looks_like_tool_error(message) and _AUTH_FAILURE_STATEMENT_RE.match(lowered):
+            return True
+        return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(_HTTP_401_RE.search(lowered))
     if _states_auth_failure(stripped) or _auth_json_message(stripped):
         return True
     labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)

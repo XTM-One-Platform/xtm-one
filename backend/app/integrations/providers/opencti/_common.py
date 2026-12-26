@@ -998,13 +998,8 @@ def format_bulk_outcome(
     ``add_opencti_to_container`` used to concatenate ``"Added 3 object(s)…
     Errors: <id>: GraphQL error …"`` into one string starting with ``"Added"``,
     which the agent loop recorded as an unqualified success.  Leading
-    with ``"Failed to …"`` / ``"Partial failure:"`` — both recognised by
-    ``app.tools.base.looks_like_tool_error`` — keeps the successful ids fully
-    visible while making the outcome honest.
-
-    The two lead-ins are load-bearing for that classifier; see
-    ``tests/test_tool_error_shaped_results.py`` for the test that keeps this
-    wording and ``base._ERROR_PREFIXES`` in sync.
+    with ``Error: ``, the one lead of a failure (``base.FAILURE_LEAD``), keeps
+    the successful ids fully visible while making the outcome honest.
     """
     total = len(succeeded) + len(failures)
     if not total:
@@ -1013,9 +1008,9 @@ def format_bulk_outcome(
         return f"{verb_past} {total} object(s) {target}: {', '.join(succeeded)}"
     failed_line = f"Failed ({len(failures)}): {'; '.join(failures)}"
     if not succeeded:
-        return f"Failed to {verb_infinitive} {total} object(s) {target}.\n{failed_line}"
+        return f"Error: failed to {verb_infinitive} {total} object(s) {target}.\n{failed_line}"
     return (
-        f"Partial failure: {len(succeeded)} of {total} object(s) "
+        f"Error: partial failure: {len(succeeded)} of {total} object(s) "
         f"{verb_past.lower()} {target}, {len(failures)} failed.\n"
         f"{verb_past} ({len(succeeded)}): {', '.join(succeeded)}\n{failed_line}"
     )

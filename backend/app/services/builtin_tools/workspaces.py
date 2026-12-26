@@ -516,7 +516,7 @@ def build_workspace_tools(
             except Exception:
                 logger.exception("Agent builder create_workspace failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create the workspace. Please try again."
+                return "Error: failed to create the workspace. Please try again."
             return (
                 f"Workspace **{workspace.name}** created.\n"
                 f"  • ID: `{workspace.id}`\n"
@@ -621,7 +621,7 @@ def build_workspace_tools(
             except Exception:
                 logger.exception("Agent builder update_workspace failed for %s", workspace_id)
                 await _db.rollback()
-                return "Failed to update the workspace. Please try again."
+                return "Error: failed to update the workspace. Please try again."
             return f"Workspace **{workspace.name}** updated: {', '.join(updated)}."
 
     async def _set_workspace_company_managed(
@@ -708,7 +708,7 @@ def build_workspace_tools(
             except Exception:
                 logger.exception("Agent builder delete_workspace failed for %s", workspace_id)
                 await _db.rollback()
-                return "Failed to delete the workspace. Please try again."
+                return "Error: failed to delete the workspace. Please try again."
             lines = [f"Workspace **{name}** has been deleted."]
             if deletion.conversations_unfiled:
                 lines.append(
@@ -764,7 +764,7 @@ def build_workspace_tools(
             except Exception:
                 logger.exception("Agent builder set_default_workspace failed for %s", workspace_id)
                 await _db.rollback()
-                return "Failed to change the default workspace. Please try again."
+                return "Error: failed to change the default workspace. Please try again."
             return f"**{workspace.name}** is now your default workspace."
 
     # ── update_workspace_knowledge_bases ──────────────────────────────
@@ -834,7 +834,7 @@ def build_workspace_tools(
                     workspace_id,
                 )
                 await _db.rollback()
-                return "Failed to update the workspace's knowledge bases. Please try again."
+                return "Error: failed to update the workspace's knowledge bases. Please try again."
             bound = await visible_bound_knowledge_bases(_db, workspace, uid, group_ids, is_admin=is_admin)
             lines = [f"Workspace **{workspace.name}**: {len(added)} knowledge base(s) bound, {len(removed)} unbound."]
             not_removed = set(remove) - removed
@@ -1192,7 +1192,7 @@ def build_workspace_tools(
                 except Exception:
                     logger.exception("Agent builder move_conversations_to_workspace failed for user %s", uid)
                     await _db.rollback()
-                    return "Failed to move the conversation(s). Please try again."
+                    return "Error: failed to move the conversation(s). Please try again."
 
             where = f"into **{target.name}**" if target is not None else "out of their workspace"
             lines: list[str] = []

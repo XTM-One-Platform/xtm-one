@@ -380,7 +380,7 @@ def build_kb_store_tool(
             enqueued = await enqueue_document_processing(stored_doc_id)
         except Exception as e:
             logger.error("store_knowledge (file) failed: %s", format_exception_message(e), exc_info=True)
-            return "Failed to store in knowledge base. Please try again later."
+            return "Error: failed to store in knowledge base. Please try again later."
         summary = (
             f"Stored '{doc_title}' in knowledge base '{kb_name}' (document id: "
             f"{stored_doc_id}) from the file {ref.filename} (file_id {ref.file_id}, "
@@ -669,7 +669,7 @@ def build_kb_store_tool(
             )
         except Exception as e:
             logger.error("store_knowledge failed: %s", format_exception_message(e), exc_info=True)
-            return "Failed to store in knowledge base. Please try again later."
+            return "Error: failed to store in knowledge base. Please try again later."
 
     executor = CallableToolExecutor()
     executor.register("store_knowledge", _store_knowledge)
@@ -1479,7 +1479,7 @@ def build_kb_document_read_tools(
                 format_exception_message(e),
                 exc_info=True,
             )
-            return "Failed to list knowledge base documents. Please try again later."
+            return "Error: failed to list knowledge base documents. Please try again later."
 
     async def _document_body(
         doc: KnowledgeDocument,
@@ -1613,7 +1613,7 @@ def build_kb_document_read_tools(
                 format_exception_message(e),
                 exc_info=True,
             )
-            return "Failed to read the knowledge base document. Please try again later."
+            return "Error: failed to read the knowledge base document. Please try again later."
 
     async def _document_sections(
         scope: list[str],
@@ -1642,7 +1642,7 @@ def build_kb_document_read_tools(
                 format_exception_message(e),
                 exc_info=True,
             )
-            return "Failed to read the knowledge base document. Please try again later."
+            return "Error: failed to read the knowledge base document. Please try again later."
 
         if source is None:
             return "\n".join([*lines, "", "Source: (this document has no stored text — it has no section to read)"])

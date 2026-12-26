@@ -415,7 +415,7 @@ def build_agent_account_tools(
         except Exception:
             logger.exception("Agent tool update of agent account %s failed", account.id)
             await _db.rollback()
-            return "Failed to update the agent account. Please try again."
+            return "Error: failed to update the agent account. Please try again."
         return f"Agent account **{account.name}** {done}.\n\n{await _described(_db, account, user)}"
 
     # -- list / get ---------------------------------------------------------------
@@ -587,7 +587,7 @@ def build_agent_account_tools(
             except Exception:
                 logger.exception("Agent tool create_agent_account failed for user %s", user.id)
                 await db.rollback()
-                return "Failed to create the agent account. Please try again."
+                return "Error: failed to create the agent account. Please try again."
             state = (
                 "It sets itself up in the background: it reads who the integration is signed in as, subscribes "
                 f"to the conversations its rules reach, then listens. Check it with `{GET_TOOL}` in a minute."
@@ -740,7 +740,7 @@ def build_agent_account_tools(
             except Exception:
                 logger.exception("Agent tool delete_agent_account failed for %s", account.id)
                 await db.rollback()
-                return "Failed to delete the agent account. Please try again."
+                return "Error: failed to delete the agent account. Please try again."
         return (
             f"Agent account **{name}** deleted: it no longer listens nor answers, and its waiting approvals, "
             "replies and activity log are gone. Its integration and its agent are kept."

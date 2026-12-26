@@ -964,7 +964,7 @@ async def _schedule_assignment_retirement(
             uid,
         )
         await _db.rollback()
-        return f"Failed to schedule the deletion of assignment `{assignment_id}`. Please try again."
+        return f"Error: failed to schedule the deletion of assignment `{assignment_id}`. Please try again."
     shown = ", ".join(f"`{rid}`" for rid in run_ids[:_DELETE_BLOCKING_RUNS_SHOWN])
     more = " and more" if len(run_ids) > _DELETE_BLOCKING_RUNS_SHOWN else ""
     return (
@@ -3811,7 +3811,7 @@ def build_agent_builder_tool(
 
         except Exception as e:
             logger.error("Agent builder create_agent failed: %s", format_exception_message(e), exc_info=True)
-            return "Failed to create agent. Please check your input and try again."
+            return "Error: failed to create agent. Please check your input and try again."
 
     # ── clone_agent ───────────────────────────────────────────────────
 
@@ -4155,7 +4155,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("clone_agent commit failed for source %s", source_agent_id)
                 await _db.rollback()
-                return f"Failed to clone agent `{source_agent_id}`. Please try again."
+                return f"Error: failed to clone agent `{source_agent_id}`. Please try again."
 
         def _named(label: str, names: dict[str, str], key: str) -> str:
             return f"{label} ({names[key]})" if key in names else label
@@ -4347,9 +4347,9 @@ def build_agent_builder_tool(
                 )
             except Exception as exc:
                 logger.warning("run_agent_once failed to start: %s", format_exception_message(exc))
-                return f"Failed to start the run: {format_exception_message(exc)}"
+                return f"Error: failed to start the run: {format_exception_message(exc)}"
             if task is None:
-                return "Failed to start the run. Please try again."
+                return "Error: failed to start the run. Please try again."
             tid = str(task.id)
 
         await wait_for_tasks([tid], str(uid), budget=_RUN_ONCE_WAIT_SECONDS)
@@ -4796,7 +4796,7 @@ def build_agent_builder_tool(
 
         except Exception as e:
             logger.error("Agent builder add_assignment failed: %s", format_exception_message(e), exc_info=True)
-            return "Failed to add assignment. Please check your input and try again."
+            return "Error: failed to add assignment. Please check your input and try again."
 
     # ── get_agent ─────────────────────────────────────────────────────
 
@@ -7506,7 +7506,7 @@ def build_agent_builder_tool(
                     user_id,
                 )
                 await _db.rollback()
-                return f"Failed to update agent `{agent_id}`. Please try again."
+                return f"Error: failed to update agent `{agent_id}`. Please try again."
             _result = f"Agent **{agent.name}** updated: {', '.join(updated)}."
             if "cost_department" in updated and agent.cost_department_id and accountable_owner(agent) is not None:
                 _result += (
@@ -7609,7 +7609,7 @@ def build_agent_builder_tool(
             # strings can leak DB constraint names, pool/connection hints, or
             # other internal schema details we don't want to expose to the LLM.
             logger.exception("delete_agent failed for agent %s by user %s", agent_id, user_id)
-            return f"Failed to delete agent `{agent_id}`. Please try again."
+            return f"Error: failed to delete agent `{agent_id}`. Please try again."
         if refusal is not None:
             return refusal
         if successor_uuid is not None:
@@ -8519,7 +8519,7 @@ def build_agent_builder_tool(
                     user_id,
                 )
                 await _db.rollback()
-                return f"Failed to update assignment `{assignment_id}`. Please try again."
+                return f"Error: failed to update assignment `{assignment_id}`. Please try again."
             if "trigger_config" in updated:
                 # A filter rewritten by hand is a friction of the run: the
                 # generic fix belongs in the trigger, not in one edit.
@@ -8598,7 +8598,7 @@ def build_agent_builder_tool(
                     user_id,
                 )
                 await _db.rollback()
-                return f"Failed to delete assignment `{assignment_id}`. Please try again."
+                return f"Error: failed to delete assignment `{assignment_id}`. Please try again."
             return f"Assignment **{wf_name}** has been deleted."
 
     # ── trigger_assignment ────────────────────────────────────────────
@@ -8750,7 +8750,7 @@ def build_agent_builder_tool(
                 # connection always returns clean to the pool.
                 await _db.rollback()
                 return (
-                    f"Failed to trigger assignment **{assignment.name}**. "
+                    f"Error: failed to trigger assignment **{assignment.name}**. "
                     "Please retry; if the issue persists, contact support."
                 )
 
@@ -8853,7 +8853,7 @@ def build_agent_builder_tool(
                     exc_info=True,
                 )
                 await _db.rollback()
-                return "Failed to cancel the runs; nothing was changed. Please retry."
+                return "Error: failed to cancel the runs; nothing was changed. Please retry."
         return (
             f"Cancelled {count} run(s) in status {', '.join(filters.statuses)} "
             f"(reason: 'Cancelled by {actor}'). Runs already running were left alone."
@@ -9472,7 +9472,7 @@ def build_agent_builder_tool(
                 "Use this existing knowledge base to add documents."
             )
 
-        _failed_message = "Failed to create knowledge base. Please try again."
+        _failed_message = "Error: failed to create knowledge base. Please try again."
 
         # The outer ``try`` deliberately wraps the ``async with`` so that
         # exceptions raised during session acquisition itself
@@ -9725,7 +9725,7 @@ def build_agent_builder_tool(
                     format_exception_message(e),
                     exc_info=True,
                 )
-                return "Failed to add document. Please try again."
+                return "Error: failed to add document. Please try again."
 
     # ── list_custom_tools ─────────────────────────────────────────────
 
@@ -9996,7 +9996,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_prompt failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create prompt. Please try again."
+                return "Error: failed to create prompt. Please try again."
             return (
                 f"Prompt **{name}** created successfully!\n"
                 f"  • ID: `{prompt.id}`\n"
@@ -10133,7 +10133,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder update_prompt failed for prompt %s", prompt_id)
                 await _db.rollback()
-                return f"Failed to update prompt `{prompt_id}`. Please try again."
+                return f"Error: failed to update prompt `{prompt_id}`. Please try again."
             return f"Prompt **{prompt.name}** updated: {', '.join(updated)}.{detail}{access_note}"
 
     async def _delete_prompt(prompt_id: str) -> str:
@@ -10170,7 +10170,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder delete_prompt failed for prompt %s", prompt_id)
                 await _db.rollback()
-                return f"Failed to delete prompt `{prompt_id}`. Please try again."
+                return f"Error: failed to delete prompt `{prompt_id}`. Please try again."
             return f"Prompt **{p_name}** has been deleted."
 
     # ── Skills ────────────────────────────────────────────────────────
@@ -10327,7 +10327,7 @@ def build_agent_builder_tool(
                 raw_content, meta = await fetch_skill_content(url)
             except Exception as exc:
                 # Surface a friendly hint instead of a raw traceback.
-                return f"Failed to fetch skill from URL: {exc}"
+                return f"Error: failed to fetch skill from URL: {exc}"
         else:
             raw_content = content
             # Enforce the same size guard as the REST API / URL path: a
@@ -10338,7 +10338,7 @@ def build_agent_builder_tool(
             try:
                 meta, _ = parse_skill_frontmatter(raw_content)
             except HTTPException as exc:
-                return f"Failed to create skill: {exc.detail}"
+                return f"Error: failed to create skill: {exc.detail}"
             except Exception:
                 meta = {}
 
@@ -10375,7 +10375,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_skill failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create skill. Please try again."
+                return "Error: failed to create skill. Please try again."
             return (
                 f"Skill **{skill.name}** created successfully!\n"
                 f"  • ID: `{skill.id}`\n"
@@ -10451,7 +10451,7 @@ def build_agent_builder_tool(
             try:
                 parse_skill_frontmatter(content)
             except HTTPException as exc:
-                return f"Failed to update skill: {exc.detail}"
+                return f"Error: failed to update skill: {exc.detail}"
             except Exception:
                 logger.debug("update_skill frontmatter parse failed (ignored)")
 
@@ -10539,7 +10539,7 @@ def build_agent_builder_tool(
                     try:
                         parse_skill_frontmatter(new_content)
                     except HTTPException as exc:
-                        return f"Failed to update skill: {exc.detail}"
+                        return f"Error: failed to update skill: {exc.detail}"
                     except Exception:
                         logger.debug("update_skill frontmatter parse failed (ignored)")
 
@@ -10551,7 +10551,7 @@ def build_agent_builder_tool(
                 try:
                     raw_content, meta = await fetch_skill_content(url)
                 except Exception as exc:
-                    return f"Failed to fetch skill from URL: {exc}"
+                    return f"Error: failed to fetch skill from URL: {exc}"
                 skill.url = url
                 skill.content = raw_content
                 skill.fetched_at = datetime.now(UTC)
@@ -10625,7 +10625,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder update_skill failed for skill %s", skill_id)
                 await _db.rollback()
-                return f"Failed to update skill `{skill_id}`. Please try again."
+                return f"Error: failed to update skill `{skill_id}`. Please try again."
             size = (
                 f" Content: {len(skill.content)} characters."
                 if new_content is not None and skill.content is not None
@@ -10669,7 +10669,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder delete_skill failed for skill %s", skill_id)
                 await _db.rollback()
-                return f"Failed to delete skill `{skill_id}`. Please try again."
+                return f"Error: failed to delete skill `{skill_id}`. Please try again."
             return f"Skill **{s_name}** has been deleted."
 
     # ── Variables ─────────────────────────────────────────────────────
@@ -10810,7 +10810,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_variable failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create variable. Please try again."
+                return "Error: failed to create variable. Please try again."
             return (
                 f"Variable **{clean_name}** created successfully!\n"
                 f"  • ID: `{var.id}`\n"
@@ -10913,7 +10913,7 @@ def build_agent_builder_tool(
                     variable_id,
                 )
                 await _db.rollback()
-                return f"Failed to update variable `{variable_id}`. Please try again."
+                return f"Error: failed to update variable `{variable_id}`. Please try again."
             return f"Variable **{var.name}** updated: {', '.join(updated)}."
 
     async def _delete_variable(variable_id: str) -> str:
@@ -10947,7 +10947,7 @@ def build_agent_builder_tool(
                     variable_id,
                 )
                 await _db.rollback()
-                return f"Failed to delete variable `{variable_id}`. Please try again."
+                return f"Error: failed to delete variable `{variable_id}`. Please try again."
             return f"Variable **{v_name}** has been deleted."
 
     # ── MCP Servers ───────────────────────────────────────────────────
@@ -11186,7 +11186,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_mcp_server failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create MCP server. Please try again."
+                return "Error: failed to create MCP server. Please try again."
             return (
                 f"MCP server **{name}** created successfully!\n"
                 f"  • ID: `{srv.id}`\n"
@@ -11449,7 +11449,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder update_mcp_server failed for server %s", server_id)
                 await _db.rollback()
-                return f"Failed to update MCP server `{server_id}`. Please try again."
+                return f"Error: failed to update MCP server `{server_id}`. Please try again."
             # A save rediscovers the server's tools (#3946), as the page's
             # refresh does: a tool the server added is offered on the next turn.
             discovery = await _rediscover_mcp_server_tools(_db, srv, uid) if getattr(srv, "enabled", False) else ""
@@ -11519,7 +11519,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder delete_mcp_server failed for server %s", server_id)
                 await _db.rollback()
-                return f"Failed to delete MCP server `{server_id}`. Please try again."
+                return f"Error: failed to delete MCP server `{server_id}`. Please try again."
             return f"MCP server **{s_name}** has been deleted."
 
     # ── Custom Tools (create / update / delete) ───────────────────────
@@ -11584,7 +11584,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_custom_tool failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create custom tool. Please try again."
+                return "Error: failed to create custom tool. Please try again."
             return (
                 f"Custom tool **{name}** created successfully!\n"
                 f"  • ID: `{tool.id}`\n"
@@ -11683,7 +11683,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder update_custom_tool failed for tool %s", tool_id)
                 await _db.rollback()
-                return f"Failed to update custom tool `{tool_id}`. Please try again."
+                return f"Error: failed to update custom tool `{tool_id}`. Please try again."
             return f"Custom tool **{tool.name}** updated: {', '.join(updated)}."
 
     async def _delete_custom_tool(tool_id: str) -> str:
@@ -11731,7 +11731,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder delete_custom_tool failed for tool %s", tool_id)
                 await _db.rollback()
-                return f"Failed to delete custom tool `{tool_id}`. Please try again."
+                return f"Error: failed to delete custom tool `{tool_id}`. Please try again."
             return f"Custom tool **{t_name}** has been deleted."
 
     # ── Knowledge Bases (get / update / delete + documents) ───────────
@@ -11898,7 +11898,7 @@ def build_agent_builder_tool(
                     knowledge_base_id,
                 )
                 await _db.rollback()
-                return f"Failed to update knowledge base `{knowledge_base_id}`. Please try again."
+                return f"Error: failed to update knowledge base `{knowledge_base_id}`. Please try again."
             access_note = (" " + " ".join(access_lines)) if access_lines else ""
             read_note = ("\n" + "\n".join(read_back)) if read_back else ""
             return f"Knowledge base **{kb.name}** updated: {', '.join(updated)}.{access_note}{read_note}"
@@ -11983,7 +11983,7 @@ def build_agent_builder_tool(
                     knowledge_base_id,
                 )
                 await _db.rollback()
-                return f"Failed to delete knowledge base `{knowledge_base_id}`. Please try again."
+                return f"Error: failed to delete knowledge base `{knowledge_base_id}`. Please try again."
             return f"Knowledge base **{kb_name}** and its documents have been deleted."
 
     async def _list_kb_documents(knowledge_base_id: str) -> str:
@@ -12188,7 +12188,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder delete_kb_document failed for doc %s", document_id)
                 await _db.rollback()
-                return f"Failed to delete document `{document_id}`. Please try again."
+                return f"Error: failed to delete document `{document_id}`. Please try again."
             return f"Document **{doc_name}** deleted from **{kb.name}**."
 
     # ── update_kb_document ────────────────────────────────────────────
@@ -12296,7 +12296,7 @@ def build_agent_builder_tool(
                     exc_info=True,
                 )
                 await _db.rollback()
-                return f"Failed to update document `{document_id}` ({type(e).__name__}). Nothing was changed."
+                return f"Error: failed to update document `{document_id}` ({type(e).__name__}). Nothing was changed."
         enqueued = await enqueue_document_processing(doc_id_str)
         state = (
             "re-embedding queued: 'pending', not searchable until 'ready'"
@@ -12821,7 +12821,7 @@ def build_agent_builder_tool(
             except Exception:
                 logger.exception("Agent builder create_integration failed for user %s", uid)
                 await _db.rollback()
-                return "Failed to create integration. Please try again."
+                return "Error: failed to create integration. Please try again."
             note = spec_tools.tools_line(spec_row) if spec_row is not None else ""
             if spec_row is not None:
                 from app.services.tool_surface_timing import NEXT_TURN_LINE
@@ -13333,7 +13333,7 @@ def build_agent_builder_tool(
                     integration_id,
                 )
                 await _db.rollback()
-                return f"Failed to update integration `{integration_id}`. Please try again."
+                return f"Error: failed to update integration `{integration_id}`. Please try again."
             # The agent accounts acting with it are checked again now, as
             # the REST update does, not at their next hourly resync (#9903).
             from app.services.agent_accounts.listening import sync_integration_accounts
@@ -13511,7 +13511,7 @@ def build_agent_builder_tool(
                     integration_id,
                 )
                 await _db.rollback()
-                return f"Failed to delete integration `{integration_id}`. Please try again."
+                return f"Error: failed to delete integration `{integration_id}`. Please try again."
             return f"Integration **{i_name}** has been deleted."
 
     async def _import_agent_memory(agent_id: str, entries: object = None) -> str:
