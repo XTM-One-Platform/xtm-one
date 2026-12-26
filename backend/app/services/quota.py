@@ -1220,6 +1220,28 @@ def read_override_config(cfg: dict | None) -> dict | None:
     return normalized or None
 
 
+async def apply_quota_override(db: AsyncSession, target: Any, raw: dict[str, Any] | None) -> None:
+    """Store *raw* as the quota override of the person *target*, in the caller's transaction.
+
+    The caller checked they administer the platform, audits the change, and
+    calls :func:`invalidate_quota_cache` once it has committed. An agentic
+    limit over the license's raises ``ValueError``.
+    """
+    # An emptied type inherits and is dropped; Unlimited is stored explicitly.
+    cfg = normalize_override_for_write(raw)
+    if cfg:
+        if settings.is_xtm_one:
+            cfg.pop("llm_proxy", None)
+        agentic = cfg.get("agentic")
+        if isinstance(agentic, dict) and agentic.get("default") is not None:
+            period = agentic.get("period", "monthly")
+            ceiling = (await get_xtm_agentic_ceilings(db) or {}).get(period)
+            if ceiling is not None and agentic["default"] > ceiling:
+                raise ValueError(f"Agentic execution quota cannot exceed license limit ({ceiling}/{period})")
+    target.quota_config = cfg or None
+    await db.flush()
+
+
 def _limit_generosity(cfg: dict) -> float:
     """Sort key for "the most permissive group wins": ``None`` is unlimited."""
     value = cfg.get("default")
