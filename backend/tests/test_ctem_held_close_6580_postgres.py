@@ -375,11 +375,17 @@ async def test_a_signal_that_joined_during_the_run_outdates_the_decision_it_file
             session.add(run)
             await session.flush()
             item.origin_run_id = run.id
-            before, during = str(uuid.uuid4()), str(uuid.uuid4())
-            for signal, minutes in ((before, 40), (during, 10)):
-                at = NOW - timedelta(minutes=minutes)
+            before, during, only_held = (str(uuid.uuid4()) for _ in range(3))
+            for signal, minutes, to_value in ((before, 40, None), (during, 10, None), (only_held, 5, "held_closed")):
                 session.add(
-                    CtemCaseEvent(case_id=case.id, actor="system", kind="signal", at=at, issue=f"signal:{signal}")
+                    CtemCaseEvent(
+                        case_id=case.id,
+                        actor="system",
+                        kind="signal",
+                        at=NOW - timedelta(minutes=minutes),
+                        to_value=to_value,
+                        issue=f"signal:{signal}",
+                    )
                 )
             await session.commit()
             case_id, item_id = case.id, item.id

@@ -456,9 +456,15 @@ async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case(
         await session.flush()
         clone = await demo.clone_case(session, await _case(session, world["open"]), actor="admin", now=NOW)
         clone_id = clone.id
+        # #6729: a case that only held a signal was neither opened nor joined by one.
+        held = CtemCase(organization_id=world["org"], title="Held", remediation_kind="upgrade", keys=["h"], state="new")
+        session.add(held)
+        await session.flush()
+        held_id = held.id
+        session.add(CtemCaseEvent(case_id=held_id, at=NOW, actor="system", kind="signal", to_value="held_closed"))
         await session.commit()
         selected = set((await session.execute(select(CtemCase.id).where(purge._signal_cases()))).scalars())
-        assert world["open"] in selected and clone_id not in selected
+        assert world["open"] in selected and clone_id not in selected and held_id not in selected
         assert (await purge.counts(session))["cases"] == 1
         read: list[str] = []
 
