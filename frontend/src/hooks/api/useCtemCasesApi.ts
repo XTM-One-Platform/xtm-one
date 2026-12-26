@@ -306,8 +306,6 @@ export interface CtemCaseVisibleIssue {
   kev?: boolean;
   /** A signal: every CVE it names that is in the KEV catalog. Its `cve` is only the first it names. */
   kev_cves?: string[];
-  /** A signal: what changed on the attack surface, as it records it (#6700). Null when it does not say; absent on an older API. */
-  surface_change?: "internet_facing_asset" | "public_address_asset" | "unknown_asset" | "new_host" | "new_port" | "tls_change" | null;
   assets?: string[];
   /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
   assets_not_in_inventory?: string[];
@@ -804,7 +802,7 @@ export interface CtemCaseDetectionRule {
 }
 
 /** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven";
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed";
 
 export interface CtemCaseAssetSource {
   provider: string;

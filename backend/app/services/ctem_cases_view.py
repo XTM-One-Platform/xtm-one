@@ -558,27 +558,6 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     return None
 
 
-def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | None:
-    """What changed on the attack surface, as the signal records it (#6700); ``None`` when it does not say.
-
-    One trigger path carries several facts, and the page says why the case is there: a new port is not a new
-    asset, and an asset only runZero knows may be internal.
-    """
-    if trigger_path != "surface_drift":
-        return None
-    if evidence.get("crypto_change"):
-        return "tls_change"
-    if evidence.get("new_port"):
-        return "new_port"
-    event = evidence.get("event")
-    if event == "runzero_unknown_asset":
-        return "unknown_asset"
-    if event == "asset_created" and "internet_facing" in evidence:
-        facing = str(evidence["internet_facing"]).lower() == "true"
-        return "internet_facing_asset" if facing else "public_address_asset"
-    return "new_host" if evidence.get("baseline") == "absent" else None
-
-
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
     from app.services.ctem_object_references import object_reference
@@ -604,7 +583,6 @@ def signal_detail(signal: Any) -> dict[str, Any]:
         "source_name": provider_name(signal.source_provider),
         "source_external_id": _pivot_id(signal, evidence),
         "source_link": link,
-        "surface_change": surface_change(signal.trigger_path, evidence),
         "subject_kind": signal.subject_kind,
         # #4418, #6699: an OpenAEV reference is never shown as an affected asset; the member's own facts
         # (``ctem_case_devices.listed_assets``) name the host it stands for.
@@ -670,18 +648,8 @@ _DETAIL_COLUMNS = (
     "first_seen_at",
 )
 
-#: The ``CtemSignal.evidence`` keys :func:`signal_detail` reads (the pivot link, the module id and the surface change).
-_DETAIL_EVIDENCE_KEYS = (
-    "link",
-    "platform_url",
-    "source_issue",
-    "opencti_id",
-    "event",
-    "internet_facing",
-    "crypto_change",
-    "new_port",
-    "baseline",
-)
+#: The ``CtemSignal.evidence`` keys :func:`signal_detail` reads (the pivot link and the module id).
+_DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 
 
 #: Issue ids per ``IN`` list of the source signal read (#1986): far under every engine's parameter cap.
@@ -2898,8 +2866,10 @@ def threat_package_for(
 
 
 def _served_history(events: list[CtemCaseEvent], page: int | None = None) -> list[CtemCaseEvent]:
-    """The history rows a case read serves: the versions record left out, then the newest *page* (#2429)."""
-    rows = [e for e in events if e.kind != VERSIONS_KIND]
+    """The history rows a case read serves: the records only rules read left out, then the newest *page* (#2429)."""
+    from app.services.ctem_decision_devices import COVERED_KIND
+
+    rows = [e for e in events if e.kind not in (VERSIONS_KIND, COVERED_KIND)]
     return rows if page is None else rows[:page]
 
 
