@@ -42,10 +42,12 @@ import { CaseIcon } from "./case-icons";
 import { CaseRelevancePanel } from "./CaseRelevancePanel";
 import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 import {
+  type CaseMisconfigurationWhy,
   type CaseWhyFact,
   type CaseWhyNowReason,
   type CaseWhyType,
   type CasePirMatch,
+  caseMisconfigurationWhy,
   caseNothingMatched,
   casePirMatch,
   caseUndetectedCount,
@@ -112,6 +114,23 @@ const WHY_NOW_FALLBACK = {
   other: "A new exposure signal: the loop checks whether it matters to us.",
 } as const satisfies Record<CaseWhyType, string>;
 
+/** The same for a misconfiguration, by what it was opened on (#6700): only a control says a control drifted. @i18n-keys */
+const MISCONFIGURATION_WHY = {
+  control_decay: "A security control drifted on our assets: the loop checks the impact.",
+  mitigation_regression: "A security control drifted on our assets: the loop checks the impact.",
+  new_exposure: "A new exposure was reported on our assets: the loop checks the impact.",
+  blind_spot: "Some of our assets are not fully visible to our tools: the loop checks what is missing.",
+  credential_leak: "A leaked credential was reported: the loop checks the impact.",
+  stale_asset: "An asset may no longer be in use: the loop checks what to do with it.",
+  surface_drift: "Something changed on our attack surface: the loop checks whether it exposes us.",
+  internet_facing_asset: "A new internet-facing asset appeared: the loop checks what is reachable on it.",
+  public_address_asset: "A new asset with a public address appeared: the loop checks whether it is exposed.",
+  unknown_asset: "An asset that only runZero knows was found: the loop checks what it is.",
+  new_host: "A new host appeared on our attack surface: the loop checks whether it is exposed.",
+  new_port: "A new port was reported on our attack surface: the loop checks whether it is exposed.",
+  tls_change: "The encryption of a service on our attack surface changed: the loop checks the impact.",
+} as const satisfies Record<CaseMisconfigurationWhy, string>;
+
 /**
  * One sentence: "Why now: a, b and c."; with no reason, the honest line when nothing matched yet
  * (scope addition 4: no asset, no score, no validation), else the fallback of the case type. Never empty.
@@ -121,9 +140,11 @@ function caseWhyNowSentence(
   reasons: readonly CaseWhyNowReason[],
   t: Translate,
   locale: string,
-  facts: { undetected: number; nothingMatched: boolean; factor: string; pir: string; match: CasePirMatch | null },
+  facts: { undetected: number; nothingMatched: boolean; factor: string; pir: string; match: CasePirMatch | null; found: CaseMisconfigurationWhy | null },
 ): string {
   if (reasons.length === 0) {
+    // Opened on something seen on our side, never "on intelligence alone", an asset matched or not (#6700).
+    if (facts.found) return t(MISCONFIGURATION_WHY[facts.found]);
     if (facts.nothingMatched) return t("Nothing matched on our assets yet and its relevance is not scored: opened on intelligence alone, the loop is still checking.");
     return t(WHY_NOW_FALLBACK[type]);
   }
@@ -248,6 +269,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
     factor: relevance?.decisive ? t_i18n(RELEVANCE_FACTOR_LABEL[relevance.decisive]) : "",
     pir: relevance?.pir?.name ?? "",
     match: casePirMatch(c),
+    found: caseMisconfigurationWhy(c),
   });
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();

@@ -404,6 +404,44 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe("A security control drifted on our assets: the loop checks the impact.");
   });
 
+  it.each([
+    ["internet_facing_asset", "A new internet-facing asset appeared: the loop checks what is reachable on it."],
+    ["public_address_asset", "A new asset with a public address appeared: the loop checks whether it is exposed."],
+    ["unknown_asset", "An asset that only runZero knows was found: the loop checks what it is."],
+    ["new_host", "A new host appeared on our attack surface: the loop checks whether it is exposed."],
+    ["new_port", "A new port was reported on our attack surface: the loop checks whether it is exposed."],
+    ["tls_change", "The encryption of a service on our attack surface changed: the loop checks the impact."],
+    [null, "Something changed on our attack surface: the loop checks whether it exposes us."],
+  ] as const)("an attack-surface change (%s) never says a control drifted, nor intelligence alone (#6700)", (surface_change, sentence) => {
+    const signal = { source: "signal", external_id: "s-1", open: true, name: "app.example.com", surface_change };
+    for (const asset_count of [0, 1]) {
+      const c = kase({
+        ...MISCONFIG,
+        remediation_kind: "close_exposure",
+        signal_types: ["surface_drift"],
+        primary_asset_count: 0,
+        asset_count,
+        validations: [],
+        scoping: null,
+        issues: [signal] as unknown as CtemCaseDetail["issues"],
+      });
+      const { unmount } = render(c);
+      expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(sentence);
+      unmount();
+    }
+  });
+
+  it.each([
+    ["new_exposure", "A new exposure was reported on our assets: the loop checks the impact."],
+    ["blind_spot", "Some of our assets are not fully visible to our tools: the loop checks what is missing."],
+    ["credential_leak", "A leaked credential was reported: the loop checks the impact."],
+    ["stale_asset", "An asset may no longer be in use: the loop checks what to do with it."],
+    ["mitigation_regression", "A security control drifted on our assets: the loop checks the impact."],
+  ])("a case opened on %s says so (#6700)", (path, sentence) => {
+    render(kase({ ...MISCONFIG, signal_types: [path], primary_asset_count: 0 }));
+    expect(screen.getByTestId("ctem-case-attention-why-now").textContent).toBe(sentence);
+  });
+
   it("a threat package named with an internal lead and a case id reads as the threat alone", () => {
     const c = kase({
       ...THREAT,

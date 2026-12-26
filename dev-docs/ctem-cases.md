@@ -1117,6 +1117,25 @@ explained. A single-platform answer draws the card as before.
   (`ctem_decision_retitle.refresh_open_decisions`). `update_ctem_case` `title`
   (with a `reason`) sets a title: a `title` event, old to new, and the open
   decisions retitled. Its words are kept.
+- New-asset title (#6700, `ctem_exposure_title`): a new asset is a reason to look,
+  never an exposure by itself. A `surface_drift` case opened on one (OpenAEV
+  `asset_created`, a `new_host` answering on nothing, an unknown runZero asset) is
+  titled on the asset name and on what was read:
+
+  | Read | Title |
+  |---|---|
+  | nothing open (`awaits_open_port` or `records_no_exposure`) | `Check new host <name>: no open port seen yet` |
+  | a port an active check read open | `Close the exposure of <name>: 443/tcp open` |
+  | an exposure a conclusive check proved, passive or not (`proves_exposure`, the rule of the case page), no port an active check read | `Close the exposure of <name>` |
+  | a port only a passive source reported, or an exposure only an inconclusive check reported | `Check new host <name>: 443/tcp reported, not confirmed by an active check` |
+
+  A host a source saw answering, a new port and a TLS change keep the general title.
+  `record_validation` retitles on a `failed` check (`open_ports` on the entry: the
+  port `control.ports` names, when it names one); the sweep's last step `titles`
+  (`retitle_open_drift_cases`, count `exposures_retitled`) retitles the open cases of
+  before and those a port finding reached. Only a platform title is replaced: built
+  again from the signal, or written by this module's own `title` event. A title
+  someone set, and those of `ctem_case_drift_declared`, are kept.
 - Device count of any title (#6683, `ctem_case_title_count`): a final
   `on <N> devices` follows the case, whoever wrote the title and whatever the
   remediation kind: `asset_count`, or `open_asset_count` on a coverage case.
@@ -2260,7 +2279,7 @@ block and the conversation goes on as an ordinary chat. No tool is added.
 | `list_ctem_case_header_texts` | #5284: the texts each case header draws, for every case the acting person sees, open and closed: `product_label`, `threat_package_name` (newest `threat_package` event), `evidence_read` (the open agent read) and `next_check_action` (the armed loop reminder's step), with `needs_rewrite` (the fields holding a UUID, an 8+ hex id, a `CTEM <id>:` or `CTEM threat package -` lead, a tool name or an internal loop step such as "collect the task result"); `only_needing` (default true), paging by `offset` / `next_offset` (max 50) (`services/ctem_case_header_rewrite.py`) |
 | `rewrite_ctem_case_header_texts` | #5284: rewrites those four texts on ONE case, nothing else; each value is clean header text of at most 200 characters (`ctem_case_header_text.rewrite_refusal`, else refused, nothing written). Each change is a `note` event "Header text rewritten: <field>" (old value in `from`, new in `to`), the audit. The label is the case column; the package name a new `threat_package` event repeating the newest one; the agent read is answered `reworded (#5284)` and reopened with the new text, its reader kept; the next-check text is the reminder payload's `waiting_for`, its `action` (the step the agent carries out) untouched (#6700). Refused on a case the person sees through a view right only |
 
-Header texts are clean where they are served too (#5284, `services/ctem_case_header_text.py`): `threat_package_of` serves the package name without an id or internal lead, `case_position` serves `evidence_read.what` and `.agent` cleaned (an internal step reads `what: null`), `ctem_case_stall.with_next_check` serves `next_check.action` cleaned (an internal step reads `null`). A stored value (`VALUE_WORDS`: `not_exposed`, `waiting_decision`) is written in words; any other snake_case word is a tool or a field, and its sentence is dropped whole with what follows it, never cut inside, since the rest could say the opposite (#6700). One list of texts holds both guards: `frontend/tests_e2e/fixtures/case-header-texts.json`. The frontend draws them through the same guard (`case-header-text.ts`), cuts a list of more than three names to two and "N more", and the why card always says why now (`case-why.ts` `caseWhyNowReasons`: exploited from KEV, likely exploited from EPSS 10% or more, exposure proven, relevant above the bar, primary assets, SLA past or within 3 days, never an indicative SLA; with none, the reason the case type stands for). Existing cases are fixed by the CTEM orchestrator with the two tools above, never by a data migration.
+Header texts are clean where they are served too (#5284, `services/ctem_case_header_text.py`): `threat_package_of` serves the package name without an id or internal lead, `case_position` serves `evidence_read.what` and `.agent` cleaned (an internal step reads `what: null`), `ctem_case_stall.with_next_check` serves `next_check.action` cleaned (an internal step reads `null`). A stored value (`VALUE_WORDS`: `not_exposed`, `waiting_decision`) is written in words; any other snake_case word is a tool or a field, and its sentence is dropped whole with what follows it, never cut inside, since the rest could say the opposite (#6700). One list of texts holds both guards: `frontend/tests_e2e/fixtures/case-header-texts.json`. The frontend draws them through the same guard (`case-header-text.ts`), cuts a list of more than three names to two and "N more", and the why card always says why now (`case-why.ts` `caseWhyNowReasons`: exploited from KEV, likely exploited from EPSS 10% or more, exposure proven, relevant above the bar, primary assets, SLA past or within 3 days, never an indicative SLA; with none, the reason the case type stands for, and for a misconfiguration the reason of its trigger path: only `control_decay` and `mitigation_regression` say a control drifted, #6700. On `surface_drift` the sentence follows `surface_change`, served on each signal issue by `ctem_cases_view.surface_change`: `internet_facing_asset`, `public_address_asset`, `unknown_asset`, `new_host`, `new_port`, `tls_change`, null when the signal does not say). Existing cases are fixed by the CTEM orchestrator with the two tools above, never by a data migration.
 
 Product spelling (#2037): an upgrade key of the same version whose product matches an open case's key once the vendor is set apart (`upgrade:-/minio@latest` and `upgrade:minio/minio@latest`, `upgrade:-/microsoft windows@latest` and `upgrade:microsoft/windows@latest`) joins that open case and adds its key there, in the recompute (`ctem_cases.same_product_key`, `_alias_owner`) and when a signal looks for its case (`ctem_case_loop._open_case_for_key`). Two known vendors that differ, two vendor-less names that differ, or another version never match; a closed case never takes an alias.
 
