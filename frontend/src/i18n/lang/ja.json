@@ -20223,6 +20223,8 @@
   "The signals of this case could not be read.": "このケースのシグナルを読み取れませんでした。",
   "See the loop trace": "ループのトレースを見る",
   "A signal joined the case": "シグナルがケースに追加されました",
+  "Seen again, the case stays closed": "再度検出されましたが、ケースはクローズ済みのままです",
+  "Seen again, the risk stays accepted": "再度検出されましたが、リスクは受容されたままです",
   "Recorded a validation": "検証を記録しました",
   "Escalated: SLA breached": "エスカレーション: SLA 超過",
   "Stalled: waiting on nobody": "停滞: 誰も対応していません",
