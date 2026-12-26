@@ -35,8 +35,14 @@ from sqlalchemy import String, any_, bindparam, literal, select, union
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_version_verdict as versions_of
-from app.services.ctem_fixed_version import names_macos
+from app.services.ctem_fixed_version import (
+    MACOS_BELOW_FIX,
+    MACOS_FIXED,
+    macos_device_status,
+    macos_status,
+    macos_versions,
+    names_macos,
+)
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
 SOURCE_ORDER: tuple[str, ...] = ("manual", "rule", "opencrq")
@@ -788,13 +794,6 @@ def is_os_reference(product: str) -> bool:
             text = text[len(vendor) :]
             break
     return any(text.startswith(head + " ") for head in _OS_REFERENCE_HEADS)
-
-
-@lru_cache(maxsize=65536)
-def is_operating_system(product: str | None) -> bool:
-    """Whether *product* names an operating system, one release of it or the family (``Windows``)."""
-    family = software_family(str(product or ""))
-    return bool(family) and (is_family_word(family) or is_os_reference(family))
 
 
 def contains_name(p: str, r: str) -> bool:
@@ -1684,10 +1683,11 @@ class PrimaryAssetIndex:
         keys: list[str] | None = None,
         *,
         keys_only: bool = False,
-        fixed_version: Fixes = None,
+        fixed_version: str | Sequence[str] | None = None,
         titles_by_word: bool = True,
         cves: Sequence[str] | None = None,
         running_versions: Sequence[str] | None = None,
+        macos_fixes: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1711,12 +1711,14 @@ class PrimaryAssetIndex:
         #6558: ``software``, ``reference``, ``match`` and ``asset`` are the installed row and the asset the version
         verdict comes from (:meth:`_cited_label`), never the first one met. *running_versions* (what the signal says
         runs) only chooses the row to cite when several match: it never verifies a hop.
-        #6609: a reference to macOS is compared on the device's OS version. A Mac at or above the fix of its release
-        line gives a hop ``version_not_affected``; a Windows device at its fix still gives none (#4282).
-        #6750: *fixed_version* is a :class:`FlawVersions` when the fixes and ranges keep the product they are of.
+        #6609: a reference to macOS is compared on the device's OS version with *macos_fixes*, the fixes of macOS
+        alone (``None``: *fixed_version*; empty: none is known). A Mac at or above the fix of its release line
+        gives a hop ``version_not_affected``; a Windows device at its fix still gives none (#4282).
         """
         if not self.reachers:
             return []
+        from app.services.ctem_case_versions import os_family_of
+
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
         # The specific references first, so a device matched by both reports the specific one.
@@ -1727,7 +1729,7 @@ class PrimaryAssetIndex:
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
             macos = names_macos(matched)
-            fixes = fixed_version
+            fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
             named = id(reacher) in named_assets
             fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
             fixed_build = fixed_os and named
@@ -1750,6 +1752,9 @@ class PrimaryAssetIndex:
             if not basis and versionable and not fixed_os and (only_macos or not macos):
                 basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
             verified = bool(basis)
+            if family and verified and not os_family_of(label):
+                # #6757: the device's OS build verified the family, never an installed product whose name holds its word.
+                label = matched
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = not verified and (
@@ -1850,8 +1855,9 @@ class PrimaryAssetIndex:
         *,
         keys_only: bool = False,
         titles_by_word: bool = True,
-        fixed_version: Fixes = None,
+        fixed_version: str | Sequence[str] | None = None,
         cves: Sequence[str] | None = None,
+        macos_fixes: Sequence[str] | None = None,
     ) -> dict[str, dict[str, int]]:
         """Per primary asset key, how many inventory assets reach it: ``{assets, direct, via_group}``.
 
@@ -1862,7 +1868,7 @@ class PrimaryAssetIndex:
         #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
         counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
         #6609: a Mac at or above the fix of its line counts in ``not_affected``, the hop :meth:`reach` marks so.
-        *cves* as :meth:`reach`.
+        *cves* and *macos_fixes* as :meth:`reach`.
         #6610: a device *keys* name counts in ``assets``, or in ``family_only`` when its OS is at or above the fix.
         """
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
@@ -1872,7 +1878,7 @@ class PrimaryAssetIndex:
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
             macos = names_macos(matched)
-            fixes = fixed_version
+            fixes = macos_fixes if macos and macos_fixes is not None else fixed_version
             named = id(reacher) in named_assets
             fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
             if fixed_os and not macos and not named:
@@ -1953,7 +1959,7 @@ def generic_refs(software: list[str]) -> frozenset[str]:
     return frozenset(out)
 
 
-def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
+def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:
     """Whether *reacher* runs software *ref* from an installed row that reports its version (#2628).
 
     A bare family reference (``Windows``) names no product to version: it is verified only by
@@ -2013,7 +2019,7 @@ def os_builds_of(fields: dict[str, Any]) -> set[str]:
             continue
         if macos:
             if name == "os_version":
-                out.add(text)
+                out.update(macos_versions([text]))
         else:
             out.update(_OS_BUILD.findall(text))
     return out
@@ -2026,49 +2032,76 @@ def _field_text(value: Any) -> str:
     return str(value if value is not None else "").strip()
 
 
-def os_at_fix(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
+def _release_line(version: str) -> tuple[str, ...]:
+    """The release line of an OS build: its first three numbers (``10.0.17763`` of ``10.0.17763.9487``)."""
+    return tuple(_release_tokens(version)[:3])
+
+
+def os_at_fix(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:
     """Whether *ref* is an operating system and *reacher* reports it at or above the CVE's fix of its line.
 
     A bare OS family (#4282), or macOS named by its word or its CPE (#6609).
     """
+    if names_macos(ref):
+        return macos_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
     return family_build_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
 
 
-def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> str:
-    """How a reference to the device's own operating system stands on the version *reacher* reports (#4282, #6609).
+def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How a bare OS family reference (``Windows``) stands on *reacher*'s reported OS build (#4282).
 
-    A bare family (``Windows``) or macOS, its CPE included, whose installed rows report the version too. ``below_fix``
-    when one version is below the fix of its line, :data:`BUILD_FIXED` when every one is at or above it, ``""`` when
-    nothing is known. With no fix nor range known, an exact affected version the device runs is ``exact``.
+    Each full build the device reports is compared with the CVE's fix of the same release line
+    (``10.0.17763.9000`` with ``10.0.17763.9487``, never with ``10.0.20348.5870``): ``below_fix``
+    when one is below it, :data:`BUILD_FIXED` when every build on a fixed line is at or above its fix,
+    ``""`` when nothing is known (no build reported, no fix of its line).
     """
-    macos = names_macos(ref)
-    if not ref or not (macos or is_family_word(ref)):
+    from app.services.ctem_fixed_version import compare_versions
+
+    if not ref or not is_family_word(ref):
         return ""
+    if names_macos(ref):
+        # #6609: the release line of macOS is its major number, never the three numbers of a Windows build.
+        return macos_basis(reacher, ref, fixed_version=fixed_version)
+    if not reacher.os_builds:
+        return ""
+    fixes = _fix_list(fixed_version)
+    compared = False
+    for build in sorted(reacher.os_builds):
+        line = _release_line(build)
+        same = [f for f in fixes if len(line) == 3 and _release_line(f) == line]
+        for fix in same:
+            cmp = compare_versions(build, fix)
+            if cmp is None:
+                continue
+            if cmp < 0:
+                return "below_fix"
+            compared = True
+    return BUILD_FIXED if compared else ""
+
+
+def macos_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How a reference to macOS (``macOS``, its CPE) stands on the OS version *reacher* reports (#6609).
+
+    The versions its records and its macOS software rows report are compared with the CVE's fix of the same
+    major number: ``below_fix``, :data:`BUILD_FIXED`, or ``""`` when nothing is known (no version read, no fix
+    of its line, an incomplete version the missing number of which decides). With no such fix, an exact affected
+    version of the reference the device runs is ``exact``.
+    """
     running = set(reacher.os_builds)
-    if macos:
-        for label in reacher.versioned:
-            if names_macos(label):
-                running |= reacher.versions.get(label, set())
-    return _own_os_basis(running, ref, flaw_versions(fixed_version))
+    for label in reacher.versioned:
+        if names_macos(label):
+            running |= reacher.versions.get(label, set())
+    status = macos_device_status(running, _fix_list(fixed_version))
+    if status:
+        return "below_fix" if status == MACOS_BELOW_FIX else BUILD_FIXED
+    bounds = reference_versions(ref)
+    if not bounds or not all(op in {"=", "=="} for op, _ in bounds):
+        return ""
+    runs = any(all(_satisfies(v, op, version) for op, version in bounds) for v in macos_versions(running))
+    return "exact" if runs else ""
 
 
-def _own_os_basis(running: Iterable[str], ref: str, flaw: FlawVersions) -> str:
-    fixes, ranges, partial = flaw.of(ref)
-    reported = versions_of.complete_first(sorted(running))
-    if not versions_of.parts_of(fixes) and not ranges:
-        bounds = reference_versions(ref)
-        if not bounds or not all(op in {"=", "=="} for op, _ in bounds):
-            return ""
-        return "exact" if any(all(_satisfies(v, op, want) for op, want in bounds) for v in reported) else ""
-    states = {
-        versions_of.system_reading(versions_of.verdict(v, fixes, ranges=ranges, partial=partial), v) for v in reported
-    }
-    if versions_of.BELOW in states:
-        return "below_fix"
-    return BUILD_FIXED if states and versions_of.UNKNOWN not in states else ""
-
-
-def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> str:
+def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
     """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162).
 
     #4282: a bare OS family reference is verified only by the device's OS build below the fix of its line.
@@ -2077,16 +2110,19 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = 
 
 
 def proven_rows(
-    reacher: Reacher, ref: str, *, fixed_version: Fixes = None
+    reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> tuple[str, list[str]]:
     """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
 
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
     #6609: nor for macOS itself, named by a CPE or not: the device's OS version decides.
     """
-    if ref and (names_macos(ref) or is_family_word(ref)):
-        basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
+    if names_macos(ref):
+        basis = macos_basis(reacher, ref, fixed_version=fixed_version)
         return (basis if basis != BUILD_FIXED else ""), []
+    if ref and is_family_word(ref):
+        basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
+        return (basis if basis == "below_fix" else ""), []
     if not ref or is_generic_word(ref):
         return "", []
     # #5309: a version is compared only on a label that carries the reference's product name.
@@ -2109,7 +2145,7 @@ def proven_rows(
 
 
 def finding_version_basis(
-    reacher: Reacher, cves: Iterable[str], *, fixed_version: Fixes = None, ref: str = ""
+    reacher: Reacher, cves: Iterable[str], *, fixed_version: str | Sequence[str] | None = None, ref: str = ""
 ) -> str:
     """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
 
@@ -2118,8 +2154,7 @@ def finding_version_basis(
     above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
     #6609: *ref* an operating system compares the OS version of the finding with the fix of its release line.
     """
-    flaw = flaw_versions(fixed_version)
-    if not reacher.cve_versions or not flaw.known(ref):
+    if not reacher.cve_versions or not _fix_list(fixed_version):
         return ""
     macos, family = names_macos(ref), is_family_word(ref)
     for cve in cves:
@@ -2127,13 +2162,13 @@ def finding_version_basis(
         if versions and family and not macos:
             # A bare family compares full OS builds only: the finding may be on another product of the CVE.
             versions = {v for v in versions if _OS_BUILD.fullmatch(v)}
-        if versions and below_fix(versions, flaw, ref=ref):
+        if versions and below_fix(versions, fixed_version, os_lines=family, macos=macos):
             return "below_fix"
     return ""
 
 
 def running_version_not_affected(
-    reacher: Reacher, ref: str, *, fixed_version: Fixes = None
+    reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> bool:
     """Whether every version *reacher* reports for the labels *ref* names is proven not affected (#5238).
 
@@ -2144,7 +2179,7 @@ def running_version_not_affected(
     (unknown, never not affected). #6609: a macOS reference is read on the device's OS version.
     """
     if names_macos(ref):
-        return os_at_fix(reacher, ref, fixed_version=fixed_version)
+        return macos_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
     if not ref or is_family_word(ref) or is_generic_word(ref):
         return False
     labels = [
@@ -2169,39 +2204,44 @@ def running_version_not_affected(
 
 
 def versions_not_affected(
-    installed: Iterable[str], ref: str, *, fixed_version: Fixes = None
+    installed: Iterable[str], ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> bool:
     """Whether every *installed* version is proven outside what *ref* and the CVE's fix name (#5238, pure).
 
     A range reference (``< 2.4.1``, ``>= 1.0, < 1.3``): every version compares with each bound and none
     satisfies them all. A reference naming no version, or exact versions only: every version compares
-    with the fixes and ranges of the CVE (#6750, :meth:`FlawVersions.reading`) and none is below nor unknown. With no
-    fix nor range known, an exact or versionless reference proves nothing: ``False``.
+    with the fix of its branch and none is below it (:func:`below_fix`). With no fix known, an exact or
+    versionless reference proves nothing: ``False``.
     """
     from app.services.ctem_fixed_version import compare_versions
 
     versions = [str(v).strip() for v in installed if str(v or "").strip()]
     if not versions:
         return False
-    flaw = flaw_versions(fixed_version)
-    if names_macos(ref) and flaw.known(ref):
-        return _own_os_basis(versions, ref, flaw) == BUILD_FIXED
+    if names_macos(ref) and _fix_list(fixed_version):
+        # #6609: at or above the fix of its own major number; a version on a line no fix names is unknown.
+        return macos_device_status(versions, _fix_list(fixed_version)) == MACOS_FIXED
     bounds = reference_versions(ref)
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
         for v in versions:
-            if any(
-                compare_versions(v, version) is None or versions_of.other_scale(v, version) for _op, version in bounds
-            ):
+            if any(compare_versions(v, version) is None for _op, version in bounds):
                 return False
             if all(_satisfies(v, op, version) for op, version in bounds):
                 return False
         return True
-    if not flaw.known(ref):
+    fixes = _fix_list(fixed_version)
+    if not fixes:
         return False
-    # An exact affected version the asset runs is affected, whatever the fix says.
-    if bounds is not None and any(all(_satisfies(v, op, version) for op, version in bounds) for v in versions):
-        return False
-    return all(flaw.reading(ref, v) in {versions_of.FIXED, versions_of.NOT_AFFECTED} for v in versions)
+    for v in versions:
+        # An exact affected version the asset runs is affected, whatever the fix says.
+        if bounds is not None and all(_satisfies(v, op, version) for op, version in bounds):
+            return False
+        if not any(compare_versions(v, fix) is not None for fix in fixes):
+            return False
+    # #5792: an OS build on a line the OS reference does not name runs another release: not affected.
+    lines = os_reference_lines(ref)
+    kept = _on_lines(versions, lines) if bounds is not None else versions
+    return not below_fix(kept, fixes, os_lines=lines is not None)
 
 
 def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
@@ -2261,7 +2301,7 @@ def _satisfies(installed: str, op: str, version: str) -> bool:
 
 
 def version_in_reference(
-    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None
+    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> bool:
     """Whether :func:`version_basis` verifies one *installed* version of *label* against *ref*."""
     return bool(version_basis(label, installed, ref, fixed_version=fixed_version))
@@ -2274,7 +2314,7 @@ VERSION_BASES: tuple[str, ...] = ("exact", "range", "below_fix", "release_named"
 
 
 def version_basis(
-    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None
+    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> str:
     """How one *installed* version of *label* is the version or in the range *ref* names (#2711 reopened, #3162).
 
@@ -2283,33 +2323,49 @@ def version_basis(
     #2747: a reference that names no version (``Firefox``, ``nginx_plus``) is verified only against
     the CVE's *fixed_version*: an installed version below it. With no fixed version known, nothing
     is compared, so nothing is verified (a KEV CVE never opens a P1 case on a version nobody placed).
-    With none, a label that names the reference's version itself (``Microsoft SharePoint Server 2019`` for
+    A label that names the reference's version itself (``Microsoft SharePoint Server 2019`` for
     ``SharePoint Server 2019``) is the release named. *installed* ``None``: no version read for the label.
     """
     bounds = reference_versions(ref)
-    flaw = flaw_versions(fixed_version)
-    known = flaw.known(ref)
-    if bounds is None and not known:
-        return ""
+    from_fix = bounds is None
+    # #5792: an OS reference compares an OS build only with the fix of its own release line.
+    lines = os_reference_lines(ref)
+    macos = names_macos(ref)
+    os_lines = lines is not None or macos
+    if macos and installed is not None:
+        # #6609: a version at or above the fix of its line is fixed, whatever release the reference names.
+        known = _fix_list(fixed_version)
+        installed = [v for v in macos_versions(installed) if macos_status(v, known) != MACOS_FIXED]
+        if not installed:
+            return ""
+    if bounds is None:
+        fixes = _fix_list(fixed_version)
+        if not fixes:
+            return ""
+        if len(fixes) > 1 or os_lines:
+            # #2777: one fix per release branch (``2.43.7 ... 2.50.1``): each installed version is
+            # compared with the fix of its own branch, never with the smallest fix of all.
+            # #5792: an OS build is compared with the fix of its own release line, even a single fix.
+            if installed is None:
+                return "unread"
+            return "below_fix" if below_fix(installed, fixes, os_lines=os_lines, macos=macos) else ""
+        bounds = (("<", fixes[0]),)
     if installed is None:
         return "unread"
-    versions = [str(v) for v in installed]
-    named = bounds is not None and any(op not in {"=", "=="} for op, _ in bounds)
-    runs = [v for v in versions if bounds and all(_satisfies(v, op, version) for op, version in bounds)]
-    if named:
-        # A range the reference itself states decides, on one numbering only.
-        same = [v for v in runs if not any(versions_of.other_scale(v, version) for _op, version in bounds or ())]
-        return "range" if same else ""
-    if known:
-        # #6750: the version a reference or a label names is a release, not a patch level: the comparison decides.
-        if names_macos(ref):
-            return "below_fix" if _own_os_basis(versions, ref, flaw) == "below_fix" else ""
-        below = [v for v in versions if flaw.reading(ref, v) == versions_of.BELOW]
-        # #3044, #3162: an old exact reference nothing runs says nothing of the running version: ``below_fix`` says so.
-        return ("exact" if any(v in runs for v in below) else "below_fix") if below else ""
-    if bounds is not None and len(bounds) == 1 and _label_is_release(label, bounds[0][1]):
+    exact = all(op in {"=", "=="} for op, _ in bounds)
+    if len(bounds) == 1 and bounds[0][0] == "=" and _label_is_release(label, bounds[0][1]):
         return "release_named"
-    return "exact" if runs else ""
+    if any(all(_satisfies(str(v), op, version) for op, version in bounds) for v in installed):
+        return "below_fix" if from_fix else ("exact" if exact else "range")
+    # #3044: a reference naming exact versions only (an old affected-version CPE such as
+    # ``google chrome 6.0.425.0``) that no installed version matches says nothing of the running
+    # one: with the CVE's fix known, an installed version below it is the affected version.
+    # #3162: the hop says so (``below_fix``), never as a match of the old reference's version.
+    # #5792: an OS reference that names a release line (``10.0.17763.0``, ``Version 1809``) does say
+    # something: a build on another line does not run the referenced release, so it is never compared.
+    if exact and below_fix(_on_lines(installed, lines), fixed_version, os_lines=os_lines, macos=macos):
+        return "below_fix"
+    return ""
 
 
 def _label_is_release(label: str, version: str) -> bool:
@@ -2322,137 +2378,144 @@ def _label_is_release(label: str, version: str) -> bool:
     return contains_word(version.lower(), label_before_for(str(label or "")).lower())
 
 
-def below_fix(installed: Iterable[str], fixed_version: Fixes, *, ref: str = "") -> bool:
-    """Whether one *installed* version is below the fix of its own release line (#2747, #2777, #6750).
+#: #5792: the build of each Windows release id (``1809`` is ``10.0.17763``), per OS product. Windows 10 and
+#: Windows 11 share ``21h2`` and ``22h2`` on different builds, so the product decides.
+_WINDOWS_RELEASE_BUILDS: dict[str, dict[str, str]] = {
+    "windows 10": {
+        "1507": "10.0.10240",
+        "1511": "10.0.10586",
+        "1607": "10.0.14393",
+        "1703": "10.0.15063",
+        "1709": "10.0.16299",
+        "1803": "10.0.17134",
+        "1809": "10.0.17763",
+        "1903": "10.0.18362",
+        "1909": "10.0.18363",
+        "2004": "10.0.19041",
+        "20h2": "10.0.19042",
+        "21h1": "10.0.19043",
+        "21h2": "10.0.19044",
+        "22h2": "10.0.19045",
+    },
+    "windows 11": {
+        "21h2": "10.0.22000",
+        "22h2": "10.0.22621",
+        "23h2": "10.0.22631",
+        "24h2": "10.0.26100",
+    },
+}
+_RELEASE_ID_AFTER_VERSION = re.compile(r"\bversion\s+(\d{4}|\d{2}h\d)\b")
 
-    *ref* is the reference the versions are compared for: its own fixes and ranges alone count.
+
+def os_reference_lines(ref: str) -> set[tuple[str, ...]] | None:
+    """The OS release lines an OS reference names (#5792), ``None`` when *ref* is no OS reference.
+
+    A line is the first three numbers of a build: an exact build the reference closes with
+    (``Windows 10 Version 1809 10.0.17763.0`` is ``10.0.17763``) or a Windows release id after
+    ``version`` (``Version 1809``, ``Version 22H2``) mapped to its build. ``set()``: an OS reference
+    that names no line (``Windows 10``, a bare family ``Windows``).
     """
-    flaw = flaw_versions(fixed_version)
-    if ref and (names_macos(ref) or is_family_word(ref)):
-        return _own_os_basis(installed, ref, flaw) == "below_fix"
-    return any(flaw.reading(ref, str(v)) == versions_of.BELOW for v in installed)
+    text = str(ref or "").strip()
+    if not text or text.lower().startswith("cpe:"):
+        return None
+    family = software_family(text)
+    if not (is_os_reference(family) or is_family_word(family)):
+        return None
+    lines: set[tuple[str, ...]] = set()
+    for _op, version in reference_versions(text) or ():
+        if _OS_BUILD.fullmatch(version):
+            lines.add(_release_line(version))
+    product = family.removeprefix("microsoft ")
+    for release in _RELEASE_ID_AFTER_VERSION.findall(text.lower()):
+        build = _WINDOWS_RELEASE_BUILDS.get(product, {}).get(release)
+        if build:
+            lines.add(tuple(build.split(".")))
+    return lines
 
 
-@dataclass(frozen=True)
-class FlawVersions:
-    """The versions the sources state on one flaw, each with the product it is of (#6750).
+def _on_lines(installed: Iterable[str], lines: set[tuple[str, ...]] | None) -> list[str]:
+    """The *installed* versions an OS reference's release *lines* keep (#5792): every one when it names none.
 
-    *fixes* are every fix known, *named* the ``(product, fix)`` pairs of those a source names the product of, *ranges*
-    the ``(name, version)`` of the affected Software (:func:`ctem_version_verdict.stated_ranges`). *software* are the
-    references of the signal: they say which other products the flaw is in.
+    An OS build on another line does not run the referenced release; a version that is no OS build is kept.
     """
-
-    fixes: tuple[str, ...] = ()
-    named: tuple[tuple[str, str], ...] = ()
-    ranges: tuple[tuple[str, str], ...] = ()
-    software: tuple[str, ...] = ()
-    _read: dict[str, Stated] = field(default_factory=dict, compare=False, repr=False)
-
-    def of(self, ref: str) -> Stated:
-        """``(fixes, ranges per product, partial)`` that speak of *ref*; read once per reference.
-
-        *partial*: *ref* covers several of the products (``Windows`` for each of its releases), so a range may be the
-        one of another. With no fix known, the version a range ends before is one.
-        """
-        held = self._read.get(ref)
-        if held is None:
-            held = self._read[ref] = self._of(ref)
-        return held
-
-    def _of(self, ref: str) -> Stated:
-        stated: dict[str, list[str]] = {}
-        for name, version in self.ranges:
-            product, texts = versions_of.stated_ranges(name, version)
-            if texts:
-                stated.setdefault(product, []).extend(t for t in texts if t not in stated.get(product, ()))
-        own, partial = _own_products(ref, list(stated)) if ref else ([], False)
-        ranges = {p: stated[p] for p in own}
-        fixes = self._fixes(ref) or versions_of.range_ends(ranges)
-        return tuple(fixes), ranges, partial
-
-    def _fixes(self, ref: str) -> list[str]:
-        if not ref or not (self.named or self.software):
-            return list(self.fixes)
-        products = list(dict.fromkeys(p for p, _fix in self.named))
-        own = set(_own_products(ref, products)[0])
-        if own:
-            return list(dict.fromkeys(fix for p, fix in self.named if p in own))
-        # A fix of another product the flaw is in says nothing of this one.
-        system = names_macos(ref) or is_family_word(ref)
-        elsewhere = [r for r in self.software if r != ref]
-        others = {p for p in products if system or any(_own_products(r, [p])[0] for r in elsewhere)}
-        taken = {fix for p, fix in self.named if p in others}
-        left = [fix for fix in self.fixes if fix not in taken]
-        if system and any(_product_key(r) != _product_key(ref) for r in elsewhere):
-            # #6609: a fix that names no product may be the one of an application: only a build is an OS's own.
-            left = [fix for fix in left if versions_of.on_a_build(fix)]
-        return left
-
-    def known(self, ref: str) -> bool:
-        """Whether a fix or a range that reads as a version speaks of *ref*."""
-        fixes, ranges, _partial = self.of(ref)
-        return bool(ranges or versions_of.parts_of(fixes))
-
-    def reading(self, ref: str, version: str) -> str:
-        """How *version* stands on the flaw for *ref*: the statuses of :mod:`ctem_version_verdict` (pure)."""
-        fixes, ranges, partial = self.of(ref)
-        system = is_operating_system(ref)
-        builds = [v for _op, v in reference_versions(ref) or () if versions_of.on_a_build(v)] if system else []
-        if builds and all(versions_of.on_another_build(version, b) for b in builds):
-            # #5792: a device on another build does not run the release the reference names.
-            return versions_of.NOT_AFFECTED
-        release = bool(builds) or (not partial and versions_of.names_release(ranges))
-        said = versions_of.verdict(version, fixes, ranges=ranges, partial=partial)
-        return versions_of.gate_reading(said, version, fixes, system=system, release=release)
+    versions = [str(v) for v in installed]
+    if not lines:
+        return versions
+    return [v for v in versions if not _OS_BUILD.fullmatch(v.strip()) or _release_line(v) in lines]
 
 
-type Stated = tuple[tuple[str, ...], dict[str, list[str]], bool]
-#: What a version is compared with: a fix, the fixes, or the fixes and ranges with their products.
-type Fixes = str | Sequence[str] | FlawVersions | None
+def below_fix(
+    installed: Iterable[str],
+    fixed_version: str | Sequence[str] | None,
+    *,
+    os_lines: bool = False,
+    macos: bool = False,
+) -> bool:
+    """Whether one *installed* version is below the CVE's fix (#2747), each branch on its own fix (#2777).
 
-
-def flaw_versions(fixed_version: Fixes) -> FlawVersions:
-    """*fixed_version* as a :class:`FlawVersions`: a bare fix or list names no product."""
-    return fixed_version if isinstance(fixed_version, FlawVersions) else FlawVersions(tuple(_fix_list(fixed_version)))
-
-
-def _product_key(name: str) -> str:
-    """The words *name* gives a product, its release kept: the products of one flaw are told apart by it."""
-    if names_macos(name):
-        return "macos"
-    text = str(name or "").strip()
-    return software_family(text) if text.lower().startswith("cpe:") else " ".join(_TOKEN.findall(text.lower()))
-
-
-def _own_products(ref: str, products: list[str]) -> tuple[list[str], bool]:
-    """``(products, partial)``: those of *products* that *ref* names, and whether it covers several of them.
-
-    The same name first, its release included (``Windows 10 Version 1809``). Else the products *ref* covers
-    (``Windows 10`` for each of its releases), else the one it is a longer name of.
+    #5792 *os_lines* (an OS reference): an OS build (four dotted numbers) is compared only with the fix of
+    its own three-number release line (``10.0.17763.6000`` with ``10.0.17763.7000``); a build on a line no
+    fix names (``10.0.19045.5371``) is not below the fix. Other versions keep the branch rule.
+    #6609 *macos* (a macOS reference): each version is compared with the fix of its own major number.
     """
-    if not products:
-        return [], False
-    keys = {_product_key(ref), _product_key(versions_of.stated_ranges(ref, "*")[0])}
-    same = [p for p in products if _product_key(p) in keys]
-    family = software_family(ref)
-    wide = is_family_word(family) or (is_os_reference(family) and family in keys)
-    if same and not wide:
-        return same, False
-    sharing = [p for p in products if _shares_word(ref, p)]
-    covered = [p for p in sharing if p in same or names_product(ref, p)]
-    if covered:
-        return covered, len({_product_key(p) for p in covered}) > 1 or not same
-    return [p for p in sharing if names_product(p, ref)], False
+    from app.services.ctem_fixed_version import compare_versions
+
+    fixes = _fix_list(fixed_version)
+    if not fixes:
+        return False
+    if macos:
+        return macos_device_status(installed, fixes) == MACOS_BELOW_FIX
+    if os_lines:
+        builds = [str(v).strip() for v in installed]
+        others = [v for v in builds if not _OS_BUILD.fullmatch(v)]
+        if any(_below_line_fix(v, fixes) for v in builds if _OS_BUILD.fullmatch(v)):
+            return True
+        return bool(others) and below_fix(others, fixes)
+    if len(fixes) > 1:
+        return any(below_branch_fix(str(v), fixes) for v in installed)
+    return any((compare_versions(str(v), fixes[0]) or 0) < 0 for v in installed)
 
 
-def _shares_word(ref: str, product: str) -> bool:
-    return not set(_TOKEN.findall(ref.lower().replace("_", " "))).isdisjoint(_TOKEN.findall(product.lower()))
+def _below_line_fix(build: str, fixes: Sequence[str]) -> bool:
+    """Whether OS *build* is below the fix of its own release line (#5792, as :func:`family_build_basis`)."""
+    from app.services.ctem_fixed_version import compare_versions
+
+    line = _release_line(build)
+    same = [f for f in fixes if _OS_BUILD.fullmatch(f) and _release_line(f) == line]
+    return any((compare_versions(build, f) or 0) < 0 for f in same)
 
 
 def _fix_list(fixed_version: Any) -> list[str]:
     """The fixed versions *fixed_version* holds: one string, or a list of one fix per branch (#2777)."""
     values = fixed_version if isinstance(fixed_version, (list, tuple)) else [fixed_version]
     return list(dict.fromkeys(str(v).strip() for v in values if str(v or "").strip()))
+
+
+def below_branch_fix(installed: str, fixes: Iterable[str]) -> bool:
+    """Whether *installed* is below the fix of its release branch (#2777).
+
+    The branch is the longest leading run of release numbers *installed* shares with a fix
+    (``2.45.1`` is on the ``2.45`` branch of ``2.45.4``). With no fix of its branch, it is
+    affected only when it is below every fix (an older branch nobody fixed); above them, fixed.
+    """
+    from app.services.ctem_fixed_version import compare_versions
+
+    have = _release_tokens(installed)
+    known = [f for f in fixes if compare_versions(installed, f) is not None]
+    if not have or not known:
+        return False
+
+    def shared(fix: str) -> int:
+        want, n = _release_tokens(fix), 0
+        while n < min(len(want), len(have)) - 1 and want[n] == have[n]:
+            n += 1
+        return n
+
+    best = max(shared(f) for f in known)
+    if best >= 2:
+        branch = [f for f in known if shared(f) == best]
+        return any((compare_versions(installed, f) or 0) < 0 for f in branch)
+    return all((compare_versions(installed, f) or 0) < 0 for f in known)
 
 
 #: Versions an installed software row stores when the source reported none.

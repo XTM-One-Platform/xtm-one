@@ -16,7 +16,8 @@ way its page reads it and decides, rules only:
   the case's products on it (``product_not_seen``), under the fix map's names nor under
   the names the scope gate verified (:mod:`app.services.ctem_case_gate_products`, #6661),
   while its own signal reports no running version (#6264), or reads it on or above the
-  fix (``status`` ``fixed``);
+  fix (``status`` ``fixed``). An asset the inventory lists no software on is not such a
+  member (#6772): nothing was read there, so it is ``stale`` or exposed;
 - a member is ``stale`` when the inventory holds its asset, no product reading
   dates it, and no source has seen it for more than the organization's
   ``attack_surface.stale_after_days``, with no live record of the same device id
@@ -101,6 +102,8 @@ class Verdict:
     newest_at: datetime | None = None
     #: The other names the case gives it (#6688).
     aliases: tuple[str, ...] = ()
+    #: Exposed only because the inventory lists no software on it (#6772): unknown, not proven.
+    never_read: bool = False
 
 
 def _aware(value: Any) -> datetime | None:
@@ -165,11 +168,12 @@ def member_verdict(
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
     # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
-    if row.get("moved_past"):
+    if row.get("moved_past") and not row.get("affected_no_fix"):
         line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id)
-    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it.
-    settled = row.get("settled_by_current") if not windows_gap(row) else None
+    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it. #6757: never
+    # while a product the gate proved affected has no fix on the case.
+    settled = row.get("settled_by_current") if not (windows_gap(row) or row.get("affected_no_fix")) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
@@ -178,8 +182,10 @@ def member_verdict(
     limit = now - timedelta(days=stale_days)
     if unread and last is not None and last[1] < limit and asset_id not in set(live):
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
-    read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
-    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
+    never_read = unread and row.get("unread_reason") == "no_software_listed"
+    unknown = "no software listed in the inventory" if never_read else "version not read"
+    read = status or (f"version {signal_version} read by its signal" if signal_version else unknown)
+    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", never_read=never_read)
 
 
 def windows_gap(row: Mapping[str, Any]) -> bool:
@@ -283,10 +289,9 @@ async def close_hold(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_not_relevant_close as not_relevant
-    from app.services.ctem_case_asset_table import _device_build
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_close_decision import not_relevant_answer
-    from app.services.ctem_fixed_version import compare_versions
+    from app.services.ctem_fixed_version import compare_versions, windows_build
     from app.services.ctem_version_match import validated_versions
 
     found = not_relevant.holds_of(case, rows, now=now)
@@ -295,20 +300,20 @@ async def close_hold(
     read = await _read_times(db, case, verdicts)
     # #6749: the version the newest check read on each member. The case's table compares that check with the date of
     # the inventory's reading itself, so the pass does too: a build with no date never answers it.
-    checked: dict[str, dict[str, Any]] = {}
+    checked: dict[str, str] = {}
     for row in validated_versions(getattr(case, "validations", None)):
         if row["asset"]:
-            checked.setdefault(asset_key(row["asset"]), row)
+            checked.setdefault(asset_key(row["asset"]), row["version"])
 
     def fixed_since(bound: datetime) -> bool:
         return all(v.on_fix and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
 
     def answered(v: Verdict, bound: datetime) -> bool:
         """Whether *v* is on the fix and read, or reported fixed by its source, since the check of *bound*."""
-        check = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
-        at = read.get(asset_key(v.name)) if check is None else v.read_at
+        version = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
+        at = read.get(asset_key(v.name)) if version is None else v.read_at
         # A Windows build above the one checked came after it: a device never goes back to a lower one.
-        build = _device_build(check["version"], check.get("product")) if check else None
+        build = windows_build(version)
         higher = build is not None and bool(v.builds) and all(compare_versions(b, build) == 1 for b in v.builds)
         return v.on_fix and (
             _newer(at, bound) or _newer(v.source_fixed_at, bound) or (higher and _newer(v.newest_at, bound))
@@ -428,6 +433,8 @@ async def read_case_rows(
         device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
     )
     case_assets.mark_inventory_rows(rows)
+    # #6772: nor is one the inventory lists no software on.
+    await versions.mark_software_known(db, case, answer)
     # #6264: a member whose own signal reports a running version is never set apart.
     versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
     if int(answer.get("more_assets") or 0):
@@ -507,12 +514,7 @@ def fold_sightings(
 
 
 async def _open_at_source(
-    db: AsyncSession,
-    organization_id: Any,
-    signals: list[Any],
-    products: Any = (),
-    named: SignalNames | None = None,
-    flaw: Any = None,
+    db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = (), named: SignalNames | None = None
 ) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]], dict[str, datetime]]:
     """#6302: per asset key, the source whose finding behind a case signal is still open there.
 
@@ -545,7 +547,7 @@ async def _open_at_source(
     unsettled: set[str] = set()
     fixed: dict[str, datetime] = {}
     labels = [product for product, _fix in products]
-    for row, now in zip(rows, await current_findings(db, organization_id, rows, products, flaw), strict=True):
+    for row, now in zip(rows, await current_findings(db, organization_id, rows, products), strict=True):
         provider = str(row.source_provider or "")
         named_as = {k: getattr(row, k, None) for k in ("software_vendor", "software_product", "installed_version")}
         closed_at = None
@@ -577,13 +579,13 @@ async def _moved_past(
     """#6721: the asset keys of the members on a Windows build line without a fix whose device left the closed build.
 
     The findings behind the member's own signals are read, only when a member is in that case
-    (``ctem_version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
+    (``ctem_fixed_version.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
     names of the signals: a device that shares its name is read on its own findings (#6688).
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import windows_reading
-    from app.services.ctem_version_verdict import moved_past
+    from app.services.ctem_fixed_version import moved_past
     from app.services.exposure_findings import of_signals
 
     builds = {
@@ -645,7 +647,7 @@ async def decide_case(
 ) -> list[Verdict]:
     """The verdict of every member of a patch case (one per affected-asset row)."""
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_versions import flaw_of_case, patch_products
+    from app.services.ctem_case_versions import patch_products
 
     named = await _names_of(db, case, signals)
     rows = await read_case_rows(db, case, signals, named)
@@ -656,12 +658,7 @@ async def decide_case(
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals, named))
     open_at, settled, source_fixed = await _open_at_source(
-        db,
-        getattr(case, "organization_id", None),
-        signals,
-        patch_products(case),
-        named,
-        await flaw_of_case(db, case),
+        db, getattr(case, "organization_id", None), signals, patch_products(case), named
     )
     rows = fold_open_at_source(rows, open_at)
     moved = await _moved_past(db, case, signals, rows, named)
