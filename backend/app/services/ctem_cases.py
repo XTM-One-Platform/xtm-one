@@ -372,6 +372,14 @@ class SourceIssue:
     #: Every OpenCTI Software the vulnerability names is a language package (``pkg:pypi``, a ``java``
     #: CPE target): the case's running versions then count repository packages too (#2223).
     language_package: bool = False
+    #: A signal member (#6705): the products it reports and every CVE it names, so a version read elsewhere on
+    #: its device is told from another product's.
+    products: tuple[str, ...] = ()
+    cves: tuple[str, ...] = ()
+    #: A signal member (#6705): the source device id its evidence carries, which tells two devices of one name apart.
+    device_id: str | None = None
+    #: A signal member (#6705): the code repository its evidence names; a repository runs no version itself.
+    repository: str | None = None
 
     def __post_init__(self) -> None:
         # A stored pair or mapping (a view cached before #2038) is read as a typed fact.

@@ -113,7 +113,7 @@ import { pivotModuleOf } from "@/lib/module-pivot";
 import { CaseAttentionNow } from "./ctem/CaseAttentionNow";
 import { CaseOwnerWhy } from "./ctem/CaseOwnerWhy";
 import { owningTeam } from "./ctem/case-owner-why";
-import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
+import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, CaseVersionChip } from "./ctem/cases-shared";
 import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entity-page-header";
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
@@ -896,7 +896,7 @@ export default function CtemCaseDetail() {
           <>
             <CaseStateChip state={kase.state} />
             <CaseUrgencyChip severity={kase.severity} priority={kase.priority} />
-            <CaseToValidateChip unverified={kase.version_unverified} state={kase.state} />
+            <CaseVersionChip facts={kase} />
             <span className="flex min-w-0 items-center gap-1">
               <CaseOwner name={ownerName} team={ownerTeam?.name} />
               <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} teamName={teamName} team={ownerTeam} route={kase.owner_route} />
