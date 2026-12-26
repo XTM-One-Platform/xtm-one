@@ -66,11 +66,13 @@ def test_a_known_fixed_version_counts_the_assets_below_and_on_it():
         fixed_version="10.0.22631.4460",
     )
     assert answer is not None
-    assert (answer["assets_below_fixed"], answer["assets_on_fixed"], answer["assets_not_comparable"]) == (914, 10, 3)
+    # #6721: 10.0.22621 is another Windows release: the fix of 10.0.22631 says nothing of it.
+    assert (answer["assets_below_fixed"], answer["assets_on_fixed"], answer["assets_not_comparable"]) == (640, 10, 277)
+    assert answer["assets_fix_not_known_for_line"] == 274
     status = {v["version"]: v["status"] for v in answer["versions"]}
     assert status == {
         "10.0.22631.4317": "below_fixed",
-        "10.0.22621.3880": "below_fixed",
+        "10.0.22621.3880": "not_comparable",
         "unknown": "not_comparable",
         "10.0.22631.4460": "fixed",
     }
@@ -372,7 +374,8 @@ def test_windows_assets_count_as_running_versions_from_their_os_version() -> Non
         "unknown": (1, ["openaev"]),
         "10.0.20348.2700": (1, ["sbom"]),
     }
-    assert (answer["assets_below_fixed"], answer["assets_on_fixed"], answer["assets_not_comparable"]) == (2, 1, 1)
+    # #6721: the server's build is on another line than the fix, so it is not compared with it.
+    assert (answer["assets_below_fixed"], answer["assets_on_fixed"], answer["assets_not_comparable"]) == (1, 1, 2)
 
 
 def test_os_rows_join_the_affected_assets_by_name() -> None:

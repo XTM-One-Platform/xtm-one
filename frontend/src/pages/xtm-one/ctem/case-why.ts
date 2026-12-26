@@ -138,6 +138,29 @@ function controlSubject(kase: WhyCase): string | null {
   return null;
 }
 
+/** Why a misconfiguration case is there when nothing else says it (#6700): its trigger path, and what changed on the attack surface. */
+export type CaseMisconfigurationWhy =
+  | "control_decay"
+  | "mitigation_regression"
+  | "new_exposure"
+  | "blind_spot"
+  | "credential_leak"
+  | "stale_asset"
+  | "surface_drift"
+  | NonNullable<CtemCaseVisibleIssue["surface_change"]>;
+
+/**
+ * What a misconfiguration case was opened on. One path, attack-surface drift, carries several facts (a new asset, a new
+ * port, a TLS change): the one its signals record, the open ones first, else the path alone. Null for any other case.
+ */
+export function caseMisconfigurationWhy(kase: WhyCase): CaseMisconfigurationWhy | null {
+  if (caseWhyType(kase) !== "misconfiguration") return null;
+  const path = misconfigurationPath(kase) as CaseMisconfigurationWhy | null;
+  if (path !== "surface_drift") return path;
+  const changes = (kase.issues ?? []).flatMap((issue) => (!isRestrictedIssue(issue) && issue.surface_change ? [{ open: issue.open, change: issue.surface_change }] : []));
+  return (changes.find((c) => c.open) ?? changes[0])?.change ?? path;
+}
+
 /** The trigger path a misconfiguration case was opened on (UX r5 B1): the first known one of its signals, else the case's own. */
 function misconfigurationPath(kase: WhyCase): string | null {
   const paths = kase.signal_types ?? [];

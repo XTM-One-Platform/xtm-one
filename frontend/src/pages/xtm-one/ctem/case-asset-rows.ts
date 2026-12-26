@@ -235,6 +235,7 @@ export const STATE_REASON = {
   currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
+  noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -253,7 +254,7 @@ export const STATE_REASON = {
 /** A catalog key and its values: the sentence the page writes for a row's state. */
 export interface StateReason {
   key: string;
-  values?: Record<string, string>;
+  values?: Record<string, string | number>;
 }
 
 /** The sentence of a row whose state rests on a check of the case (#6581). */
@@ -277,9 +278,14 @@ function checkReason(check: CtemCaseAssetCheck): string {
 
 /**
  * Why a row is in its state (#6338), from the row's own data: the source that reports it, the retest that read it, or
- * the reading against the fix. `source` names a provider as the page does.
+ * the reading against the fix. `source` names a provider as the page does; `date` and `list` write in its language.
  */
-export function stateReason(row: CtemCaseAssetRow, source: (provider: string) => string, date: (iso: string) => string = (iso) => iso): StateReason {
+export function stateReason(
+  row: CtemCaseAssetRow,
+  source: (provider: string) => string,
+  date: (iso: string) => string = (iso) => iso,
+  list: (items: string[]) => string = (items) => items.join(", "),
+): StateReason {
   if (row.by_check && row.check) return { key: checkReason(row.check), values: { source: source(row.check.provider ?? "") } };
   const open = row.sources.find((s) => s.state === "open");
   const fixedAt = row.sources.find((s) => s.state === "fixed");
@@ -318,8 +324,11 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
       return { key: STATE_REASON.atFix };
     case "not_affected":
       return { key: STATE_REASON.notAffected };
-    case "fix_unknown":
-      return { key: STATE_REASON.fixUnknown };
+    case "fix_unknown": {
+      // The missing fact is named when the build says which release has no fix on the case (#6721).
+      const lines = row.missing_fix_lines ?? [];
+      return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
+    }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };

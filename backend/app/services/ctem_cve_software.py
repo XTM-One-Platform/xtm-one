@@ -119,8 +119,9 @@ query CtemGateCveFixCourses($to: [String], $first: Int) {
 # #4331: the product and the fixed version of each Software that ``remediates`` a CVE, with the CVE it
 # fixes, so a patch case spanning several products keeps one fix per product.
 _OCTI_CVE_PRODUCT_FIXES = """
-query CtemCaseCveProductFixes($to: [String], $first: Int) {
-  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
+query CtemCaseCveProductFixes($to: [String], $first: Int, $after: ID) {
+  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
     edges { node {
       from { ... on Software { name vendor version } }
       to { ... on Vulnerability { name } }
@@ -209,6 +210,9 @@ async def read_cve_scores(
 #: #4409 fourth reopen: the CVEs a bulk prefetch reads per OpenCTI round trip, and the round trips in flight.
 BULK_CVES = 50
 BULK_CONCURRENCY = 4
+#: #6721: most pages of ``remediates`` relations one read of the product fixes follows: a Windows CVE alone names
+#: more than 20 products, and one read covers :data:`MAX_CVES` of them.
+PRODUCT_FIX_PAGES = 20
 #: Most ``has`` relations one bulk round trip reads (``MAX_RELATIONS`` per CVE list of a row before).
 BULK_MAX_RELATIONS = 5000
 #: #5972: the per CVE re-reads a full relations page takes at once, so only the CVEs it may have cut are left out.
@@ -809,11 +813,24 @@ async def read_cve_product_fixes(
     )
     if not ids:
         return {}
-    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_PRODUCT_FIXES, {"to": ids, "first": MAX_RELATIONS})
-    if err:
-        logger.info("CTEM cases: OpenCTI remediating software of the case CVEs unavailable: %s", err)
-        return None
-    return product_fixes(_relations(data))
+    variables: dict[str, Any] = {"to": ids, "first": MAX_RELATIONS}
+    relations: list[dict[str, Any]] = []
+    for page in range(PRODUCT_FIX_PAGES):
+        data, err = await _graphql(client, base_url, headers, _OCTI_CVE_PRODUCT_FIXES, variables)
+        if err:
+            logger.info("CTEM cases: OpenCTI remediating software of the case CVEs unavailable: %s", err)
+            if not page:
+                return None
+            break
+        relations += _relations(data)
+        info = ((data or {}).get("stixCoreRelationships") or {}).get("pageInfo") or {}
+        after = info.get("endCursor") if info.get("hasNextPage") else None
+        if not after or after == variables.get("after"):
+            break
+        variables = {**variables, "after": after}
+    else:
+        logger.warning("CTEM cases: OpenCTI holds more than %d fixes of the case CVEs, the rest unread", len(relations))
+    return product_fixes(relations)
 
 
 def _relations(data: Any) -> list[dict[str, Any]]:

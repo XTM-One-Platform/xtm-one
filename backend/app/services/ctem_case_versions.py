@@ -354,8 +354,51 @@ def os_family_of(product_label: str | None) -> str | None:
     return "macOS" if fixed_versions.names_macos(key) else None
 
 
+def windows_release(name: str | None) -> tuple[bool, str] | None:
+    """``(whether it is a server, its release number)`` of a product that is Windows itself, else ``None`` (pure, #6721).
+
+    ``windows_11`` and ``Microsoft Windows 11 Version 25H2`` are ``(False, "11")``, ``Windows Server 2012 R2`` is
+    ``(True, "2012 r2")``, ``Windows`` is ``(False, "")``. Windows Defender or the Windows SDK are other products.
+    """
+    key = _key(str(name or "").replace("_", " "))
+    if os_family_of(key) != "Windows":
+        return None
+    words = re.sub(r"[(),]", " ", key).split()
+    numbers = [w for w in words if re.fullmatch(r"\d+(?:\.\d+)?", w)][:1]
+    service = [w for w in words if re.fullmatch(r"r\d", w)] if numbers else []
+    return "server" in words, " ".join([*numbers, *service])
+
+
+def same_windows(label: str | None, other: str | None) -> bool:
+    """Whether two product names are one Windows (pure, #6721): the case's ``Windows`` is every release of it.
+
+    A name that says a release (``Windows 11``) is the same product whatever its version (24H2, 25H2): the build
+    says which fix applies. Windows Server and the client releases are two products.
+    """
+    one, two = windows_release(label), windows_release(other)
+    if one is None or two is None:
+        return False
+    if (False, "") in (one, two):
+        return True
+    return one[0] == two[0] and ("" in (one[1], two[1]) or one[1] == two[1])
+
+
+def windows_reading(reading: str | None) -> tuple[bool, str | None]:
+    """``(whether a reading is of Windows itself, its build)`` (pure, #6721).
+
+    ``Windows 11 10.0.26300.9974`` is ``(True, "10.0.26300.9974")``; ``Windows 22H2`` and ``Windows unknown`` name no
+    build: ``(True, None)``.
+    """
+    text = str(reading or "")
+    build = fixed_versions.windows_build(text)
+    name = text.replace(build, " ") if build else re.sub(rf"\s+{UNKNOWN}\s*$", "", text, flags=re.IGNORECASE)
+    return windows_release(name) is not None, build
+
+
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
     """The first *width* numeric parts of a dotted *version* (``10.0.26200.9911`` -> ``(10, 0, 26200)``), else ``None``."""
+    if width == 3 and (line := fixed_versions.windows_build_line(str(version or ""))) is not None:
+        return line
     if width == 1 and (read := fixed_versions.macos_version(str(version or ""))) is not None:
         version = read[0]  # #6609: ``Tahoe 26.5`` is on line 26
     parts = str(version or "").strip().split(".")
@@ -455,6 +498,7 @@ class FixResolver:
         # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
         # only, the rule the gate decides on, even when the case holds one fix.
         self.macos = fixed_versions.names_macos(product)
+        # #6721: a Windows build is the fix of its own build line only, even when the case holds one fix.
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -564,6 +608,17 @@ class FixResolver:
         )
         return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if no_line else None
 
+    @staticmethod
+    def build_fix(fixed: str | None) -> bool:
+        """Whether *fixed* is a Windows build: it applies to its own build line only (#6721)."""
+        return fixed_versions.windows_build_line(fixed) is not None
+
+    def _no_line(self, version: str, fixes: Iterable[str]) -> str | None:
+        """Why no fix of *fixes* applies to *version*: no fix of its line, ``None`` when the version is unreadable."""
+        if all(self.build_fix(f) for f in fixes):
+            return FIX_NOT_KNOWN_FOR_LINE if self.build_fix(version) else None
+        return None if fixed_versions.parse_version(version) is None else FIX_NOT_KNOWN_FOR_LINE
+
     def status(self, version: str, platform: str | None) -> tuple[str, str | None]:
         """``(status, reason)`` of *version* on *platform*; reason only for a fix not known there."""
         if self.ranges:
@@ -580,9 +635,7 @@ class FixResolver:
         if self.lines:
             line_fix = self.line_fix(version)
             if line_fix is None:
-                if fixed_versions.parse_version(version) is None:
-                    return "not_comparable", None
-                return "not_comparable", FIX_NOT_KNOWN_FOR_LINE
+                return "not_comparable", self._no_line(version, self.lines)
             cmp = fixed_versions.compare_versions(version, line_fix)
             return ("below_fixed" if (cmp or 0) < 0 else "fixed"), None
         if self.by_platform:
@@ -591,6 +644,8 @@ class FixResolver:
                 return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
         else:
             fixed = self.generic
+        if self.build_fix(fixed) and fixed_versions.fix_for_line(version, [str(fixed)]) is None:
+            return "not_comparable", self._no_line(version, [str(fixed)])
         cmp = fixed_versions.compare_versions(version, fixed or "")
         if cmp is None:
             return "not_comparable", None
@@ -941,7 +996,7 @@ def running_versions(
             for a, s in asset_status.items()
             if s == "not_comparable" and asset_reason.get(a) == FIX_NOT_KNOWN_FOR_PLATFORM
         )
-        if resolver.lines:
+        if resolver.lines or resolver.build_fix(resolver.generic):
             answer["assets_fix_not_known_for_line"] = sum(
                 1
                 for a, s in asset_status.items()
@@ -1758,8 +1813,37 @@ async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
 
 def without_devices(answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """An answer of :func:`for_case` read ``with_devices``, as it reads without them (pure, #6705)."""
-    served = {k: v for k, v in (answer or {}).items() if k not in {"devices", "devices_elsewhere", GATE_NOT_READ}}
+    inner = {"devices", "devices_elsewhere", GATE_NOT_READ, BUILDS_OFF_LINE}
+    served = {k: v for k, v in (answer or {}).items() if k not in inner}
     return served or None
+
+
+#: #6721: per asset id, the ``[product, build]`` pairs of an OS asset on no release line of its patch case.
+BUILDS_OFF_LINE = "builds_off_line"
+
+
+async def with_builds_off_line(db: AsyncSession, case: Any, answer: dict[str, Any] | None) -> dict[str, Any] | None:
+    """*answer* (:func:`for_case`) with the OS builds of the members on no release line of the case (#6721).
+
+    For the "version not read" marker alone: the build of such a device is read (the asset table shows it), only
+    its fix is not known. :func:`for_case` leaves it out of ``devices``, which the close pass reads.
+    """
+    if getattr(case, "remediation_kind", None) != "patch":
+        return answer
+    products = patch_products(case)
+    by_family = {f: pairs for f, pairs in os_product_fixes(products).items() if os_line_filter(products, pairs[0][0])}
+    if not by_family:
+        return answer
+    _names, _named, member_ids = await patch_case_members(db, case)
+    members = None if member_ids is None else {str(i) for i in member_ids}
+    found: dict[str, list[list[str]]] = {}
+    for family, pairs in by_family.items():
+        _placed, off_line = os_assets_by_product(await _read_os_assets(db, case.organization_id, family), pairs)
+        for asset in off_line:
+            asset_id, build = str(asset.get("asset_id") or ""), str(asset.get("os_version") or "").strip()
+            if asset_id and build and (members is None or asset_id in members):
+                found[asset_id] = [[product, build] for product, _fixes in pairs]
+    return {**(answer or {}), BUILDS_OFF_LINE: found} if found else answer
 
 
 async def versions_without_fix(db: AsyncSession, case: Any) -> dict[str, Any] | None:
@@ -4032,6 +4116,26 @@ async def _read_os_assets(
         {"asset_id": asset_id, "name": name, "os_version": version, "source": source, "display": display}
         for asset_id, name, version, source, display in result.all()
     ]
+
+
+async def windows_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[str]:
+    """#6721: the distinct Windows builds the organization's devices run, ``[]`` when they cannot be read.
+
+    A patch case takes every device below the fix, so these are the releases its fixes must cover first.
+    """
+    fields = OrganizationAsset.fields
+    try:
+        async with db.begin_nested():
+            result = await db.execute(
+                select(fields["os_version"]["value"].astext.distinct()).where(
+                    OrganizationAsset.organization_id == organization_id,
+                    fields["os_family"]["value"].astext == "Windows",
+                )
+            )
+            return sorted({build for (version,) in result.all() if (build := fixed_versions.windows_build(version))})
+    except Exception:  # the order of the kept fixes then follows the order received
+        logger.info("CTEM Windows builds of the organization unread", exc_info=True)
+        return []
 
 
 async def _read_rows(

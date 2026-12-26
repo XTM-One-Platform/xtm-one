@@ -201,17 +201,56 @@ def _line_head(key: tuple[Any, ...]) -> tuple[int, int, int | None]:
     return (epoch, parts[0][1], minor)
 
 
+#: #6721: a Windows build: ``10.0.26200.10251`` (Windows 10, 11 and Server from 2016) or ``6.3.9600.23003`` (the
+#: releases before them). The shape alone says it: ``10.0.4`` or ``6.0.36`` of another product is no build.
+_WINDOWS_BUILD = re.compile(
+    r"(?<![\w.])(?:10\.0\.\d{5}|6\.(?:0\.600\d|1\.760\d|2\.9200|3\.9600))(?:\.\d+)*(?![\w.]*\w)"
+)
+
+
+@lru_cache(maxsize=65536)
+def windows_build(value: str | None) -> str | None:
+    """The Windows build *value* reads (``Microsoft Windows 11 10.0.26200.9911``), ``None`` without one (pure, #6721)."""
+    found = _WINDOWS_BUILD.search(str(value or ""))
+    return found[0] if found else None
+
+
+def windows_build_line(value: str | None) -> tuple[int, ...] | None:
+    """The release line of a Windows build, its first three parts, else ``None`` (pure, #6721).
+
+    Each Windows release (24H2 on 10.0.26100, 25H2 on 10.0.26200) has its own fix, and a higher build number is a
+    later release, not a later fix: a build is compared with the fix of its own line only.
+    """
+    build = windows_build(value)
+    return tuple(int(p) for p in build.split(".")[:3]) if build else None
+
+
+def moved_past(build: str | None, closed_on: Iterable[str | None]) -> bool:
+    """Whether a device on Windows *build* left every build its source closed the finding on (pure, #6721).
+
+    *closed_on* are the builds the closed findings name. Proven only by a finding closed on a lower build of the same
+    release line, and by none closed on this build or a higher one: a source that stops reporting a device still on
+    the build it was found on, or a device moved to another release, proves nothing.
+    """
+    line = windows_build_line(build)
+    same = [b for given in closed_on if (b := windows_build(given)) and windows_build_line(b) == line]
+    return line is not None and bool(same) and all(compare_versions(str(windows_build(build)), b) == 1 for b in same)
+
+
 def release_lines(versions: Iterable[str]) -> dict[str, tuple[Any, ...]]:
     """The release line of each fixed version of one product (pure, #3954).
 
     A line is the major version (``22.23.4`` is on line 22); when two fixes share a major
     and differ in their minor (OpenSSL ``3.0.15`` and ``3.1.7``), the line of every fix of
-    that major is major.minor. A version that does not parse is a line of its own.
+    that major is major.minor. A version that does not parse is a line of its own. The line of a
+    Windows build is its first three parts (#6721, :func:`windows_build_line`).
     """
+    versions = list(versions)
+    builds = {v: line for v in versions if (line := windows_build_line(v)) is not None}
     heads: dict[str, tuple[int, int, int | None]] = {}
     for version in versions:
         key = parse_version(version)
-        if key is not None:
+        if key is not None and version not in builds:
             heads[version] = _line_head(key)
     minors: dict[tuple[int, int], set[int | None]] = {}
     for epoch, major, minor in heads.values():
@@ -219,7 +258,9 @@ def release_lines(versions: Iterable[str]) -> dict[str, tuple[Any, ...]]:
     out: dict[str, tuple[Any, ...]] = {}
     for version in versions:
         head = heads.get(version)
-        if head is None:
+        if version in builds:
+            out[version] = ("windows", *builds[version])
+        elif head is None:
             out[version] = ("text", version.strip().lower())
         elif len(minors[head[:2]]) > 1:
             out[version] = head
@@ -233,12 +274,20 @@ def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
 
     The fix of the version's own release line. ``None`` when *version* does not parse or sits on
     a line no fix names: an unknown applicability is never read as fixed nor as not affected, it
-    stays to validate (rule (b) of the CTEM loop). A single fix applies to every version.
+    stays to validate (rule (b) of the CTEM loop). A single fix applies to every version, except a
+    Windows build (#6721): even alone it applies to its own build line, and to no text that is not a build.
     """
     known = [f.strip() for f in fixes if f and parse_version(f) is not None]
     key = parse_version(version)
     if key is None or not known:
         return None
+    if builds := {f: line for f in known if (line := windows_build_line(f)) is not None}:
+        line = windows_build_line(version)
+        if own_builds := [f for f, on in builds.items() if on == line]:
+            return max(own_builds, key=lambda f: parse_version(f) or ())
+        known = [f for f in known if f not in builds]
+        if line is not None or not known:
+            return None
     if len(known) == 1:
         return known[0]
     head = _line_head(key)

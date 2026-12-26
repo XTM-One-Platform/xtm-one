@@ -1902,6 +1902,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 not_read_parts: list[str] = []
                 exposure_warning: str | None = None
                 unchanged_why: dict[str, str] = {}
+                fixes_not_stored: list[dict[str, str]] = []
                 # #6126: True once a reason sent alone edited the accepted reason (listed in changed).
                 reason_edited = False
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
@@ -2160,9 +2161,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     mapped_written = case_loop.record_mapped_cves(
                         db, case, mapped + analyst_mapped, actor=agent_id, history=before, now=datetime.now(UTC)
                     )
+                    fixes_offered = case_loop.fix_count(case.fixed_versions) + len(mapped) + len(analyst_mapped)
                     fixes_written = case_loop.record_mapped_fixes(
-                        db, case, mapped + analyst_mapped, actor=agent_id, now=datetime.now(UTC)
+                        db,
+                        case,
+                        mapped + analyst_mapped,
+                        actor=agent_id,
+                        now=datetime.now(UTC),
+                        runs=await case_loop.builds_past_bound(db, case.organization_id, fixes_offered),
                     )
+                    # #6721: a fix the case did not take is always named, with why, even when its CVE was recorded.
+                    fixes_not_stored = case_loop.refused_fixes(case, mapped + analyst_mapped)
                     if mapped_written and vertical:
                         # The view's signal members are enriched with them at the next build: drop the views.
                         owner_events.verticals.add(vertical)
@@ -2361,6 +2370,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             ),
                             "unchanged": unchanged,
                             **({"unchanged_why": unchanged_why} if unchanged_why else {}),
+                            **({"fixes_not_stored": fixes_not_stored} if fixes_not_stored else {}),
                             **({"case_devices": title_devices} if title_devices else {}),
                             "history_written": written,
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
@@ -2553,13 +2563,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_cases_store as store
 
                 case = shown[0]
+                named_ports = rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
                 mismatch = ""
                 if result in rules.PASSING_RESULTS and case.remediation_kind == rescan.CLOSE_EXPOSURE:
                     # #4623: a check that never read the exposed port's protocol proves nothing about it.
                     mismatch = rescan.protocol_mismatch(
                         await rescan.case_ports(db, case),
-                        rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
-                        or None,
+                        named_ports or None,
                     )
                     if mismatch:
                         conclusive = False
@@ -2580,6 +2590,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note=composed["note"] or None,
                     not_tested=untested or None,
                     protocol_mismatch=mismatch or None,
+                    # #6700: the one port a failed check read is the one it read open; of several, not said which.
+                    open_ports=sorted(named_ports) if result == "failed" and len(named_ports) == 1 else None,
                     partial_scenario=(
                         {
                             "played": partial["played"],

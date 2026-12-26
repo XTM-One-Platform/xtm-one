@@ -317,6 +317,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
     monkeypatch.setattr(ctem_case_stall, "sweep_stalled", zero)
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", zero)
     monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", zero)
+    monkeypatch.setattr("app.services.ctem_exposure_title.retitle_open_drift_cases", zero)
 
     class _Session(_PgSession):
         async def execute(self, statement: object, params: dict[str, Any] | None = None) -> SimpleNamespace:
