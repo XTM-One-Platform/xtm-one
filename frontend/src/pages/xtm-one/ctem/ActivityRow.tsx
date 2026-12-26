@@ -89,7 +89,9 @@ export function ActivityRow({
       </span>
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-elevation-hover">{glyph}</div>
       <div className="min-w-0 flex-1">
-        <p className="content-compact font-semibold truncate">{title}</p>
+        <p className="content-compact font-semibold truncate">
+          <TruncatedText text={title} />
+        </p>
         <p className="mt-0.5 text-[11px] text-default-secondary truncate">
           <TruncatedText text={detail} full={detailExact} />
         </p>
