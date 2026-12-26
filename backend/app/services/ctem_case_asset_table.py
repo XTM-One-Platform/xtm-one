@@ -259,14 +259,17 @@ def is_case_product(finding: Mapping[str, Any], case_products: Iterable[str]) ->
 
 
 #: What a source says of a finding, the word that wins first: it reports it open, it stopped listing it with no proof
-#: of a fix (#6632, a held finding, ``exposure_finding_holds``), it reports it fixed.
-_SOURCE_RANK = {"open": 0, "not_proven": 1, "fixed": 2}
+#: of a fix (#6632, a held finding, ``exposure_finding_holds``), it only lists the asset with nothing read open on it
+#: (#6698, ``ctem_exposure_hold.flag_listed``), it reports it fixed.
+_SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "fixed": 3}
 
 
 def _source_state(finding: Mapping[str, Any]) -> str:
     if finding.get("state") != "open":
         return "fixed"
-    return "not_proven" if finding.get("held_at") or finding.get("not_assessed") else "open"
+    if finding.get("held_at") or finding.get("not_assessed"):
+        return "not_proven"
+    return "listed" if finding.get("listed_only") else "open"
 
 
 def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, Any]:
@@ -346,6 +349,8 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
         if sub is None:
             sub = {"product": product, "sources": []}
             row["other_products"].append(sub)
+        if entry["state"] == "listed":
+            entry["state"] = "open"
         _merge_source(sub["sources"], entry)
         return
     _merge_source(row["sources"], entry)
@@ -457,6 +462,8 @@ def _silent_since(row: Mapping[str, Any], now: datetime | None) -> str | None:
 
 #: #6581: the reason of a row no check covers, and of the ones whose newest check does not settle them.
 TO_CHECK_REASON = "not checked yet: no conclusive check covers this asset"
+#: #6698: the same row when a source lists the asset and nothing was read open on it.
+LISTED_REASON = "lists it, no open port read on it yet"
 UNNAMED_REASON = "failed on the case's assets without naming which one is exposed"
 TEST_FAILED_REASON = "ran a test that failed, which does not say whether the asset is still exposed"
 
@@ -478,8 +485,9 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
         return None
     result, at = check["result"], check["at"]
     by = check["provider"] or "a check"
-    # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word.
-    open_sources = [s for s in row.get("sources") or () if s["state"] != "fixed"]
+    # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word. #6698: one that
+    # only lists the asset says nothing against a check.
+    open_sources = [s for s in row.get("sources") or () if s["state"] not in {"fixed", "listed"}]
     if result == evidence.FAILED:
         if any(s["state"] == "open" for s in open_sources) and not validated.get("status"):
             return None
@@ -519,8 +527,9 @@ def row_state(
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform.
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
       inventory, silent since a date, no source reports it).
-    - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, and the states
-      :func:`check_state` reads from a check, asked before this rule.
+    - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, one a source only
+      lists with nothing read open on it included (#6698), and the states :func:`check_state` reads from a
+      check, asked before this rule.
 
     *at* is the date of the reading the state rests on, ``None`` when none is dated.
     """
@@ -591,7 +600,8 @@ def row_state(
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
-        return "to_check", TO_CHECK_REASON, None
+        by = next((s["provider"] for s in row.get("sources") or () if s["state"] == "listed"), None)
+        return "to_check", f"{by} {LISTED_REASON}" if by else TO_CHECK_REASON, None
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
     if row.get("ambiguous") and not row.get("asset_id"):
@@ -1131,8 +1141,16 @@ def fold(
     led_by_checks = evidence.led_by_checks(
         remediation_kind,
         versioned=bool(fix or fix_keys or validated)
-        or any(r["running_versions"] or r["sources"] or r["other_products"] for r in rows.values()),
+        or any(
+            r["running_versions"] or r["other_products"] or any(s["state"] != "listed" for s in r["sources"])
+            for r in rows.values()
+        ),
     )
+    if not led_by_checks:
+        # #6698: only a check settles an asset nothing was read open on; any other case keeps its source's word.
+        for row in rows.values():
+            for source in row["sources"]:
+                source["state"] = "open" if source["state"] == "listed" else source["state"]
     case_total = sum(1 for r in rows.values() if not r["joined"]) + ids_count + not_listed
     for key, row in rows.items():
         names = [_key(row["name"]), *aliases.get(key, [])]
@@ -1523,6 +1541,7 @@ async def read(
     A findings store that cannot be read answers the inventory rows with ``findings_unread`` true, never
     rows silently stripped of their sources.
     """
+    from app.services import ctem_exposure_hold
     from app.services.ctem_case_versions import patch_products
 
     unread = list(sources_unread)
@@ -1534,6 +1553,7 @@ async def read(
         async with db.begin_nested():
             signals = await _signals_of(db, case.organization_id, case.id)
             findings = await _findings_of(db, case.organization_id, signals, patch_products(case))
+            await ctem_exposure_hold.flag_listed(db, case.organization_id, findings)
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table: findings unread for case %s", getattr(case, "id", None), exc_info=True)
         findings_unread = True
