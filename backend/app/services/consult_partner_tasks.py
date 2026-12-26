@@ -27,7 +27,15 @@ partner task had been started and no later run was allowed to collect it.
   records the ask on the rows: the run dispatched for that ask may then collect
   them (``delegation._scoped_to_caller``).
 
-A consult that ends by itself never reads the list: nothing changes for it.
+Any turn with no conversation (a consult, a background task, a scheduled one-off, an
+external agent's task) also keeps its own list, :class:`TurnPartnerTasks` (#6786), and
+settles it once when it ends (:func:`settle_turn`):
+
+* it ended by itself: a task still running is open to a later run of the same agent and
+  person, and its answer is announced (``a2a.delegation.completed``); an answer that came
+  during the turn and that the turn never read is announced then;
+* it failed or was stopped: its partner tasks are cancelled and nothing is announced;
+* it was cut (a rollout, a lost lease): nothing, that is not an end.
 """
 
 from __future__ import annotations
@@ -78,6 +86,8 @@ class PartnerSend:
     partner: str
     protocol_version: str
     signature_state: str
+    #: The run of the turn that made the call, when it has one of its own.
+    run_ref: uuid.UUID | None
     #: The call carried a message; without one it only collects.
     submits: bool
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -149,6 +159,7 @@ class ConsultPartnerTasks:
             partner=partner,
             protocol_version=getattr(target, "agreed_protocol_version", None) or "",
             signature_state=getattr(target, "signature_state", None) or "",
+            run_ref=getattr(calling, "run_ref", None),
             submits=submits,
         )
         holder: ConsultPartnerTasks | None = self
@@ -180,6 +191,256 @@ class ConsultPartnerTasks:
         return self.cut and any(s.task_id == task_id and s.state == _RUNNING for s in self.pending())
 
 
+class TurnPartnerTasks(ConsultPartnerTasks):
+    """The partner work of one turn that has no conversation (#6786).
+
+    *run_id* is the run the turn was started with. It is the turn's own only when it is a
+    run of this agent that the assignment engine does not execute: a consult or a transfer
+    made by an assignment run is handed its caller's.
+    """
+
+    def __init__(self, parent: ConsultPartnerTasks | None = None, *, run_id: Any = None) -> None:
+        super().__init__(parent)
+        self._started_with = run_id
+        self._own_run: uuid.UUID | None = None
+
+    @property
+    def own_run(self) -> uuid.UUID | None:
+        return self._own_run
+
+    async def find_own_run(self, db: Any, agent_id: uuid.UUID) -> uuid.UUID | None:
+        """The turn's own run, kept for its end. ``None`` when it has none."""
+        from sqlalchemy import select
+
+        from app.core.utils import safe_uuid
+        from app.models.assignment import AssignmentRun
+
+        run_id = safe_uuid(str(self._started_with)) if self._started_with else None
+        if self._own_run is None and run_id is not None:
+            self._own_run = (
+                await db.execute(
+                    select(AssignmentRun.id).where(
+                        AssignmentRun.id == run_id,
+                        AssignmentRun.agent_id == agent_id,
+                        AssignmentRun.assignment_id.is_(None),
+                    )
+                )
+            ).scalar_one_or_none()
+        return self._own_run
+
+    def sent(self) -> list[PartnerSend]:
+        """The calls that reached a named task. A refused call names a task that may be another's."""
+        return [s for s in self._sends if s.task_id and s.state not in (_IDLE, _DROPPED)]
+
+    def task_ids(self) -> list[str]:
+        return sorted({s.task_id for s in self.sent() if s.task_id})
+
+    def own_rows(self) -> list[Any] | None:
+        """The conditions of the rows this turn wrote, or ``None`` when it wrote none.
+
+        By its run when it has one: a turn resumed on another worker starts with an empty list.
+        """
+        from sqlalchemy import and_, or_
+
+        from app.models.a2a import A2ADelegation
+
+        if self._own_run is not None:
+            return [A2ADelegation.run_ref == self._own_run, A2ADelegation.partner_task_id.is_not(None)]
+        sent = self.sent()
+        if not sent:
+            return None
+        return [
+            A2ADelegation.agent_id == sent[0].agent_id,
+            A2ADelegation.user_id == sent[0].user_id,
+            A2ADelegation.run_ref.is_(None),
+            A2ADelegation.conversation_ref.is_(None),
+            or_(
+                *(
+                    and_(A2ADelegation.integration_id == s.integration_id, A2ADelegation.partner_task_id == s.task_id)
+                    for s in sent
+                )
+            ),
+        ]
+
+    async def answer_read(self, send: PartnerSend) -> None:
+        """Record that the turn read how *send*'s task ended, so it is not announced. Never raises.
+
+        Written at once: the turn may be resumed on another worker before it ends.
+        """
+        from sqlalchemy import update
+
+        from app.core.database import async_session
+        from app.models.a2a import A2ADelegation
+
+        if not send.task_id or send.state not in (_COMPLETED, _ASKED, _ENDED):
+            return
+        rows = self.own_rows()
+        if rows is None:
+            return
+        try:
+            async with async_session() as db:
+                await db.execute(
+                    update(A2ADelegation)
+                    .where(
+                        *rows,
+                        A2ADelegation.integration_id == send.integration_id,
+                        A2ADelegation.partner_task_id == send.task_id,
+                        A2ADelegation.outcome.is_not(None),
+                        A2ADelegation.answer_read_at.is_(None),
+                    )
+                    .values(answer_read_at=datetime.now(UTC))
+                    .execution_options(synchronize_session=False)
+                )
+                await db.commit()
+        except Exception as exc:
+            logger.warning("Read of partner task %s not recorded: %s", send.task_id, format_exception_message(exc))
+
+
+#: How a turn ended (:func:`how_turn_ended`).
+TURN_ENDED = "ended"
+TURN_STOPPED = "stopped"
+TURN_CUT = "cut"
+
+
+async def how_turn_ended(
+    turn: TurnPartnerTasks, *, error: BaseException | None, failed: bool, cancel_event: Any, run_id: Any
+) -> str:
+    """Whether the turn ended by itself, was stopped (or failed), or was cut to be run again.
+
+    *run_id* is the run the turn was started with, its caller's included: a stop of the
+    caller stops the turn.
+    """
+    import asyncio
+
+    from app.core.utils import is_graceful_shutdown_cancellation
+    from app.core.worker_shutdown import TurnWoundDown, cut_cause
+    from app.services.scheduled_work_item_runner import STOPPED_FROM_OUTSIDE, _cancel_origin
+
+    if turn.cut or isinstance(error, TurnWoundDown):
+        return TURN_CUT
+    if cancel_event is not None and cancel_event.is_set():
+        if run_id is None:
+            return TURN_STOPPED
+        # Set by a stop, and by a lease this attempt lost: the next attempt goes on.
+        return TURN_STOPPED if await _cancel_origin(str(run_id)) == STOPPED_FROM_OUTSIDE else TURN_CUT
+    if await _run_was_cancelled(run_id):
+        return TURN_STOPPED
+    if isinstance(error, asyncio.CancelledError) and (
+        cut_cause() is not None or is_graceful_shutdown_cancellation(error)
+    ):
+        return TURN_CUT
+    return TURN_STOPPED if failed or error is not None else TURN_ENDED
+
+
+async def _run_was_cancelled(run_id: Any) -> bool:
+    from sqlalchemy import select
+
+    from app.core.database import async_session
+    from app.core.utils import safe_uuid
+    from app.models.assignment import AssignmentRun
+
+    run_uuid = safe_uuid(str(run_id)) if run_id else None
+    if run_uuid is None:
+        return False
+    async with async_session() as db:
+        status = (await db.execute(select(AssignmentRun.status).where(AssignmentRun.id == run_uuid))).scalar()
+    return status == "cancelled"
+
+
+async def settle_turn(
+    turn: TurnPartnerTasks, *, error: BaseException | None, failed: bool, cancel_event: Any, run_id: Any
+) -> None:
+    """Settle what the turn left at its partners, once, when it ends (#6786)."""
+    rows = turn.own_rows()
+    if rows is None:
+        return
+    how = await how_turn_ended(turn, error=error, failed=failed, cancel_event=cancel_event, run_id=run_id)
+    if how == TURN_ENDED:
+        await _open_to_later_runs(rows)
+    elif how == TURN_STOPPED:
+        await _cancel_rows(rows)
+
+
+async def _open_to_later_runs(rows: list[Any]) -> None:
+    """Mark the turn of *rows* ended, then announce the answers it never read.
+
+    In that order, each committed: a callback concludes its row before it looks for the
+    end of the turn, so one of the two sees the other. Both seeing it is one event.
+    """
+    from sqlalchemy import select, update
+
+    from app.a2a.client.callbacks import announce_unread_answer
+    from app.core.database import async_session
+    from app.models.a2a import OUTCOME_CANCELLED, A2ADelegation
+
+    async with async_session() as db:
+        marked = (
+            (
+                await db.execute(
+                    update(A2ADelegation)
+                    .where(*rows, A2ADelegation.turn_ended_at.is_(None), A2ADelegation.work_item_ref.is_(None))
+                    .values(turn_ended_at=datetime.now(UTC))
+                    .returning(A2ADelegation.id)
+                    .execution_options(synchronize_session=False)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await db.commit()
+        if not marked:
+            return
+        unread = (
+            (
+                await db.execute(
+                    select(A2ADelegation).where(
+                        A2ADelegation.id.in_(marked),
+                        A2ADelegation.outcome.is_not(None),
+                        A2ADelegation.outcome != OUTCOME_CANCELLED,
+                        A2ADelegation.answer_read_at.is_(None),
+                        A2ADelegation.cancel_pending_at.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for row in unread:
+            await announce_unread_answer(db, row)
+
+
+async def _cancel_rows(rows: list[Any]) -> None:
+    """Owe a cancel for the tasks of *rows* still running, then tell the partners off this path."""
+    from sqlalchemy import update
+
+    from app.a2a.client.delegation import spawn_delegation_cancel
+    from app.core.database import async_session
+    from app.models.a2a import A2ADelegation
+
+    async with async_session() as db:
+        owed = (
+            (
+                await db.execute(
+                    update(A2ADelegation)
+                    .where(
+                        *rows,
+                        A2ADelegation.outcome.is_(None),
+                        A2ADelegation.cancel_pending_at.is_(None),
+                        A2ADelegation.turn_ended_at.is_(None),
+                        A2ADelegation.work_item_ref.is_(None),
+                    )
+                    .values(cancel_pending_at=datetime.now(UTC))
+                    .returning(A2ADelegation.id)
+                    .execution_options(synchronize_session=False)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await db.commit()
+    spawn_delegation_cancel(owed)
+
+
 async def secure_partner_tasks(sends: list[PartnerSend]) -> None:
     """Give every named task its delegation row. Never raises.
 
@@ -200,9 +461,12 @@ async def free_held_rows(sends: list[PartnerSend]) -> None:
     """Give back the callback claims the stopped turn's own calls held. Never raises.
 
     Last, once the rows name the ask: an answer collected from here on is announced for it.
+    A task no ask was given is opened to a later run of its agent: the cut consult is not
+    run again, so nobody else is left to collect it (#6786).
     """
     from app.a2a.client.delegation import _release_pending_claim, _spawn_collect
 
+    await _leave_untied([send for send in sends if send.task_id and not send.work_item_id])
     for send in sends:
         if not send.in_attempt or not send.task_id or send.delegation_id is None:
             continue
@@ -211,17 +475,53 @@ async def free_held_rows(sends: list[PartnerSend]) -> None:
             _spawn_collect(send.delegation_id)
 
 
-def _rows_of(send: PartnerSend) -> list[Any]:
-    """The conditions of *send*'s own rows: a consulted turn's, so with no run and no conversation."""
+async def _leave_untied(sends: list[PartnerSend]) -> None:
+    from sqlalchemy import update
+
+    from app.core.database import async_session
     from app.models.a2a import A2ADelegation
 
+    if not sends:
+        return
+    try:
+        async with async_session() as db:
+            for send in sends:
+                await db.execute(
+                    update(A2ADelegation)
+                    .where(
+                        *_rows_of(send), A2ADelegation.turn_ended_at.is_(None), A2ADelegation.work_item_ref.is_(None)
+                    )
+                    .values(turn_ended_at=datetime.now(UTC))
+                    .execution_options(synchronize_session=False)
+                )
+            await db.commit()
+    except Exception as exc:
+        logger.warning("Partner tasks of a cut consult not opened to later runs: %s", format_exception_message(exc))
+
+
+def _rows_of(send: PartnerSend) -> list[Any]:
+    """The conditions of the rows of *send*'s task a consulted turn may hold: never a conversation's.
+
+    Its own (by its run, or with none), one an earlier ask was given, or one an ended turn left.
+    """
+    from sqlalchemy import or_
+
+    from app.models.a2a import A2ADelegation
+
+    held = [
+        A2ADelegation.run_ref.is_(None),
+        A2ADelegation.work_item_ref.is_not(None),
+        A2ADelegation.turn_ended_at.is_not(None),
+    ]
+    if send.run_ref is not None:
+        held.append(A2ADelegation.run_ref == send.run_ref)
     return [
         A2ADelegation.integration_id == send.integration_id,
         A2ADelegation.partner_task_id == send.task_id,
         A2ADelegation.agent_id == send.agent_id,
         A2ADelegation.user_id == send.user_id,
-        A2ADelegation.run_ref.is_(None),
         A2ADelegation.conversation_ref.is_(None),
+        or_(*held),
     ]
 
 
@@ -248,6 +548,7 @@ async def _ensure_row(send: PartnerSend) -> None:
                 target_id=send.target_id,
                 agent_id=send.agent_id,
                 user_id=send.user_id,
+                run_ref=send.run_ref,
                 partner_task_id=send.task_id,
                 protocol_version=send.protocol_version,
                 signature_state=send.signature_state,

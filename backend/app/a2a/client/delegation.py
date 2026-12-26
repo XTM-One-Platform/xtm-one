@@ -113,9 +113,11 @@ from app.models.a2a import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from sqlalchemy import Select
 
-    from app.services.consult_partner_tasks import ConsultPartnerTasks, PartnerSend
+    from app.services.consult_partner_tasks import ConsultPartnerTasks, PartnerSend, TurnPartnerTasks
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +254,13 @@ class CallingRun:
     #: Set on a consulted turn: where its delegation tools record what they
     #: sent, for the durable ask written if the consult is cut (#6768).
     partner_tasks: ConsultPartnerTasks | None = None
+
+    @property
+    def turn(self) -> TurnPartnerTasks | None:
+        """The calling turn, when it has no conversation to answer into (#6786)."""
+        from app.services.consult_partner_tasks import TurnPartnerTasks
+
+        return self.partner_tasks if isinstance(self.partner_tasks, TurnPartnerTasks) else None
 
 
 @dataclass
@@ -1097,8 +1106,12 @@ def _scoped_to_caller(stmt: Select[Any], calling: object) -> Select[Any]:
     the next run of that item starts while the starting run still reads as
     running. A task tied to a work item (a consult cut while its agent had
     sent it, #6768) may be collected by the same agent dispatched for THAT
-    item. Another agent, another user, another conversation's or another
-    work item's run still going stays refused.
+    item. A task of a turn with no conversation is open to the same agent once
+    that turn has ended (#6786). Another agent, another user, another
+    conversation's or another work item's run still going stays refused.
+
+    A turn with no conversation (``CallingRun.turn``) is held to its own agent
+    too, with or without a run of its own.
     """
     from sqlalchemy import and_, or_, select
 
@@ -1110,19 +1123,29 @@ def _scoped_to_caller(stmt: Select[Any], calling: object) -> Select[Any]:
     if user_id is not None:
         stmt = stmt.where(A2ADelegation.user_id == user_id)
     run_ref = getattr(calling, "run_ref", None)
-    if run_ref is None:
+    turn = getattr(calling, "turn", None)
+    if run_ref is None and turn is None:
         return stmt
     agent_id = getattr(calling, "agent_id", None)
     if agent_id is None:
         return stmt.where(A2ADelegation.run_ref == run_ref)
     ended_runs = select(AssignmentRun.id).where(AssignmentRun.status.in_(TERMINAL_RUN_STATUSES))
     allowed = [
-        A2ADelegation.run_ref == run_ref,
         and_(
             A2ADelegation.agent_id == agent_id,
-            A2ADelegation.run_ref.in_(ended_runs),
+            or_(A2ADelegation.run_ref.in_(ended_runs), A2ADelegation.turn_ended_at.is_not(None)),
         ),
     ]
+    if run_ref is not None:
+        allowed.append(A2ADelegation.run_ref == run_ref)
+    if turn is not None:
+        # What such a turn could always reach of its own agent's work: a
+        # conversation's task, and one handed to a durable ask. And, with no run
+        # to name its own rows by, the tasks it sent itself.
+        reachable = [A2ADelegation.conversation_ref.is_not(None), A2ADelegation.work_item_ref.is_not(None)]
+        if run_ref is None:
+            reachable.append(A2ADelegation.partner_task_id.in_(turn.task_ids()))
+        allowed.append(and_(A2ADelegation.agent_id == agent_id, A2ADelegation.run_ref.is_(None), or_(*reachable)))
     conversation_ref = getattr(calling, "conversation_ref", None)
     if conversation_ref is not None:
         allowed.append(
@@ -1360,20 +1383,28 @@ def spawn_run_cancel(run_ids) -> None:
     finishes leaves the client sweep to re-send it
     (``sweep.reissue_owed_cancels``).
     """
+    _spawn_cancels([{"run_ref": rid} for rid in run_ids if rid is not None])
+
+
+def spawn_delegation_cancel(delegation_ids: Iterable[uuid.UUID]) -> None:
+    """The same for single delegations, their cancel already recorded as owed."""
+    _spawn_cancels([{"delegation_id": did} for did in delegation_ids])
+
+
+def _spawn_cancels(scopes: list[dict[str, uuid.UUID]]) -> None:
     from app.core.database import async_session
 
-    ids = [rid for rid in run_ids if rid is not None]
-    if not ids:
+    if not scopes:
         return
 
     async def _run() -> None:
-        # A session per run: the partner calls go out before the commit, so a
+        # A session per scope: the partner calls go out before the commit, so a
         # failure part-way through the tree must not roll back the rows whose
         # partners have already been told.
-        for run_id in ids:
+        for scope in scopes:
             with suppress(Exception):
                 async with async_session() as own_db:
-                    await cancel_outstanding_for(own_db, run_ref=run_id)
+                    await cancel_outstanding_for(own_db, **scope)
                     await own_db.commit()
 
     _bg = asyncio.create_task(_run())
