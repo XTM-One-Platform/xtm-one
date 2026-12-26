@@ -8,7 +8,7 @@ the record clears it.
 Lock profile: one metadata-only ``ADD COLUMN`` on ``organization_asset_records`` (no rewrite).
 
 Revision ID: m6723missing1
-Revises: a6728waiting1
+Revises: a6768consult1
 Create Date: 2026-12-26 17:20:00.000000
 """
 
@@ -22,7 +22,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "m6723missing1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "a6728waiting1"
+down_revision: str | Sequence[str] | None = "a6768consult1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
