@@ -343,12 +343,11 @@ export function InventorySourcesSyncs({
     const when = formatTimeAgo(intl, sync.last_run_at);
     const result = sync.last_result ?? {};
     if (result.error) return t_i18n("{when}: failed", { when });
-    return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", {
-      when,
-      added: result.added ?? 0,
-      updated: result.updated ?? 0,
-      removed: result.removed ?? 0,
-    });
+    const counts = { when, added: result.added ?? 0, updated: result.updated ?? 0, removed: result.removed ?? 0 };
+    // #6723: the assets kept that the source stopped returning, said only when a run marks some.
+    if (result.missing)
+      return t_i18n("{when}: {added} added, {updated} updated, {removed} removed, {missing} no longer returned", { ...counts, missing: result.missing });
+    return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", counts);
   };
 
   const nextRunLine = (sync: OrganizationSync): string => {
@@ -989,7 +988,10 @@ function SyncHistoryPanel({ sync, name, onClose }: { sync: OrganizationSync | nu
                   <p className="text-feedback-error-primary">{entry.error}</p>
                 ) : entry.added !== null || entry.updated !== null || entry.removed !== null ? (
                   <p className="text-default-secondary">
-                    {t_i18n("{added} added, {updated} updated, {removed} removed", { added: entry.added ?? 0, updated: entry.updated ?? 0, removed: entry.removed ?? 0 })}
+                    {t_i18n(
+                      entry.missing ? "{added} added, {updated} updated, {removed} removed, {missing} no longer returned" : "{added} added, {updated} updated, {removed} removed",
+                      { added: entry.added ?? 0, updated: entry.updated ?? 0, removed: entry.removed ?? 0, missing: entry.missing ?? 0 },
+                    )}
                   </p>
                 ) : null}
                 {entry.by && <p className="content-compact text-default-secondary">{t_i18n("By {who}", { who: entry.by })}</p>}

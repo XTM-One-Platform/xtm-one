@@ -306,6 +306,7 @@ async def sync_history(db: AsyncSession, sync_id: uuid.UUID, *, limit: int = 20)
                 "added": details.get("added"),
                 "updated": details.get("updated"),
                 "removed": details.get("removed"),
+                "missing": details.get("missing"),
                 "version": details.get("version"),
                 "error": details.get("error"),
             }

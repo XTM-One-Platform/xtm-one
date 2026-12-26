@@ -730,9 +730,15 @@ def _check_parts(counts: Mapping[str, int]) -> list[str]:
 
 
 def old_reading_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
-    """The ``old_reading`` rows that hold the close and the ones that do not (#6723, pure)."""
+    """The ``old_reading`` rows that hold the close and the ones that do not (#6723, pure).
+
+    A case left with nothing else to settle it is not closed on them (``ctem_case_unaffected_close.settles``): they hold.
+    """
+    rows = list(rows)
     old = [r.get("old_reading") or {} for r in rows if r["state"] == "old_reading"]
     holding = sum(1 for o in old if o.get("holds_close", True))
+    if len(old) == len(rows):
+        holding = len(old)
     return {"holding": holding, "released": len(old) - holding}
 
 
@@ -781,7 +787,8 @@ def closing(
             else "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed."
         )
         # #6369: a device joined from the inventory below the fix is outside the decision: say so, never hide it.
-        outside = sum(1 for r in rows if r.get("joined") and r["state"] == "exposed")
+        # #6723: an old reading below the fix is outside it all the same.
+        outside = sum(1 for r in rows if r.get("joined") and r["state"] in ("exposed", "old_reading"))
         blockers: list[str] = []
         if outside:
             blocker = (

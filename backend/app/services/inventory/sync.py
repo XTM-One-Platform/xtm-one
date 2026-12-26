@@ -1428,7 +1428,11 @@ async def _log_run_audit(
     from app.services.audit import log_audit
 
     if not (
-        result["version"] is not None or result.get("rows_written") or result["error"] or result.get("software_error")
+        result["version"] is not None
+        or result.get("rows_written")
+        or result.get("missing")  # #6723: a run that only marked records wrote nothing else
+        or result["error"]
+        or result.get("software_error")
     ) or not _session_usable(db):
         # #4329: never on a session left to roll back: its flush would only raise PendingRollbackError.
         return False

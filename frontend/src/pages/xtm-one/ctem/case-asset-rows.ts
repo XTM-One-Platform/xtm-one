@@ -24,6 +24,7 @@ import type { HotTone } from "@/components/ui/tone-badge";
 export const ROW_STATE_LABEL = {
   exposed: "Exposed (asset state)",
   not_proven: "Fix not proven (asset state)",
+  old_reading: "Old reading (asset state)",
   fix_unknown: "Fix unknown (asset state)",
   to_check: "To check (asset state)",
   no_data: "No data (asset state)",
@@ -38,19 +39,21 @@ export const ROW_STATE_LABEL = {
 export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = {
   exposed: 0,
   not_proven: 1,
-  fix_unknown: 2,
-  to_check: 3,
-  no_data: 4,
-  mitigated: 5,
-  accepted: 6,
-  fixed: 7,
-  not_exposed: 8,
-  not_affected: 9,
+  old_reading: 2,
+  fix_unknown: 3,
+  to_check: 4,
+  no_data: 5,
+  mitigated: 6,
+  accepted: 7,
+  fixed: 8,
+  not_exposed: 9,
+  not_affected: 10,
 };
 
 export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
   exposed: "orange",
   not_proven: "yellow",
+  old_reading: "yellow",
   fix_unknown: "yellow",
   to_check: "yellow",
   no_data: "neutral",
@@ -228,6 +231,10 @@ export const STATE_REASON = {
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
   belowFix: "Runs a version below the fix",
+  oldReading: "Last read below the fix on {date}",
+  oldReadingSeen: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
+  oldReadingGone: "Last read below the fix on {date}. {source} has not returned the device since {gone}",
+  oldReadingGoneSeen: "Last read below the fix on {date}. {source} has not returned the device since {gone}, but {seenBy} saw it on {seen}: it needs a new reading",
   retestFixed: "{source} read {version}, at or above the fix",
   retestFixedAnon: "A retest read {version}, at or above the fix",
   atFix: "Runs a version at or above the fix",
@@ -313,6 +320,18 @@ export function stateReason(
       if (silent) return { key: held?.product ? STATE_REASON.notProvenOtherSilent : STATE_REASON.notProvenSilent, values: { ...by, date: date(silent) } };
       return { key: held?.product ? STATE_REASON.notProvenOther : STATE_REASON.notProven, values: by };
     }
+    // The reading is no proof of a fix, and no longer a current exposure (#6723): the sentence gives its date.
+    case "old_reading": {
+      const old = row.old_reading;
+      if (!old) return { key: STATE_REASON.belowFix };
+      const values: Record<string, string> = { date: date(old.at) };
+      const seen = old.seen_since;
+      if (seen) Object.assign(values, { seenBy: source(seen.source), seen: date(seen.at) });
+      // A record with no known source cannot be marked: its sentence keeps to the date.
+      if (!old.missing_since || !old.sources[0]) return { key: seen ? STATE_REASON.oldReadingSeen : STATE_REASON.oldReading, values };
+      Object.assign(values, { source: source(old.sources[0]), gone: date(old.missing_since) });
+      return { key: seen ? STATE_REASON.oldReadingGoneSeen : STATE_REASON.oldReadingGone, values };
+    }
     case "fixed":
       if (retest?.status === "fixed")
         return retestBy
@@ -394,6 +413,8 @@ export interface ClosingCounts {
   bySource: number;
   /** Rows a source stopped listing with no proof of a fix (#6632). */
   notProven: number;
+  /** Rows last read below the fix on an old reading that still hold the close (#6723). */
+  oldReading: number;
   fixUnknown: number;
   /** Rows with no data, plus the devices named by an id only. */
   noData: number;
@@ -406,6 +427,7 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
   let below = 0;
   let bySource = 0;
   let notProven = 0;
+  let oldReading = 0;
   let fixUnknown = 0;
   let noData = table.ids_only?.count ?? 0;
   const fixes = new Set<string>();
@@ -420,10 +442,11 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
         if (row.fixed_version) fixes.add(row.fixed_version);
       }
     } else if (row.state === "not_proven") notProven += 1;
+    else if (row.state === "old_reading") oldReading += row.old_reading?.holds_close === false ? 0 : 1;
     else if (row.state === "fix_unknown") fixUnknown += 1;
     else if (row.state === "no_data") noData += 1;
   }
-  return { below, bySource, notProven, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
+  return { below, bySource, notProven, oldReading, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
 }
 
 /**

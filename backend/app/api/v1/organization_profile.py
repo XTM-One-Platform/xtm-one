@@ -3388,6 +3388,8 @@ class SyncHistoryEntry(BaseModel):
     added: int | None = None
     updated: int | None = None
     removed: int | None = None
+    #: #6723: the assets the run kept and newly marked as no longer returned by the source.
+    missing: int | None = None
     version: int | None = None
     error: str | None = None
 

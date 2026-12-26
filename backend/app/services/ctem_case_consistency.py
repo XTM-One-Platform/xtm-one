@@ -218,7 +218,9 @@ def table_contradictions(
         r
         for r in rows
         if r.get("state") not in _DONE
-        and not (aside and r.get("state") == "old_reading" and not (r.get("old_reading") or {}).get("holds_close", True))
+        and not (
+            aside and r.get("state") == "old_reading" and not (r.get("old_reading") or {}).get("holds_close", True)
+        )
     ]
     if (aside or text.startswith("Every device is fixed")) and left:
         out.append("closing_says_fixed_over_open")

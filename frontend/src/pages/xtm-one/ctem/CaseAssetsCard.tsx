@@ -121,9 +121,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       />
     </dl>
   );
-  // A check carries its date in its own facts below; a fix not proven names its own date, never a reading's.
+  // A check carries its date in its own facts below; a fix not proven and an old reading name their own dates.
   const check = row.by_check ? row.check : null;
-  const dated = row.state_at && !check && row.state !== "not_proven" && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  const dated = row.state_at && !check && row.state !== "not_proven" && row.state !== "old_reading" && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
@@ -162,11 +162,16 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  * reason of a "No data" or a "To check"; a press opens the finding panel, a hover or focus its structured tooltip. A press never opens the device page.
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
+  // An old reading (#6723) rests on the inventory source that gave it, and its date is read without a hover.
+  const old = row.state === "old_reading" ? row.old_reading : null;
   const lead = row.by_check
     ? row.check?.provider
-    : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
-  const short = shortReason(row);
+    : old
+      ? old.sources[0]
+      : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
+  const shortKey = shortReason(row);
+  const short = old ? t_i18n("Below the fix, {date}", { date: intl.formatDate(old.at, { dateStyle: "medium" }) }) : shortKey ? t_i18n(shortKey) : null;
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
     <Tip content={<StateTipBody row={row} />}>
@@ -177,13 +182,13 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead ?? undefined}
-        aria-label={short ? `${label}: ${t_i18n(short)}` : label}
+        aria-label={short ? `${label}: ${short}` : label}
         aria-haspopup="dialog"
       >
         <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead} /> : undefined}>
           {label}
         </ToneBadge>
-        {short && <span className="content-compact text-default-secondary">{t_i18n(short)}</span>}
+        {short && <span className="content-compact text-default-secondary">{short}</span>}
       </button>
     </Tip>
   );
@@ -225,6 +230,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
   const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
   const notProven = table.closing?.counts.not_proven ?? c.notProven;
+  // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
+  const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
+  const released = table.closing?.old_reading?.released ?? 0;
   const conditions: string[] = [];
   if (c.below > 0)
     conditions.push(
@@ -241,14 +249,29 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   if (fixUnknown > 0) blockers.push(t_i18n("{count, plural, one {# device has no known fix} other {# devices have no known fix}}", { count: fixUnknown }));
   if (noData > 0) blockers.push(t_i18n("{count, plural, one {# device has no data} other {# devices have no data}}", { count: noData }));
   if (notProven > 0) blockers.push(t_i18n("{count, plural, one {# device is not proven fixed} other {# devices are not proven fixed}}", { count: notProven }));
+  if (oldReading > 0)
+    blockers.push(
+      t_i18n("{count, plural, one {# device was last read below the fix and needs a new reading} other {# devices were last read below the fix and need a new reading}}", {
+        count: oldReading,
+      }),
+    );
   let text: string;
-  if (conditions.length === 0 && blockers.length === 0) text = t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
+  if (conditions.length === 0 && blockers.length === 0)
+    text =
+      released > 0
+        ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
+        : t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
   else if (conditions.length > 0) {
     text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
     // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
     if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
   } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  if (released > 0)
+    text = t_i18n(
+      "{count, plural, one {{closes} # device last read below the fix does not hold the close: its source no longer returns it.} other {{closes} # devices last read below the fix do not hold the close: their source no longer returns them.}}",
+      { count: released, closes: text },
+    );
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
@@ -265,7 +288,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
         : notProven > 0
           ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
-          : null;
+          : oldReading > 0
+            ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
+            : null;
   if (decision && withoutLine > 0)
     decision = t_i18n(
       "{count, plural, one {{decision} # other device stays without a known fix.} other {{decision} # other devices stay without a known fix.}}",
