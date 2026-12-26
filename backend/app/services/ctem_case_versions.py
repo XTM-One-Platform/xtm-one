@@ -47,7 +47,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
-from app.services.ctem_program_names import keeps_parallel_majors, program_key, program_words
+from app.services.ctem_program_names import joined, keeps_parallel_majors, program_key, program_words
 
 logger = logging.getLogger(__name__)
 
@@ -2300,7 +2300,7 @@ def _program_candidates(vendor_key: str, product_key: str) -> set[str]:
     out: set[str] = set()
     for form in _program_forms(product_key):
         words = form.split(" ")
-        out.update(program_key(" ".join(words[start:])) for start in range(len(words)))
+        out.update(joined(" ".join(words[start:])) for start in range(len(words)))
         if vendor_key:
             out.add(program_key(f"{vendor_key} {form}"))
     return out
@@ -2317,7 +2317,7 @@ def _program_index(stored: tuple[str, ...]) -> tuple[dict[str, list[str]], dict[
     behind: dict[str, list[str]] = {}
     for key in stored:
         forms = _program_forms(key)
-        for program in {program_key(form) for form in forms}:
+        for program in {joined(form) for form in forms}:
             named.setdefault(program, []).append(key)
         for program in _program_candidates("", key):
             behind.setdefault(program, []).append(key)
@@ -2344,11 +2344,11 @@ def _same_program(label: str, vendor_key: str, product_key: str) -> bool:
         return False
     publishers = {vendor_key, label.split(" ", 1)[0] if " " in label else ""} - {""}
     for form in _program_forms(product_key):
-        if program_key(form) == wanted or (vendor_key and program_key(f"{vendor_key} {form}") == wanted):
+        if joined(form) == wanted or (vendor_key and program_key(f"{vendor_key} {form}") == wanted):
             return True
         words = form.split(" ")
         for cut in range(1, len(words)):
-            if program_key(" ".join(words[cut:])) == wanted and publisher_key(" ".join(words[:cut])) in publishers:
+            if joined(" ".join(words[cut:])) == wanted and publisher_key(" ".join(words[:cut])) in publishers:
                 return True
     return False
 

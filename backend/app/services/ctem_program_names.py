@@ -44,7 +44,12 @@ def program_words(name: str) -> str:
 
 def program_key(name: str) -> str:
     """The form two names of one program share: :func:`program_words` with no space left but between two digits."""
-    return _JOINING_SPACE.sub("", program_words(name))
+    return joined(program_words(name))
+
+
+def joined(words: str) -> str:
+    """:func:`program_key` of *words* that :func:`program_words` already wrote, whole or cut at a space."""
+    return _JOINING_SPACE.sub("", words)
 
 
 #: The products that ship several major versions side by side, each with its own fixes: with one fix known, a higher
