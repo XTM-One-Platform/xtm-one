@@ -334,8 +334,6 @@ class _Container:
         self.launched: list[list[str]] = []
         self.processes: list[subprocess.Popen] = []
         self.renewals: list[float] = []
-        #: What the image sets over the test's own environment (a PATH holding only its programs).
-        self.env: dict[str, str] = {}
         root.mkdir(parents=True, exist_ok=True)
 
     def local(self, path: str) -> Path:
@@ -366,19 +364,14 @@ class _Container:
             self.launched.append(list(launched))
             if launched and launched[0] == "python":
                 argv_file.write_text(json.dumps([sys.executable, *launched[1:]]), encoding="utf-8")
-            elif len(launched) > 3 and launched[3] == "xtm-history":
-                # The prelude's own two paths, the workspace root and its note file.
-                paths = [str(self.local(p)) for p in launched[4:6]]
-                argv_file.write_text(json.dumps([*launched[:4], *paths, *launched[6:]]), encoding="utf-8")
-            env = {**os.environ, **self.env, **(opts.envs or {})}
+            env = {**os.environ, **(opts.envs or {})}
             args = [str(self.local(a)) if a.startswith(_CONTAINER_TMP) else a for a in argv[1:]]
             self.processes.append(subprocess.Popen([sys.executable, *args], env=env))  # noqa: S603
             return SimpleNamespace(exit_code=None, logs=SimpleNamespace(stdout=[], stderr=[]))
         if argv[0] == "python" and argv[1].startswith(_CONTAINER_TMP):
             # The workspace helper, as remote.py runs it.
             args = [str(self.local(a)) if a.startswith(_CONTAINER_TMP) else a for a in argv[1:]]
-            env = {**os.environ, **self.env}
-            done = subprocess.run([sys.executable, *args], env=env, capture_output=True, text=True, check=False)  # noqa: S603
+            done = subprocess.run([sys.executable, *args], capture_output=True, text=True, check=False)  # noqa: S603
         else:
             self.last_opts = opts
             cwd = self.local(opts.working_directory)
@@ -1360,8 +1353,6 @@ async def test_the_same_check_asked_after_an_edit_of_its_checkout_runs_on_the_ne
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
-    monkeypatch.setattr(commands.jobs, "CLOCK_SLACK", 0.0)
-    await asyncio.sleep(0.05)
     await workspace.put_tree([("co/fix.txt", b"1")])
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     again = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
