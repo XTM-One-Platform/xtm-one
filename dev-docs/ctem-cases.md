@@ -208,19 +208,23 @@ With it:
 - when OpenCTI holds no Software of the declared version, nothing is marked
   not affected and every member says "version not known to OpenCTI: <v>";
   the case is kept with its members, priority and SLA (a KEV or CVSS >= 9
-  member still sets P1) and is marked "to validate" (#2004): the case row
-  answers `version_unverified` true and `version_unverified_reason`
-  (`ctem_version_match.unverified_reason`: the versions OpenCTI does not know,
-  or "no running version reported"), shown as one neutral "To validate" chip
+  member still sets P1) and is marked (#2004, #6705): the case row answers
+  `version_unverified` true, `version_unverified_reason` (the agents' sentence),
+  `version_unverified_code` (`not_known`: the versions OpenCTI does not know;
+  `not_reported`: no running version was read) and `version_missing` (see "Which
+  running version is missing" below), shown as one neutral chip, "Version not
+  known" or "Version not read", its tooltip naming the versions or the devices,
   on the Cases list and the case page while the case is open (never on a
   closed case: mitigated and watching, resolved, accepted risk, #2731, while
   the API flag stays the fact about the version); the marker clears on the
-  next read once OpenCTI places every running version. The list reads clear
-  "no running version reported" from the inventory as the case read does,
-  each case's inventory answer kept per case version for 5 minutes and
+  next read once OpenCTI places every running version. Only a case whose work
+  depends on a version carries it (`upgrade` and `patch`,
+  `ctem_remediation_decision.checks_versions`). The list and the case reads clear
+  "no running version reported" by one function, from the inventory and the
+  source findings, each case's answers kept per case version for 5 minutes and
   shared by concurrent reads, read in a session of its own (at most 3 at
   once per worker) within a 1.5 s page budget; a row whose read failed or
-  is still running stays to validate with `version_inventory_unread`
+  is still running stays marked with `version_inventory_unread`
   (`failed`, `pending`) and the list names it in `versions_unread`
   (`ctem_version_match.reconcile_rows_unverified`). Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
@@ -389,12 +393,42 @@ names none: it carries the advisory manifests above marked
 `manifests_inferred: true`, until the next sync fills the column (no
 backfill).
 
-The case's `version_unverified` reads the inventory too (#4827,
-`ctem_version_match.inventory_reports_version`): a parsed running version the
-inventory reads for the case's product on its in-scope assets (a row whose
-sources are not only `validation` or `signal`) clears "no running version
-reported" on the case page and `get_ctem_case`, the way a conclusive
-validation does; "not known" outcomes are unchanged.
+#### Which running version is missing (#6705)
+
+`ctem_version_missing` judges "no running version reported" per device, once for
+the list, the case page and the agents:
+
+- a device an open signal (one that names a CVE) or OpenCTI issue names with no
+  running version is a mark; a signal that names no device is one too. An OpenCTI
+  issue that names none is read on the devices the case's other open members give
+  for its CVE, else on every device of the case;
+- a reading answers a mark on the same device for the same product: another
+  member (a closed one included), an OpenCTI outcome, a conclusive validation, a
+  source finding, or the inventory (#4827; a reading whose sources are only
+  `validation` or `signal` is not the inventory's). One device read never clears
+  another. A validation that names no machine answers only a one-device case;
+- the same device and CVE is the same product; the names are compared
+  (`ctem_case_asset_table.is_case_product`) only when both sides give one;
+- the inventory asset decides which device it is. A name several assets carry
+  proves nothing, unless both sides carry the same source device id;
+- a placeholder ("unknown", "Windows unknown", "N/A") is no version. The known
+  version may be old or below the fix: the marker only says whether one was read;
+- an open evidence request that asks for a version names the machine to read. It
+  stands for the members that name a code repository or no device, and a
+  conclusive check on that machine made since the request answers it. Requests
+  carry no type: one about an owner or an approval is never used, and one whose
+  words are unsure gives its machine and no text.
+
+`version_missing` answers `{devices, device_count, no_device, versions, request,
+restricted_issues}`: the first five devices and how many there are, from the
+issues the viewer sees; the others are counted, never named. `request` passes
+through `ctem_case_header_text.header_text` and is cut at a sentence or a word.
+
+The page's marked rows read their findings and assets in one read
+(`read_facts`), and a patch case with no known fix reads its inventory by
+`ctem_case_versions.versions_without_fix`: `patch_products` stays empty for it,
+since the close pass reads that function. The kept answers hold nothing that
+depends on the viewer.
 
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
@@ -2382,15 +2416,7 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 **A device accepted as a risk joins no case of that CVE or fix (#5935).** `ctem_case_loop.open_from_signal` reads, under the key lock and before any join or opening, the accepted-risk cases holding the signal's device key (`patch:asset/<device>`) whose `accepted_until` is still ahead (`ctem_accepted_device.accepted_cases_of_device`). When the signal names a CVE those cases' signals or keys name, or a fix key they share (`patch:fix/...`, `device_fix_of`), the signal joins nothing: it goes to the watchlist with reason code `accepted_risk` (params `owner`, `until`, `case_id`, the sentence the scope gate's policy acceptance already draws) and the accepted case records the sighting as a `signal` event, no member added and no state change. The open case of that CVE or fix keeps its device count and its next card does not name the device. `ctem_case_loop.join_held_signal` (a signal the gate held on an admission threshold, #4840 / #5760) runs the same `hold_on_accepted` before joining the covering case, so a held signal of an accepted device stays off it too. An acceptance past its `accepted_until`, another CVE closed by another fix, or another device join as before. Before #5935 only the #5572 boot repair read the acceptance.
 
-**A case accepted as a risk on its CVE or fix key holds the devices it covered (#5971, #6703).** A case accepted for its whole set of devices holds `patch:vulnerability/<cve>` (or a fix key), never `patch:asset/<device>`, so the #5935 device read never finds it. When that read holds nothing, `hold_on_accepted` reads `ctem_accepted_device.acceptances_of`: every non-demo `accepted_risk` case with `accepted_until` still ahead that is joinable through the signal's fix key (`fix.key`, `canonical_key(fix.key)`, `fix.aliases`), and every per-device acceptance (`patch:asset/<device>`) of the same CVEs or fix. An acceptance that did not weigh a fact the signal brings (`ctem_decided_hold.unweighed_fact`: KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over its members' highest) is left out. The devices of the others add up, and the signal is held only when they cover every device it names: watchlist, reason code `accepted_same_devices` with owner, end date (the earliest of the acceptances that hold it) and `case_id`, one `signal` event (`MEMBER_SIGHTING_NOTE`) on each case that covers one of its devices, no state change, no member added. A signal that names another device, an expired acceptance or a new fact goes on as before. `accepted_risk` stays the code of the acceptance of the signal's own device (#5935) and of the organization policy: `accepted_risks` with an empty scope is how a flaw is accepted everywhere, and the scope gate reads it before any case step (a signal whose subject the gate cannot resolve still goes to validation first). A fixed version is not a new fact here (#6407: `weigh_fixed_version=False`): the risk was accepted with the fix known, and the EDR sync never records a fixed version, so a source that names one (OpenCTI) opened a twin P1 case on the accepted key. The #5961 hold of a case closed by decision still weighs a fixed version no member recorded.
-
-How a person's decision is compared (`ctem_decision_devices`, #6703), for an acceptance and for a close by decision (#5961):
-
-- A decision about a flaw or its fix (`compares_devices`) covers devices, compared through the inventory asset each name resolves to (`ctem_settled_devices.devices_covered`), so a renamed or re-enrolled computer the inventory folds stays covered. For any other subject (a threat, a blind spot on a device) the subject is what was decided: a signal on the same subject is held, reason code `accepted_no_new_fact` or `decided_no_new_fact`.
-- A signal that names no device is held only when a member about the same subject named none either.
-- When the inventory cannot be read nothing is decided: the signal stays `confirmed` with no case, and the next sweep decides it. The devices are compared last, only when nothing else sends the signal on.
-- A signal keyed by its subject is updated in place by a later sighting, which replaces the devices it names. The first such change after the close writes a `covered_devices` event on the case with what the signal said at the decision (`note_covered`), and the hold reads that record. The event is served to no reader. A close whose members changed before #6703 covers what they name now.
-- On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
+**A case accepted as a risk on its CVE or fix key holds a member's signal with no new fact (#5971).** A case accepted for its whole set of devices holds `patch:vulnerability/<cve>` (or a fix key), never `patch:asset/<device>`, so the #5935 device read never finds it. When that read holds nothing, `hold_on_accepted` also reads `ctem_accepted_device.accepted_cases_of_key`: the non-demo `accepted_risk` cases with `accepted_until` still ahead joinable through the signal's fix key (`fix.key`, `canonical_key(fix.key)`, `fix.aliases`). When the signal's subject is a member of one of them and brings no new fact (`ctem_decided_hold.new_decision_fact`: KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest), the signal is held as the device hold does: watchlist, reason code `accepted_risk` with owner and end date, one `signal` event on the accepted case (`MEMBER_SIGHTING_NOTE`), no state change, no member added. A subject that is not a member, an expired acceptance or a new fact goes on as before. A fixed version is not a new fact here (#6407: `new_decision_fact(..., weigh_fixed_version=False)`): the risk was accepted with the fix known, and the EDR sync never records a fixed version, so a source that names one (OpenCTI) opened a twin P1 case on the accepted key. The #5961 hold of a case closed by decision still weighs a fixed version no member recorded.
 
 **A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
 
@@ -2401,11 +2427,11 @@ What the close holds follows `below_bar_settled` (#6685; a record without it tak
 
 The devices covered are those of every `not_relevant` close of the key, back to the last case resolved another way (`closes_for_key`). `ctem_settled_devices` reads the names of a signal from its subject when it is an asset, its evidence and its decision, and compares the inventory asset each resolves to (`ctem_case_owner.affected_hosts`): a short and a full name are one device, two devices that share a name are two. When the inventory cannot be read, nothing is decided: the signal stays `confirmed` with no case and the next sweep takes it again.
 
-Every hold names its rule in `decision.hold_rule`. The holds decided before the devices were compared name none: `settled_not_relevant` before #6685, `decided_no_new_fact` and `accepted_risk` on a case before #6703. The `settled_recheck` background pass (`ctem_settled_recheck`) reads each of them once, through `ix_ctem_signals_case_hold`. A signal held for a device no close or acceptance covered goes back through the scope gate, at most `OPEN_MAX` (10) a run, one run every `REST_SECONDS` (10 minutes); the others get their rule, and the closed case no event. A new sighting decides a held signal again outside that bound: the per-minute opening budget (`ctem_case_opening.take_opening_token`) bounds those openings, and the devices of one key give one case.
+Every hold names its rule in `decision.hold_rule`. The holds decided before #6685 name none: the `settled_recheck` background pass (`ctem_settled_recheck`) reads each of them once, through `ix_ctem_signals_settled_hold`. A signal held for a device no close covered goes back through the scope gate, at most `OPEN_MAX` (10) a run, one run every `REST_SECONDS` (10 minutes); the others get their rule, and the closed case no event.
 
 A device signal naming several CVEs is keyed on its device or on the shared fix, not on its flaws, so `settled_cases` looks each CVE up (#6438): the newest resolved case of the CVE key, else the settled case of the signal's own key when one of its members names that CVE. The signal is held only when every CVE is settled and none of the settled cases meets a new fact; each of them records the `signal` event. When one holds on its settled score and another on its devices (#6685), the reason code is `not_relevant_several_cases` and the reason names which case holds for what. One CVE that is not settled, or that an open case works, opens a case as before. `evidence.found_on_case` never holds a signal by itself: a side finding can name another flaw.
 
-**A fix key a person closed by decision opens no case on the devices decided, with no new fact (#5961, #6703).** When no open case holds a fix key and neither the #5618 passive hold nor the #5902 settled hold applied, `open_from_signal` reads `ctem_decided_hold.hold_on_decided`: when the newest resolved case of the key closed `closed_by_decision`, the devices the signal names are among those decided, and the signal brings no new fact, it opens nothing, active or passive (the decision is about the remediation, not about exposure). It goes to the watchlist with reason code `decided_same_devices` (`reason_params`: `case_id`, `resolved`, `cvss_step`, `epss_step`, `known_exploited`), or `decided_no_new_fact` when no device was compared, and each case that covers one of its devices records it as a `signal` event, no state change, no member added, no gate, no SLA. A new fact is what `ctem_settled_relevance.new_relevance_fact` counts against the members' facts (KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest from any source, a score never held) or a fixed version none of the members recorded. The devices decided are those of every close by decision of the key, back to the last case resolved another way, and of every valid acceptance of the flaw: a person answered for each of them, so they add up (`read_decided`). A device none of them held, or a key the decided case does not hold, opens as before.
+**A fix key a person closed by decision opens no case on a member's signal with no new fact (#5961).** When no open case holds a fix key and neither the #5618 passive hold nor the #5902 settled hold applied, `open_from_signal` reads `ctem_decided_hold.hold_on_decided`: when the newest resolved case of the key closed `closed_by_decision`, the signal's subject (kind and normalized ref) is a member of that case, and the signal brings no new fact, it opens nothing, active or passive (the decision is about the remediation, not about exposure). It goes to the watchlist with reason code `decided_no_new_fact` (`reason_params`: `case_id`, `resolved`, `cvss_step`, `epss_step`) and the decided case records it as a `signal` event, no state change, no member added, no gate, no SLA. A new fact is what `ctem_settled_relevance.new_relevance_fact` counts against the members' facts (KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest from any source, a score never held) or a fixed version none of the members recorded. A subject that is not a member of the decided case, or a key the decided case does not hold, opens as before.
 
 **The event of a held signal says it joined nothing (#6714).** Every hold (#5618, #5902, #5935, #5961, #5971) writes the `to` of its `signal` event: `held_closed` (`ctem_cases.SIGNAL_HELD_CLOSED`) on a resolved case, `held_accepted` (`SIGNAL_HELD_ACCEPTED`) on an accepted one. A signal that joined the case leaves it empty. The case page History reads the value, never the reason: "Seen again, the case stays closed" or "Seen again, the risk stays accepted" (`case-events.ts`, `heldSignalLabel`). A new hold writes one of the two. Migration `h6714heldsig1` marked the events stored before.
 
