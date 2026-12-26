@@ -73,7 +73,7 @@ describe("CostDepartmentSelect", () => {
         : { carriers: [{ kind: "agent", id: "e-1", name: "Triage", carrier: null, payer: { via: "fleet", user_id: "u-1", email: "ada@example.test", full_name: "Ada" } }] },
     );
     renderWithProviders(<CostDepartmentSelect scope="agent" entityId="e-1" value="d-legal" onChange={() => {}} />);
-    expect(await screen.findByText(/Not applied: the person charged above/)).toBeTruthy();
+    expect(await screen.findByText(/Not applied: the person charged for the quota and cost/)).toBeTruthy();
     expect(await screen.findByDisplayValue("Legal")).toBeTruthy();
   });
 
