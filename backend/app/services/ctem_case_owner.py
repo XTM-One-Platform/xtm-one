@@ -1225,7 +1225,7 @@ async def route_open_cases(
             # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
             from app.services.ctem_patch_case_title import retitle_patch_case
 
-            await retitle_patch_case(db, case)
+            await retitle_patch_case(db, case, now=now)
         if route.empty:  # nobody to route to: the current owner stays (none included).
             case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
             continue

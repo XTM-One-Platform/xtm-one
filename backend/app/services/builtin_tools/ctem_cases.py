@@ -46,6 +46,8 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from app.services.ctem_case_history import HistoryRead
 
 
@@ -1251,6 +1253,50 @@ async def _ticket_follow_up(db: AsyncSession, case: Any) -> dict[str, Any] | Non
     return tk.ticket_follow_up(case, behaviors, datetime.now(UTC))
 
 
+#: Most devices named to the writer of a case title (#6683).
+_TITLE_DEVICES_NAMED = 5
+
+
+async def _title_devices(
+    db: AsyncSession, case: Any, title: str, rendered: Mapping[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """What the case holds, for the writer of its *title*, and why the title is refused, else ``None`` (#6683).
+
+    The count reads every member; the devices named are those of the members *rendered* for the person.
+    """
+    from app.services import ctem_case_title_count as title_count
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_devices import case_devices
+
+    unread = {"count": None, "note": "The devices of the case could not all be read: the title was not checked."}
+    try:
+        async with db.begin_nested():
+            devices = await case_devices(db, case)
+    except Exception:
+        logger.info("CTEM case %s: its devices could not be read for its title", case.id, exc_info=True)
+        return unread, None
+    if not devices.countable:
+        return unread, None
+    names = devices.names()
+    if not names:
+        return {"count": 0, "note": "The case lists no device."}, None
+    seen = {asset_key(name) for issue in rendered.get("issues") or [] for name in issue.get("assets") or []}
+    first = sorted(name for name in names if asset_key(name) in seen)[:_TITLE_DEVICES_NAMED]
+    if title_count.too_many_devices(title, devices):
+        named = f" ({', '.join(first)}{', ...' if len(names) > len(first) else ''})" if first else ""
+        return {}, (
+            f"Refused: the title counts {title_count.claimed_devices(title)} devices and the case holds "
+            f"{len(names)}{named}. A title never counts more devices than its case: other devices belong on their "
+            "own signal or case. Nothing was changed."
+        )
+    kept = title_count.title_devices(case, devices) or 0
+    whole = "the open devices of the case" if title_count.counts_open_devices(case) else "every device of the case"
+    note = f"A final 'on 9 devices' is kept equal to {whole}: end a title about a part of the case another way."
+    if kept and title_count.recounted_title(title, kept) is not None:
+        note = f"The final device count of this title will become {kept}. {note}"
+    return {"count": len(names), "first": first, "note": note}, None
+
+
 async def _compact_write(
     db: AsyncSession, case: Any, *, state_before: str | None, known: set[Any], **recorded: Any
 ) -> dict[str, Any]:
@@ -1820,6 +1866,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "at the close. Run nothing it covered; reopen the case first if the work must go on. "
                         "Nothing was changed."
                     )
+                title_devices: dict[str, Any] | None = None
+                if title:
+                    # #6683: a title never counts more devices than its case, and its writer is told what it holds.
+                    title_devices, too_many = await _title_devices(db, case, title, shown[2])
+                    if too_many:
+                        return too_many
                 before = (await store.events_of(db, [case.id])).get(case.id, [])
                 # #4580: a write decided on a stale read never reverses a person's close.
                 target = str(state or "").strip()
@@ -2307,6 +2359,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             ),
                             "unchanged": unchanged,
                             **({"unchanged_why": unchanged_why} if unchanged_why else {}),
+                            **({"case_devices": title_devices} if title_devices else {}),
                             "history_written": written,
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
                             **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
@@ -5440,7 +5493,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "description": "Rerun loop; needs reason",
                     },
                     "expected_state": {"type": "string", "description": "Refused if state moved"},
-                    "title": {"type": "string"},
+                    "title": {
+                        "type": "string",
+                        "description": "A final 'on 9 devices' is the whole case, auto-updated",
+                    },
                     "side_findings": {
                         "type": "array",
                         "items": {"type": "object"},
