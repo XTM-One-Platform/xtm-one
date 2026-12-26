@@ -46,11 +46,17 @@ the HTTP header that authenticates it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import os
 import shutil
+import signal
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from time import monotonic
+
+logger = logging.getLogger(__name__)
 
 #: The file a history checkout carries at its root (one of ``checkout.CHECKOUT_FILES``).
 BUNDLE_NAME = ".xtm-history.bundle"
@@ -58,6 +64,21 @@ BUNDLE_NAME = ".xtm-history.bundle"
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 #: Seconds the server's fetch of the history may take.
 FETCH_TIMEOUT_SECONDS = 300
+#: Bytes of fetched packs over which the server computes the deltas again before it makes the bundle (:func:`_repack`).
+REPACK_OVER_BYTES = 256 * 1024 * 1024
+#: Seconds a repack may take, and the seconds after the start of the fetch by which it has ended: the rest of the
+#: tool call's time writes the checkout.
+REPACK_TIMEOUT_SECONDS, REPACK_DEADLINE_SECONDS = 90, 150
+#: What a repack may use: two threads, 64 MiB of delta window each, no delta search in a file over 64 MiB. A
+#: 528 MB history peaked at 764 MB of memory with them.
+REPACK_LIMITS = (
+    *("-c", "pack.threads=2"),
+    *("-c", "pack.windowMemory=64m"),
+    *("-c", "pack.deltaCacheSize=64m"),
+    *("-c", "core.bigFileThreshold=64m"),
+)
+#: One repack at a time in a process; the wait counts in the repack's seconds.
+_REPACKING = asyncio.Semaphore(1)
 
 
 def is_bundle_name(name: str) -> bool:
@@ -194,12 +215,17 @@ async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: fl
         env={**env},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except TimeoutError as exc:
-        proc.kill()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        # The whole group: git runs its work in children (pack-objects, index-pack), which outlive it otherwise.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise HistoryError(f"git {args[0]} took over {int(timeout)} s") from exc
     if proc.returncode != 0:
         message = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or ["no output"]
@@ -208,6 +234,34 @@ async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: fl
             text = text.replace(secret, "***")
         raise HistoryError(f"git {args[0]} failed: {text}")
     return out.decode("utf-8", errors="replace")
+
+
+def _packed_bytes(work: str) -> int:
+    """Bytes of the packs of the repository in *work*, what a bundle of it weighs."""
+    with os.scandir(os.path.join(work, "repo.git", "objects", "pack")) as found:
+        return sum(entry.stat().st_size for entry in found if entry.name.endswith(".pack"))
+
+
+async def _repack(env: Mapping[str, str], work: str, *, seconds: float) -> None:
+    """Compute the deltas of a large fetched history again, within *seconds*.
+
+    A provider serves the deltas it has: many versions of one file, each pushed apart, stay stored almost whole,
+    and the bundle would keep them. Only space is at stake: a repack that is refused, fails or runs out of time
+    leaves the fetched pack as it was, and the bundle is made from it.
+    """
+    before = _packed_bytes(work)
+    if before <= REPACK_OVER_BYTES or seconds <= 0:
+        return
+    started = monotonic()
+    try:
+        async with asyncio.timeout(seconds), _REPACKING:
+            await _git(
+                [*REPACK_LIMITS, "repack", "-a", "-d", "-f", "-q", "--window=10"], env=env, cwd=work, timeout=seconds
+            )
+    except (HistoryError, TimeoutError) as exc:
+        logger.warning("history of %d bytes kept as fetched after %.1f s: %s", before, monotonic() - started, exc)
+        return
+    logger.info("history repacked from %d to %d bytes in %.1f s", before, _packed_bytes(work), monotonic() - started)
 
 
 async def make_bundle(
@@ -241,6 +295,7 @@ async def make_bundle(
     if auth_header:
         env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": auth_header}
     secret = auth_header.split(" ", 2)[-1] if auth_header else ""
+    started = monotonic()
     try:
         await _git(["init", "-q", "--bare"], env=env, cwd=work, timeout=30)
         await _git(
@@ -283,6 +338,7 @@ async def make_bundle(
             )
         if _branch_ref(branch):
             await _git(["update-ref", f"refs/xtm/branch/{branch}", resolved], env=env, cwd=work, timeout=30)
+        await _repack(env, work, seconds=min(REPACK_TIMEOUT_SECONDS, started + REPACK_DEADLINE_SECONDS - monotonic()))
         out = os.path.join(work, "history.bundle")
         await _git(["bundle", "create", "-q", out, "--all"], env=env, cwd=work, timeout=timeout)
         size = os.path.getsize(out)
