@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, sourceStateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -203,6 +203,9 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
     const mac = row("mac-01", "not_proven", { sources: [old] });
     const by = { source: "Microsoft Defender XDR" };
+    // The source may still list the old record: never "No longer listed".
+    expect(sourceStateLabel(old)).toBe("On a replaced record (finding)");
+    expect(sourceStateLabel({ ...old, not_assessed: false })).toBe("No longer listed (finding)");
     expect(stateReason(mac, provider)).toEqual({ key: "{source} has a new record for this device and has not assessed it yet: not proven fixed", values: by });
     const other = { product: "Safari", sources: [old], installed_version: null, fixed_version: null, state: "not_proven" as const };
     expect(stateReason({ ...mac, sources: [], other_products: [other] }, provider)).toEqual({

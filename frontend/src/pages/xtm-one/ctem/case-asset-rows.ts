@@ -62,12 +62,20 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 };
 
 /** The per-source states as the tooltip and the drawer name them. @i18n-keys */
-export const SOURCE_STATE_LABEL = {
+const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   not_proven: "No longer listed (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
+
+/** A finding its source may still list, on a record the source replaced (#6688). @i18n-key */
+const REPLACED_RECORD_LABEL = "On a replaced record (finding)";
+
+/** The label of a source's finding state, the two readings of "not proven" told apart. */
+export function sourceStateLabel(source: Pick<CtemCaseAssetSource, "state" | "not_assessed">) {
+  return source.state === "not_proven" && source.not_assessed ? REPLACED_RECORD_LABEL : SOURCE_STATE_LABEL[source.state];
+}
 
 export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
 

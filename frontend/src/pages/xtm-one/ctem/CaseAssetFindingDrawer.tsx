@@ -17,7 +17,7 @@ import type { CtemCaseAssetCheck, CtemCaseAssetRow, CtemCaseAssetSource } from "
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { signalProviderName } from "@/lib/signal-provider-name";
-import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourcesByState, stateReason } from "./case-asset-rows";
+import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_TONE, sourceStateLabel, sourcesByState, stateReason } from "./case-asset-rows";
 import { safeHref } from "./finding-detail";
 import { INVENTORY_PATH } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -54,7 +54,7 @@ function SourceFinding({ source, product }: { source: CtemCaseAssetSource; produ
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <SourceLogo source={source.provider} />
         <span className="content-base font-medium">{name}</span>
-        <ToneBadge tone={SOURCE_STATE_TONE[source.state]}>{t_i18n(SOURCE_STATE_LABEL[source.state])}</ToneBadge>
+        <ToneBadge tone={SOURCE_STATE_TONE[source.state]}>{t_i18n(sourceStateLabel(source))}</ToneBadge>
       </div>
       {source.title && <p className="content-compact break-words">{source.title}</p>}
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">

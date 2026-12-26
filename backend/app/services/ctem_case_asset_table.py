@@ -691,7 +691,7 @@ def closing(
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
     held = counts["not_proven"]
     if held:
-        blockers.append(f"{_devices(held)} not proven fixed (no longer listed by the source, no newer data)")
+        blockers.append(f"{_devices(held)} not proven fixed (the source gave no newer assessment)")
     if past_cap:
         blockers.append(past_cap_blocker)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.

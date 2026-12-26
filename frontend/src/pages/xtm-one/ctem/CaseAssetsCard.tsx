@@ -41,7 +41,6 @@ import {
   ROW_STATE_LABEL,
   ROW_STATE_RANK,
   ROW_STATE_TONE,
-  SOURCE_STATE_LABEL,
   STATE_REASON,
   assetLine,
   closingCounts,
@@ -50,6 +49,7 @@ import {
   rowProviders,
   shortReason,
   shownAssetRows,
+  sourceStateLabel,
   sourcesByState,
   stateReason,
   unprovenFinding,
@@ -94,7 +94,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Product")} value={s.product} />
       <TipFact label={t_i18n("Version seen")} value={s.installed_version} />
       <TipFact label={t_i18n("Fixed version")} value={s.fixed_version ?? row.fixed_version} />
-      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[s.state])} />
+      <TipFact label={t_i18n("Finding state")} value={t_i18n(sourceStateLabel(s))} />
       <TipFact label={t_i18n("First seen")} value={date(s.first_seen)} />
       <TipFact label={t_i18n("Last listed")} value={date(s.last_seen)} />
     </dl>
@@ -107,7 +107,10 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Product")} value={o.product || t_i18n("Another product")} />
       <TipFact label={t_i18n("Version seen")} value={o.installed_version} />
       <TipFact label={t_i18n("Fixed version")} value={o.fixed_version} />
-      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[OTHER_PRODUCT_SOURCE_STATE[o.state]])} />
+      <TipFact
+        label={t_i18n("Finding state")}
+        value={t_i18n(sourceStateLabel({ state: OTHER_PRODUCT_SOURCE_STATE[o.state], not_assessed: o.sources?.some((s) => s.not_assessed) }))}
+      />
     </dl>
   );
   // A check carries its date in its own facts below; a fix not proven names its own date, never a reading's.
