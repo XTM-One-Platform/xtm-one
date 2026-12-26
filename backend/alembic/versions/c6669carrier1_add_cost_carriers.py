@@ -8,7 +8,7 @@ usage of an agent, a fleet or a person deleted since keeps its history.
 Lock profile: ``CREATE TABLE`` and its indexes on a new, empty table.
 
 Revision ID: c6669carrier1
-Revises: h6632fhold01
+Revises: s6666selfitem1
 Create Date: 2026-12-26 09:30:00.000000
 """
 
@@ -22,7 +22,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "c6669carrier1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "h6632fhold01"
+down_revision: str | Sequence[str] | None = "s6666selfitem1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
