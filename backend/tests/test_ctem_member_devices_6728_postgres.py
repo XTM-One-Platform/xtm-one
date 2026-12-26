@@ -25,6 +25,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_member_devices as members
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_devices as devices
+from app.services import ctem_settled_recheck as recheck
 from app.services import ctem_signals as signals
 from app.services.ctem_decision_devices import COMPARED, COVERED_KIND
 from tests import test_ctem_decision_devices_6703_postgres as decisions
@@ -92,7 +93,8 @@ async def _sight(world: Any, *hosts: str, **over: Any) -> CtemSignal:
             await base._confirm(session, found)
             await loop.open_from_signal(session, found, now=NOW)
             await session.commit()
-        return found
+        sighted: CtemSignal = found
+        return sighted
 
 
 async def _member(world: Any, close: Any, *hosts: str, **over: Any) -> tuple[uuid.UUID, uuid.UUID]:
@@ -308,6 +310,7 @@ async def test_a_threat_or_a_blind_spot_is_updated_in_place(world: Any, trigger:
 
 
 async def test_a_member_of_an_open_case_is_updated_in_place(world: Any) -> None:
+    """Unchanged here: the open case loses ``srv-a`` (#6739)."""
     row = await _sight(world, "srv-a")
     again = await _sight(world, "lap-b")
     assert again.id == row.id and again.case_id == row.case_id and again.evidence["assets"] == ["lap-b"]
@@ -361,7 +364,7 @@ async def test_the_pass_settles_a_member_already_updated_once(
 
 async def test_a_run_sends_a_bounded_number_of_devices(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "_decide_again", _decide)
-    monkeypatch.setattr(base.recheck, "OPEN_MAX", 1)
+    monkeypatch.setattr(recheck, "OPEN_MAX", 1)
     world.unreadable = True
     for number, host in enumerate(("lap-b", "lap-c")):
         about = {"source_external_id": f"id-{number}"}
