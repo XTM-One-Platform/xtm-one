@@ -23,6 +23,7 @@ Every other delivery answers ``None``.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.integrations.pull_request_events import PullRequestEvent
@@ -61,21 +62,47 @@ _MERGED_REASONS = frozenset({"MERGE", "MERGED", "ALREADY_MERGED"})
 _CHECK_REASONS = frozenset({"FAILED_CHECKS", "CI_FAILURE", "CI_TIMEOUT"})
 
 
-def queue_run_hint(repo: str, reason: str | None, removed_at: str | None) -> str | None:
-    """Where the failing merge queue run of a removal is read, ``None`` when the reason is no CI failure. Pure.
+#: How far before a removal its queue run can have started. GitHub lets a merge queue
+#: wait at most 360 minutes for its checks (``check_response_timeout_minutes``), and the
+#: event does not carry the queue's own setting: that maximum, plus an hour of margin.
+_QUEUE_RUN_WINDOW = timedelta(hours=7)
+
+
+def _queue_run_window(removed_at: str | None) -> str | None:
+    """The ``created`` range ending at the removal, ``None`` when its time is unknown or has no zone. Pure."""
+    try:
+        end = datetime.fromisoformat(removed_at or "")
+    except ValueError:
+        return None
+    if end.tzinfo is None:
+        return None
+    end = end.astimezone(UTC)
+    return f"{end - _QUEUE_RUN_WINDOW:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def queue_run_hint(repo: str, number: int, reason: str | None, removed_at: str | None) -> str | None:
+    """Where the merge queue run behind a removal is read, ``None`` when the reason is no CI failure. Pure.
 
     GitHub's ``dequeued`` delivery and the timeline removal name neither the
     merge group nor its run: the owner listed runs by hand to find it (gaps
     queue-eject-notice-no-run-id, dequeue-note-without-failing-run). The hint is
-    the exact read that lists it, from the removal's day.
+    the exact read that lists it. No ``status`` filter: a workflow that stops at
+    its first failed job ends ``cancelled``, not ``failure``, and a run the queue
+    gave up on may still be going (#6663). The window ends at the removal, so the
+    runs of later groups do not push it off the page.
     """
-    if (reason or "").upper() not in _CHECK_REASONS:
+    reason = (reason or "").upper()
+    if reason not in _CHECK_REASONS:
         return None
-    day = (removed_at or "")[:10]
-    created = f', created=">={day}"' if len(day) == 10 else ""
+    window = _queue_run_window(removed_at)
+    created = f', created="{window}"' if window else ""
+    timed_out = reason == "CI_TIMEOUT"
+    what = "the queue run that timed out" if timed_out else "the failing queue run"
+    states = "failure or cancelled, or is still running" if timed_out else "failure or cancelled"
     return (
-        f'the failing queue run: list_github_workflow_runs(repo="{repo}", event="merge_group", '
-        f'status="failure"{created}), then list_github_workflow_jobs on its run_id'
+        f'{what}: list_github_workflow_runs(repo="{repo}", event="merge_group"{created}, count=100), '
+        f'the newest on a branch with "pr-{number}-" that reads {states}; then list_github_workflow_jobs '
+        "on its run_id: a failed job or step there is a real failure, even in a cancelled run"
     )
 
 
@@ -92,7 +119,7 @@ def _dequeued(repo: str, payload: dict[str, Any]) -> PullRequestEvent | None:
     raw_head = pull.get("head")
     head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}
     removed_at = _str(pull.get("updated_at"))
-    hint = queue_run_hint(repo, reason, removed_at)
+    hint = queue_run_hint(repo, number, reason, removed_at)
     return PullRequestEvent(
         kind="dequeued",
         repo=repo,
