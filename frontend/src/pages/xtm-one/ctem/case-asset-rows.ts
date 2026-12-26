@@ -228,7 +228,10 @@ export const STATE_REASON = {
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
   belowFix: "Runs a version below the fix",
-  belowFixOf: "Runs {versions}, below the fix",
+  copyBelowFix: "Also has {copy}, below the fix",
+  copyBelowFixIn: "Also has {copy} (in {place}), below the fix",
+  copyNoFix: "Also has {copy}, no fix known for its release line",
+  copyNoFixIn: "Also has {copy} (in {place}), no fix known for its release line",
   retestFixed: "{source} read {version}, at or above the fix",
   retestFixedAnon: "A retest read {version}, at or above the fix",
   atFix: "Runs a version at or above the fix",
@@ -237,7 +240,6 @@ export const STATE_REASON = {
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
-  noProductFix: "Runs {versions}, an affected version: no fix recorded on the case",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -278,6 +280,11 @@ function checkReason(check: CtemCaseAssetCheck): string {
   }
 }
 
+/** The sentence naming the older copy that keeps a device open beside a fixed one, and where it is (#6720). */
+function copyReason(copy: { name: string; where: string | null }, plain: string, placed: string): StateReason {
+  return copy.where ? { key: placed, values: { copy: copy.name, place: copy.where } } : { key: plain, values: { copy: copy.name } };
+}
+
 /**
  * Why a row is in its state (#6338), from the row's own data: the source that reports it, the retest that read it, or
  * the reading against the fix. `source` names a provider as the page does; `date` and `list` write in its language.
@@ -304,9 +311,9 @@ export function stateReason(
         return retestBy
           ? { key: STATE_REASON.retestBelow, values: { source: retestBy, version: retest.version } }
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
+      if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
-      // The reading below its own fix is named when the device runs other products at theirs (#6757).
-      return row.below_fix?.length ? { key: STATE_REASON.belowFixOf, values: { versions: list(row.below_fix) } } : { key: STATE_REASON.belowFix };
+      return { key: STATE_REASON.belowFix };
     case "not_proven": {
       const held = unprovenFinding(row);
       const by = { source: source(held?.source.provider ?? ""), ...(held?.product ? { product: held.product } : {}) };
@@ -328,10 +335,10 @@ export function stateReason(
     case "not_affected":
       return { key: STATE_REASON.notAffected };
     case "fix_unknown": {
+      if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
-      if (lines.length > 0) return { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } };
-      return row.affected_no_fix?.length ? { key: STATE_REASON.noProductFix, values: { versions: list(row.affected_no_fix) } } : { key: STATE_REASON.fixUnknown };
+      return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };

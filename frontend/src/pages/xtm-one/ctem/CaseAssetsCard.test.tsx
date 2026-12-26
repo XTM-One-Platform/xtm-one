@@ -10,6 +10,7 @@ import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
+import drawerSource from "./CaseAssetFindingDrawer.tsx?raw";
 import cardSource from "./CaseAssetsCard.tsx?raw";
 import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
@@ -275,6 +276,14 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.queryByTestId("ctem-case-asset-drawer")).toBeNull();
   });
 
+  it("wraps a reason that names a long install path inside the panel, never past its edge (#6720)", () => {
+    const at = drawerSource.indexOf('data-testid="ctem-case-asset-drawer-reason"');
+    const tag = drawerSource.slice(drawerSource.lastIndexOf("<span", at), at);
+    expect(tag).toMatch(/\bmin-w-0\b/);
+    expect(tag).toMatch(/\bbreak-words\b/);
+    expect(tag).not.toMatch(/\btruncate\b/);
+  });
+
   it("never follows an unsafe source link", () => {
     const bad = row("x", "exposed");
     bad.sources[0].source_link = "javascript:alert(1)";
@@ -381,6 +390,20 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("names the older copy that keeps a device open beside a fixed one, and where it is (#6720)", () => {
+    const copy = { name: "Node.js 18.15.0", where: "Visual Studio Build Tools" };
+    const versions = ["Node.js 18.15.0", "Node.js 24.22.1"];
+    const placed = { copy: copy.name, place: copy.where };
+    const exposed = row("lapt-1", "exposed", { running_versions: versions, second_copy: copy });
+    expect(stateReason(exposed, String)).toEqual({ key: "Also has {copy} (in {place}), below the fix", values: placed });
+    expect(stateReason({ ...exposed, second_copy: { ...copy, where: null } }, String)).toEqual({ key: "Also has {copy}, below the fix", values: { copy: copy.name } });
+    const unknown = row("lapt-2", "fix_unknown", { running_versions: versions, second_copy: copy });
+    expect(stateReason(unknown, String)).toEqual({ key: "Also has {copy} (in {place}), no fix known for its release line", values: placed });
+    expect(stateReason({ ...unknown, second_copy: { ...copy, where: null } }, String).key).toBe("Also has {copy}, no fix known for its release line");
+    // Another product still open on the device, or a retest, stays the first reason.
+    expect(stateReason({ ...exposed, second_copy: null }, String).key).toBe("{source} reports it open");
+  });
+
   it("names the Windows build line the case holds no fix for, on the row and in the closing line (#6721)", () => {
     const counts = { exposed: 0, fix_unknown: 2, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     const win = row("win-01", "fix_unknown", { running_versions: ["Windows 10.0.26300.9974"], fixed_version: null, missing_fix_lines: ["10.0.26300"] });
@@ -399,18 +422,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain(
       "Record the fixes of Windows build lines 10.0.26100 and 10.0.26300, or accept the risk on those devices.",
     );
-  });
-
-  it("names the product a row rests on when the device runs several (#6757)", () => {
-    const below = row("a", "exposed", { sources: [], version_status: "below_fixed", below_fix: ["Editor 1.4"] });
-    expect(stateReason(below, String)).toEqual({ key: "Runs {versions}, below the fix", values: { versions: "Editor 1.4" } });
-    expect(stateReason({ ...below, below_fix: [] }, String)).toEqual({ key: "Runs a version below the fix" });
-    const unknown = row("b", "fix_unknown", { affected_no_fix: ["Acme Agent 1.0"], missing_fix_lines: [] });
-    expect(stateReason(unknown, String)).toEqual({
-      key: "Runs {versions}, an affected version: no fix recorded on the case",
-      values: { versions: "Acme Agent 1.0" },
-    });
-    expect(stateReason({ ...unknown, missing_fix_lines: ["10.0.28000"] }, String).values).toEqual({ count: 1, lines: "10.0.28000" });
   });
 
   it.each([
