@@ -896,6 +896,8 @@ reaches the row on its next sighting (#3217; a case title is never rewritten;
 a claimed finding's label stays the first one, #6416);
 recorder, state, decision and case stay as the first sighting and the next
 steps left them. The merge takes the latest sighting's facts, except that the
+devices of a case member are kept unless the source sent its whole list
+(`whole_device_list`, #6739; `ctem-cases.md`, "A decision about a flaw"), the
 PIR matches (`pir`) are merged by PIR id with the highest `score_at_delivery`
 kept, `pir_floor_met` is the stored value OR the new one (a sighting with no
 PIR data never downgrades it, and the listener writes no floor without PIR

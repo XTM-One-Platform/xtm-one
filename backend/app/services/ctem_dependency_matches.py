@@ -342,6 +342,7 @@ async def record_matches(
                         subject_ref=fields["ref"],
                         subject_label=fields["label"],
                         evidence=fields["evidence"],
+                        whole_device_list=True,
                     ),
                     recorded_via="listener",
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
