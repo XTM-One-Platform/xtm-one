@@ -31,7 +31,7 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -932,6 +932,7 @@ async def record(
     now: datetime | None = None,
     written_before: int = 0,
     activity: Mapping[str, DeviceActivity] | None = None,
+    settled: Mapping[str, Collection[str]] | None = None,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -946,6 +947,9 @@ async def record(
 
     #6632: with *activity* (what the read says of each asset's last data), a gone finding is marked fixed only when
     ``exposure_finding_holds.settle`` proves it gone; else it is held, open. Without it, gone is fixed as before.
+
+    #6688: *settled* names, per asset key, the findings of a replaced EDR record its current record settles
+    (``exposure_replaced_records.settled_of_read``), left out of *rows* by the caller: fixed, whatever the activity.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -998,13 +1002,24 @@ async def record(
                     await db.execute(stmt)
                 if close_gone and result.skipped == 0:
                     seen = [row.finding_key for row in unique]
-                    unlisted = (
+                    unlisted: tuple[Any, ...] = (
                         ExposureFinding.organization_id == organization_id,
                         ExposureFinding.source_provider == provider,
                         ExposureFinding.integration_id == iid,
                         ExposureFinding.asset_key == asset,
                         ExposureFinding.finding_key.not_in(seen) if seen else true(),
                     )
+                    if done_with := sorted((settled or {}).get(asset) or ()):
+                        ended = await db.execute(
+                            update(ExposureFinding)
+                            .where(
+                                *unlisted, ExposureFinding.state == "open", ExposureFinding.finding_key.in_(done_with)
+                            )
+                            .values(state="fixed", fixed_at=at, updated_at=at)
+                            .values(held_at=None, silent_since=None, returned_at=None)
+                        )
+                        result.fixed += int(getattr(ended, "rowcount", 0) or 0)
+                        unlisted = (*unlisted, ExposureFinding.finding_key.not_in(done_with))
                     if activity is not None:
                         fixed, held = await settle_device(
                             db, unlisted, activity.get(asset), list_empty=not unique, now=at

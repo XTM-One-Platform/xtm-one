@@ -181,8 +181,8 @@ def test_the_last_listing_of_a_held_finding_is_no_sighting_of_the_device(
     for findings in ([held], [held, fixed]):
         (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
         assert row["last_seen"] == seen
-    # A listing with nothing held against it stays a sighting, another source's included.
+    # #6688: no listing is a sighting, another source's included; it has its own label while no contact is known.
     tenable = {**fixed, "source_provider": "tenable"}
-    for findings, expected in (([held, tenable], max(READ.isoformat(), seen or "")), ([fixed], READ.isoformat())):
+    for findings, contact in (([held, tenable], seen), ([fixed], None)):
         (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
-        assert row["last_seen"] == expected
+        assert (row["last_seen"], row["last_listed"]) == (contact, None if contact else READ.isoformat())

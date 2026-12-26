@@ -71,10 +71,33 @@ device its last proven sensor data (`active_at`), its last contact of any kind
 (`held_ids` reads the layer's own answer, so the two never disagree). Only
 Defender gives an activity today; a reader that gives none keeps the plain rule.
 
+### A record its EDR replaced (#6688)
+
+A computer enrolled again gets a new record, and the EDR keeps listing the old
+one with its findings for weeks. The inventory joins both in one asset and marks
+the old record replaced (`asset-model.md`, #6627). That record is silent for
+ever, so its own activity decides nothing: one rule, `exposure_replaced_records`
+(`judge`, pure), reads its findings on the current record of the same asset.
+
+- **Settled** when the current record does not hold the same finding and either
+  the EDR assessed it (it listed at least one finding on it, whatever the CVE),
+  or the computer runs a version at or above the fix of its own release line on
+  the finding's case, read since the old record's last contact. A line no fix
+  names, an incomplete version and a case with no fix prove nothing by version.
+- **Not settled** otherwise: the finding stays open, held or listed as above.
+  With several current records, each one must be assessed, and none may hold it.
+
+`record_findings` asks the rule before it writes (`settled_of_read`): a settled
+finding is stored `fixed`, listed again or not, is not routed, and its case
+member closes. The stored state carries the answer, so no figure, count or
+destination has a filter of its own: each follows the next complete read. The
+case's asset table and `ctem_case_unaffected_close` ask the same rule
+(`current_findings`) for the time between two reads.
+
 The state follows the source both ways: `fixed` with a `fixed_at` when a
 complete read no longer lists the finding or when the source names it
-resolved (`mark_fixed_at_source`), `open` again with `fixed_at` cleared when a
-read reports it again (the upsert writes `state` and `fixed_at` from the read).
+resolved (`mark_fixed_at_source`) or a current record settles it, `open` again
+with `fixed_at` cleared when a read reports it again (the upsert writes `state` and `fixed_at` from the read).
 Nothing else writes `fixed`: there is no time-based close. Every findings
 table of the frontend draws this state through one shared column
 (`pages/xtm-one/ctem/finding-state.tsx`, "Finding state"): visible by

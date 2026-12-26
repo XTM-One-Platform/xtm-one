@@ -344,6 +344,10 @@ async def test_a_spotlight_finding_records_path_1_inside_and_a_closed_one_closes
         return {}
 
     class _NestedDb(_Db):
+        async def execute(self, _statement: Any) -> Any:
+            """No device of the read is a replaced EDR record (#6688)."""
+            return SimpleNamespace(all=list)
+
         def begin_nested(self) -> Any:
             from contextlib import asynccontextmanager
 
