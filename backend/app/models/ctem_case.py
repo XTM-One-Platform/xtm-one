@@ -122,6 +122,11 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+#: #6728: the rows of ``ix_ctem_case_events_covered_waiting``: the records of a closed case one of whose signals names
+#: devices not compared yet. The settled recheck selects with this very text. Each is read once, so the index empties.
+COVERED_WAITING_WHERE = "ctem_case_events.kind = 'covered_devices' AND ctem_case_events.to_value IS NULL"
+
+
 class CtemCase(Base):
     __tablename__ = "ctem_cases"
     __table_args__ = (
@@ -253,6 +258,8 @@ class CtemCaseEvent(Base):
             postgresql_where=text("kind = 'merge'"),
             postgresql_ops={"from_value": "varchar_pattern_ops"},
         ),
+        # #6728 (migration a6728waiting1).
+        Index("ix_ctem_case_events_covered_waiting", "case_id", postgresql_where=text(COVERED_WAITING_WHERE)),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -281,7 +288,8 @@ class CtemCaseEvent(Base):
     #: | accepted_reason (an accepted case's reason edited in a person's words: reason the new words,
     #:   evidence the previous ones and the agent that relayed them, #6126)
     #: | covered_devices (what a signal of a closed case said at the close, written before a later sighting changes
-    #:   the devices it names: evidence the record as JSON, never served, #6703)
+    #:   the devices it names: evidence the record as JSON, with the names compared since, to ``compared`` when none
+    #:   is left to compare, never served, #6703, #6728)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

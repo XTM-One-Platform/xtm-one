@@ -16,6 +16,10 @@ retention window is deleted. :func:`recheck_settled_holds` reads each one again 
 - still held: its reason is written again, true for each case that holds it, the decision names the rule, and the
   closed case gets no event. It is never selected again;
 - the inventory cannot be read: nothing is decided, the signal waits behind the others.
+
+#6728: the same run then reads, within the same bounds, the members of closed cases a sighting changed the devices of
+before they were compared (:func:`app.services.ctem_member_devices.settle`): the member gets its devices back, and a
+device its case did not hold goes to the gate as a signal of its own.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
+from app.services import ctem_member_devices as members
 from app.services import ctem_scope_gate_store as store
 from app.services.ctem_settled_relevance import HOLD_RULE, read_hold, write_hold
 
@@ -100,13 +105,19 @@ async def recheck_settled_holds(
     at = now or datetime.now(UTC)
     progress = progress if progress is not None else store.LookupRetryProgress()
     started = time.monotonic()
-    rows = list((await db.execute(settled_holds_select(at, READ_BATCH))).scalars())
+    rows: list[tuple[CtemSignal, Any]] = [
+        (row, None) for row in (await db.execute(settled_holds_select(at, READ_BATCH))).scalars()
+    ]
+    if len(rows) < READ_BATCH:
+        tried = at - timedelta(seconds=RETRY_SECONDS)
+        waiting = await db.execute(members.waiting_members_select(tried, READ_BATCH - len(rows)))
+        rows += [(row, (event, case)) for row, event, case in waiting.all()]
     progress.selected = len(rows)
     progress.phases["select"] = round(time.monotonic() - started, 3)
     counts: dict[str, int] = {}
     moved: list[CtemSignal] = []
     started = time.monotonic()
-    for index, row in enumerate(rows):
+    for index, (row, member) in enumerate(rows):
         late = index and deadline is not None and time.monotonic() >= deadline - store.DECIDE_RESERVE_SECONDS
         if late or len(moved) >= OPEN_MAX:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
@@ -115,7 +126,11 @@ async def recheck_settled_holds(
         row_id = row.id
         try:
             async with db.begin_nested():
-                reading = await _read_again(db, row, at)
+                if member is None:
+                    reading, sent = await _read_again(db, row, at), row
+                else:
+                    reading, own = await members.settle(db, row, *member, at=at)
+                    sent = own or row
         except Exception as exc:
             if store.session_unusable(exc):
                 raise
@@ -124,12 +139,13 @@ async def recheck_settled_holds(
             counts["failed"] = counts.get("failed", 0) + 1
             continue
         if reading == "new device":
-            moved.append(row)
+            moved.append(sent)
         elif reading == "unread":
             store.mark_gate_attempt(row, at)
             counts["deferred"] = counts.get("deferred", 0) + 1
         else:
-            row.decision = {**(row.decision or {}), HOLD_RULE_KEY: HOLD_RULE}
+            if member is None:
+                row.decision = {**(row.decision or {}), HOLD_RULE_KEY: HOLD_RULE}
             counts["still_held"] = counts.get("still_held", 0) + 1
     progress.phases["read"] = round(time.monotonic() - started, 3)
     await db.commit()
