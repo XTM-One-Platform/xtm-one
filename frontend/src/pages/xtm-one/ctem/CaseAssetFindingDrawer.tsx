@@ -121,7 +121,7 @@ export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow
               <h2 className="title-sm break-words">{row.name}</h2>
               <span className="flex flex-wrap items-center gap-2">
                 <ToneBadge tone={ROW_STATE_TONE[row.state]}>{t_i18n(ROW_STATE_LABEL[row.state])}</ToneBadge>
-                <span className="content-compact text-default-secondary" data-testid="ctem-case-asset-drawer-reason">
+                <span className="min-w-0 break-words content-compact text-default-secondary" data-testid="ctem-case-asset-drawer-reason">
                   {t_i18n(reason.key, reason.values)}
                 </span>
               </span>

@@ -185,7 +185,7 @@ def read_version(
             found = versions.patch_product_states(product, fixed, rows)
             states += [str(s["seen"].get("status") or "") for s in found.values()]
         wanted = [label] if finding.software_product else [p for p, _f in about if versions.os_family_of(p) is None]
-        mine = [r for r in rows if any(versions.matches_case(w, r.get("vendor"), r.get("product")) for w in wanted)]
+        mine = [r for r in rows if any(versions.row_matches(w, r) for w in wanted)]
         for row in versions.newest_readings(mine):
             if (version := str(row.get("version") or "")) and version != versions.UNKNOWN:
                 shown.append(version)
@@ -284,6 +284,7 @@ async def _inventory(
     from app.models.organization_asset import OrganizationAsset as A
     from app.models.organization_asset import OrganizationAssetSoftware as Soft
     from app.models.organization_asset import OrganizationAssetSource as Src
+    from app.services.ctem_case_versions import carried_by_package
 
     systems: dict[uuid.UUID, dict[str, Any]] = {}
     installed: dict[uuid.UUID, list[dict[str, Any]]] = {}
@@ -314,15 +315,21 @@ async def _inventory(
         if not software:
             continue
         rows = await db.execute(
-            select(Soft.asset_id, Soft.vendor, Soft.product, Soft.version, Soft.raw_product, Soft.last_seen_at).where(
-                Soft.organization_id == organization_id, Soft.asset_id.in_(batch)
-            )
+            select(
+                Soft.asset_id,
+                Soft.vendor,
+                Soft.product,
+                Soft.version,
+                Soft.raw_product,
+                Soft.last_seen_at,
+                carried_by_package(Soft),
+            ).where(Soft.organization_id == organization_id, Soft.asset_id.in_(batch))
         )
-        for asset_id, vendor, product, version, raw_product, at in rows.all():
+        for asset_id, vendor, product, version, raw_product, at, package in rows.all():
             installed.setdefault(asset_id, []).append(
                 {
                     **{"vendor": vendor, "product": product, "version": version},
-                    **{"raw_product": raw_product, "last_seen": at},
+                    **{"raw_product": raw_product, "last_seen": at, "package": package},
                 }
             )
     return systems, installed
