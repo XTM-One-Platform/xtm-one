@@ -1953,7 +1953,6 @@
     "services/inventory/sync.py": {
       "family": "error_wording",
       "literals": {
-        "github": 2,
         "opencrq": 1
       },
       "phrase_lists": [
@@ -2586,16 +2585,12 @@
       "family": "agent_loop_phrases",
       "phrase_lists": [
         "_ACTION_INTENT_RE",
-        "_ATTACHMENT_CLAIM_RE",
         "_COMPLETION_AFTER_PROMISE_RE",
         "_DEFERRED_PROMISE_RE",
         "_HANDBACK_RE",
         "_NEGATION_BEFORE_PROMISE_RE",
         "_RESUME_PROMISE_RE",
         "_WARNING_PREDICATE_RE"
-      ],
-      "word_lists": [
-        "_WAITING_NARRATION_RE"
       ]
     },
     "tools/base.py": {

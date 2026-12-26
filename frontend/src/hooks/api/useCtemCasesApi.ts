@@ -692,6 +692,8 @@ export interface CtemCaseAffectedAsset {
   affected?: boolean;
   /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
   apart_reason?: "product_not_seen";
+  /** Patch cases (#6772): why a member no product is read on stays affected: the inventory lists no software on it. */
+  unread_reason?: "no_software_listed";
   /** Patch cases (#4331): the older readings the newest one won over, newest first. */
   older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
   /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
@@ -928,6 +930,8 @@ export interface CtemCaseAssetRow {
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
+  /** #6772: why no product is read on an asset the inventory holds: it lists no software on it at all. Absent on an older API. */
+  unread_reason?: "no_software_listed" | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
   /** #6338: the row's one state, and the date of the reading it rests on. */
@@ -942,6 +946,10 @@ export interface CtemCaseAssetRow {
   by_check?: boolean;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
+  /** #6757: the products of a Fix unknown row proven affected with no fix on the case (`Acme Agent 1.2`); absent on an older API. */
+  affected_no_fix?: string[];
+  /** #6757: the products of an Exposed row below their own fix, when it runs several; absent on an older API. */
+  below_fix?: string[];
   /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
   second_copy?: { name: string; where: string | null } | null;
 }

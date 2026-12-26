@@ -804,12 +804,12 @@ def build_browser_tool(
                 f"file_id {file_ref.file_id} - a working capture, not shown to the "
                 "user unless you place it yourself (an image block, an upload).\n\n"
             )
+        attached = "The PNG is attached as a native vision block - you can see the pixels."
         return _ToolResult(
             tool_call_id="",
             content=(
                 f"Screenshot captured ({size} bytes) and saved as a file. "
-                "The PNG is attached as a native vision block - you can see "
-                "the pixels. Read the page yourself (URL bar, labels, errors). "
+                f"{attached} Read the page yourself (URL bar, labels, errors). "
                 "Never ask the user to describe or verify it. "
                 + handover
                 + f"{summary_line} This line outlives the pixels in your context: "
@@ -817,6 +817,7 @@ def build_browser_tool(
                 "have before you publish the image anywhere."
             ),
             files=[file_ref],
+            attachment_sentence=attached,
         )
 
     async def _persist_recording(

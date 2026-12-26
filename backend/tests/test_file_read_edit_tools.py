@@ -1115,12 +1115,12 @@ async def test_delete_conversation_file_says_when_the_row_is_still_there(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_the_first_view_claim_and_its_ask_are_one_sentence_the_strip_removes_whole(monkeypatch):
-    """The loop's claim strip removes the SENTENCE that claims the
+async def test_the_first_view_claim_and_its_ask_are_one_declared_sentence_cut_whole(monkeypatch):
+    """The loop cuts the sentence the tool declares as claiming the
     attachment; "look at it now" must be part of it, or a dropped result
     would read "Look at it now ..." next to a note saying the pixels are not
     re-sent - two statements about the same pixels."""
-    from app.tools.agent_loop import _strip_attachment_claims
+    from app.tools.agent_loop import _without_attachment_sentence
 
     _defs, _executor = _build(monkeypatch, [])
     ctx, (ref,) = _image_context("x.png")
@@ -1128,7 +1128,8 @@ async def test_the_first_view_claim_and_its_ask_are_one_sentence_the_strip_remov
 
     first = await _call(_executor, "read_file_content", file_id=ref.file_id)
     assert "the image is attached to this result; look at it now" in first.content
-    stripped = _strip_attachment_claims(first.content)
+    assert first.attachment_sentence and first.attachment_sentence in first.content
+    stripped = _without_attachment_sentence(first.content, first.attachment_sentence)
     assert "look at it now" not in stripped.lower()
     assert "annotate_file" not in stripped, "the ask went with the claim; the dropped-files note carries its own"
 

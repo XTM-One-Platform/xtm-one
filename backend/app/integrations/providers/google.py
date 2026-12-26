@@ -34,6 +34,7 @@ from app.integrations.file_content import (
     DOCUMENT_MIME_EXTENSIONS,
     MAX_DOCUMENT_BYTES,
     MAX_TEXT_CHARS,
+    attached_image_sentence,
     cut_inline,
     file_id_list,
     keep_file,
@@ -1284,10 +1285,11 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
             f"Attachment: {name} ({mime}, {kilobytes(len(data))}) from the email {mid}.",
             kept_file_line(file_ref),
         ]
+        attached = ""
         if text is not None:
             answer.append("Content:\n" + cut_inline(text, limit, rest_of_file_hint(file_ref)))
-        elif mime.startswith("image/"):
-            answer.append("It is an image: its pixels are attached to this result.")
+        elif attached := attached_image_sentence(mime):
+            answer.append(attached)
         else:
             answer.append(f"Its content is not shown here: it is {reason}. {rest_of_file_hint(file_ref)}")
         return ToolResult(
@@ -1295,6 +1297,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
             content="\n".join(answer),
             # An image reaches the model as pixels; readable text is inline above.
             files=[file_ref] if mime.startswith("image/") else [],
+            attachment_sentence=attached,
         )
 
     async def search_gmail(query: str, max_results: int = 20) -> str:
@@ -2798,16 +2801,18 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
             f"Attachment: {name} ({mime}, {kilobytes(len(data))}) from Google Chat.",
             kept_file_line(file_ref),
         ]
+        attached = ""
         if text is not None:
             answer.append("Content:\n" + cut_inline(text, limit, rest_of_file_hint(file_ref)))
-        elif mime.startswith("image/"):
-            answer.append("It is an image: its pixels are attached to this result.")
+        elif attached := attached_image_sentence(mime):
+            answer.append(attached)
         else:
             answer.append(f"Its content is not shown here: it is {reason}. {rest_of_file_hint(file_ref)}")
         return ToolResult(
             tool_call_id="",
             content="\n".join(answer),
             files=[file_ref] if mime.startswith("image/") else [],
+            attachment_sentence=attached,
         )
 
     async def send_google_chat_message(

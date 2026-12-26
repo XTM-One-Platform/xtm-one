@@ -87,7 +87,7 @@ def app(monkeypatch) -> FastAPI:
 
 @asynccontextmanager
 async def _serve(application):
-    server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=0, log_level="warning", lifespan="off"))
+    server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=0, log_config=None, lifespan="off"))
     task = asyncio.create_task(server.serve())
     try:
         async with asyncio.timeout(10):

@@ -53,6 +53,7 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_identity_risk.py": "reads Entra's risky users",
     "services/ctem_okta_risk_events.py": "reads Okta's risk events",
     "services/ctem_prisma_alerts.py": "reads Prisma Cloud's alerts",
+    "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem_runzero_unknown_assets.py": "reads runZero's assets",
     "services/ctem_scanner_findings.py": "one reader per scanner",
     "services/ctem_signal_listeners.py": "one extractor per webhook source",
@@ -176,15 +177,11 @@ PRODUCT_RULES: dict[str, dict[str, int]] = {
 #: Sources named in a module every source shares, to be declared by the source: occurrences per module and name.
 #: Lower a count with the name you remove, never raise one.
 SOURCE_NAMES: dict[str, dict[str, int]] = {
-    "services/ctem_case_asset_retire.py": {"github": 1, "gitlab": 1},
     "services/ctem_cases_view.py": {"runzero": 1, "splunk": 1},
     "services/ctem_data_context_loop.py": {"purview": 1},
     "services/ctem_detection_platform.py": {"flow": 1, "xdr": 1},
     "services/ctem_exposure_title.py": {"runzero": 1},
-    "services/ctem_inventory_staleness.py": {"github": 1, "gitlab": 1},
-    "services/ctem_repository_scope_repair.py": {"github": 3},
     "services/ctem_scope_gate.py": {"aikido": 2, "defender": 1, "github": 2},
-    "services/ctem_scope_gate_store.py": {"github": 7},
     "services/ctem_signal_resync.py": {"aikido": 10, "github": 13, "gitlab": 4},
     "services/ctem_signal_sources.py": {
         "aikido": 2,

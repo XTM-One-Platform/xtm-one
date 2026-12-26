@@ -1717,6 +1717,8 @@ class PrimaryAssetIndex:
         """
         if not self.reachers:
             return []
+        from app.services.ctem_case_versions import os_family_of
+
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
         # The specific references first, so a device matched by both reports the specific one.
@@ -1750,6 +1752,9 @@ class PrimaryAssetIndex:
             if not basis and versionable and not fixed_os and (only_macos or not macos):
                 basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
             verified = bool(basis)
+            if family and verified and not os_family_of(label):
+                # #6757: the device's OS build verified the family, never an installed product whose name holds its word.
+                label = matched
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = not verified and (

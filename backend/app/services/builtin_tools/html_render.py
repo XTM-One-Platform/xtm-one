@@ -1217,17 +1217,19 @@ def build_render_html_tool(
             if font_css
             else "Fonts: the platform bundle is not next to this backend, so system fonts were used."
         )
-        # The file id and the dimensions sit in their OWN sentence: the loop's
-        # claim strip removes the whole sentence that claims the attachment
-        # once the pixels are dropped, and "look at it now" goes with it (the
-        # two-statements shape) while the handle stays.
+        # The file id and the dimensions sit in their OWN sentence: the loop
+        # cuts the declared sentence once the pixels are dropped, and "look at it
+        # now" goes with it (the two-statements shape) while the handle stays.
+        attached = (
+            "The PNG is attached to this result - look at it now and save what it shows with annotate_file, "
+            "then place it by its file_id (an image block, an upload)."
+        )
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Rendered {png_ref.filename} ({canvas_w}x{canvas_h} px at {density}x, "
-                f"{format_file_size(len(png))}) as file_id {png_ref.file_id}. The PNG is attached to this "
-                "result - look at it now and save what it shows with annotate_file, then place it by its "
-                f"file_id (an image block, an upload). HTML source: {source_saved.filename} (file_id "
+                f"{format_file_size(len(png))}) as file_id {png_ref.file_id}. {attached} "
+                f"HTML source: {source_saved.filename} (file_id "
                 f"{source_saved.file_id}) - change it with edit_file_content and re-render with "
                 f'render_html_to_image(source_file_id="{source_saved.file_id}"), never from memory'
                 + (
@@ -1240,6 +1242,7 @@ def build_render_html_tool(
                 + f"{probe_line}\n{fonts_line}\n{summary_line}"
             ),
             files=[png_ref],
+            attachment_sentence=attached,
         )
 
     async def _render_pages(

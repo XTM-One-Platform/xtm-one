@@ -2029,9 +2029,9 @@ def build_sandbox_workspace_tools(
                 else ""
             )
             + (
-                f". With its git history in {BUNDLE_NAME} ({format_size(len(tree.history))}): every command run "
-                "under it sees a git repository (origin/* branches, tags, HEAD on the checked-out ref); no "
-                "credential is written."
+                f". With its git history in {BUNDLE_NAME} ({format_size(len(tree.history))}): a command run "
+                "under it on an image that has git sees a repository (origin/* branches, tags, HEAD on the "
+                "checked-out ref); the answer of any other says it was not built. No credential is written."
                 if tree.history is not None
                 else ". The tree only: no .git directory and no credential is written."
             )

@@ -82,6 +82,21 @@ FIX_NOT_KNOWN_FOR_LINE = "fix not known for this release line"
 #: Said on every answer: an asset running several versions is counted in each of their rows.
 VERSION_ROWS_NOTE = "version rows may sum above asset_count: an asset running several versions is counted in each row"
 _RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2, "not_affected": 3}
+
+
+def _decides(status: str | None, held: str | None, *, defers: bool, held_defers: bool) -> bool:
+    """Whether one more product's *status* replaces the one *held* on the device: the worst wins (pure).
+
+    #6757: a product with no known fix (*defers*, ``ctem_case_gate_products``) never replaces the verdict of another
+    product, and any other product replaces its own.
+    """
+    if status not in _RANK:
+        return False
+    if held is None or defers is not held_defers:
+        return held is None or held_defers
+    return _RANK[status] < _RANK[held]
+
+
 #: The status of a version outside every vulnerable range its case's advisories name (#4360).
 NOT_AFFECTED = "not_affected"
 #: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``), the
@@ -1335,7 +1350,8 @@ def merge_product_answers(
     *answers* hold ``(product, fixed version, answer)``, each answer read ``with_devices``
     against its product's own fix. An asset running several of the products counts once,
     with the worst status of them (below the fix, then not comparable, then fixed), so the
-    totals add up to ``asset_count`` as :func:`running_versions` counts them. ``None`` when
+    totals add up to ``asset_count`` as :func:`running_versions` counts them. #6757: a product that defers
+    (:func:`_decides`) counts only on an asset no other product is read on. ``None`` when
     no product could be read; an inventory that answers with no asset running any of them is
     ``{"devices": {}}`` with *with_devices*, else ``None``.
 
@@ -1349,6 +1365,8 @@ def merge_product_answers(
     devices: dict[str, dict[str, Any]] = {}
     rows: list[dict[str, Any]] = []
     elsewhere: set[str] = set()
+    #: The assets only products that defer are read on.
+    deferred: set[str] = set()
     for product, fixed, read_one in collected:
         if read_one is None:
             continue
@@ -1370,9 +1388,10 @@ def merge_product_answers(
                 [*entry["also_reported"], *(f"{shown} {v}" for v in device.get("also_reported") or ())]
             )
             entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
-            status = device.get("status")
-            if status in _RANK and (entry["status"] is None or _RANK[status] < _RANK[entry["status"]]):
+            status, defers = device.get("status"), bool(device.get("defers"))
+            if _decides(status, entry["status"], defers=defers, held_defers=str(asset) in deferred):
                 entry["status"] = status
+                (deferred.add if defers else deferred.discard)(str(asset))
         # A product fixed per release line (#3954): each row already names the fix of its own line.
         rows += [
             {**row, "product": shown, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
@@ -3287,6 +3306,8 @@ def _fold_product_states(
     for name, state in states.items():
         seen = state["seen"]
         shown.setdefault(name, state["shown"])
+        defers = bool(seen.get("defers"))
+        beside = defers and name in merged and not merged[name].get("defers")
         read_at = (state["reading"] or {}).get("synced_at")
         if name in merged:
             before = merged[name].get("products_read_at")
@@ -3304,27 +3325,34 @@ def _fold_product_states(
         )
         entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
         # #6661: every product was read at this time or later; ``None`` while one reading is undated.
-        entry["products_read_at"] = read_at
-        reading = state["reading"]
+        # #6757: a product that defers to one already read on the device dates nothing: its reading proves no fix.
+        if not beside:
+            entry["products_read_at"] = read_at
+        reading = None if beside else state["reading"]
         if reading and (
             entry.get("version_reading") is None or reading["synced_at"] > entry["version_reading"]["synced_at"]
         ):
             entry["version_reading"] = reading
         # #4331: the readings the newest one won over, so the row names the disagreement.
-        if state.get("older"):
+        if state.get("older") and not beside:
             entry["older_readings"] = sorted(
                 [*entry.get("older_readings", []), *state["older"]],
                 key=lambda r: r["synced_at"],
                 reverse=True,
             )[:3]
         status = seen.get("status")
-        if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
-            entry["status"] = status
+        if _decides(status, entry.get("status"), defers=defers, held_defers=bool(entry.get("defers"))):
+            entry.pop("status_reason", None)
+            entry["status"], entry["defers"] = status, defers
             # #6720: the older copy that decides, named by its product.
             copy = seen.get("second_copy")
             entry["second_copy"] = {**copy, "product": named_as} if copy else None
-        if seen.get("status_reason") and entry.get("status") == status:
+        if seen.get("status_reason") and entry.get("status") == status and (not defers or entry["defers"]):
             entry["status_reason"] = seen["status_reason"]
+        if seen.get("affected_no_fix"):
+            # #6757: the product that keeps the device off the fix, named with its versions.
+            named = (f"{named_as} {v}" for v in seen.get("versions") or ())
+            entry["affected_no_fix"] = list(dict.fromkeys([*entry.get("affected_no_fix", []), *named]))
 
 
 def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -3419,6 +3447,59 @@ def older_readings(rows: Iterable[Mapping[str, Any]], newest: Mapping[str, Any] 
 
 #: #4331: why a member of a patch case is set apart: the inventory reads none of the case's products on it.
 APART_PRODUCT_NOT_SEEN = "product_not_seen"
+#: #6772: why a member no product is read on stays affected: the inventory lists no software on it at all.
+NO_SOFTWARE_LISTED = "no_software_listed"
+#: #6772: on a row, whether the inventory could have seen the case's product on the asset (:func:`mark_software_known`).
+_SOFTWARE_KNOWN = "_software_known"
+
+
+async def assets_with_known_software(db: AsyncSession, case: Any, asset_ids: Iterable[str]) -> set[str]:
+    """The *asset_ids* on which "product not seen" is an answer for *case*: something was read there (#6772).
+
+    The inventory lists software on the asset, whatever it is. A case about operating systems alone is read on the
+    asset's own OS, so there an asset whose OS family is known is answered too (#6302). Raises when the inventory
+    cannot be read.
+    """
+    ids = list(dict.fromkeys(str(a) for a in asset_ids if a))
+    organization_id = getattr(case, "organization_id", None)
+    async with db.begin_nested():
+        known = await gate_products.with_software_listed(db, organization_id, ids)
+        left = [uuid.UUID(a) for a in ids if a not in known]
+        products = patch_products(case)
+        if left and products and all(os_family_of(product) for product, _fixed in products):
+            asset = OrganizationAsset
+            family = func.lower(func.trim(asset.fields["os_family"]["value"].astext))
+            found = await db.execute(
+                select(asset.id).where(
+                    asset.organization_id == organization_id, asset.id.in_(left), family.not_in(("", UNKNOWN))
+                )
+            )
+            known |= {str(asset_id) for (asset_id,) in found.all()}
+    return known
+
+
+def _product_unseen(row: Any) -> bool:
+    """Whether the inventory holds the asset of *row* and reads none of the case's products on it (pure)."""
+    return isinstance(row, Mapping) and bool(row.get("in_inventory")) and row.get("product_read") is False
+
+
+async def mark_software_known(db: AsyncSession, case: Any, answer: dict[str, Any]) -> None:
+    """Tell :func:`set_apart_unaffected` which rows of *answer* it may set apart (#6772): one read, for those rows only.
+
+    A read that fails leaves the fact unknown on each of them: none is then set apart.
+    """
+    if answer.get("version_source") != "inventory":
+        return
+    rows = [r for r in answer.get("assets") or [] if _product_unseen(r)]
+    if not rows:
+        return
+    known: set[str] | None = None
+    try:
+        known = await assets_with_known_software(db, case, [str(r.get("asset_id") or "") for r in rows])
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM case software lists unread for case %s", getattr(case, "id", None), exc_info=True)
+    for row in rows:
+        row[_SOFTWARE_KNOWN] = None if known is None else str(row.get("asset_id") or "") in known
 
 
 def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -3435,6 +3516,10 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     case's own signals report. A member the inventory lists without the product but whose signal
     reports it running stays affected, its ``signal_version`` set: the inventory and the signal
     disagree, and doubt counts as exposure.
+
+    #6772: "product not seen" says nothing of an asset on which nothing was read. A row
+    :func:`mark_software_known` found without any software stays affected, its ``unread_reason``
+    :data:`NO_SOFTWARE_LISTED`; one whose software list could not be read stays affected too.
     """
     # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
     gate_not_read = answer.pop(GATE_NOT_READ, False)
@@ -3449,12 +3534,11 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
         version = reported.get(f"id:{row.get('asset_id')}") or reported.get(asset_key(row.get("name")))
         if version and not row.get("signal_version"):
             row["signal_version"] = version
-        unaffected = (
-            bool(row.get("in_inventory"))
-            and row.get("product_read") is False
-            and not row.get("signal_version")
-            and not gate_not_read
-        )
+        known = row.pop(_SOFTWARE_KNOWN, True)
+        unseen = _product_unseen(row) and not row.get("signal_version")
+        if unseen and known is False:
+            row["unread_reason"] = NO_SOFTWARE_LISTED
+        unaffected = unseen and known is True and not gate_not_read
         row["affected"] = not unaffected and row.get("status") != "fixed"
         if unaffected:
             row["apart_reason"] = APART_PRODUCT_NOT_SEEN
@@ -3499,9 +3583,8 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     """
     rows = answer.get("assets") or []
     case_id = getattr(case, "id", None)
-    could = answer.get("version_source") == "inventory" and any(
-        isinstance(r, Mapping) and r.get("in_inventory") and r.get("product_read") is False for r in rows
-    )
+    could = answer.get("version_source") == "inventory" and any(_product_unseen(r) for r in rows)
+    await mark_software_known(db, case, answer)
     if not could or case_id is None:
         return set_apart_unaffected(answer)
     from app.models.ctem_signal import CtemSignal

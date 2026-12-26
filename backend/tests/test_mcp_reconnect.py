@@ -160,7 +160,7 @@ class _Server:
 
     async def start(self) -> None:
         self.faults = _Faults(self._app())
-        config = uvicorn.Config(self.faults, host="127.0.0.1", port=self.port, log_level="critical", lifespan="on")
+        config = uvicorn.Config(self.faults, host="127.0.0.1", port=self.port, log_config=None, lifespan="on")
         self._uvicorn = uvicorn.Server(config)
         self._task = asyncio.create_task(self._uvicorn.serve())
         async with asyncio.timeout(10):
