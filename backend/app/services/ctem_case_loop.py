@@ -1471,7 +1471,13 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     fixed version and every running version. An entry without a product or a fixed version is
     dropped; nothing is read from free text.
     """
-    from app.services.ctem_fixed_version import compare_versions, parse_version, release_lines
+    from app.services.ctem_fixed_version import (
+        compare_versions,
+        macos_release_line,
+        names_macos_alone,
+        parse_version,
+        release_lines,
+    )
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
     if isinstance(raw, dict):
@@ -1496,17 +1502,23 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
             for v in (running_raw if isinstance(running_raw, list) else [running_raw])
             if isinstance(v, (str, int, float)) and str(v).strip()
         ]
-        held = by_product.get(product.casefold())
+        # #6694: every name of macOS (``mac_os``, ``Apple macOS``) is one product, written as first named.
+        product_key = "macos" if names_macos_alone(product) else product.casefold()
+        held = by_product.get(product_key)
         if held is None:
             if len(by_product) >= MAX_FIXED_PLATFORMS:
                 continue
-            held = by_product[product.casefold()] = []
+            held = by_product[product_key] = []
         held.append(
             {"product": held[0]["product"] if held else product, "fixed_version": fixed, "running_versions": running}
         )
     out: list[dict[str, Any]] = []
-    for entries in by_product.values():
-        lines = release_lines([e["fixed_version"] for e in entries])
+    for product_key, entries in by_product.items():
+        versions = [e["fixed_version"] for e in entries]
+        lines = release_lines(versions)
+        if product_key == "macos":
+            # #6694: a macOS release line is its major number, as every comparison reads it (``macos_line_fix``).
+            lines.update({v: line for v in versions if (line := macos_release_line(v)) is not None})
         per_line: dict[tuple[Any, ...], dict[str, Any]] = {}
         for entry in entries:
             line = lines[entry["fixed_version"]]
@@ -8395,10 +8407,25 @@ def cve_mappings(value: Any, field: str = "cves") -> list[dict[str, str]]:
             mapping["product"] = " ".join(product.split())[:200]
             mapping["fixed_version"] = fixed.strip()[:_MAPPING_SOURCE_MAX]
         out.append(mapping)
-    first: dict[str, dict[str, str]] = {}
+    # #6694: one entry per CVE and fix, so an advisory fixed on two release lines keeps both; the first basis wins.
+    kept: list[dict[str, str]] = []
     for mapping in out:
-        first.setdefault(mapping["cve"], mapping)
-    return list(first.values())
+        same = [m for m in kept if m["cve"] == mapping["cve"]]
+        fix = {k: mapping[k] for k in ("product", "fixed_version") if k in mapping}
+        if not same:
+            kept.append(mapping)
+        elif fix and "product" not in same[0]:
+            same[0].update(fix)
+        elif fix and not any(fix.items() <= m.items() for m in same):
+            kept.append(mapping)
+    return kept
+
+
+def _one_product(left: str | None, right: str | None) -> bool:
+    """Whether two labels are one product: the same name, or two names of macOS (pure, #6694)."""
+    from app.services.ctem_fixed_version import names_macos_alone
+
+    return bool(left and right) and (_fold(left) == _fold(right) or all(map(names_macos_alone, (left, right))))
 
 
 def record_mapped_fixes(
@@ -8412,15 +8439,23 @@ def record_mapped_fixes(
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return False
-    offered = {m["product"]: m["fixed_version"] for m in mappings if m.get("product") and m.get("fixed_version")}
+    offered = [(m["product"], m["fixed_version"]) for m in mappings if m.get("product") and m.get("fixed_version")]
     if not offered:
         return False
     held = dict(case.fixed_versions or {})
-    fixes = merged_product_fixes(held, offered)
+    fixes = merged_product_fixes(held, {})
+    # The case's one fix when it is of a product the map does not hold: it is never replaced by another product's.
+    apart = case.fixed_version if case.fixed_version not in held.values() else None
+    if not held and apart and any(_one_product(p, case.product_label) for p, _fix in offered):
+        # The fix the case keeps beside its label is a line of the same product: it stays (#6694).
+        fixes, apart = {case.product_label: apart}, None
+    for product, fixed in offered:
+        # One fold per entry (#6694): two fixes of one product in one call are two release lines, never the last one.
+        fixes = merged_product_fixes(fixes, {product: fixed})
     if fixes == held or len(fixes) > MAX_FIXED_PLATFORMS:
         return False
     case.fixed_versions = fixes
-    case.fixed_version = (case.fixed_version or next(iter(fixes.values()))) if shares_one_fix(fixes) else None
+    case.fixed_version = (apart or next(iter(fixes.values()))) if shares_one_fix(fixes) else None
     db.add(
         _event(
             case.id,
@@ -8467,12 +8502,25 @@ def record_mapped_cves(
 
     A CVE the case already records is not written again, so a retry or a repair records once. The
     case read adds them to ``cve_ids`` and its signal members are enriched from OpenCTI with them.
+    #6694: a CVE given with several fixes is one entry of the event, its fixes listed under ``fixes``.
     """
     held = set(recorded_cves(history)["cve_ids"])
-    new = [m for m in mappings if m["cve"] not in held]
-    if not new:
+    by_cve: dict[str, dict[str, Any]] = {}
+    for m in mappings:
+        if m["cve"] in held:
+            continue
+        entry = by_cve.setdefault(m["cve"], dict(m))
+        fix = {k: m[k] for k in ("product", "fixed_version") if k in m}
+        if fix and "product" not in entry:
+            entry.update(fix)
+        elif fix and not fix.items() <= entry.items():
+            first = {k: entry[k] for k in ("product", "fixed_version")}
+            fixes = entry.setdefault("fixes", [first])
+            if fix not in fixes:
+                fixes.append(fix)
+    if not by_cve:
         return []
-    ids = [m["cve"] for m in new]
+    ids, new = list(by_cve), list(by_cve.values())
     db.add(
         _event(
             case.id,

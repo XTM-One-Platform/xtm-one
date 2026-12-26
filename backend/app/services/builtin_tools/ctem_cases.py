@@ -2113,7 +2113,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if mapped_written and vertical:
                         # The view's signal members are enriched with them at the next build: drop the views.
                         owner_events.verticals.add(vertical)
-                    if mapped and not {m["cve"] for m in mapped} & set(mapped_written):
+                    # #6694: a fix stored for a CVE already recorded is a change: the answer names `fixed_versions`.
+                    if mapped and not fixes_written and not {m["cve"] for m in mapped} & set(mapped_written):
                         unchanged.append("cves")
                         unchanged_why["cves"] = "every CVE given is already recorded on the case"
                 if reason.strip() and not state and not title and not request_loop:
