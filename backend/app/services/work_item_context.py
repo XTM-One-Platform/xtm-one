@@ -41,9 +41,11 @@ import logging
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
@@ -139,6 +141,23 @@ async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tupl
         for item_id in ids:
             out.setdefault(item_id, []).append((inbox, item_id in accepted))
     return out
+
+
+async def with_requester(db: AsyncSession, item: dict[str, Any] | None, *, acts_for: object) -> dict[str, Any] | None:
+    """*item*, as an inbox run receives it, naming the person behind it when the run acts for someone else (#6666).
+
+    A handed or self-filed item carries the person whose request it came from
+    (``user_id``) while its run acts for the owner agent's own person, with
+    that person's rights: ``requested_by`` (id, name, email) tells the run who
+    asked. Unchanged when the run acts for that person, or no person is behind it.
+    """
+    person_id = safe_uuid(item.get("user_id")) if item else None
+    if item is None or person_id is None or person_id == safe_uuid(str(acts_for or "")):
+        return item
+    person = (await db.execute(select(User.full_name, User.email).where(User.id == person_id))).first()
+    if person is None:
+        return item
+    return {**item, "requested_by": {"user_id": str(person_id), "name": person.full_name, "email": person.email}}
 
 
 def claim_holder_ended(item: dict) -> bool:

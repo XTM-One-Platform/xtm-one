@@ -1239,6 +1239,7 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
         release_work_item_claim,
         waits_on_items,
     )
+    from app.services.work_item_context import with_requester
 
     async with async_session() as db:
         item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
@@ -1310,16 +1311,19 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
         writer = inbox.writer
     await publish_transition(item_id, previous_status=previous_status, claimed_by_agent_id=agent.id)
 
-    serialized = await get_work_item(str(item_id), user_id=user_id)
+    # Read as the owner agent: an item another person's request filed is on no tier of the inbox user's own.
+    serialized = await get_work_item(str(item_id), user_id=user_id, reader=writer)
     try:
         async with async_session() as db:
+            acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
+            handed = await with_requester(db, serialized, acts_for=acts_for)
             run_id = await trigger_assignment(
                 assignment=assignment,
                 agent=agent,
                 payload={
                     "trigger_type": "work_item",
                     "work_item_id": str(item_id),
-                    "work_item": bounded_trigger_item(serialized),
+                    "work_item": bounded_trigger_item(handed),
                 },
                 db=db,
                 trigger_context={

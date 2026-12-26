@@ -164,6 +164,13 @@ class SharedState(Base):
         nullable=True,
     )
 
+    # The agent that created the entry, stamped once by the platform and never
+    # by a caller: ``owner_agent_id`` is a label any writer may set, so it proves
+    # nothing. It lets that agent, still the owner, resolve or delete the entry
+    # from a run acting for another person (#6666). NULL on an entry created
+    # before the column. No key: compared by id only.
+    created_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
     # Lifecycle status: "active" (live) or "resolved" (concluded). Resolved
     # entries drop out of active reads and are purged after a retention window.
     status: Mapped[str] = mapped_column(String(20), default=SHARED_STATE_ACTIVE_STATUS, nullable=False)

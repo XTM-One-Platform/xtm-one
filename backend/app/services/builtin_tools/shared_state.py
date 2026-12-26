@@ -1565,8 +1565,18 @@ def build_shared_state_tools(
         return (
             "Saved shared state.\n"
             + archive_line
+            + await _personal_scope_line(state)
             + _format_write(_strip_ns(state))
             + _times_after_write_line(parsed_value, parsed["append_json"])
+        )
+
+    async def _personal_scope_line(state: dict[str, Any]) -> str:
+        """Says a fleet member's entry stayed in the scope of the person the run acts for (#6666)."""
+        if state.get("workspace_id") or state.get("is_company_managed") or await _home() is None:
+            return ""
+        return (
+            f"PERSONAL ENTRY: it belongs to the person this run acts for (user {state.get('user_id')}), not to the "
+            "fleet workspace. This agent's runs acting for anyone else will not see it.\n"
         )
 
     def _stale_revision(exc: Exception) -> ToolResult:
@@ -2050,7 +2060,7 @@ def build_shared_state_tools(
         return "\n".join(lines)
 
     async def _resolve_shared_state(key: str, note: str = "") -> str:
-        from app.services.shared_state import resolve_state
+        from app.services.shared_state import SeveralCreatedEntriesError, resolve_state
 
         if not (key or "").strip():
             return "Error: key is required."
@@ -2065,11 +2075,19 @@ def build_shared_state_tools(
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
+        except SeveralCreatedEntriesError as exc:
+            return f"Error: {exc}"
         except Exception as exc:
             logger.error("resolve_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to resolve the shared state. Please try again."
         if state is None:
             return f"No shared state found for key `{key}` to resolve (list_shared_state to see what exists)."
+        if "created_for_user_id" in state:
+            # Another person's entry: closed, its value not shown.
+            return (
+                f"Resolved shared state `{state['key']}` (id `{state['id']}`), which this agent created while acting "
+                f"for user {state['created_for_user_id']}."
+            )
         return (
             "Resolved shared state - it will drop out of active reads and be "
             "purged after the retention window (delete_shared_state to remove it "
@@ -2077,7 +2095,7 @@ def build_shared_state_tools(
         )
 
     async def _delete_shared_state(key: str) -> str:
-        from app.services.shared_state import delete_state
+        from app.services.shared_state import SeveralCreatedEntriesError, delete_state
 
         if not (key or "").strip():
             return "Error: key is required."
@@ -2087,6 +2105,8 @@ def build_shared_state_tools(
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
+        except SeveralCreatedEntriesError as exc:
+            return f"Error: {exc}"
         except Exception as exc:
             logger.error("delete_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to delete the shared state. Please try again."
