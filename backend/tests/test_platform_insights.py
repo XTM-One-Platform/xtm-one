@@ -45,9 +45,6 @@ TOOLS = {
     "get_platform_storage_report",
     # Who carries the quota and cost of agents and fleets (#6669).
     "get_cost_carriers",
-    # The department mapping and a person's agentic quota (#6669).
-    "get_departments",
-    "get_user_quota",
 }
 #: The admin-only write served with the suite: gated like any write.
 WRITE_TOOLS = {
@@ -59,9 +56,6 @@ WRITE_TOOLS = {
     "apply_oauth_default_to_integration",
     "reattribute_llm_usage",
     "set_cost_carrier",
-    "update_departments",
-    "set_main_department",
-    "set_user_quota",
 }
 
 

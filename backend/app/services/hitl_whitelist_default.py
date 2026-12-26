@@ -148,14 +148,10 @@ _READ_ONLY_TRACES = frozenset(
 # (booleans, never a value); its upsert and delete siblings stay gated.
 # ``get_platform_storage_report`` lists the object store and counts it (#3405).
 # ``get_cost_carriers`` reads who carries the quota and cost of agents and
-# fleets (#6669), ``get_departments`` the department mapping and
-# ``get_user_quota`` a person's agentic quota; the tools that change them stay
-# gated.
+# fleets (#6669); ``set_cost_carrier`` stays gated.
 _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
     {
         "get_cost_carriers",
-        "get_departments",
-        "get_user_quota",
         "get_platform_ai_settings",
         "get_platform_overview",
         "get_platform_release_history",
