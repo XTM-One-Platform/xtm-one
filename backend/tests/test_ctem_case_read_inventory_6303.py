@@ -27,7 +27,7 @@ from app.services.inventory import software_store
 STORED = ("google chrome", "google llc google chrome", "chrome", "chrome remote desktop", "firefox", "chromeos")
 
 
-def test_covered_keys_follow_the_sql_patterns() -> None:
+def test_covered_keys_take_the_label_behind_or_before_a_word() -> None:
     keys = versions.product_keys("Google Chrome")
     covered = versions.covered_keys(STORED, keys)
     assert set(covered) == {"google chrome", "google llc google chrome", "chrome"}
@@ -57,11 +57,9 @@ def test_the_covered_keys_never_narrow_the_like_patterns() -> None:
 
 def test_the_filter_with_stored_keys_is_an_exact_list_never_a_like() -> None:
     column = OrganizationAssetSoftware.product_key
-    sql = str(
-        versions.product_filter(column, ("chrome",), ("chrome", "google chrome")).compile(dialect=postgresql.dialect())
-    )  # type: ignore[no-untyped-call]
+    sql = str(versions.product_filter(column, ("chrome", "google chrome")).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "LIKE" not in sql.upper() and "IN" in sql.upper()
-    none = str(versions.product_filter(column, ("chrome",), ()).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
+    none = str(versions.product_filter(column, ()).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "false" in none.lower()
 
 

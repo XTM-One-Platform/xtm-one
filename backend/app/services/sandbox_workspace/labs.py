@@ -349,7 +349,9 @@ async def checkout_archive(
 ) -> tuple[bytes, int]:
     """The files of *checkout* (the whole workspace for ``""``) as one tar, what a command builds left out.
 
-    With *since* (a ``time.time()`` stamp), only the files written at or after it: what a sync puts in a running lab.
+    With *since* (a ``time.time()`` stamp), only the files the workspace received at or after it: what a sync puts in
+    a running lab. Read from the store's own date (``written_at``), never the file's: a file moved, or copied with its
+    dates, keeps an ``mtime`` older than the last copy (#6755).
     """
     entries = await workspace.entries(refresh=True)
     record = await workspace.record(create=False) if entries else None
@@ -358,7 +360,7 @@ async def checkout_archive(
     wanted = [
         entries[path]
         for path in sorted(entries)
-        if is_under(path, checkout) and not _ignored(path) and (since is None or entries[path].mtime >= since)
+        if is_under(path, checkout) and not _ignored(path) and (since is None or entries[path].written_at >= since)
     ]
     # One read per distinct content, _ARCHIVE_READ_CONCURRENCY at a time: in
     # sequence, a 6,000-file checkout spent about 200 s here before a lab started.
@@ -956,7 +958,7 @@ async def sync_lab(
     The services keep running: a dev server that watches its files reloads them. With *restart* (a service of the
     lab), that service's process is then run again in its own container (#12104): the pod, the other services and
     what the container wrote (build caches, build output) are kept, and the call waits for it to answer again.
-    A file removed from the workspace stays in the lab.
+    A file removed from the workspace, or the old path of a moved one, stays in the lab: the answer says so.
     """
     try:
         client = client or KubeClient()
@@ -1008,7 +1010,10 @@ async def sync_lab(
     what = (
         f"{count} file(s) written since the last copy" if count else "nothing: no file was written since the last copy"
     )
-    synced = f"{resolved.name}: synced {what} into the lab {held['pod']}."
+    synced = (
+        f"{resolved.name}: synced {what} into the lab {held['pod']}. A file removed from the workspace, or the old "
+        "path of a moved one, stays in the lab."
+    )
     if restart:
         return await _restart_service(
             resolved,
