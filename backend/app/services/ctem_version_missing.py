@@ -521,6 +521,9 @@ def inventory_versions(answer: Mapping[str, Any] | None) -> dict[str, list[tuple
             version = text[len(product) + 1 :] if product else text
             if is_reported(version):
                 out.setdefault(str(asset), []).append((product, version))
+    # #6721: an OS build on no release line of the case is read all the same, only its fix is not known.
+    for asset, pairs in (answer.get("builds_off_line") or {}).items():
+        out.setdefault(str(asset), []).extend((product, build) for product, build in pairs if is_reported(build))
     return out
 
 

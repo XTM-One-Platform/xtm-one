@@ -488,7 +488,8 @@ def _inventory_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Tas
     from app.services import ctem_case_versions as case_versions
 
     async def read(own: AsyncSession) -> dict[tuple[str, str], Any]:
-        return {key: await case_versions.for_case(own, case, with_devices=True)}
+        answer = await case_versions.for_case(own, case, with_devices=True)
+        return {key: await case_versions.with_builds_off_line(own, case, answer)}
 
     return _reads_in_flight.get(key) or _read_later([key], read)
 

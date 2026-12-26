@@ -1803,8 +1803,37 @@ async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
 
 def without_devices(answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """An answer of :func:`for_case` read ``with_devices``, as it reads without them (pure, #6705)."""
-    served = {k: v for k, v in (answer or {}).items() if k not in {"devices", "devices_elsewhere", GATE_NOT_READ}}
+    inner = {"devices", "devices_elsewhere", GATE_NOT_READ, BUILDS_OFF_LINE}
+    served = {k: v for k, v in (answer or {}).items() if k not in inner}
     return served or None
+
+
+#: #6721: per asset id, the ``[product, build]`` pairs of an OS asset on no release line of its patch case.
+BUILDS_OFF_LINE = "builds_off_line"
+
+
+async def with_builds_off_line(db: AsyncSession, case: Any, answer: dict[str, Any] | None) -> dict[str, Any] | None:
+    """*answer* (:func:`for_case`) with the OS builds of the members on no release line of the case (#6721).
+
+    For the "version not read" marker alone: the build of such a device is read (the asset table shows it), only
+    its fix is not known. :func:`for_case` leaves it out of ``devices``, which the close pass reads.
+    """
+    if getattr(case, "remediation_kind", None) != "patch":
+        return answer
+    products = patch_products(case)
+    by_family = {f: pairs for f, pairs in os_product_fixes(products).items() if os_line_filter(products, pairs[0][0])}
+    if not by_family:
+        return answer
+    _names, _named, member_ids = await patch_case_members(db, case)
+    members = None if member_ids is None else {str(i) for i in member_ids}
+    found: dict[str, list[list[str]]] = {}
+    for family, pairs in by_family.items():
+        _placed, off_line = os_assets_by_product(await _read_os_assets(db, case.organization_id, family), pairs)
+        for asset in off_line:
+            asset_id, build = str(asset.get("asset_id") or ""), str(asset.get("os_version") or "").strip()
+            if asset_id and build and (members is None or asset_id in members):
+                found[asset_id] = [[product, build] for product, _fixes in pairs]
+    return {**(answer or {}), BUILDS_OFF_LINE: found} if found else answer
 
 
 async def versions_without_fix(db: AsyncSession, case: Any) -> dict[str, Any] | None:

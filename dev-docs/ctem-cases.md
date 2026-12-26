@@ -405,8 +405,9 @@ the list, the case page and the agents:
 - a reading answers a mark on the same device for the same product: another
   member (a closed one included), an OpenCTI outcome, a conclusive validation, a
   source finding, or the inventory (#4827; a reading whose sources are only
-  `validation` or `signal` is not the inventory's). One device read never clears
-  another. A validation that names no machine answers only a one-device case;
+  `validation` or `signal` is not the inventory's; an OS build on no release line
+  of the case is read, only its fix is not known: `with_builds_off_line`, #6721).
+  One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
   (`ctem_case_asset_table.is_case_product`) only when both sides give one;
 - the inventory asset decides which device it is. A name several assets carry

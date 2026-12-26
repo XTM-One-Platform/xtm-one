@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 import pytest
+from sqlalchemy import update
 
 from app.models.organization_asset import OrganizationAsset
 from app.services import ctem_case_versions as case_versions
@@ -60,6 +61,35 @@ async def test_the_inventory_of_a_case_with_no_known_fix_gives_the_version_of_it
     assert row["version_unverified"] is False
     await match.reconcile_rows_unverified(world.session, [other], budget=30.0)
     assert other["version_missing"]["devices"] == ["mac-m2"]
+
+
+async def test_a_windows_build_with_no_recorded_fix_is_a_version_read(world: World) -> None:
+    """#6721: the asset table shows the build and says which fix is missing; the marker never says it was not read."""
+    asset_id = await _computer(world)
+    windows = {"os_family": {"value": "Windows"}, "os_version": {"value": "10.0.26300.9974"}}
+    await world.session.execute(
+        update(OrganizationAsset).where(OrganizationAsset.id == asset_id).values(fields=windows)
+    )
+    fixes = {"Windows 11 Version 24H2": "10.0.26100.10251", "Windows 11 Version 25H2": "10.0.26200.10251"}
+    case = await _case(world, fixes)
+    case.product_label = "Windows"
+    await world.session.commit()
+    answer = await case_versions.for_case(world.session, case, with_devices=True)
+    assert str(asset_id) not in ((answer or {}).get("devices") or {})
+    member = rules.SourceIssue(
+        source="signal",
+        external_id="s1",
+        name="s1",
+        cve="CVE-2026-1000",
+        assets=(HOST, "laptop-b"),
+        products=("Windows 11",),
+    )
+    marks = missing.marks_of([member], [member], products=["Windows"])
+    row = {"id": str(case.id), "remediation_kind": "patch", **match.verdict(marks), missing.MARKS: marks}
+    assert await match.reconcile_rows_unverified(world.session, [row], budget=30.0) == []
+    assert row["version_missing"]["devices"] == ["laptop-b"]
+    served = await match.shared_for_case(case)
+    assert case_versions.BUILDS_OFF_LINE not in (served or {})
 
 
 async def test_a_name_two_assets_carry_is_not_answered_by_the_inventory(world: World) -> None:
