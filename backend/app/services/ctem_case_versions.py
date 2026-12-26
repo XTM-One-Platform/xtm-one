@@ -2075,7 +2075,8 @@ async def read_running_versions(
                 read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
                 os_assets = await _read_os_assets(db, organization_id, family) if family else []
                 platforms = await _read_platforms(db, organization_id, keys) if read[0] else {}
-                in_scope = await _case_scope_ids(db, organization_id, scope_names, scope_ids) if read[0] else None
+                named_ids = await _read_scope_ids(db, organization_id, scope_names) if read[0] and scope_names else None
+                in_scope = {*scope_ids, *(named_ids or ())} if read[0] and (scope_names or scope_ids) else None
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case running versions unavailable", exc_info=True)
             return None
@@ -2205,7 +2206,8 @@ async def _read_newest_versions(
                 found = await _read_asset_rows(
                     db, organization_id, keys, None, None, case_id, readings=2 if case_view else 1
                 )
-                in_scope = await _case_scope_ids(db, organization_id, scope_names, scope_ids) if found else None
+                named_ids = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
+                in_scope = {*scope_ids, *(named_ids or ())} if found and (scope_names or scope_ids) else None
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case newest running versions unavailable", exc_info=True)
             return _NOT_READ
@@ -3878,15 +3880,6 @@ def split_scope(
             kept.append({**row, "asset_ids": inside})
     elsewhere -= {a for row in kept for a in row["asset_ids"]}
     return kept, sorted(elsewhere)
-
-
-async def _case_scope_ids(
-    db: AsyncSession, organization_id: uuid.UUID, names: list[str] | None, ids: frozenset[str]
-) -> set[str] | None:
-    """The asset ids a case counts: *ids* and the assets of *names*, ``None`` when it names none (#6705)."""
-    if not names:
-        return set(ids) or None
-    return {*ids, *(await _read_scope_ids(db, organization_id, names))}
 
 
 async def _read_scope_ids(db: AsyncSession, organization_id: uuid.UUID, names: list[str]) -> set[str]:

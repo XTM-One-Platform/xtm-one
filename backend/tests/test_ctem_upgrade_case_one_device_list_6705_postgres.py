@@ -198,6 +198,24 @@ async def test_a_case_that_reaches_more_devices_than_it_lists_closes_on_the_whol
     assert await _recomputed(session, case) == "resolved"
 
 
+@pytest.mark.parametrize("total", [1, 28], ids=["every link kept", "links left out"])
+async def test_an_operating_system_case_counts_the_same_devices(session: Any, total: int) -> None:
+    """An OS is read in the grouped read: its software rows, then the build of the assets."""
+    org = await _org(session)
+    ids = {}
+    for name, build in ((A, "10.0.26200.9000"), (B, "10.0.26200.9000"), (C, "10.0.26200.7000")):
+        row = ("Microsoft", "Windows", build)
+        ids[name] = str((await _asset(session, org, name, row, os_family="Windows", os_version=build)).id)
+    case = await _case(session, org, assets=[], primary_assets=_hops(B), primary_assets_total=total)
+    case.product_label, case.fixed_version = "Microsoft Windows", "10.0.26200.8000"
+    await session.flush()
+    running = await versions.for_case(session, case, with_devices=True)
+    assert running is not None and set(running["devices"]) == {ids[A], ids[B]}
+    assert running["same_product_elsewhere"]["asset_ids"] == [ids[C]]
+    assert running.get("product_on_fixed") is (False if total > 1 else None)
+    assert await _closes_at_opening(session, case) is (total == 1)
+
+
 async def test_an_inferred_link_never_enters_the_totals_nor_holds_the_case(session: Any) -> None:
     org = await _org(session)
     a = await _device(session, org, A, FIX)
