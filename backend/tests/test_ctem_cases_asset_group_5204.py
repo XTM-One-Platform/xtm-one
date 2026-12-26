@@ -54,8 +54,8 @@ def test_list_filters_with_a_group_differ_from_the_same_filters_without() -> Non
         "signal_types": (),
     }
     plain = route._ListFilters(**base)
-    grouped = route._ListFilters(**base, asset_names=("srv-1",), open_only=True)
-    assert plain != grouped and plain.asset_names is None and not plain.open_only
+    grouped = route._ListFilters(**base, assets=(("a-1", "srv-1"),), open_only=True)
+    assert plain != grouped and plain.assets is None and not plain.open_only
 
 
 async def test_the_asset_findings_read_refuses_a_user_without_a_ctem_right(monkeypatch: pytest.MonkeyPatch) -> None:

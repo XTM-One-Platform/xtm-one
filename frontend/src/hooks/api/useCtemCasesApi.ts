@@ -1346,9 +1346,9 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
+/** The open cases of one asset or of one asset group, by id, as the server pages and sorts them (#5204, #6688). */
 export interface CtemCasesScope {
-  asset?: string;
+  assetId?: string;
   assetGroup?: string;
 }
 
@@ -1364,7 +1364,7 @@ export interface CtemCasesTableQuery {
 
 function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
   const params = new URLSearchParams({ open_only: "true" });
-  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
+  if (scope.assetId) params.set("asset_id", scope.assetId);
   if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
   if (page.q?.trim()) params.set("q", page.q.trim());
   if (page.sort) {
@@ -1374,10 +1374,10 @@ function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): str
   return params.toString();
 }
 
-const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
+const scopeReady = (scope: CtemCasesScope) => Boolean(scope.assetId || scope.assetGroup);
 
 /**
- * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
+ * One page of the open cases on one asset (an issue the caller sees is about it, #1178) or on any asset of an asset
  * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
  */
 export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {

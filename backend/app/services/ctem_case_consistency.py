@@ -272,11 +272,11 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
         return None
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_asset_table as table
-    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem_case_signal_devices import signal_names
 
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
-    issues = [{"assets": names, "open": True} for s in signals if (names := case_signal_asset_names(s))]
-    return await table.affected_for_case(db, case, {"issues": issues})
+    named = await signal_names(db, case.organization_id, signals)
+    return await table.affected_for_case(db, case, {"issues": named.issues()})
 
 
 async def report(

@@ -259,6 +259,22 @@ def test_a_name_two_assets_carry_proves_nothing_without_the_source_device_id() -
     assert _reconciled(row, findings=[own], names=names)["version_unverified"] is False
 
 
+def test_a_name_the_case_gives_a_device_is_the_asset_its_source_id_decided() -> None:
+    """#6688: two laptops told apart by the start of their asset id, and a renamed one whose name another asset has."""
+    first, second, renamed = "laptop (aaaa1111)", "laptop (bbbb2222)", "laptop-new"
+    held = {first: "aaaa1111-1", second: "bbbb2222-2", renamed: "cccc3333-3"}
+    issues = [_signal(f"s{n}", n, asset_ids=((n, i),)) for n, i in held.items()]
+    # What the inventory answers for these names: nothing for the first two, the other asset for the third.
+    names = {first: None, second: None, renamed: "dddd4444-4"}
+    row = _row(_case(), *issues)
+    for asset_id, left in (
+        ("aaaa1111-1", [second, renamed]),
+        ("cccc3333-3", [first, second]),
+        ("dddd4444-4", [first, second, renamed]),
+    ):
+        assert _devices(_reconciled(row, names=names, inventory=_inventory(asset_id, "26.7"))) == left, asset_id
+
+
 # --------------------------------------------------------------------------- what counts as a version
 
 

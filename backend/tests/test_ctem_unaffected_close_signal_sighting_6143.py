@@ -85,7 +85,7 @@ def test_a_row_no_signal_names_is_left_as_read() -> None:
 
 
 async def test_decide_case_folds_the_member_signal_into_the_sighting(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def rows(_db: Any, _case: Any, _signals: list[Any]) -> list[dict[str, Any]]:
+    async def rows(_db: Any, _case: Any, _signals: list[Any], _named: Any = None) -> list[dict[str, Any]]:
         return [_row()]
 
     async def last_seen(_db: Any, _ids: list[str]) -> dict[str, tuple[str, datetime]]:

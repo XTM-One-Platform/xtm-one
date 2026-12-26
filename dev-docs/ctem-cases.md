@@ -145,6 +145,22 @@ stored duplicates into the oldest member once, removes their member history rows
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.
 
+**A signal's device id wins over its name (#6688).** `ctem_case_signal_devices` is the one rule: the device id of a
+signal is the head of an EDR finding's `source_external_id` when `evidence.assets` lists it, else
+`evidence.device_id`, and its device is the one inventory asset whose source record carries that id, even when the
+name matches exactly one other asset. `member_identity` compares that asset, never the raw id: two records of one
+computer are one issue, two computers of one name are two. An id the inventory does not hold is compared as it is
+and its ambiguous name is never settled. When the inventory cannot be read, the page falls back to the names and the
+close pass closes nothing. The assets of a case that share a name are listed as `name (first 8 of the asset id)`;
+an issue carries `asset_ids` (name to asset) and each row of the asset table a unique `key`. In the table, a finding
+that has an asset never joins, by its name, the row of another asset nor an ambiguous one. The open cases of an
+asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
+carries none. The `asset` filter takes a name, so it answers for every device of that name.
+
+`split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
+cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
+open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
+
 ### 4.2 Remediation key
 
 The key is computed per issue, first rule that answers wins:
@@ -1513,7 +1529,9 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
-  row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
+  row, so they count as one. A device its signal names by id is its inventory asset (#6688, section 4.1), so two
+  devices of one name count as two. A new routing version (11 with #6688) re-routes and re-titles the open cases
+  once.
 - **An OpenAEV reference is never a device (#6699)**: the signal of an OpenAEV object keeps `openaev <kind> <id>` as its
   subject, its dedupe key and its case key. `ctem_object_references` is the one rule that tells such a reference from a
   name (`object_reference`) and what it adds to the assets of a case (`subject_assets`): nothing when the gate decision
@@ -2039,7 +2057,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   With no fix for the line, a finding its source closed settles the device only
   when the device runs a higher build of the same line than the one the finding
   names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
+  (`ctem_case_unaffected_close`); devices that share a name are each read on their
+  own findings there too (#6688). Else the row stays `fix_unknown`, its
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
@@ -2476,6 +2495,7 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
 - The settled recheck also reads the events not compared yet, those written before #6728 included (`ix_ctem_case_events_covered_waiting`, same bounds, each marked once): the member gets its devices back and a new device goes to the gate. A close whose members changed before #6703 covers what they name now: nothing recorded what they said.
 - A threat, a blind spot and a member of an open case are updated in place (an open case can lose a device this way: #6739).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
+  - A row the case settled on an inventory asset is compared by that asset, never by the name the case gives it (`devices_covered(pinned=)`, #6688): `macbook-pro (aaaa1111)` is no inventory name, and the name of a renamed device may be another asset's.
 
 **A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
 

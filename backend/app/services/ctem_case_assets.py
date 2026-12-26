@@ -50,7 +50,7 @@ import logging
 import re
 import uuid
 from collections import ChainMap
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -290,6 +290,7 @@ async def enrich_source_ids(db: AsyncSession, rows: Iterable[Any] | None) -> Non
     for row in targets:
         if "source_ids" not in row:
             row["source_ids"] = ids.get(str(row["asset_id"]), [])
+            row.setdefault("sources", sorted({s["source"] for s in row["source_ids"]}))
 
 
 async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
@@ -384,12 +385,13 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
     except Exception:
         logger.info("CTEM case device ids unavailable", exc_info=True)
         return {}
-    out: dict[str, str] = {}
+    out: dict[str, set[str]] = {}
     for ref, evidence in found:
         device = evidence.get("device_id") if isinstance(evidence, dict) else None
         if ref and device:
-            out.setdefault(asset_key(ref)[:300], str(device))
-    return out
+            out.setdefault(asset_key(ref)[:300], set()).add(str(device))
+    # #6688: a name several devices of the case carry says nothing of one row; each has its own (``asset_ids``).
+    return {name: next(iter(ids)) for name, ids in out.items() if len(ids) == 1}
 
 
 async def _assets_by_device_id(
@@ -653,20 +655,25 @@ def merged_assets(
     """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
+    ids: set[str] = set()
     for issue in issues:
         if issue.get("restricted"):
             continue
+        # #6688: the inventory asset of a name a device id decided.
+        known = issue.get("asset_ids") or {}
         provenance = PROVENANCE_INVENTORY if issue.get("assets_from") == PROVENANCE_INVENTORY else PROVENANCE_ISSUE
         for name in issue.get("assets") or ():
             if asset_key(name) and asset_key(name) not in seen:
                 seen.add(asset_key(name))
-                out.append({"name": str(name).strip(), "provenance": provenance})
+                held = {"asset_id": str(known[name]), "id_space": ID_SPACE} if name in known else {}
+                ids.update(filter(None, [held.get("asset_id")]))
+                out.append({"name": str(name).strip(), "provenance": provenance, **held})
             # #4295: the other names the issue gives this inventory asset, on its one row.
             row = next((r for r in out if asset_key(r["name"]) == asset_key(name)), None)
             if row is not None:
                 add_aliases(row, _aliases_of(issue, str(name)))
     for asset in attached:
-        if asset_key(asset.get("name")) not in seen:
+        if asset_key(asset.get("name")) not in seen and str(asset.get("asset_id") or "") not in ids:
             seen.add(asset_key(asset.get("name")))
             out.append(dict(asset))
     for name in decided:
@@ -872,31 +879,166 @@ async def fold_issues(
     if not assets and not recorded:
         return 0
     held = {} if index is None else {"index": index}
-    return fold_found(issues, await name_candidates(db, organization_id, assets, recorded=recorded, **held), cases)
+    found = await name_candidates(db, organization_id, assets, recorded=recorded, **held)
+    return fold_found(issues, found, cases, await _devices_of(db, organization_id, issues))
+
+
+async def _devices_of(
+    db: AsyncSession, organization_id: uuid.UUID | None, issues: Mapping[str, Any]
+) -> dict[str, tuple[str, str]] | None:
+    """Per device id the signals of *issues* carry, its inventory asset (#6688); ``None`` when it cannot be read."""
+    from app.services.ctem_case_signal_devices import assets_by_device
+
+    wanted = {d for issue in issues.values() if (d := getattr(issue, "device_id", ""))}
+    if not wanted or organization_id is None:
+        return {}
+    try:
+        async with db.begin_nested():
+            return dict(await assets_by_device(db, organization_id, wanted))
+    except Exception:  # a read is served on the names alone
+        logger.info("CTEM case devices unavailable", exc_info=True)
+        return None
 
 
 def fold_found(
     issues: dict[str, Any],
     found: Mapping[str, list[tuple[str, str]]],
     cases: Mapping[str, Sequence[str]] | None = None,
+    devices: Mapping[str, tuple[str, str]] | None = None,
 ) -> int:
-    """Fold *issues* in place on what :func:`name_candidates` *found*, as :func:`fold_issues` (pure); how many changed."""
+    """Fold *issues* in place on what :func:`name_candidates` *found*, as :func:`fold_issues` (pure); how many changed.
+
+    #6688: *devices* maps the device ids of the signals (``SourceIssue.device_id``) to the ``(id, name)`` of their
+    inventory asset. A signal about a device it holds is about that asset, whatever its names match; one whose id it
+    does not hold keeps an ambiguous name as it is. ``None``: the ids were not read, names alone decide.
+    """
     certain = {n: hits[0] for n, hits in found.items() if len(hits) == 1}
     ambiguous = {n: hits for n, hits in found.items() if len(hits) > 1}
-    if not certain:
+    pins: dict[str, tuple[str, str]] = {}
+    unknown: set[str] = set()
+    for member_id, issue in issues.items():
+        device = getattr(issue, "device_id", "")
+        if devices is not None and device and issue.assets:
+            if device in devices:
+                pins[member_id] = tuple(devices[device])  # type: ignore[assignment]
+            else:
+                unknown.add(member_id)
+    if not certain and not pins:
         return 0
     scopes = {m: ("",) if cases is None else tuple(cases.get(m) or (m,)) for m in issues}
-    settled = _settled_by_case(issues, scopes, certain, ambiguous) if ambiguous else {}
+    settled = _settled_by_case(issues, scopes, certain, ambiguous, pins, unknown) if ambiguous else {}
+    labels = _labels_by_case(issues, scopes, certain, ambiguous, settled, pins, unknown) if pins else {}
     changed = 0
     for member_id, issue in list(issues.items()):
-        first, *others = (settled.get(s, {}) for s in scopes[member_id])
-        # A member of several cases folds one way: only a name every one of them settles alike.
-        own = {n: hit for n, hit in first.items() if all(o.get(n) == hit for o in others)}
-        folded = fold_issue(issue, ChainMap(own, certain) if own else certain, ambiguous)
+        named = _named_in(labels, scopes[member_id])
+        if member_id in pins:
+            folded = _fold_pinned(issue, pins[member_id], found, named)
+        else:
+            first, *others = ({} if member_id in unknown else settled.get(s, {}) for s in scopes[member_id])
+            # A member of several cases folds one way: only a name every one of them settles alike.
+            own = {n: hit for n, hit in first.items() if all(o.get(n) == hit for o in others)}
+            hits: Mapping[str, tuple[str, str]] = ChainMap(own, certain) if own else certain
+            again = {n: (hit[0], named[hit[0]]) for n in _names_of(issue) if (hit := hits.get(n)) and hit[0] in named}
+            if again:
+                hits = ChainMap(again, dict(hits))
+            folded = fold_issue(issue, hits, None if member_id in unknown else ambiguous)
+            if again:
+                folded = _with_asset_ids(folded, {label: asset_id for asset_id, label in again.values()})
         if folded is not issue:
             issues[member_id] = folded
             changed += 1
     return changed
+
+
+def _names_of(issue: Any) -> list[str]:
+    """Every name *issue* gives, the hosts recorded as not in the inventory included, as the matcher reads them (pure)."""
+    names = [*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ())]
+    return [t for n in names if (t := str(n or "").strip())]
+
+
+def _with_asset_ids(issue: Any, asset_ids: Mapping[str, str]) -> Any:
+    """*issue* with the inventory asset of each listed name in *asset_ids* (#6688, pure).
+
+    An alias another device of the case answers to is dropped: a word said of that name is about none for certain.
+    """
+    from dataclasses import replace
+
+    from app.services.ctem_case_signal_devices import plain_name
+
+    shared = {asset_key(plain_name(label, asset_id)) for label, asset_id in asset_ids.items()}
+    aliases = (
+        (n, tuple(a for a in given if n not in asset_ids or asset_key(a) not in shared))
+        for n, given in issue.asset_aliases
+    )
+    return replace(
+        issue,
+        asset_aliases=tuple((n, given) for n, given in aliases if given),
+        asset_ids=tuple((n, asset_ids[n]) for n in issue.assets if n in asset_ids),
+    )
+
+
+def _fold_pinned(
+    issue: Any, asset: tuple[str, str], found: Mapping[str, list[tuple[str, str]]], named: Mapping[str, str]
+) -> Any:
+    """*issue*, about the one device *asset* its source names by id, folded onto it (#6688, pure)."""
+    asset_id, name = asset
+    label = named.get(asset_id) or name
+    names = _names_of(issue)
+    folded = fold_issue(issue, dict.fromkeys(names, (asset_id, label)))
+    if label == name and all([hit[0] for hit in found.get(n, ())] == [asset_id] for n in names):
+        return folded  # its names say the same: nothing the id adds
+    return _with_asset_ids(folded, {label: asset_id})
+
+
+def _named_in(labels: Mapping[str, Mapping[str, str]], scopes: Sequence[str]) -> dict[str, str]:
+    """Per asset, its name in the *scopes* of one member (pure): the one that tells it apart when a case needs it."""
+    out: dict[str, str] = {}
+    for scope in scopes:
+        for asset_id, label in labels.get(scope, {}).items():
+            if len(label) > len(out.get(asset_id, "")):
+                out[asset_id] = label
+    return out
+
+
+def _labels_by_case(
+    issues: Mapping[str, Any],
+    scopes: Mapping[str, Sequence[str]],
+    certain: Mapping[str, tuple[str, str]],
+    ambiguous: Mapping[str, list[tuple[str, str]]],
+    settled: Mapping[str, Mapping[str, tuple[str, str]]],
+    pins: Mapping[str, tuple[str, str]],
+    unknown: Collection[str],
+) -> dict[str, dict[str, str]]:
+    """Per case, the name of each asset a device id decided or that shares one's name (#6688, pure)."""
+    from app.services.ctem_case_signal_devices import label_assets
+
+    given: dict[str, dict[str, tuple[str, list[str]]]] = {}
+    by_name: dict[str, dict[str, str]] = {}
+    apart: dict[str, set[str]] = {}
+    pinned: dict[str, set[str]] = {}
+    for member_id, asset in pins.items():
+        for scope in scopes[member_id]:
+            pinned.setdefault(scope, set()).add(asset[0])
+            given.setdefault(scope, {}).setdefault(asset[0], (asset[1], []))[1].extend(_names_of(issues[member_id]))
+    for member_id, issue in issues.items():
+        if member_id in pins:
+            continue
+        for scope in scopes[member_id]:
+            if scope not in pinned:
+                continue
+            for name in (str(n or "").strip() for n in issue.assets):
+                hit = certain.get(name) or (None if member_id in unknown else settled.get(scope, {}).get(name))
+                if hit is not None:
+                    by_name.setdefault(scope, {})[hit[0]] = hit[1]
+                elif name in ambiguous:
+                    apart.setdefault(scope, set()).add(asset_key(name))
+    out: dict[str, dict[str, str]] = {}
+    for scope, held in given.items():
+        assets: dict[str, tuple[str, Sequence[str]]] = dict(held)
+        assets.update({i: (name, ()) for i, name in by_name.get(scope, {}).items()})
+        labels = label_assets(assets, pinned=pinned[scope], apart=apart.get(scope, ()))
+        out[scope] = {i: label for i, label in labels.items() if i in held or label != assets[i][0]}
+    return out
 
 
 def _settled_by_case(
@@ -904,13 +1046,21 @@ def _settled_by_case(
     scopes: Mapping[str, Sequence[str]],
     certain: Mapping[str, tuple[str, str]],
     ambiguous: Mapping[str, list[tuple[str, str]]],
+    pins: Mapping[str, tuple[str, str]],
+    unknown: Collection[str],
 ) -> dict[str, dict[str, tuple[str, str]]]:
-    """Per case, its ambiguous names settled on an asset the case itself names (:func:`settle_ambiguous`, #6596, pure)."""
+    """Per case, its ambiguous names settled on an asset the case itself names (:func:`settle_ambiguous`, #6596, pure).
+
+    An asset a device id names is one of them, its own signals' names are not (#6688).
+    """
     named: dict[str, list[str]] = {}
+    by_id = {f"id:{asset[0]}": asset for asset in pins.values()}
     for member_id, issue in issues.items():
+        names = [f"id:{pins[member_id][0]}"] if member_id in pins else () if member_id in unknown else issue.assets
         for scope in scopes[member_id]:
-            named.setdefault(scope, []).extend(issue.assets)
-    return {s: hits for s, names in named.items() if (hits := settle_ambiguous(names, certain, ambiguous))}
+            named.setdefault(scope, []).extend(names)
+    resolved = ChainMap(by_id, dict(certain)) if by_id else certain
+    return {s: hits for s, names in named.items() if (hits := settle_ambiguous(names, resolved, ambiguous))}
 
 
 #: Most names one statement of :func:`_record_candidates` looks up (#6596): more names are read in more statements.
@@ -1198,9 +1348,10 @@ def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]])
     for row in rows:
         row.setdefault("provenance", PROVENANCE_ISSUE)
     names = {asset_key(r.get("name")) for r in rows}
+    ids = {str(r["asset_id"]) for r in rows if r.get("asset_id")}
     added = 0
     for asset in attached:
-        if asset_key(asset.get("name")) in names:
+        if asset_key(asset.get("name")) in names or str(asset.get("asset_id") or "") in ids:
             continue
         names.add(asset_key(asset.get("name")))
         rows.append(
