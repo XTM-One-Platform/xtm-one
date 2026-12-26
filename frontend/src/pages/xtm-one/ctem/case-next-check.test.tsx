@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { screen } from "@testing-library/react";
+import { IntlProvider } from "react-intl";
 import { describe, expect, it } from "vitest";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import en from "@/i18n/lang/en.json";
+import es from "@/i18n/lang/es.json";
+import fr from "@/i18n/lang/fr.json";
+import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseNextCheckCell, CaseNextCheckLine, caseNextCheck, caseNextCheckSentence } from "./case-next-check";
 
@@ -91,6 +96,49 @@ describe("caseNextCheckSentence host lists (UX r1 B1 on #5289)", () => {
     const trigger = line.querySelector("[data-cut-text]");
     expect(trigger).not.toBeNull();
     expect(trigger?.getAttribute("tabindex")).toBe("0");
+  });
+});
+
+describe("CaseNextCheckLine on the case page (#6700)", () => {
+  const step = "The server has been scanned once with no clear result. The next scan is read then, and a person will be asked";
+
+  it("wraps and draws the whole sentence, no tooltip needed to read its end", () => {
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step }) }} />);
+    const line = screen.getByTestId("ctem-case-next-check");
+    expect(line.textContent).toContain("a person will be asked");
+    expect(line.querySelector("[data-cut-text]")).toBeNull();
+    expect(line.querySelector(".truncate")).toBeNull();
+  });
+
+  it("keeps the after-SLA cue at the end of the wrapped sentence", () => {
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toMatch(/a person will be asked \(after SLA/);
+  });
+
+  // The brackets and the space before them belong to the language (UX r1 B2 on #6710).
+  it.each([
+    ["en-us", en, " (after\u00a0SLA)"],
+    ["fr-fr", fr, " (après\u00a0le\u00a0SLA)"],
+    ["es-es", es, " (tras\u00a0el\u00a0SLA)"],
+    ["ja-jp", ja, "（SLA 期限後）"],
+  ])("ends the wrapped sentence with the cue as %s writes it", (locale, messages, cue) => {
+    renderWithProviders(
+      <IntlProvider locale={locale} messages={messages} onError={() => {}}>
+        <CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />
+      </IntlProvider>,
+    );
+    expect(screen.getByTestId("ctem-case-next-check").textContent?.endsWith(`${step}${cue}`)).toBe(true);
+  });
+
+  it("names every host of a long list", () => {
+    const hosts = "re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01";
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "analyzing", next_check: check({ action: hosts }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toContain("fs-nice-01");
+  });
+
+  it("stays on one line on a card", () => {
+    renderWithProviders(<CaseNextCheckLine c={{ state: "analyzing", next_check: check({ action: step }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").querySelector(".truncate")).not.toBeNull();
   });
 });
 

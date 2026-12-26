@@ -2,14 +2,14 @@
 // finding panel the badge opens, the other products on its one line, the closing line, the "Show assets not
 // affected" switch, the ids-only notice and a line per unread source.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, closingCounts, exposingProduct, lastDateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, sourceStateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -197,9 +197,61 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
     expect(within(panel).getByText("Last listed")).toBeTruthy();
     expect(within(panel).queryByText("Last seen")).toBeNull();
-    const fixed = row("mac-01", "fixed").sources[0];
-    expect(lastDateLabel({ ...mac, sources: [fixed], other_products: [safari(held)] }, fixed)).toBe("Last listed");
-    expect(lastDateLabel(row("ok-01", "fixed"), fixed)).toBe("Last seen");
+  });
+
+  it("says the source has not assessed the new record of a device it enrolled again", () => {
+    const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
+    const mac = row("mac-01", "not_proven", { sources: [old] });
+    const by = { source: "Microsoft Defender XDR" };
+    // The source may still list the old record: never "No longer listed".
+    expect(sourceStateLabel(old)).toBe("On a replaced record (finding)");
+    expect(sourceStateLabel({ ...old, not_assessed: false })).toBe("No longer listed (finding)");
+    expect(stateReason(mac, provider)).toEqual({ key: "{source} has a new record for this device and has not assessed it yet: not proven fixed", values: by });
+    const other = { product: "Safari", sources: [old], installed_version: null, fixed_version: null, state: "not_proven" as const };
+    expect(stateReason({ ...mac, sources: [], other_products: [other] }, provider)).toEqual({
+      key: "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed",
+      values: { ...by, product: "Safari" },
+    });
+  });
+
+  it("shows a last listing under its own label, only while no last contact is known", () => {
+    draw(table([row("mac-01", "exposed"), row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    const listed = screen.getAllByTestId("ctem-case-asset-last-listed");
+    expect(listed).toHaveLength(1);
+    expect(listed[0].textContent).toContain("Last listed");
+  });
+
+  it("exports the last listing in its own column, never as a contact", async () => {
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    draw(table([row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const [head, line] = (await saved[0].text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/).map((l) => l.split(","));
+    expect(line[head.indexOf("Last seen")]).toBe("");
+    expect(line[head.indexOf("Last listed")]).toContain("2026-12-21");
+    create.mockRestore();
+    revoke.mockRestore();
+  });
+
+  it("never says a source reported fixed a finding the device's current record settled", () => {
+    const settled = (settled_by: "version" | "assessment") =>
+      row("mac-01", "fixed", {
+        version_status: null,
+        sources: [{ ...row("mac-01", "exposed").sources[0], state: "fixed", settled_by, last_seen: "2026-12-21T10:00:00Z", proven_at: "2026-12-24T10:00:00Z", fixed_at: null }],
+        state_at: "2026-12-24T10:00:00Z",
+      });
+    expect(stateReason(settled("version"), provider)).toEqual({ key: "Runs a version at or above the fix" });
+    expect(stateReason(settled("assessment"), provider)).toEqual({
+      key: "{source} no longer finds it on this device's current record",
+      values: { source: "Microsoft Defender XDR" },
+    });
+    draw(table([settled("assessment")]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    const panel = screen.getByTestId("ctem-case-asset-drawer");
+    expect(within(panel).queryByText("Fixed at the source")).toBeNull();
+    expect(within(panel).getByText("Last listed").nextSibling?.textContent).toContain("21");
   });
 
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {
@@ -317,6 +369,40 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(closing.textContent).toContain("Closes when 1 device reaches 24.22.1 or later and the sources stop reporting it on 2 devices.");
     expect(closing.textContent).toContain("1 device has no known fix and 2 devices have no data");
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
+  });
+
+  it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
+    const rows = table([row("mac-01", "exposed")]);
+    const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAssetsCard table={rows} titleGap={{ product, named, fixes }} />
+        </MemoryRouter>,
+        locale ? { locale } : undefined,
+      );
+    const english = drawGap(["26.7.3", "27.2.1"]);
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("The title names 26.7.1; the macOS fix recorded on this case is 26.7.3 or 27.2.1.");
+    english.unmount();
+    // Two products on the case: the version the title names is the fix of the other one, so the line names its product.
+    const twoProducts: [string, string][] = [
+      ["en", "The title names 151.0.4; the Google Chrome fix recorded on this case is 150.0.2."],
+      ["fr", "la version corrective enregistrée pour Google Chrome sur ce cas est 150.0.2."],
+      ["es", "la versión corregida de Google Chrome registrada en este caso es 150.0.2."],
+      ["ja", "このケースに登録されているGoogle Chromeの修正バージョンは150.0.2です。"],
+    ];
+    for (const [locale, line] of twoProducts) {
+      const drawn = drawGap(["150.0.2"], locale, "151.0.4", "Google Chrome");
+      expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent(line);
+      drawn.unmount();
+    }
+    const french = drawGap(["26.7.3", "27.2.1"], "fr");
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("26.7.3 ou 27.2.1");
+    french.unmount();
+    const none = drawGap([]);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+    none.unmount();
+    draw(rows);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
   });
 
   it("places the label colon from the catalog, with a no-break space in French", () => {

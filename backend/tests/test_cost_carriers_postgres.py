@@ -212,6 +212,24 @@ async def test_a_deactivated_carrier_falls_back_to_the_owner_and_is_reported() -
             await _charge(tenant, "agent", plain, people.legal)
 
 
+async def test_the_payer_of_an_agent_is_named_with_what_decides_it() -> None:
+    async with _tenant() as tenant:
+        people = await _people(tenant)
+        plain, builtin = tenant.agents["plain"], tenant.agents["finance"]
+
+        async def payer(agent_id: uuid.UUID) -> Any:
+            async with tenant.sessions() as session:
+                [view] = await agent_carriers.describe_carriers(session, kind="agent", entity_id=agent_id)
+                return view["payer"] and (view["payer"]["via"], view["payer"]["email"])
+
+        assert await payer(plain) == ("owner", tenant.owner.email)
+        assert await payer(builtin) is None
+        await _charge(tenant, "fleet", await _fleet_of(tenant, builtin), people.legal)
+        assert await payer(builtin) == ("fleet", people.legal.email)
+        await _charge(tenant, "agent", builtin, people.finance)
+        assert await payer(builtin) == ("agent", people.finance.email)
+
+
 async def _departments_by_age(tenant: Tenant, ids: list[uuid.UUID]) -> list[tuple[uuid.UUID | None, str | None]]:
     async with tenant.sessions() as session:
         rows = {row.id: row for row in (await session.execute(select(LLMTrace).where(LLMTrace.id.in_(ids)))).scalars()}

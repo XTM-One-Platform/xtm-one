@@ -173,6 +173,14 @@ export interface CtemCaseSummary {
   /** A running version OpenCTI cannot place (#2004): kept and to validate first; priority and SLA unchanged. */
   version_unverified?: boolean;
   version_unverified_reason?: string | null;
+  /** The version the title names after the case's product when no recorded fix is that version (#6694); `fixes` is empty when none is recorded. */
+  title_version_gap?: CtemCaseTitleVersionGap | null;
+}
+
+export interface CtemCaseTitleVersionGap {
+  product: string;
+  named: string;
+  fixes: string[];
 }
 
 /** A case's place in the catch-up backlog (`ctem_case_routing.catch_up_places`, #2345). */
@@ -791,6 +799,14 @@ export interface CtemCaseAssetSource {
   /** #6632, on a finding not proven fixed: since when the device is silent, or when it came back; null when not known. */
   silent_since?: string | null;
   returned_at?: string | null;
+  /** #6688: the finding is on a record the source replaced, and it has not assessed the device's new record yet. */
+  not_assessed?: boolean;
+  /** #6688: the device runs a version below the fix, read since the replaced record went silent. */
+  below_fix?: boolean;
+  /** #6688: what of the device's current record settled the finding of a replaced one; the source never reported it fixed. */
+  settled_by?: "version" | "assessment" | null;
+  /** The date of that evidence; `last_seen` stays the finding's own last listing. */
+  proven_at?: string | null;
 }
 
 /** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
@@ -872,7 +888,10 @@ export interface CtemCaseAssetRow {
   fixed_version: string | null;
   version_status: "below_fixed" | "fixed" | "not_comparable" | "not_read" | null;
   sources: CtemCaseAssetSource[];
+  /** The device's last contact with a source; never the date a source last listed a finding (#6688). */
   last_seen: string | null;
+  /** #6688: when a source last listed a finding on it, set only while no last contact is known. */
+  last_listed?: string | null;
   severity: string | null;
   cvss: number | null;
   cvss_version: string | null;

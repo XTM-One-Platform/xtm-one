@@ -51,6 +51,8 @@ from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
+from app.services.ctem_fixed_version import product_fixes
+from app.services.ctem_patch_case_title import title_version_gap
 
 logger = logging.getLogger(__name__)
 
@@ -554,7 +556,8 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem_signals import finding_ref_id, provider_name, signal_path_label
+    from app.services.ctem_object_references import object_reference
+    from app.services.ctem_signals import provider_name, signal_path_label
 
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
@@ -577,10 +580,11 @@ def signal_detail(signal: Any) -> dict[str, Any]:
         "source_external_id": _pivot_id(signal, evidence),
         "source_link": link,
         "subject_kind": signal.subject_kind,
-        # #4418: an OpenAEV finding id is never shown as an affected asset.
+        # #4418, #6699: an OpenAEV reference is never shown as an affected asset; the member's own facts
+        # (``ctem_case_devices.listed_assets``) name the host it stands for.
         "assets": (
             [signal.subject_ref]
-            if signal.subject_kind == "asset" and signal.subject_ref and not finding_ref_id(signal.subject_ref)
+            if signal.subject_kind == "asset" and signal.subject_ref and not object_reference(signal.subject_ref)
             else []
         ),
         "first_seen_at": signal.first_seen_at.isoformat() if signal.first_seen_at else None,
@@ -1618,6 +1622,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # Kept and marked, never discarded (#2004): the running version is to validate first.
     # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
     unverified = version_match.unverified_reason(details, case.validations)
+    # #6694: a map stored under two names of macOS is served as the one product it is.
+    fixes_of = product_fixes(getattr(case, "fixed_versions", None))
     return {
         "id": str(case.id),
         "title": case.title,
@@ -1626,13 +1632,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "fixed_version": case.fixed_version,
         # The fix of each platform when the remediation names it (#1572), else {}; a product fixed on
         # several release lines is one text of its fixes, and fixed_lines lists them (#3954).
-        "fixed_versions": {
-            str(p): ", ".join(v) if isinstance(v, list) else v
-            for p, v in dict(getattr(case, "fixed_versions", None) or {}).items()
-        },
-        "fixed_lines": {
-            str(p): list(v) for p, v in dict(getattr(case, "fixed_versions", None) or {}).items() if isinstance(v, list)
-        },
+        "fixed_versions": {p: ", ".join(v) for p, v in fixes_of.items()},
+        "fixed_lines": {p: v for p, v in fixes_of.items() if len(v) > 1},
+        # {product, named, fixes} when the title names another version than the recorded fix (#6694), else null.
+        "title_version_gap": title_version_gap(case),
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,

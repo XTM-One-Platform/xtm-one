@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { formatPercent } from "@/lib/number-format";
@@ -41,16 +41,15 @@ import {
   ROW_STATE_LABEL,
   ROW_STATE_RANK,
   ROW_STATE_TONE,
-  SOURCE_STATE_LABEL,
   STATE_REASON,
   assetLine,
   closingCounts,
   exposingProduct,
-  lastDateLabel,
   otherProductsByState,
   rowProviders,
   shortReason,
   shownAssetRows,
+  sourceStateLabel,
   sourcesByState,
   stateReason,
   unprovenFinding,
@@ -95,9 +94,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Product")} value={s.product} />
       <TipFact label={t_i18n("Version seen")} value={s.installed_version} />
       <TipFact label={t_i18n("Fixed version")} value={s.fixed_version ?? row.fixed_version} />
-      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[s.state])} />
+      <TipFact label={t_i18n("Finding state")} value={t_i18n(sourceStateLabel(s))} />
       <TipFact label={t_i18n("First seen")} value={date(s.first_seen)} />
-      <TipFact label={t_i18n(lastDateLabel(row, s))} value={date(s.last_seen)} />
+      <TipFact label={t_i18n("Last listed")} value={date(s.last_seen)} />
     </dl>
   );
   // The product that makes the row exposed comes first, then the case product's sources, then the device's others.
@@ -108,7 +107,10 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       <TipFact label={t_i18n("Product")} value={o.product || t_i18n("Another product")} />
       <TipFact label={t_i18n("Version seen")} value={o.installed_version} />
       <TipFact label={t_i18n("Fixed version")} value={o.fixed_version} />
-      <TipFact label={t_i18n("Finding state")} value={t_i18n(SOURCE_STATE_LABEL[OTHER_PRODUCT_SOURCE_STATE[o.state]])} />
+      <TipFact
+        label={t_i18n("Finding state")}
+        value={t_i18n(sourceStateLabel({ state: OTHER_PRODUCT_SOURCE_STATE[o.state], not_assessed: o.sources?.some((s) => s.not_assessed) }))}
+      />
     </dl>
   );
   // A check carries its date in its own facts below; a fix not proven names its own date, never a reading's.
@@ -259,7 +261,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   );
 }
 
-export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
+/** `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed. */
+export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAssetTable; titleGap?: CtemCaseTitleVersionGap | null }) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
@@ -357,7 +360,16 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
     {
       key: "last_seen",
       header: "Last seen",
-      cell: (r) => (r.last_seen ? <DateTimeCell value={r.last_seen} /> : null),
+      // No last contact known: the date a source last listed a finding, under its own label (#6688).
+      cell: (r) =>
+        r.last_seen ? (
+          <DateTimeCell value={r.last_seen} />
+        ) : r.last_listed ? (
+          <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" data-testid="ctem-case-asset-last-listed">
+            <span className="content-compact text-default-secondary">{t_i18n("Last listed")}</span>
+            <DateTimeCell value={r.last_listed} />
+          </span>
+        ) : null,
       sortValue: (r) => r.last_seen ?? "",
       csv: (r) => r.last_seen ?? "",
       firstSort: "desc",
@@ -366,6 +378,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       // With no version column the date of the check has its room at every width (#6581).
       hideBelow: empty.has("running") ? undefined : "4xl",
     },
+    // The file keeps the two dates apart, as the cell's label does (#6688).
+    { key: "last_listed", header: "Last listed", exportOnly: true, cell: () => null, csv: (r) => r.last_listed ?? "" },
     {
       key: "severity",
       header: "Severity",
@@ -449,6 +463,15 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {table.rows.length > 0 && <ClosingLine table={table} />}
+        {titleGap && titleGap.fixes.length > 0 && (
+          <p data-testid="ctem-case-title-version-gap">
+            {t_i18n("The title names {named}; the {product} fix recorded on this case is {fixes}.", {
+              named: titleGap.named,
+              product: titleGap.product,
+              fixes: formatList(titleGap.fixes, intl.locale, "disjunction"),
+            })}
+          </p>
+        )}
         {table.ids_only && table.ids_only.count > 0 && (
           <p data-testid="ctem-case-asset-table-ids-only" className="content-compact text-default-secondary">
             {table.ids_only.providers.length > 0

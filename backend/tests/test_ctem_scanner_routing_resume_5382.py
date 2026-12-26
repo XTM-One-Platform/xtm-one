@@ -42,6 +42,10 @@ class _Db:
         self.sync_session = object()
         self.commits = 0
 
+    async def execute(self, _statement: Any) -> Any:
+        """No device of the read is a replaced EDR record (#6688)."""
+        return SimpleNamespace(all=list)
+
     @asynccontextmanager
     async def begin_nested(self):
         yield

@@ -247,14 +247,37 @@ def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
     return max(own, key=lambda f: parse_version(f) or ()) if own else None
 
 
-#: #6609: the marketing names of macOS releases an OpenCTI Software or a Defender label may carry.
-_MACOS_RELEASES = (
-    "tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina|mojave|high sierra|sierra|el capitan|yosemite|mavericks"
-)
+#: #6609: the marketing names of macOS releases an OpenCTI Software or a Defender label may carry, and the release
+#: line each one names (#6694). A longer name comes before the one it ends with.
+_MACOS_RELEASE_LINES: dict[str, tuple[int, ...]] = {
+    "tahoe": (26,),
+    "sequoia": (15,),
+    "sonoma": (14,),
+    "ventura": (13,),
+    "monterey": (12,),
+    "big sur": (11,),
+    "catalina": (10, 15),
+    "mojave": (10, 14),
+    "high sierra": (10, 13),
+    "sierra": (10, 12),
+    "el capitan": (10, 11),
+    "yosemite": (10, 10),
+    "mavericks": (10, 9),
+}
+MACOS_RELEASES: tuple[str, ...] = tuple(_MACOS_RELEASE_LINES)
+_MACOS_RELEASES = "|".join(MACOS_RELEASES)
 _MACOS_WORDS = r"(?:apple\s+)?(?:mac\s?os(?:\s+x)?|os\s+x)"
 #: #6609: a reference naming macOS itself: a release name, a version or a closing range may follow, no other word
 #: (``macOS Server`` and ``Safari for macOS`` are other products).
-_MACOS_PRODUCT = re.compile(rf"{_MACOS_WORDS}(?:\s+(?:{_MACOS_RELEASES}))?(?:\s+\d+(?:\.\d+)*)?(?:\s*[(\[<>=].*)?")
+_MACOS_PRODUCT = re.compile(
+    rf"{_MACOS_WORDS}(?:\s+(?P<release>{_MACOS_RELEASES}))?(?:\s+(?P<version>\d+(?:\.\d+)*))?(?:\s*[(\[<>=].*)?"
+)
+#: #6694: the folded names a source writes macOS under, no version named. ``macos`` first: the name they stand for.
+MACOS_NAMES: tuple[str, ...] = tuple(
+    prefix + name
+    for prefix in ("", "apple ", "apple_")
+    for name in ("macos", "mac os", "mac_os", "mac os x", "mac_os_x", "os x")
+)
 #: #6609: ``26.5.2``, ``27.0.1 (26A434)`` (Intune), ``Tahoe 26.5`` (Defender), ``macOS 26.5.2``.
 _MACOS_VERSION = re.compile(
     rf"(?:{_MACOS_WORDS}\s+)?(?P<name>[a-z]+(?:\s[a-z]+)?\s+)?(?P<version>\d+(?:\.\d+){{0,3}})(?:\s*\([^()]*\))?"
@@ -272,6 +295,50 @@ def names_macos(product: str | None) -> bool:
         parts = text.removeprefix("cpe:2.3:").removeprefix("cpe:/").split(":")
         return parts[:2] == ["o", "apple"] and len(parts) > 2 and parts[2] in {"macos", "mac_os", "mac_os_x"}
     return _MACOS_PRODUCT.fullmatch(" ".join(text.replace("_", " ").split())) is not None
+
+
+def _macos_text(value: str | None) -> str:
+    return " ".join(str(value or "").lower().replace("_", " ").split())
+
+
+@lru_cache(maxsize=65536)
+def names_macos_alone(product: str | None) -> bool:
+    """Whether *product* is a name of macOS that says no version, release or range (pure, #6694).
+
+    ``macOS``, ``mac_os`` and ``Apple Mac OS X`` are one product; ``macOS 26`` and ``macOS Tahoe`` name a release
+    line (:func:`macos_named_line`) and never stand for every macOS device.
+    """
+    return _macos_text(product) in _MACOS_ALONE
+
+
+_MACOS_ALONE = frozenset(name.replace("_", " ") for name in MACOS_NAMES)
+
+
+def macos_named_line(product: str | None) -> tuple[int, ...] | None:
+    """The release line a macOS product name says (``macOS 26``, ``macOS Tahoe 26.5``), else ``None`` (pure, #6694)."""
+    match = _MACOS_PRODUCT.fullmatch(_macos_text(product))
+    if match is None:
+        return None
+    if match["version"]:
+        return _macos_line(match["version"])
+    return _MACOS_RELEASE_LINES.get(match["release"] or "")
+
+
+def macos_release_line(version: str | None) -> tuple[int, ...] | None:
+    """The release line of a reported macOS *version*, ``None`` when it is unreadable (pure, #6694)."""
+    read = macos_version(version)
+    return _macos_line(read[0]) if read is not None else None
+
+
+def macos_line_fixes(versions: Iterable[str]) -> list[str]:
+    """The macOS fixes *versions* with one per release line, the highest, lowest line first (pure, #6694).
+
+    A value that is no macOS version is kept as given, last: it is never compared, never dropped silently.
+    """
+    values = list(dict.fromkeys(versions))
+    highest = {fix for v in values if (fix := macos_line_fix(v, values)) is not None}
+    known = sorted(highest, key=lambda v: parse_version((macos_version(v) or (v, True))[0]) or ())
+    return known + [v for v in values if macos_version(v) is None]
 
 
 @lru_cache(maxsize=4096)
@@ -358,6 +425,27 @@ def fixes_of_product(value: Any) -> list[str]:
     values = value if isinstance(value, (list, tuple)) else [value]
     out = [str(v).strip()[:100] for v in values if isinstance(v, (str, int, float)) and str(v).strip()]
     return list(dict.fromkeys(out))
+
+
+def product_fixes(raw: Any) -> dict[str, list[str]]:
+    """A case's stored ``fixed_versions`` as ``{product: fixes}``, every name of macOS on one product (pure, #6694).
+
+    A map stored with both ``mac_os`` and ``macOS`` holds the release lines of one product: it reads as the first of
+    those names with every line, so no stored case needs an edit. Any other product is returned as stored.
+    """
+    out: dict[str, list[str]] = {}
+    macos: str | None = None
+    for name, value in raw.items() if isinstance(raw, dict) else ():
+        product, fixes = str(name or "").strip(), fixes_of_product(value)
+        if not product:
+            continue
+        if names_macos_alone(product):
+            if macos is None:
+                macos = product
+            else:
+                product, fixes = macos, macos_line_fixes([*out[macos], *fixes])
+        out[product] = fixes
+    return out
 
 
 def _platforms_named(text: str, *, cpe_field: bool = False) -> set[str]:

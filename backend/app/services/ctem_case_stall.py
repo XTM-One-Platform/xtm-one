@@ -103,8 +103,11 @@ TIME = "time"
 
 #: Longest step a case read serves from a reminder's payload (#4309).
 NEXT_CHECK_ACTION_MAX = 200
-#: The payload fields a reminder names its deferred step in, first found wins (#4309).
-NEXT_CHECK_ACTION_FIELDS: tuple[str, ...] = ("action", "note", "reason")
+#: The payload field holding what the loop waits for, written for the person reading the case (#6700).
+WAITING_FOR_FIELD = "waiting_for"
+#: The payload fields the next check is read from, first readable wins (#4309): the person's sentence, then the
+#: step the agent carries out.
+NEXT_CHECK_ACTION_FIELDS: tuple[str, ...] = (WAITING_FOR_FIELD, "action", "note", "reason")
 
 #: The lead of the ``from_value`` a ``stalled`` event records for a reminder armed past the SLA (#6092).
 LATE_REMINDER_MARKER = "late reminder"
@@ -136,9 +139,25 @@ def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]
     return NOBODY
 
 
-def reminder_action(payload: object, clean: Callable[[str], str | None] | None = None) -> str | None:
-    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none.
+def cut_text(text: str, limit: int = NEXT_CHECK_ACTION_MAX) -> str:
+    """*text* in at most *limit* characters, cut at the end of a sentence, else of a word; an ellipsis says so (#6700)."""
+    if len(text) <= limit:
+        return text
+    from app.services.ctem_case_header_text import sentence_ends
 
+    room = limit - 2
+    ends = [end for end in sentence_ends(text) if end <= room]
+    if ends:
+        return f"{text[: ends[-1]]} \u2026"
+    word = text.rfind(" ", 0, room + 1)
+    return text[: word if word > 0 else room].rstrip(" ,:;") + "\u2026"
+
+
+def reminder_action(payload: object, clean: Callable[[str], str | None] | None = None) -> str | None:
+    """What a loop reminder waits for, as a person reads it, capped; ``None`` when the payload says nothing readable.
+
+    ``waiting_for`` is the sentence written for the person (#6700); ``action`` (else ``note``, ``reason``) is
+    the step the agent carries out. A field *clean* leaves nothing of falls back to the next one.
     *clean* runs on the whole text BEFORE the cap (#5284): a cap first can cut an id in two and leave a
     fragment no cleaner recognises ("(case -cf50-4999-a896-e789201...").
     """
@@ -146,15 +165,13 @@ def reminder_action(payload: object, clean: Callable[[str], str | None] | None =
         return None
     for field in NEXT_CHECK_ACTION_FIELDS:
         value = payload.get(field)
-        if isinstance(value, str) and value.strip():
-            text: str | None = " ".join(value.split())
-            if clean is not None:
-                text = clean(text or "")
-                if not text:
-                    return None
-            if text and len(text) > NEXT_CHECK_ACTION_MAX:
-                text = text[: NEXT_CHECK_ACTION_MAX - 3].rstrip() + "..."
-            return text
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text: str | None = " ".join(value.split())
+        if clean is not None:
+            text = clean(text or "")
+        if text:
+            return cut_text(text)
     return None
 
 

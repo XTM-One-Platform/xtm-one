@@ -591,6 +591,26 @@ async def _parked_recheck(deadline: float) -> None:
         logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
 
 
+async def _settled_recheck(deadline: float) -> None:
+    """#6685: the signals held on a settled case before the devices were compared, read again once."""
+    from app.services import ctem_scope_gate_store, ctem_settled_recheck
+
+    if not ctem_settled_recheck.settled_recheck_due() or await _paused():
+        return
+
+    async def _work() -> dict[str, Any]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
+
+        async def _recheck(db: Any) -> dict[str, int]:
+            return await ctem_settled_recheck.recheck_settled_holds(db, deadline=deadline, progress=progress)
+
+        return await _decide_within("settled recheck", deadline, progress, _recheck)
+
+    rechecked = await ctem_pass_runs.track("settled_recheck", ctem_pass_runs.settled_recheck_settings(), _work())
+    if rechecked:
+        logger.info("CTEM settled holds read again: %s", rechecked)
+
+
 #: #4063: the detached scheduled recompute; one at a time per process.
 _REFRESH_TASKS: set[asyncio.Task[None]] = set()
 #: #4063: the budget of the detached recompute: it stops before the next identity past it, its rest resumed next cycle.
@@ -904,6 +924,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("score recheck", _score_recheck),
     ("parked recheck", _parked_recheck),
+    ("settled recheck", _settled_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
     ("coverage watchdog", _coverage_watchdog),

@@ -1531,6 +1531,12 @@ async def create_manual_case(
             reason=SPLIT_FOLD_REASON,
             now=now,
         )
+    # #6683: a source keeps fewer devices, so the count its title ends with goes down.
+    from app.services.ctem_case_title_count import follow_devices
+
+    for source_id in left:
+        if source_id not in emptied:
+            await follow_devices(db, cases[source_id], now=now)
     return case
 
 
@@ -1749,9 +1755,10 @@ async def merge_cases(
     if restated is not None:
         db.add(restated)
     # #5640: a patch survivor's title names every CVE and the device count it now holds; open decisions follow.
-    from app.services.ctem_patch_case_title import retitle_patch_case
+    # #6683: any other title that ends with a device count follows it.
+    from app.services.ctem_case_title_count import follow_devices
 
-    await retitle_patch_case(db, target)
+    await follow_devices(db, target, now=now)
     return target
 
 

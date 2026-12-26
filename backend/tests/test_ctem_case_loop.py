@@ -94,10 +94,12 @@ def _signal(**kw) -> SimpleNamespace:
         id=uuid.uuid4(),
         organization_id=ORG,
         trigger_path="new_exposure",
+        source_provider="aikido",
         lens="outside",
         subject_kind="asset",
         subject_ref="admin.example.com",
         subject_label="admin.example.com",
+        evidence={},
         state="confirmed",
         case_id=None,
         updated_at=None,
@@ -532,6 +534,9 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     from app.services import ctem_case_demo
 
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", none_retired)
+    from app.services import ctem_case_title_count
+
+    monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", none_retired)
     events = loop.PendingEvents()
     counts = await loop.sweep(db, events=events, now=NOW)
     assert counts == {
@@ -552,6 +557,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "deadline_risks": 0,
         "data_context_read": 0,
         "demo_cards_expired": 0,
+        "titles_recounted": 0,
     }
     bad.expired = False
     assert bad.state == "confirmed" and good.state == "case_opened"

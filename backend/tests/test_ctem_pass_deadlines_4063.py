@@ -75,6 +75,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
         ctem_case_drift_declared,
         ctem_case_owner,
         ctem_case_stall,
+        ctem_case_title_count,
     )
     from app.services import ctem_case_opening as case_opening
 
@@ -120,6 +121,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", no_demo_cards)
     monkeypatch.setattr(loop, "_sweep_data_context", step("data context"))
     monkeypatch.setattr(loop, "_sweep_deadline_risks", step("deadline risks"))
+    monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", step("titles"))
     monkeypatch.setattr(loop, "publish_pending", published)
 
 
@@ -190,7 +192,7 @@ async def test_a_sweep_without_deadline_runs_every_step_and_leaves_the_commit_to
     _steps(monkeypatch, ran)
     db = _Db()
     counts = await loop.sweep(db, events=loop.PendingEvents())  # type: ignore[arg-type]
-    assert ran[0] == "opening" and ran[-1] == "deadline risks"
+    assert ran[0] == "opening" and ran[-1] == "titles"
     assert db.commits == 0 and "stopped_at_step" not in counts
 
 

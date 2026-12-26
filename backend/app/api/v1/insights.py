@@ -38,7 +38,9 @@ from app.services import agent_carriers
 from app.services.audit import log_audit
 from app.services.departments import (
     DEPARTMENT_SOURCES,
+    MAX_DEPARTMENTS,
     DepartmentError,
+    department_people,
     department_preview,
     invalidate_department_map,
     load_department_settings,
@@ -212,6 +214,34 @@ async def put_main_department(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
     return {"people": people}
+
+
+@router.get("/departments/people")
+async def list_department_people(
+    search: str = Query("", max_length=200),
+    department: list[str] = Query([], max_length=MAX_DEPARTMENTS + 1),
+    source: list[Literal["main", "directory", "groups"]] = Query([]),
+    sort: Literal["person", "department", "source", "directory"] = "person",
+    direction: Literal["asc", "desc"] = "asc",
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The active people, the department each resolves to and what decided it, one page (admin-only).
+
+    ``department``: ids, or ``unassigned``.
+    """
+    return await department_people(
+        db,
+        search=search,
+        departments=department,
+        sources=source,
+        sort=sort,
+        descending=direction == "desc",
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/departments/preview")
