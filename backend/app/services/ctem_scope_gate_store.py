@@ -3057,9 +3057,14 @@ def asset_not_seen(row: CtemSignal) -> bool:
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.ASSET_NOT_SEEN_CODE
 
 
+def no_open_port(row: CtemSignal) -> bool:
+    """A signal the gate closed ``no_open_port`` (#6698): decided again once a port is read open on its asset."""
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.NO_OPEN_PORT_CODE
+
+
 def re_decided_on_sighting(row: CtemSignal) -> bool:
-    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777)."""
-    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row)
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777, #6698)."""
+    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row) or no_open_port(row)
 
 
 def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
@@ -3183,6 +3188,12 @@ async def evaluate(
         mark = moment
 
     facts = facts_of(row)
+    if isinstance(facts, gate.SignalFacts) and gate.awaits_open_port(facts):
+        # #6698: a scan can create the asset and its port finding in one run, the finding recorded first.
+        from app.services import ctem_exposure_hold
+
+        if await ctem_exposure_hold.stamp_recorded_ports(db, row):
+            facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
         facts = await _with_repository_scope(db, facts)

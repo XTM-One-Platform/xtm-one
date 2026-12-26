@@ -116,7 +116,7 @@ def _text(value: Any) -> str:
     return str(value) if isinstance(value, str | int) else ""
 
 
-def _row_text(row: Mapping[str, Any]) -> str:
+def row_text(row: Mapping[str, Any]) -> str:
     parts = [
         row.get("inject_title"),
         row.get("inject_description"),
@@ -128,7 +128,7 @@ def _row_text(row: Mapping[str, Any]) -> str:
 
 def is_exposure_scan(row: Mapping[str, Any]) -> bool:
     """Whether an OpenAEV inject row is a port or service scan (pure): its title or contract names one."""
-    text = _row_text(row)
+    text = row_text(row)
     return any(marker in text for marker in SCAN_MARKERS)
 
 
@@ -138,7 +138,7 @@ def scan_protocols(row: Mapping[str, Any]) -> set[str]:
     UDP when it names a UDP scan (``-sU``, ``udp``); TCP when it names a TCP one (``-sS``,
     ``-sT``, ``tcp``, SYN, connect) or names no UDP scan at all (Nmap scans TCP by default).
     """
-    text = _row_text(row)
+    text = row_text(row)
     udp = bool(_UDP_SCAN.search(text))
     tcp = bool(_TCP_SCAN.search(text)) or not udp
     return {p for p, on in ((TCP, tcp), (UDP, udp)) if on}

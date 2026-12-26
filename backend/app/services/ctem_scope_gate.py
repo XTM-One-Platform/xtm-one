@@ -41,6 +41,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.services import ctem_aikido_subject as aikido_subject
+from app.services import ctem_exposure_read as exposure_read
 from app.services.ctem_fixed_version import names_macos
 from app.services.ctem_primary_assets import (
     PrimaryAssetIndex,
@@ -2282,6 +2283,23 @@ def is_benign_crypto_drift(facts: SignalFacts) -> bool:
     return not _cve_ids(facts)
 
 
+#: #6698: an asset OpenAEV listed as exposed, with no conclusive port scan read yet; and the same asset once a
+#: scan wide enough read no open port on it.
+EXPOSURE_NOT_CONFIRMED_CODE = "exposure_not_confirmed"
+NO_OPEN_PORT_CODE = "no_open_port"
+#: #6698: the name of the cap on a listed web application answering on 80 or 443 alone.
+WEB_PORTS_CAP = "web_application_web_ports"
+
+
+def awaits_open_port(facts: SignalFacts) -> bool:
+    """#6698: an asset OpenAEV listed as exposed on which no port, service or CVE was read (pure).
+
+    The listing says the asset exists, not that something answers on it. Any other surface signal (a manual
+    one, a ``new_host`` of the attack-surface pass) is decided as before.
+    """
+    return exposure_read.awaits_port(facts.source_provider, facts.trigger_path, facts.evidence) and not _cve_ids(facts)
+
+
 def records_no_exposure(facts: SignalFacts) -> bool:
     """#4243: a surface signal whose evidence records its ports and lists none (pure).
 
@@ -3028,7 +3046,31 @@ def decide(
             code="below_scope_threshold",
             params={"criticality": criticality, "threshold": threshold},
         )
+    # #6698: only a signal every rule above lets through is held, so an asset below a threshold, accepted or excluded
+    # keeps its own outcome and reason.
+    if awaits_open_port(facts) and not proven:
+        clean = exposure_read.clean_read(facts.evidence)
+        if clean is None:
+            return done(
+                "to_validate",
+                "exposure not confirmed: OpenAEV listed the asset, no conclusive port scan of it was read yet",
+                code=EXPOSURE_NOT_CONFIRMED_CODE,
+            )
+        protocols = ", ".join(str(p).upper() for p in clean.get("protocols") or [])
+        return done(
+            "discarded",
+            f"not exposed: a port scan read {clean.get('count')} port(s) over {protocols} and none is open",
+            code=NO_OPEN_PORT_CODE,
+            params={"count": int(clean.get("count") or 0), "protocols": protocols},
+        )
     severity = severity_of(criticality, confidence)
+    if exposure_read.is_listed_asset(facts.source_provider, facts.trigger_path, facts.evidence) and (
+        exposure_read.web_ports_only(facts.evidence) and not _cve_ids(facts) and severity < NO_EXPOSURE_SEVERITY
+    ):
+        # #6698: answering on 80 or 443 is what a web application does; whether it is known is the open question.
+        record["severity_uncapped"] = severity
+        record["severity_capped_by"] = WEB_PORTS_CAP
+        severity = NO_EXPOSURE_SEVERITY
     if records_no_exposure(facts) and severity < NO_EXPOSURE_SEVERITY:
         # #4243: a host answering on no port, service or CVE exposes nothing yet: never P1 or P2 on the
         # criticality of a primary asset alone (an inferred rule link in the case seen), the cap named.
