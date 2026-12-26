@@ -2370,6 +2370,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             **({"side_findings": side_written} if side_written else {}),
                             **({"cves_recorded": mapped_written} if mapped_written else {}),
                             **({"fixed_versions": case.fixed_versions} if fixes_written else {}),
+                            # #6694: the title is kept as set; the answer says when it names another version.
+                            **({"title_note": note_} if (note_ := case_title.title_version_note(case)) else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
                             # #6381: facts, never a verdict: the agent compares the rules, asks or leaves them.
                             **({"other_changes_same_technique": others} if others else {}),

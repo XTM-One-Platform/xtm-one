@@ -25192,6 +25192,7 @@
   "Read those devices (an inventory sync or a retest), or set them apart.": "それらのデバイスを読み取る（インベントリ同期または再テスト）か、除外してください。",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "それらのデバイスを再び通信させるか再テストしてください。できない場合は、除外するかリスクを受容してください。",
   "What closes this case: {text}": "このケースを閉じる条件：{text}",
+  "The title names {named}; the {product} fix recorded on this case is {fixes}.": "タイトルのバージョンは{named}ですが、このケースに登録されている{product}の修正バージョンは{fixes}です。",
   "Decision needed: {decision}": "必要な判断：{decision}",
   "{source} could not be read: its findings are missing from the rows": "{source} を読み込めませんでした。その検出事項は行に含まれていません",
   "Open in {source}": "{source} で開く",

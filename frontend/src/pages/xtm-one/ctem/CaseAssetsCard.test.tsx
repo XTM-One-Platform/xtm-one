@@ -371,6 +371,40 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
+    const rows = table([row("mac-01", "exposed")]);
+    const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAssetsCard table={rows} titleGap={{ product, named, fixes }} />
+        </MemoryRouter>,
+        locale ? { locale } : undefined,
+      );
+    const english = drawGap(["26.7.3", "27.2.1"]);
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("The title names 26.7.1; the macOS fix recorded on this case is 26.7.3 or 27.2.1.");
+    english.unmount();
+    // Two products on the case: the version the title names is the fix of the other one, so the line names its product.
+    const twoProducts: [string, string][] = [
+      ["en", "The title names 151.0.4; the Google Chrome fix recorded on this case is 150.0.2."],
+      ["fr", "la version corrective enregistrée pour Google Chrome sur ce cas est 150.0.2."],
+      ["es", "la versión corregida de Google Chrome registrada en este caso es 150.0.2."],
+      ["ja", "このケースに登録されているGoogle Chromeの修正バージョンは150.0.2です。"],
+    ];
+    for (const [locale, line] of twoProducts) {
+      const drawn = drawGap(["150.0.2"], locale, "151.0.4", "Google Chrome");
+      expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent(line);
+      drawn.unmount();
+    }
+    const french = drawGap(["26.7.3", "27.2.1"], "fr");
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("26.7.3 ou 27.2.1");
+    french.unmount();
+    const none = drawGap([]);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+    none.unmount();
+    draw(rows);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+  });
+
   it("places the label colon from the catalog, with a no-break space in French", () => {
     renderWithProviders(
       <MemoryRouter>
