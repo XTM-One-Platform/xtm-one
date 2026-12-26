@@ -20223,6 +20223,8 @@
   "The signals of this case could not be read.": "The signals of this case could not be read.",
   "See the loop trace": "See the loop trace",
   "A signal joined the case": "A signal joined the case",
+  "Seen again, the case stays closed": "Seen again, the case stays closed",
+  "Seen again, the risk stays accepted": "Seen again, the risk stays accepted",
   "Recorded a validation": "Recorded a validation",
   "Escalated: SLA breached": "Escalated: SLA breached",
   "Stalled: waiting on nobody": "Stalled: waiting on nobody",

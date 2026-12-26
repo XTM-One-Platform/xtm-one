@@ -375,6 +375,7 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
                 "signal",
                 now,
                 issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+                to_value=rules.SIGNAL_HELD_CLOSED,
                 reason="settled below the relevance bar, no new fact: case kept resolved (#5902)",
             )
         )

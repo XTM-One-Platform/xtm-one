@@ -6,6 +6,7 @@
  * one way among others, never assumed.
  */
 import { CTEM_LOOP_FLEET_SLUG as CTEM_LOOP_SLUG } from "@/components/fleets/CtemLoopSetupEntry";
+import { heldSignalLabel } from "./case-events";
 
 /** The fields of a fleet the reason reads. */
 export interface LoopFleet {
@@ -51,9 +52,9 @@ interface OriginEvent {
   reason?: string | null;
 }
 
-/** A history event that says a signal opened or joined the case. */
+/** A history event that says a signal opened or joined the case; one the case only held did neither (#6714). */
 function namesASignal(e: OriginEvent): boolean {
-  return e.kind === "signal" || (e.kind === "created" && (e.reason ?? "").startsWith("signal "));
+  return (e.kind === "signal" && !heldSignalLabel(e)) || (e.kind === "created" && (e.reason ?? "").startsWith("signal "));
 }
 
 /**

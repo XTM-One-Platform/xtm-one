@@ -308,6 +308,7 @@ async def _hold(
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+            to_value=rules.SIGNAL_HELD_ACCEPTED,
             reason=note,
         )
     )
