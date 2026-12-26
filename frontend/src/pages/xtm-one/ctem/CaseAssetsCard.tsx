@@ -35,7 +35,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
-import { formatPercent } from "@/lib/number-format";
+import { exactCount, formatCount, formatPercent, isCompacted } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
 import {
@@ -290,8 +290,29 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
     states: searchParams.getAll(`${URL_PREFIX}f_state`).filter(Boolean),
     providers: searchParams.getAll(`${URL_PREFIX}f_source`).filter(Boolean),
   });
-  const switchLabel = t_i18n("Show settled ({count, number})", { count: view.settled });
+  const switchLabel = t_i18n("Show settled ({count})", { count: formatCount(intl.locale, view.settled) });
+  /** The switch's explanation, with the exact number when its label draws it compact. */
+  const settledTip = (text: string) =>
+    isCompacted(view.settled) ? (
+      <span className="flex flex-col gap-1">
+        <span>{text}</span>
+        <span>{t_i18n("Exact number: {count}", { count: exactCount(intl.locale, view.settled) })}</span>
+      </span>
+    ) : (
+      text
+    );
   const added = addedAssets(table, headerCount);
+  const members = table.member_count ?? 0;
+  /** The sentence of the added assets, its numbers drawn by `draw`: compact on the page, exact in its tooltip. */
+  const addedText = (draw: typeof formatCount) =>
+    t_i18n("{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}", {
+      count: members,
+      shown: draw(intl.locale, members),
+      added: formatList(
+        added.map((a) => t_i18n(a.key, { count: a.count, shown: draw(intl.locale, a.count) })),
+        intl.locale,
+      ),
+    });
   const reasonText = (r: CtemCaseAssetRow): string => {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
     return t_i18n(reason.key, reason.values);
@@ -466,13 +487,10 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
         {table.rows.length > 0 && <ClosingLine table={table} />}
         {added.length > 0 && (
           <p data-testid="ctem-case-asset-table-added" className="content-compact text-default-secondary">
-            {t_i18n("{count, plural, one {The issues of the case name # asset; the table also lists {added}.} other {The issues of the case name # assets; the table also lists {added}.}}", {
-              count: table.member_count ?? 0,
-              added: formatList(
-                added.map((a) => t_i18n(a.key, { count: a.count })),
-                intl.locale,
-              ),
-            })}
+            {addedText(formatCount)}
+            {[members, ...added.map((a) => a.count)].some(isCompacted) && (
+              <InfoTip label={t_i18n("Exact numbers")} content={addedText(exactCount)} className="ml-1 align-text-bottom" />
+            )}
           </p>
         )}
         {table.ids_only && table.ids_only.count > 0 && (
@@ -515,7 +533,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
                       {view.everyRow ? (
                         <span>{switchLabel}</span>
                       ) : (
-                        <InfoLabel content={t_i18n("Assets with nothing left to do: fixed, not exposed, not affected or accepted.")}>{switchLabel}</InfoLabel>
+                        <InfoLabel content={settledTip(t_i18n("Assets with nothing left to do: fixed, not exposed, not affected or accepted."))}>{switchLabel}</InfoLabel>
                       )}
                       <Switch
                         checked={showSettled || view.everyRow}
@@ -526,7 +544,7 @@ export function CaseAssetsCard({ table, headerCount = null }: { table: CtemCaseA
                       />
                     </label>
                     {view.everyRow && (
-                      <InfoTip label={t_i18n("Why this switch is on")} content={t_i18n("The search or filter in use covers every asset, the settled ones included.")} />
+                      <InfoTip label={t_i18n("Why this switch is on")} content={settledTip(t_i18n("The search or filter in use covers every asset, the settled ones included."))} />
                     )}
                   </span>
                 )}

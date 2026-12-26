@@ -450,11 +450,11 @@ export function assetRowsView(table: CtemCaseAssetTable, ask: AssetRowsAsk): Ass
   return { rows: everyRow || ask.showSettled ? table.rows : toActOn, settled: Math.max(listed, counted), everyRow };
 }
 
-/** The devices the table lists beyond the ones the case counts, per reason (#6596). @i18n-keys */
+/** The devices the table lists beyond the ones the case counts, per reason (#6596); `shown` is the count as drawn. @i18n-keys */
 const ADDED_ASSETS = {
-  finding_only_count: "{count, plural, one {# asset only a finding names} other {# assets only a finding names}}",
-  joined_count: "{count, plural, one {# asset the inventory shows below the fixed version} other {# assets the inventory shows below the fixed version}}",
-  validation_only_count: "{count, plural, one {# asset only a validation names} other {# assets only a validation names}}",
+  finding_only_count: "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}",
+  joined_count: "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}",
+  validation_only_count: "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}",
 } as const;
 
 /**

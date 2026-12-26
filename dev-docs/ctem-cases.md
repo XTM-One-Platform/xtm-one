@@ -1951,7 +1951,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   closing line and the total read every row, whatever is shown. When the
   header's number of assets is `member_count` and other rows are listed, a
   sentence says what added them, from `finding_only_count`, `joined_count` and
-  `validation_only_count` (translated; `count_note` is for agents).
+  `validation_only_count` (translated; `count_note` is for agents). The numbers
+  of the switch and of the sentence are compact from 1,000 (`formatCount`), the
+  exact ones in their tooltips.
 - The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
   #6693) take the larger of `kev_count` and the distinct CVEs of the visible
   open KEV issues (`kev_cves` when the issue has them, else its `cve`), never

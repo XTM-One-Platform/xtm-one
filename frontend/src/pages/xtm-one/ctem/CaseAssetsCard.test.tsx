@@ -457,6 +457,16 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       expect(screen.getByTestId("data-table-total").textContent).toMatch(/1.*9/);
       expect(screen.getByLabelText("Assets not listed")).toBeTruthy();
     });
+
+    it.each([
+      ["unlocked", "/", () => screen.getByText("Show settled (1.2K)")],
+      ["locked", "/?at_f_state=fixed", () => screen.getByLabelText("Why this switch is on")],
+    ])("draws a count of 1,000 or more compact, the exact one in the tooltip, %s (UX r1 B1 on #6702)", async (_, url, trigger) => {
+      draw(table([row("open-01", "exposed"), row("ok-01", "fixed")], { total: 1243, more: 1241, state_counts: { exposed: 1, fixed: 1242 } }), url);
+      expect(screen.getByRole("switch", { name: "Show settled (1.2K)" })).toBeTruthy();
+      fireEvent.focus(trigger());
+      expect((await screen.findAllByText("Exact number: 1,242")).length).toBeGreaterThan(0);
+    });
   });
 
   describe("says why the table lists more assets than the header (#6693)", () => {
@@ -472,12 +482,28 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     };
 
     it("names each reason with its count", () => {
-      expect(added({ finding_only_count: 1 })).toBe("The issues of the case name 5 assets; the table also lists 1 asset only a finding names.");
+      expect(added({ finding_only_count: 1 })).toBe("The issues of the case name 5 assets; the table also lists 1 asset named only by a finding.");
       expect(added({ joined_count: 2 })).toContain("2 assets the inventory shows below the fixed version");
-      expect(added({ validation_only_count: 1 })).toContain("1 asset only a validation names");
+      expect(added({ validation_only_count: 1 })).toContain("1 asset named only by a validation");
       expect(added({ finding_only_count: 1, joined_count: 2, validation_only_count: 3 })).toMatch(
-        /1 asset only a finding names, 2 assets .*, and 3 assets only a validation names\.$/,
+        /1 asset named only by a finding, 2 assets .*, and 3 assets named only by a validation\.$/,
       );
+    });
+
+    it("draws its numbers compact from 1,000, the exact ones in its tooltip (UX r1 B1 on #6702)", async () => {
+      const large = { member_count: 1240, joined_count: 1248, finding_only_count: 12000 };
+      expect(added(large, 1240)).toBe(
+        "The issues of the case name 1.2K assets; the table also lists 12K assets named only by a finding and 1.2K assets the inventory shows below the fixed version.",
+      );
+      draw(table([row("a", "exposed")], large), "/", 1240);
+      fireEvent.focus(screen.getByLabelText("Exact numbers"));
+      expect((await screen.findAllByText(/name 1,240 assets; .* 12,000 assets .* 1,248 assets/)).length).toBeGreaterThan(0);
+    });
+
+    it("has no exact numbers to give under 1,000", () => {
+      draw(table([row("a", "exposed")], { member_count: 5, joined_count: 999 }), "/", 5);
+      expect(screen.getByTestId("ctem-case-asset-table-added").textContent).toContain("999 assets");
+      expect(screen.queryByLabelText("Exact numbers")).toBeNull();
     });
 
     it("says nothing on equal counts, or when the header shows another number or none", () => {
