@@ -1416,14 +1416,16 @@ async def source_off(provider: str) -> bool:
 
 async def _run(provider: str) -> None:
     from app.core.database import async_session
+    from app.core.gc_policy import long_job
     from app.services.organizations import get_primary
 
     try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync_provider(db, provider, primary.id)
+        with long_job():
+            async with async_session() as db:
+                primary = await get_primary(db)
+                if primary is None:
+                    return
+                counts = await sync_provider(db, provider, primary.id)
         # #5314: the slot was a lease while the run ran; only a run that ended keeps it for the cadence.
         await _keep_slot(provider, BACKOFF_SECONDS if counts["failed"] else CADENCE_HOURS * 3600)
         logger.info("CTEM %s scanner sync: %s", provider, counts)

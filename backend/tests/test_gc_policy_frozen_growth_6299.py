@@ -171,6 +171,114 @@ def test_a_heap_that_really_grew_is_thawed_a_few_times_then_left_alone() -> None
     assert worker.thaws_after(180) == 1
 
 
+def _raised_by_a_job(worker: _Worker, objects: int) -> None:
+    """A job long enough for the growth thaws to take its working set as the live heap."""
+    for _ in range(3):
+        worker.froze(objects)
+        objects = 0
+        worker.thaws_after(600)
+
+
+def test_the_garbage_of_a_long_job_is_collected_when_it_ends() -> None:
+    """ctem.one, 26 Dec 2026: thaws during the syncs raised the limit, 1.9 million dead objects stayed under it."""
+    worker = _Worker(live=1_650_000)
+    with worker.policy.long_job():
+        _raised_by_a_job(worker, 1_850_000)
+        assert worker.policy._frozen_limit() > 5 * MILLION, "the job's heap was taken as the live one"
+    worker.froze(0, dead=1_850_000)
+    assert worker.thaws_after(180) == 1
+    assert worker.collector.frozen == 1_650_000
+    # The limit is measured from what is left, so the next growth is seen where the first one was.
+    worker.froze(1_100_000, dead=1_100_000)
+    assert worker.thaws_after(180) == 1
+
+
+def test_a_job_the_last_thaw_froze_is_collected_with_nothing_frozen_since() -> None:
+    worker = _Worker(live=MILLION)
+    with worker.policy.long_job():
+        _raised_by_a_job(worker, 3 * MILLION)
+    worker.collector.dead = 3 * MILLION
+    assert worker.thaws_after(180) == 1 and worker.collector.frozen == MILLION
+
+
+def test_a_job_end_walks_nothing_when_the_heap_did_not_grow_or_the_job_was_short() -> None:
+    """#6163: the sync loop looks for due syncs every minute; an empty look never stops the process."""
+    worker = _Worker(live=2 * MILLION)
+    for _ in range(24):
+        with worker.policy.long_job():
+            worker.froze(0)
+            worker.now += 600
+        assert worker.thaws_after(3600) == 0
+    with worker.policy.long_job():
+        _raised_by_a_job(worker, 3 * MILLION)
+    worker.policy._job_ended = False
+    with worker.policy.long_job():
+        worker.now += gc_policy.LONG_JOB_SECONDS / 2
+    assert worker.thaws_after(3600) == 0
+
+
+def test_a_heap_that_grew_for_good_is_walked_once_when_jobs_end() -> None:
+    worker = _Worker(live=MILLION)
+    with worker.policy.long_job():
+        _raised_by_a_job(worker, 3 * MILLION)
+    assert worker.thaws_after(180) == 1 and worker.collector.frozen == 4 * MILLION
+    for _ in range(12):
+        with worker.policy.long_job():
+            worker.froze(0)
+            worker.now += 600
+        assert worker.thaws_after(600) == 0
+
+
+def test_the_heap_is_not_measured_while_another_long_job_runs() -> None:
+    worker = _Worker(live=MILLION)
+    with worker.policy.long_job():
+        with worker.policy.long_job():
+            _raised_by_a_job(worker, 3 * MILLION)
+        worker.froze(0)
+        assert worker.thaws_after(180) == 1
+    worker.froze(0, dead=3 * MILLION)
+    assert worker.thaws_after(180) == 1 and worker.collector.frozen == MILLION
+
+
+def test_a_process_with_an_interval_thaw_ignores_the_end_of_a_job() -> None:
+    worker = _Worker(live=MILLION, thaw_interval_seconds=7200)
+    with worker.policy.long_job():
+        worker.froze(5 * MILLION, dead=5 * MILLION)
+        worker.now += 600
+    assert worker.thaws_after(3600) == 0
+
+
+async def test_the_syncs_and_the_scanner_runs_are_long_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import database
+    from app.services import background_role, ctem_scanner_findings, organizations
+    from app.services.inventory import sync
+
+    worker = _Worker(live=MILLION)
+    monkeypatch.setattr(gc_policy, "_policy", worker.policy)
+    seen: list[int] = []
+
+    class _Session:
+        async def __aenter__(self) -> _Session:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    async def _due(_db: Any) -> int:
+        seen.append(worker.policy._long_jobs)
+        return 1
+
+    async def _no_primary(_db: Any) -> None:
+        seen.append(worker.policy._long_jobs)
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(sync, "run_due_syncs", _due)
+    monkeypatch.setattr(organizations, "get_primary", _no_primary)
+    assert await background_role.run_due_syncs_once() == 1
+    await ctem_scanner_findings._run("defender")
+    assert seen == [1, 1] and worker.policy._long_jobs == 0
+
+
 def test_the_frozen_objects_are_counted_once_a_minute_at_most() -> None:
     worker = _Worker(live=2 * MILLION)
     worker.froze(10)

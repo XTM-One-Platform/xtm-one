@@ -103,11 +103,13 @@ async def _heartbeat_loop() -> None:
 async def run_due_syncs_once() -> int:
     """The due organization syncs, in a session of their own; how many ran. Never raises."""
     from app.core.database import async_session
+    from app.core.gc_policy import long_job
     from app.services.inventory.sync import run_due_syncs
 
     try:
-        async with async_session() as db:
-            return await run_due_syncs(db)
+        with long_job():
+            async with async_session() as db:
+                return await run_due_syncs(db)
     except Exception as exc:
         logger.error("Organization sync scheduler error: %s", format_exception_message(exc), exc_info=True)
         return 0
