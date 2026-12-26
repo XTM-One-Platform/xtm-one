@@ -28,9 +28,11 @@ call starts for the check it asked is recorded under that key in
 outlives the worker. The tool's ``landed_probe`` (:func:`landed`) then tells a
 repeat of that call:
 
-- the job's run ended and its result was saved, and no file of its checkout changed
-  since: that result, answered in place of the repeat (one execution); a tree edited
-  after that run ended makes the repeat run, on the tree as it is now;
+- the job's run ended and its result was saved, and its checkout still holds the files
+  that result is for (:func:`tree_matches`: paths and content, never dates): that result,
+  answered in place of the repeat (one execution); a checkout edited, or a file of it
+  moved or deleted, since the run was staged makes the repeat run, on the tree as it is
+  now, and so does a declared check whose tree cannot be compared;
 - the job's run is still held by its container (running, or ended and not
   collected yet): ``False``, the repeat runs and :func:`commands.run_command`
   reattaches to that run (the same check asked again is the held run, waited for);
@@ -167,9 +169,10 @@ def _held(state: Mapping[str, Any] | None, run_id: str) -> bool:
 async def landed(workspace: Any, arguments: Mapping[str, Any] | None) -> str | bool | None:
     """The ``landed_probe`` of ``sandbox_run_command``: the saved result of the job a repeated call started.
 
-    A ``str`` (the result, answered in place of the repeat) when the job's run ended and was saved; ``False``
-    when the repeat must run (no job, a run still held, which the repeat reattaches to, or a lost run);
-    ``None`` for a call that is no job (a ``stop``: the guard holds it back once, as before).
+    A ``str`` (the result, answered in place of the repeat) when the job's run ended, was saved, and its checkout
+    still holds the files that result is for; ``False`` when the repeat must run (no job, a run still held, which
+    the repeat reattaches to, a lost run, files changed since); ``None`` when the guard holds the repeat back once:
+    a call that is no job (a ``stop``), or a free command whose files cannot be compared.
     """
     from app.services.sandbox_workspace import commands
 
@@ -183,46 +186,92 @@ async def landed(workspace: Any, arguments: Mapping[str, Any] | None) -> str | b
     run_id = str(job["run_id"])
     if _held(state, run_id):
         return False
-    if await _edited_since(workspace, run_id, str(arguments.get("checkout") or "") if arguments else ""):
-        # The tree changed after that run ended (the resumed attempt edited it): its result is not this tree's.
+    # Not able to compare: a declared check runs again; a free command may have had effects, so its repeat is held
+    # back once and the model decides.
+    unknown = False if declared(arguments) else None
+    same = await _same_tree(workspace, run_id)
+    if same is None:
+        return unknown
+    if not same:
+        # The checkout changed since that run (the resumed attempt edited it): its result is not this tree's.
         return False
     outcome = await commands.saved_outcome(workspace, run_id)
     if outcome is None:
-        return False
+        return unknown
     return (
         f"{job.get('check') or 'the check'} already ran as run {run_id} before the worker restart; its saved "
         f"result follows.\n{outcome.text}"
     )
 
 
-#: Seconds a file may postdate a run's end and still count as that run's own output (container and worker clocks).
-CLOCK_SLACK = 5.0
+def declared(call: Any) -> bool:
+    """Whether *call* (a call's arguments or a ``ResolvedCommand``) asks for a check of the checkout.
 
-
-async def _edited_since(workspace: Any, run_id: str, checkout: str) -> bool:
-    """Whether a file of *checkout* (the whole workspace when empty) changed after run *run_id* was saved.
-
-    A saved result answers a repeat only for the tree it ran on: a resumed attempt that edited the files
-    since gets the check run again. ``False`` when the run's end time or the manifest cannot be read.
+    A declared check can always run again. A free ``argv`` or a script can have effects a second run repeats.
     """
-    from datetime import datetime
+    from app.services.sandbox_workspace.commands import SCRIPT_CHECK
 
+    check = call.get("check") if isinstance(call, Mapping) else getattr(call, "check", "")
+    return str(check or "").strip() not in ("", SCRIPT_CHECK)
+
+
+# -- the tree a result is for ------------------------------------------------
+
+
+def tree_digest(entries: Mapping[str, Any], root: str) -> str:
+    """The content of the checkout *root* (the whole workspace when empty): a digest of its paths and their sha256.
+
+    ``.xtm/`` holds run records only and never counts. A checkout nested in the checkout *root* is another one,
+    which a command of *root* is not staged with. No date is read: a file moved with its date, deleted, or edited
+    while a run was going on changes the digest, a file rewritten with the same content does not.
+    """
+    from app.services.sandbox_workspace.eviction import checkout_roots
+    from app.services.sandbox_workspace.paths import is_under
+
+    roots = checkout_roots(entries) if root else []
+    nested = [other for other in roots if other != root and is_under(other, root)] if root in roots else []
+    digest = hashlib.sha256()
+    for path in sorted(entries):
+        if path.startswith(".xtm/") or (root and not is_under(path, root)):
+            continue
+        if any(is_under(path, other) for other in nested):
+            continue
+        digest.update(f"{path}\0{entries[path].sha256}\n".encode())
+    return digest.hexdigest()
+
+
+async def tree_matches(workspace: Any, tree: Any) -> bool | None:
+    """Whether the checkout of the recorded *tree* holds that content now; ``None`` when it cannot be compared.
+
+    *tree* is ``{"root", "digests"}``: the checkout a run was staged with and each content its result is for (the
+    tree as staged, and that tree with the files the run itself wrote). The one rule of a saved result
+    (:func:`landed`) and of a run its container still holds (:func:`commands.run_command`).
+    """
+    if not isinstance(tree, Mapping) or not tree.get("digests"):
+        return None
+    try:
+        entries = await workspace.entries(refresh=True)
+    except Exception:
+        return None
+    return tree_digest(entries, str(tree.get("root") or "")) in tree["digests"]
+
+
+async def _same_tree(workspace: Any, run_id: str) -> bool | None:
+    """Whether the saved result of *run_id* is for the checkout as it is now.
+
+    ``None`` when its record cannot be read or names no tree (saved before trees were recorded); ``False`` too
+    for a run with no record at all, a lost run.
+    """
     from app.services.sandbox_workspace.checks import RUNS_DIR
 
     try:
         _entry, data = await workspace.get_bytes(f"{RUNS_DIR}/{run_id}/run.json")
-        finished = datetime.fromisoformat(str(json.loads(data)["finished_at"])).timestamp()
-        entries = await workspace.entries(refresh=True)
-    except Exception:
+        tree = json.loads(data).get("tree")
+    except FileNotFoundError:
         return False
-    prefix = checkout.strip().strip("/")
-    prefix = f"{prefix}/" if prefix else ""
-    for path, entry in entries.items():
-        if path.startswith(".xtm/") or (prefix and not path.startswith(prefix)):
-            continue
-        if float(getattr(entry, "mtime", 0.0) or 0.0) > finished + CLOCK_SLACK:
-            return True
-    return False
+    except Exception:
+        return None
+    return await tree_matches(workspace, tree)
 
 
 # -- checkout rebase jobs ----------------------------------------------------

@@ -12256,7 +12256,8 @@ async def run_agent_loop(
     # interrupted call's own arguments, before the first model call: a write
     # that landed is named on the resume note with what it created, so the
     # model starts from the object instead of deciding blind (#11847). The
-    # verdict is kept for the guard below, which answers a repeat with it.
+    # verdict is kept for the guard below, which answers a repeat with it (a
+    # tool declared ``recheck_after_write`` is probed again at its repeat).
     _in_flight_probed: dict[str, str] = {}
     _if_note = next((m for m in reversed(messages) if m.role == "assistant" and m.in_flight), None)
     for _ifp_digest, _ifp_call in list(_in_flight_writes.items()):
@@ -12267,7 +12268,12 @@ async def run_agent_loop(
         if isinstance(_ifp_verdict, str):
             _in_flight_probed[_ifp_digest] = _ifp_verdict
     if _in_flight_probed and _if_note is not None and isinstance(_if_note.content, str):
-        _if_note.content = landed_note_lines(_if_note.content, _in_flight_writes, _in_flight_probed)
+        _if_note.content = landed_note_lines(
+            _if_note.content,
+            _in_flight_writes,
+            _in_flight_probed,
+            rechecks=frozenset(t.name for t in tools or () if t.recheck_after_write),
+        )
     # A call in flight at two consecutive cuts, read or write: every identical
     # repeat in this turn is answered unrun (``not_run="in_flight_poison"``),
     # except a tool declared ``cut_safe`` (a service start answers its own job).
@@ -17188,8 +17194,13 @@ async def run_agent_loop(
                     # its branch): landed, it is answered with what landed; not
                     # landed, the repeat runs; unknown, it is held back once. A
                     # reworded repeat is probed on the interrupted call's own
-                    # arguments and runs unless that call landed.
-                    _if_landed = _in_flight_probed.get(str(_if_earlier.get("digest") or "")) or await _probe_landed(
+                    # arguments and runs unless that call landed. The verdict read
+                    # at the resume answers it, except for a tool that checks what
+                    # other writes change (``recheck_after_write``): this turn may
+                    # have changed it since, so that one is probed again now.
+                    _if_rechecks = _if_definition is not None and _if_definition.recheck_after_write
+                    _if_stored = None if _if_rechecks else _in_flight_probed.get(str(_if_earlier.get("digest") or ""))
+                    _if_landed = _if_stored or await _probe_landed(
                         _if_definition,
                         _if_earlier.get("arguments") if _if_reworded else tc.arguments,
                     )

@@ -712,9 +712,16 @@ twenty pasted files, its result) dropped every round.
   a duplicate of #8833 (issue #8851, part B).
 - **A sandbox check is answered for the tree it ran on, by its rerun when
   lost.** `sandbox_workspace/jobs.landed` answers a repeated
-  `sandbox_run_command` from the job's saved run only when no file of its
-  checkout changed after that run's `finished_at`; an edit since makes the
-  repeat run. A run lost with its container and started again once
+  `sandbox_run_command` from the job's saved run only while its checkout
+  holds the files that result is for: the run record (`run.json`, `tree`)
+  keeps a digest of the checkout's paths and sha256, as staged plus what the
+  run wrote itself, and no date is compared. A file edited (also while the
+  check ran), moved or deleted since makes the repeat run. When the trees
+  cannot be compared (an unreadable record, a run saved before this rule), a
+  declared check runs again and a free `argv` is held back once, since it
+  may have effects. The tool declares `recheck_after_write`, so the guard
+  probes at the repeat and not at the resume, and the resume note says the
+  result holds for the files as they were then (issue #6767). A run lost
   (`commands._rerun_lost`) leaves a link in `kernel_state["reruns"]`, so a
   later poll of the lost `run_id` is answered by the rerun. A stop or a
   timeout ends the command's whole process tree (the `remote.py` helper reads

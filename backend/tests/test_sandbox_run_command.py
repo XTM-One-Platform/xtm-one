@@ -1353,8 +1353,6 @@ async def test_the_same_check_asked_after_an_edit_of_its_checkout_runs_on_the_ne
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
-    monkeypatch.setattr(commands.jobs, "CLOCK_SLACK", 0.0)
-    await asyncio.sleep(0.05)
     await workspace.put_tree([("co/fix.txt", b"1")])
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     again = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
