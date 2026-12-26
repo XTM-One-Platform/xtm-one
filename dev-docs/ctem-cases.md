@@ -2029,8 +2029,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   stays in the default view, is counted apart (`state_counts.old_reading`), and a
   finding still open at a source keeps the row `exposed`. It holds the close,
   whatever its age: the stale rule never closes a case on a last reading below the
-  fix. `holds_close` is false in one case only: no issue of the case names the
-  device and no validation ran on it (the inventory added it), its record is
+  fix. `holds_close` is false in one case only: no issue of the case and none of
+  its signals names the device (a source that forgot it may no longer list it on
+  the live issue) and no validation ran on it (the inventory added it), its record is
   marked, no source saw it on a later day, it is silent past the threshold, and no
   other record of the device is live. The close pass sets such a device aside
   (`left_aside`): it neither holds the close nor settles anything, so a case left

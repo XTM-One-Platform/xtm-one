@@ -192,6 +192,13 @@ async def test_a_windows_build_dates_the_reading_of_its_product() -> None:
             assert str(rows[name]["products_read_at"])[:10] == _at(days).date().isoformat()
 
 
+async def test_a_marked_device_a_signal_names_holds_when_the_live_issues_no_longer_list_it() -> None:
+    async with _organization() as (sessions, org), sessions() as session:
+        case = await _scene(session, org, "lap-gone")
+        rows = {r["name"]: r for r in (await _table(session, case, "ws-1"))["rows"]}
+        assert rows["lap-gone"]["joined"] is True and rows["lap-gone"]["old_reading"]["holds_close"] is True
+
+
 async def test_a_marked_device_an_issue_names_waits_for_a_person() -> None:
     async with _organization() as (sessions, org), sessions() as session:
         case = await _scene(session, org, "lap-gone")

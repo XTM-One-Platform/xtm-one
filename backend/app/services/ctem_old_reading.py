@@ -10,9 +10,9 @@ is an *old reading* once either is true:
 - the reading is older than the organization's ``attack_surface.stale_after_days``.
 
 An old reading is no proof of a fix: it stays listed, counted apart, and it holds the close. It lets go of it in one
-case only, every condition read here: no issue of the case names the device and no validation ran on it (the inventory
-alone added it), its record is marked, no source saw the device on a later day than the reading, none saw it within
-the staleness threshold, and no other record of the same device is live.
+case only, every condition read here: no issue or signal of the case names the device and no validation ran on it (the
+inventory alone added it), its record is marked, no source saw the device on a later day than the reading, none saw
+it within the staleness threshold, and no other record of the same device is live.
 
 :func:`judge` is the rule (pure). :func:`mark` puts its answer on the rows, for the case's table
 (``ctem_case_asset_table``) and for the close pass (``ctem_case_unaffected_close``), so both judge a device alike.
@@ -65,7 +65,7 @@ def judge(
     """What an old *reading* below the fix says, ``None`` while it is current or has no date (pure).
 
     *reading* is the row's ``version_reading`` (``{sources, synced_at}``), *contacts* every source record of the
-    device. *named*: an issue of the case names the device, or a validation ran on it. *live*: another record of the
+    device. *named*: an issue or a signal of the case names it, or a validation ran on it. *live*: another record of the
     same device was seen within the threshold. The answer is ``{at, sources, missing_since, seen_since,
     holds_close}``; ``seen_since`` is ``{source, at}`` of the newest contact on a later day than the reading, the day
     being what the row shows.
@@ -155,7 +155,7 @@ async def mark(
     Nothing is read when no row is below the fix. What cannot be read leaves the rows as they are: exposed.
     """
     from app.services.ctem_case_assets import asset_key, attached_assets
-    from app.services.ctem_case_versions import JOINED_FROM_INVENTORY
+    from app.services.ctem_case_versions import JOINED_FROM_INVENTORY, patch_case_members
     from app.services.ctem_inventory_staleness import stale_after_days
 
     rows = list(rows)
@@ -172,6 +172,11 @@ async def mark(
     now = now or datetime.now(UTC)
     # A device an issue names under another name than the inventory's has a row of its own on the same asset.
     named = {str(r["asset_id"]) for r in rows if r.get("asset_id") and r.get("joined_from") != JOINED_FROM_INVENTORY}
+    if any(str(asset_id) not in named for _row, asset_id in targets):
+        # The page reads the issues live, and a source that forgot the device no longer lists it there: the signals of
+        # the case still name it, and the close pass reads those.
+        _names, _products, members = await patch_case_members(db, case)
+        named.update(members or ())
     tested = {asset_key(a.get("name")) for a in attached_assets(getattr(case, "validations", None))}
     try:
         async with db.begin_nested():
