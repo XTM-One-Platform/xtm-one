@@ -4437,6 +4437,33 @@ async def test_update_agent_accepts_all_platform_builtin_tool_ids(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_update_agent_scopes_the_code_interpreter_to_a_workspace_tool(monkeypatch):
+    """#6784: a tool the group builds only with a workspace is accepted; a misspelt one is refused."""
+    agent = Agent(id=uuid.uuid4(), name="Reader")
+    agent.builtin_tool_ids = ["code_interpreter"]
+    _stub_writable_agent(monkeypatch, agent=agent)
+    monkeypatch.setattr(database, "async_session", _session_factory([]))
+
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    ok = await _call(
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        builtin_allowed_tools='{"code_interpreter": ["sandbox_grep"]}',
+    )
+    assert not ok.is_error, ok.content
+    assert agent.builtin_allowed_tools == {"code_interpreter": ["sandbox_grep"]}
+    bad = await _call(
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        builtin_allowed_tools='{"code_interpreter": ["sandbox_grpe"]}',
+    )
+    assert "unknown function(s) sandbox_grpe" in bad.content and "sandbox_grep" in bad.content
+    assert agent.builtin_allowed_tools == {"code_interpreter": ["sandbox_grep"]}
+
+
+@pytest.mark.asyncio
 async def test_update_agent_sets_output_schema_json(monkeypatch):
     """output_schema accepts a JSON Schema string and rejects invalid JSON."""
     agent = Agent(id=uuid.uuid4(), name="Structured")

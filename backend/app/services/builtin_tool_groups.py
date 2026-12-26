@@ -31,6 +31,7 @@ Assistant's default set, so a suite is described once.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
@@ -49,6 +50,20 @@ BuiltinToolGate = Literal[
     # function of the group is ever wired (#6123).
     "ctem",
 ]
+
+
+def _sandbox_workspace_functions() -> tuple[str, ...]:
+    """The workspace tools: the code interpreter builds them only for a turn or a run that has a workspace."""
+    from app.services.builtin_tools.sandbox_workspace import SANDBOX_TOOL_NAMES
+
+    return SANDBOX_TOOL_NAMES
+
+
+def _inventory_functions() -> tuple[str, ...]:
+    """The inventory tile's functions: a deployment mode hides some of them (#6120)."""
+    from app.services.builtin_tools.inventory_tile import inventory_tool_names
+
+    return inventory_tool_names()
 
 
 @dataclass(frozen=True)
@@ -86,6 +101,12 @@ class BuiltinToolGroup:
     #: the group's other functions are loadable on demand through ``load_tools``
     #: as group ``builtin:<id>``. ``None``: the whole group is always-on.
     core: tuple[str, ...] | None = None
+    #: The names of the functions the group builds only in some conditions (a
+    #: workspace, a deployment mode), which the catalog may leave out. An allow
+    #: list may name them (``builtin_group_known_functions``, #6784); naming one
+    #: never builds it. Read lazily from the builder's own list, never a copy.
+    #: ``None``: the catalog lists every function of the group.
+    conditional_functions: Callable[[], tuple[str, ...]] | None = None
 
 
 #: The one internal group of Platform Health's specialists (#1943): the
@@ -214,6 +235,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         category="code",
         icon="Code2",
         gate="code_interpreter",
+        conditional_functions=_sandbox_workspace_functions,
     ),
     BuiltinToolGroup(
         id="web",
@@ -308,6 +330,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         icon="Boxes",
         gate="ctem",
         agent_keyed=True,
+        conditional_functions=_inventory_functions,
     ),
     BuiltinToolGroup(
         # Users and groups for an administrator's agent (#250): the one
@@ -413,6 +436,8 @@ def builtin_tool_groups_payload(catalog: dict[str, list[dict]]) -> list[dict[str
     for group in BUILTIN_TOOL_GROUPS:
         definitions = catalog.get(group.id) or []
         entry = asdict(group)
+        # Internal to the registry: what is offered is what the catalog lists.
+        del entry["conditional_functions"]
         entry["offered"] = group.id in catalog
         entry["core"] = list(group.core) if group.core is not None else None
         entry["functions"] = [definition["name"] for definition in definitions]
