@@ -30,7 +30,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
+from app.models.ctem_signal import LENSES, SUBJECT_KINDS, TRIGGER_PATHS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -619,8 +619,9 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         if unknown:
             return f"Refused: unknown fields {', '.join(map(str, unknown))}; valid fields: {', '.join(valid)}."
 
-        def _row(r: Any) -> dict[str, Any]:
-            out = r if compact else signals.to_dict(r)
+        def _row(r: Any, case_states: dict[uuid.UUID, str]) -> dict[str, Any]:
+            # #6741: a full row says whether its case is still open, as a compact one does; the REST shape is unchanged.
+            out = r if compact else {**signals.to_dict(r), "case_state": case_states.get(r.case_id)}
             return {k: out[k] for k in kept} if kept else out
 
         since_at = _since(since)
@@ -656,7 +657,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     )
                     if row is None:
                         return "No such signal in your scope."
-                    return _dump({"total": 1, "signals": [signals.to_dict(row)], "scope": scope_block})
+                    one = {**signals.to_dict(row), "case_state": await signals.signal_case_state(db, row)}
+                    return _dump({"total": 1, "signals": [one], "scope": scope_block})
                 rows, total, counts = await listed(
                     db,
                     organization_id=primary.id,
@@ -677,11 +679,12 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     if org_total > total:
                         scope_block["hidden_by_scope"] = org_total - total
                         scope_block["note"] = hidden_note(org_total - total)
+                case_states = {} if compact else await signals.page_case_states(db, rows)
                 return _dump(
                     {
                         "total": total,
                         "counts": counts,
-                        "signals": [_row(r) for r in rows],
+                        "signals": [_row(r, case_states) for r in rows],
                         "scope": scope_block,
                     }
                 )
@@ -764,6 +767,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal sources list failed", exc_info=True)
             return "Error: the signal sources could not be read right now. Say so; do not guess their state."
 
+    from app.services.ctem_signals import SIGNAL_FILTER_STATES
+
     executor = CallableToolExecutor()
     executor.register("record_ctem_signal", _record)
     executor.register("record_ctem_signals", _record_many)
@@ -815,11 +820,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ),
         ToolDefinition(
             name="list_ctem_signals",
-            description="Your CTEM signals (admin: all), newest first, counts by state.",
+            description="Your CTEM signals (admin: all), newest first, counts by state; case_opened: open cases only.",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
+                    "state": {"type": "string", "enum": list(SIGNAL_FILTER_STATES)},
                     "trigger_path": path_enum,
                     "lens": lens_enum,
                     "limit": {"type": "integer"},
