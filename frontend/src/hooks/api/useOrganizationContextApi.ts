@@ -690,6 +690,8 @@ export interface OrganizationSync {
     recheck_truncated?: boolean;
     /** #4206: how many signals that recheck left for the next run, when they could be counted. */
     recheck_remaining?: number;
+    /** #6723: the assets kept and newly marked as no longer returned by the source; absent when none is. */
+    missing?: number;
   } | null;
   /** #5131: when the run in progress started (ISO), "" when its start is unknown, null when none runs. */
   running_since?: string | null;
@@ -854,6 +856,8 @@ export interface SyncHistoryEntry {
   added: number | null;
   updated: number | null;
   removed: number | null;
+  /** #6723: the assets kept and newly marked as no longer returned; absent on an older API. */
+  missing?: number | null;
   version: number | null;
   error: string | null;
 }

@@ -679,10 +679,11 @@ def os_rows(
 ) -> list[dict[str, Any]]:
     """Software-like rows of the case's OS from the assets' ``os_version`` (pure, #1430).
 
-    *assets* hold ``asset_id``, ``name``, ``os_version`` and ``source`` (the source of the
-    asset's OS field). An asset in *skip* (already counted by a software row of the
-    product) is left out, so one asset never runs the OS twice. #6694: a label naming a macOS release line
-    (``macOS 26``) takes the assets of that line, and those whose version cannot be read.
+    *assets* hold ``asset_id``, ``name``, ``os_version``, ``source`` (the source of the
+    asset's OS field) and ``seen_at`` (#6723: when the record that gave the build last saw the device).
+    An asset in *skip* (already counted by a software row of the product) is left out, so one asset never runs
+    the OS twice. #6694: a label naming a macOS release line (``macOS 26``) takes the assets of that line, and
+    those whose version cannot be read.
     """
     skipped = {str(a) for a in skip}
     named_line = fixed_versions.macos_named_line(product_label)
@@ -694,6 +695,9 @@ def os_rows(
         if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
+        build = str(asset.get("os_version") or "").strip()
+        # #6723: the date of the build; a device whose build is not read has no reading to date.
+        dated = {"last_seen": asset["seen_at"]} if build and asset.get("seen_at") else {}
         rows.append(
             {
                 "name": asset.get("name"),
@@ -702,9 +706,10 @@ def os_rows(
                 "asset_ids": [asset_id],
                 "vendor": "",
                 "product": product_label,
-                "version": str(asset.get("os_version") or "").strip() or UNKNOWN,
+                "version": build or UNKNOWN,
                 "platform": _platform(asset.get("os_family")) or os_family_of(product_label),
                 "sources": [source] if source else [],
+                **dated,
             }
         )
     return rows
@@ -3351,6 +3356,8 @@ def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[s
             "status": "not_comparable",
             "status_reason": FIX_NOT_KNOWN_FOR_LINE,
         }
+        if build != UNKNOWN and (read_at := _seen_at(asset.get("seen_at"))):
+            out[name]["version_reading"] = {"sources": [source] if source else [], "synced_at": read_at}
     return out
 
 
@@ -4381,6 +4388,22 @@ async def _read_platforms(
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
+def build_record() -> ColumnElement[bool]:
+    """The source record that gave an asset its OS build, joined to the asset (#6723): the build's date is its last contact.
+
+    An asset can hold two records of one source (a computer enrolled again): the field names its record by source
+    and external id, so the date is never the other record's.
+    """
+    from app.models.organization_asset import OrganizationAssetSource as Src
+
+    field = OrganizationAsset.fields["os_version"]
+    return and_(
+        Src.asset_id == OrganizationAsset.id,
+        Src.source == field["source"].astext,
+        Src.external_id == func.left(field["external_id"].astext, 200),
+    )
+
+
 async def _read_os_assets(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -4388,7 +4411,9 @@ async def _read_os_assets(
     names: list[str] | None = None,
     asset_ids: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """The assets whose ``os_family`` is *family*, with their ``os_version`` and its source (one read)."""
+    """The assets whose ``os_family`` is *family*, with their ``os_version``, its source and its date (one read)."""
+    from app.models.organization_asset import OrganizationAssetSource
+
     asset = OrganizationAsset
     fields = asset.fields
     where = [asset.organization_id == organization_id, fields["os_family"]["value"].astext == family]
@@ -4401,11 +4426,21 @@ async def _read_os_assets(
             fields["os_version"]["value"].astext,
             func.coalesce(fields["os_version"]["source"].astext, fields["os_family"]["source"].astext),
             asset.name,
-        ).where(*where)
+            OrganizationAssetSource.last_seen_at,
+        )
+        .outerjoin(OrganizationAssetSource, build_record())
+        .where(*where)
     )
     return [
-        {"asset_id": asset_id, "name": name, "os_version": version, "source": source, "display": display}
-        for asset_id, name, version, source, display in result.all()
+        {
+            "asset_id": asset_id,
+            "name": name,
+            "os_version": version,
+            "source": source,
+            "display": display,
+            "seen_at": seen_at,
+        }
+        for asset_id, name, version, source, display, seen_at in result.all()
     ]
 
 

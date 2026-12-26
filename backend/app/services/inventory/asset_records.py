@@ -2350,6 +2350,64 @@ async def source_refs(
     return [(str(e), str(n), str(s or "")) for e, n, s in rows.all()]
 
 
+async def missing_refs(db: AsyncSession, organization_id: uuid.UUID, source: str) -> set[str]:
+    """The external ids of the records of *source* marked as no longer returned (#6723)."""
+    rec = OrganizationAssetRecord
+    rows = await db.execute(
+        select(rec.external_id).where(
+            rec.organization_id == organization_id, rec.source == source, rec.missing_since.is_not(None)
+        )
+    )
+    return {str(e) for e in rows.scalars()}
+
+
+async def mark_missing(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    source: str,
+    *,
+    sync_id: str,
+    missing: Sequence[str],
+    returned: Sequence[str],
+    now: datetime | None = None,
+) -> int:
+    """Mark the records of *source* a complete read no longer returned, clear those it returned; how many are new (#6723).
+
+    A record is marked only while *sync_id* is the sync that last wrote it: the records of another sync of the
+    source, of an import or of a person are never marked here, even one that changed hands since the plan. The first
+    date is kept. The mark is no edit of the record: its version, its author and its change log do not move.
+    """
+    if not missing and not returned:
+        return 0
+    await _lock(db, organization_id)
+    rec = OrganizationAssetRecord
+    stamp = now or datetime.now(UTC)
+    held = (rec.organization_id == organization_id, rec.source == source)
+    marked = 0
+    for start in range(0, len(missing) if sync_id else 0, IN_CHUNK):
+        done = await db.execute(
+            update(rec)
+            .where(
+                *held,
+                rec.sync_id == sync_id,
+                rec.missing_since.is_(None),
+                rec.external_id.in_(list(missing[start : start + IN_CHUNK])),
+            )
+            .values(missing_since=stamp, updated_at=rec.updated_at)
+            .returning(rec.id)
+            .execution_options(synchronize_session=False)
+        )
+        marked += len(done.all())
+    for start in range(0, len(returned), IN_CHUNK):
+        await db.execute(
+            update(rec)
+            .where(*held, rec.external_id.in_(list(returned[start : start + IN_CHUNK])))
+            .values(missing_since=None, updated_at=rec.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+    return marked
+
+
 async def write_rows(
     db: AsyncSession,
     organization_id: uuid.UUID,
