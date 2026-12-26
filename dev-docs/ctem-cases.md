@@ -352,7 +352,7 @@ The inventory reads stay bounded on a large estate (#6303): the case's product
 keys resolve to the organization's stored `product_key` values once
 (`ctem_case_versions.stored_keys_of` over `software_store.stored_product_keys`,
 one read per organization and cache window, #6248), and every software read
-binds that exact list (`product_filter(..., stored)`), an `IN` the
+binds that exact list (`product_filter(column, stored)`, its only form since #6720), an `IN` the
 `(organization_id, product_key, version)` index serves, never the unanchored
 `LIKE` patterns that scanned every software row; a product no asset runs reads
 nothing. The REST case read takes `running_versions` from the answer the cases
@@ -379,13 +379,20 @@ what the loop waits on are read beside the other details, never after them (#630
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
 An upgrade case counts its own assets (#4871): the totals read the assets its
-signals name (`inventory_scope` `case`), the other assets running the product
+signals name and the ones their gate decision proved (`inventory_scope` `case`;
+`ctem_case_versions.case_members`, the list the page shows and the "version not
+read" marker checks, #6705), the other assets running the product
 are `same_product_elsewhere` (count, ids, names), never counted; when the
 signals name no asset the read stays product-wide (`inventory_scope`
 `product`) and the card says so. Per asset only its newest reading counts; each
 row names its assets (`asset_names`), and an asset whose older reading by
 another source lists another version is named in `disagreements` with both
 sources and dates, shown on the card and never counted below the fix.
+A decision keeps ten links at most (`ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT`)
+and a signal lists 1,000 assets at most, so a case can reach more assets than it
+lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
+assets, and it closes on the inventory only when every asset running the product
+is on the fix (`product_on_fixed`, served for such a case alone).
 
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
@@ -1976,8 +1983,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   closable; also a finding on a record its EDR replaced while the new record is
   not assessed yet, `not_assessed` on the source entry, #6688; a version below
   the fix read since the old record went silent makes that row `exposed`),
-  `old_reading` (#6723: the newest reading is below the fix, and it is no longer
-  current; see the next point),
   `fix_unknown` (a version is read, no fix is known for that product or
   platform), `no_data` (no source reads the product on the device: not in the
   inventory, silent past `SILENT_DAYS`, or no source reports it), `accepted` (a valid per-device acceptance of the case's
@@ -2016,29 +2021,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   state is fixed, not affected or accepted is never counted affected, a retest
   newer than an open source included; the live read gives the silent-device
   rule its clock.
-- An old reading below the fix (#6723, `services/ctem_old_reading.py`, one rule
-  for this table and for the close pass `ctem_case_unaffected_close`). An
-  operating system build is dated by the last contact of the source record that
-  gave it (`ctem_case_versions.build_record`: the field's source and external id,
-  never another record of the same source). The reading is old when that record is
-  marked as no longer returned by its source
-  (`organization_asset_records.missing_since`, `asset-model.md`) or when it is
-  past `attack_surface.stale_after_days`. The row then carries
-  `old_reading`: `at`, `sources`, `missing_since`, `seen_since` (the newest source
-  that saw the device on a later day), `holds_close` and `stale_after_days`. Its
-  sentence says whether the case waits for the device. It is never settled: it
-  stays in the default view, is counted apart (`state_counts.old_reading`), and a
-  finding still open at a source keeps the row `exposed`. It holds the close,
-  whatever its age: the stale rule never closes a case on a last reading below the
-  fix. `holds_close` is false in one case only: no issue of the case and none of
-  its signals names the device (a source that forgot it may no longer list it on
-  the live issue) and no validation ran on it (the inventory added it), its record is
-  marked, no source saw it on a later day, it is silent past the threshold, and no
-  other record of the device is live. The close pass sets such a device aside
-  (`left_aside`): it neither holds the close nor settles anything, so a case left
-  with those devices alone stays open, and its rows then say `holds_close`
-  (`hold_when_alone`). `closing.old_reading` serves the two counts (`holding`,
-  `released`) and the threshold.
 - Per-product fix (#6338 S5): a case whose map products carry different fixes
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names
@@ -2087,6 +2069,27 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
+- One program, several spellings (#6720): an installed program's name is compared
+  without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
+  `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
+  between two digits stays (`Python 3.12`), and so does one that opens a word
+  (`.NET`). `ctem_case_versions.keys_match` holds the rule for every reader: the
+  case page, the gate, the close pass, the replaced records, the cases list and
+  the inventory search; `covered_keys` loads the rows by the same rule, in Python
+  over the stored keys, so no `LIKE` is added. A package of a registry keeps its
+  name as written, since `crossenv` is not `cross-env`: a row with a purl or a
+  manifest path, a row read for a case about a package (`package_flag`), and a
+  finding with a purl or an ecosystem (`names_package`). A finding named by one
+  word of the label (`chrome`) is tested on the label as written, so `node` is
+  not `node-fetch`.
+- Several copies of one product (#6720): every copy must be on its fix.
+  `second_copy` names the oldest one that is not when another copy is; the row
+  then reads "also has Node.js 18.15.0 in Visual Studio Build Tools"
+  (`bundled_in`, else the first install path) and carries `second_copy`
+  (`{name, where}`). Below its fix the device is `exposed`; on a release line
+  with no known fix it is `fix_unknown` and keeps the case open. A retest that
+  read the copy on the fix does not settle the other one; a source that closed
+  its finding on that copy's version after the inventory's reading does.
 - An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
   from the row (`validated` null) once a newer inventory reading of the same
   product is placed: at or above the fix, below it, or on a Windows build line
@@ -2708,6 +2711,8 @@ A request carries its reader (#4849): `reader` `person` (the default, every requ
 When a person answers a CTEM gate decision (`work_item.answer_work_item`, a grouped answer per member through `ctem_decision_groups.fan_out`), `ctem_gate_answer.apply_answer` writes on the case, in the same transaction: the `answered` gate event when the newest event of that gate is an unpaired `waited` (who answered, the option), so `ctem_case_audit.open_wait` and the `waiting_on` field of the list, the overview and the case page stop naming a gate nobody owes; and, when the option starts work (any option but a decline, a park, `later` or the close option `reject_and_close`, see `ctem_gate_answer.starts_work`; on `ctem.mobilize`, any option whose key and label approve, see `ctem_gate_answer.approves_mobilize`, #6637), the move of a `waiting_decision` case to the gate's next status (`ctem_case_status.GATE_NEXT`, `validating` for `ctem.validation.non_readonly`) or `analyzing`. The case keeps `waiting_decision` while another decision of the case or an evidence request is still open. A decline, a park or a free-text answer moves nothing: the "Gate answered" run decides (#1675). The run's own `answered` gate write is then a retry of the same decision and is recorded once (`_same_gate`). A new gate the run files parks the case on it again (`after_gate`). The waits answered before the fix are paired at upgrade: `ctem_gate_answer.run_upgrade_repair` (once per `UPGRADE_REPAIR_VERSION`, one replica under an advisory lock, a Redis marker) writes the `answered` event of each open case's unpaired `waited` gate whose items are all closed and whose newest decision row is answered, dated at the answer; the case status is left as it is.
 
 **A person's answer is applied from any decision of the case (#6279, #6506).** `update_ctem_case` takes `decision_item_id` on a close or an accepted risk, and the guard checks provenance only (`ctem_gate_answer.person_answered_decision`): a decision keyed `ctem:<what it decides>:<case id>` of this same case (`case_decision_key`, no list of prefixes), answered, by a user id, with no component on the person's behalf. An answer in words is read by the agent. An answer by option must be the matching one: `option_accepts` for an accept, `ctem_cases.chooses_close` for a close. A close option chosen counts for the not-relevant scoping guard, and the history evidence names the person and the decision. Another option on a card outside the gate catalog refuses the close and is named; on a catalog gate or an evidence request it supports nothing, and the close stands on its own evidence. Tests: `tests/test_ctem_close_any_case_decision_6506.py`.
+
+**A close chosen on the accept-risk card is a close (#6752).** On `ctem.accept_risk` every option but a refusal is the accept (#5445). A close is read there as on every other card, `ctem_cases.chooses_close` over the option's key and the label the person read, so `close_not_relevant`, `dismiss` or a key `B` labelled "Close as not relevant now" records no acceptance, no reason and no date: the wait is paired and the "Gate answered" run closes the case with that decision as `decision_item_id`. An option that closes by accepting stays the accept ("Close as accepted risk", "Close the case and accept the risk"); "Close without accepting the risk" is not one. The boot repair reads the label too (the stored answer, else the card) before it decides. Tests: `tests/test_ctem_accept_card_close_6752_postgres.py`, `tests/test_ctem_gate_answer_accept_any_option_5445.py`.
 
 **A closed case waits on nobody (#4677).** `ctem_cases_view.case_position` serves `waiting_on: None` for a case in `CLOSED_STATES` (the list, the overview and the case page), whatever its history holds; a reopened case names its newest wait again. Every close goes through `ctem_cases_store.cancel_on_close`, which calls `ctem_gate_answer.pair_waits_on_close`: each gate whose newest event is still `waited` gets a `cancelled` event by the platform (actor `system`, reason `the platform`), evidence `closed_with_case`, at the close, so the History tells the story the read model serves. The upgrade repair does the same for the cases closed before: a closed case's unpaired wait with no answered decision is ended `closed_with_case` at `state_since`.
 
