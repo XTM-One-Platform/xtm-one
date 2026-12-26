@@ -195,4 +195,4 @@ def test_the_reading_below_its_fix_is_named_only_beside_another() -> None:
     assert (row["state_reason"], row["fixed_version"]) == ("runs Editor 1.4, below its fix", "2.0")
     assert row["running_versions"] == ["Editor 1.4", f"{W26} {F26}"]
     alone = _row({"status": "below_fixed", "versions": ["Editor 1.4"]})
-    assert (alone["below_fix"], alone["state_reason"]) == ([], table.BELOW_FIX_REASON)
+    assert (alone["below_fix"], alone["state_reason"]) == ([], "runs a version below the fix")
