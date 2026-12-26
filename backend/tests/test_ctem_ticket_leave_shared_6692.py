@@ -10,10 +10,12 @@
 
 from __future__ import annotations
 
+import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import unquote
 
 import pytest
 
@@ -117,6 +119,7 @@ class Session:
     async def execute(self, statement: Any) -> Any:
         sql = statement.compile()
         key = next(v for v in sql.params.values() if isinstance(v, str) and v.startswith('"')).strip('"')
+        key = re.sub(r"/([/%_])", r"\1", key)  # LIKE ... ESCAPE '/'
         only_open = "ctem_cases.state IN" in str(sql)
         rows = [
             c
@@ -358,6 +361,87 @@ async def test_a_new_ticket_asked_on_a_ticket_of_one_case_is_as_before(world: Wo
     assert answer["action"] == "relinked" and answer["ticket"]["key"] == SHARED and world.issue.comments == []
 
 
+async def _share_with_team(world: World, *, pinned: bool = False) -> Issue:
+    """The shared ticket opened by the team's behaviour, on its own tracker."""
+    await _share(world, target="infra")
+    if pinned:
+        a = world.cases[0]
+        a.tickets = [{**t, "sync": {**t["sync"], "pinned": True}} for t in a.tickets]
+    return world.infra.issues["INFRA-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_a_new_ticket_is_opened_by_the_behavior_of_the_one_it_replaces(world: World, pinned: bool) -> None:
+    a, b, c = world.cases
+    issue = await _share_with_team(world, pinned=pinned)
+    answer = await world.one(a, recreate=True, steps=[STEPS["A"]])
+    assert answer["action"] == "created" and answer["ticket"]["key"] == "INFRA-2" and world.its.issues == {}
+    assert answer["ticket"]["integration"] == "int-infra" and tk.ticket_target(answer["ticket"]) == "infra"
+    assert bool(_record(a).get("pinned")) is pinned
+    assert tt.correlation_for(tk.correlation_of(a), "infra") in world.infra.issues["INFRA-2"].labels
+    _assert_off(issue, a, b, c)
+    assert issue.status == "open"
+    assert [cast(dict[str, Any], tk.managed_ticket(case))["key"] for case in (b, c)] == ["INFRA-1", "INFRA-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("down", ["default", "infra"])
+async def test_a_new_ticket_needs_the_tracker_of_the_one_it_replaces_alone(
+    world: World, down: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = world.cases[0]
+    issue = await _share_with_team(world)
+
+    async def _adapter(_db: Any, *, target: Any = None, repository: str = "") -> Any:
+        if target.id == down:
+            return tk.NO_CREDENTIAL
+        return world.infra if target.id == "infra" else world.its
+
+    monkeypatch.setattr(tk, "adapter_for", _adapter)
+    before = (issue.title, issue.body, list(issue.labels), list(a.tickets))
+    answer = await world.one(a, recreate=True)
+    assert world.its.issues == {}
+    if down == "default":
+        assert answer["action"] == "created" and answer["ticket"]["key"] == "INFRA-2"
+    else:
+        # Nothing is opened elsewhere, and the case keeps its ticket.
+        assert answer["connected"] is False and answer["reason"] == tk.NO_CREDENTIAL
+        assert (issue.title, issue.body, issue.labels, a.tickets) == before and issue.comments == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_a_new_ticket_that_fails_is_retried_with_the_same_team(world: World, pinned: bool) -> None:
+    a = world.cases[0]
+    await _share_with_team(world, pinned=pinned)
+    world.infra.refuse_create = True
+    assert (await world.one(a, recreate=True, steps=[STEPS["A"]]))["action"] == "pending"
+    assert tk.pending_creation(a, "infra") is not None and tk.managed_ticket(a) is None
+    # A second failure keeps the team too.
+    await tk.sync_case_routed(world.db, a, BEHAVIORS, base_url=BASE, now=NOW + timedelta(hours=1))
+    assert cast(dict[str, Any], tk.pending_creation(a, "infra"))["sync"]["attempts"] == 2
+    world.infra.refuse_create = False
+    # The assets route to the default behaviour: the new ticket is opened by the team of the one it replaces.
+    await tk.sync_case_routed(world.db, a, BEHAVIORS, base_url=BASE, now=NOW + timedelta(days=1))
+    ticket = cast(dict[str, Any], tk.managed_ticket(a))
+    assert ticket["key"] == "INFRA-2" and bool(ticket["sync"].get("pinned")) is pinned and world.its.issues == {}
+    assert tk.pending_creation(a) is None
+
+
+@pytest.mark.asyncio
+async def test_a_new_ticket_replaces_one_ticket_of_a_case_that_has_two(world: World) -> None:
+    a = world.cases[0]
+    await _share_with_team(world)
+    await tk.ensure_ticket(
+        world.db, a, cast(Any, world.its), SYNC, integration="int-default", base_url=BASE, now=NOW, target="default"
+    )
+    world.cases[1].tickets = [*world.cases[1].tickets, dict(a.tickets[-1])]
+    answer = await world.one(a, recreate=True)
+    assert answer["action"] == "created"
+    assert {str(t["key"]) for t in tk.managed_tickets(a)} == {"INFRA-1", "ITS-2"}
+
+
 # --- What the case leaves behind ----------------------------------------------------------
 
 
@@ -550,6 +634,154 @@ async def test_a_detach_writes_on_the_tracker_of_the_ticket_s_own_behaviour(
     reference = tt.correlation_for(tk.correlation_of(b), "infra")
     assert reference in issue.labels and issue.body.rstrip().endswith(tk.reference_line(reference))
     assert {t["sync"]["correlation"] for case in (b, c) for t in tk.managed_tickets(case)} == {reference}
+
+
+# --- Jira by default, the ticket on GitHub ----------------------------------------------------
+
+
+class GitHub(tt.GitHubIssuesAdapter):
+    """The real GitHub adapter over an in-memory issues API of one repository."""
+
+    def __init__(self) -> None:
+        super().__init__("token", "acme/app")
+        self.issues: dict[str, Issue] = {}
+        self.writes = 0
+
+    def _answer(self, key: str) -> dict[str, Any]:
+        issue = self.issues[key]
+        return {
+            "number": int(key.rpartition("#")[2]),
+            "html_url": f"https://github.com/acme/app/issues/{key.rpartition('#')[2]}",
+            "state": issue.status,
+            "body": issue.body,
+            "labels": [{"name": label} for label in issue.labels],
+        }
+
+    async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
+        if path == "graphql":
+            return {}
+        self.writes += method != "get"
+        sent = kwargs.get("json") or {}
+        _repos, owner, name, _issues, *rest = path.split("/")
+        assert (owner, name) == ("acme", "app")
+        if not rest:
+            if method == "get":
+                wanted = kwargs["params"]["labels"]
+                return [self._answer(k) for k, i in self.issues.items() if wanted in i.labels]
+            key = f"acme/app#{len(self.issues) + 1}"
+            self.issues[key] = Issue(sent["title"], sent["body"], list(sent["labels"]))
+            return self._answer(key)
+        key = f"acme/app#{rest[0]}"
+        issue = self.issues[key]
+        if rest[1:] == ["comments"]:
+            issue.comments.append(sent["body"])
+        elif rest[1:] == ["labels"]:
+            issue.labels += [label for label in sent["labels"] if label not in issue.labels]
+        elif rest[1:2] == ["labels"]:
+            issue.labels.remove(unquote(rest[2]))
+        elif method == "patch":
+            issue.title = sent.get("title", issue.title)
+            issue.body = sent.get("body", issue.body)
+            issue.status = sent.get("state", issue.status)
+        return self._answer(key)
+
+
+FIRST = "acme/app#1"
+
+
+@pytest.fixture
+def github(world: World) -> GitHub:
+    tracker = GitHub()
+    world.infra = cast(Any, tracker)
+    world.facts.append(tt.AssetFacts(name="alpha", owner_group="g-infra", owner_label="Infra"))
+    return tracker
+
+
+async def _next_pass_opens_nothing(world: World, github: GitHub) -> None:
+    held = len(github.issues)
+    for case in world.cases:
+        if tk.managed_ticket(case) is not None:
+            await tk.sync_case_routed(world.db, case, BEHAVIORS, base_url=BASE, now=NOW + timedelta(days=2))
+    assert len(github.issues) == held and world.its.issues == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("default_down", [False, True])
+async def test_a_new_ticket_asked_on_a_shared_github_issue_is_a_github_issue(
+    world: World, github: GitHub, default_down: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b, c = world.cases
+    await _share(world, target="infra")
+    asked: list[str] = []
+
+    async def _adapter(_db: Any, *, target: Any = None, repository: str = "") -> Any:
+        if target.id == "infra":
+            asked.append(repository)
+            return github
+        return tk.NO_CREDENTIAL if default_down else world.its
+
+    monkeypatch.setattr(tk, "adapter_for", _adapter)
+    answer = await world.one(a, recreate=True, steps=[STEPS["A"]])
+    assert answer["action"] == "created" and answer["ticket"]["key"] == "acme/app#2" and world.its.issues == {}
+    assert set(asked) == {"acme/app"} and "alpha" in github.issues["acme/app#2"].body
+    _assert_off(github.issues[FIRST], a, b, c)
+    assert [t["key"] for case in (b, c) for t in tk.managed_tickets(case)] == [FIRST, FIRST]
+    await _next_pass_opens_nothing(world, github)
+
+
+@pytest.mark.asyncio
+async def test_a_new_ticket_asked_on_a_live_github_issue_of_one_case_keeps_it(world: World, github: GitHub) -> None:
+    a, b, c = world.cases
+    await _share(world, target="infra")
+    b.tickets, c.tickets = [], []
+    answer = await world.one(a, recreate=True)
+    assert answer["action"] == "relinked" and answer["ticket"]["key"] == FIRST
+    assert set(github.issues) == {FIRST} and github.issues[FIRST].status == "open"
+    await _next_pass_opens_nothing(world, github)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["policy_refusal", "cap_refusal", "removed", "no_integration"])
+async def test_a_new_github_issue_that_cannot_be_opened_changes_nothing(
+    world: World, github: GitHub, why: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = world.cases[0]
+    await _share(world, target="infra")
+    held, writes = list(a.tickets), github.writes
+    settings: list[Any] = []
+
+    async def _refused(_db: Any, _case: Any, sync: Any, **_k: Any) -> dict[str, str]:
+        settings.append(sync)
+        return {"code": "refused", "reason": "the team's settings refuse it"}
+
+    team = replace(BEHAVIORS.teams[0], sync=TicketingSync(labels=["infra-only"]))
+    if why == "removed":
+        behaviors = replace(BEHAVIORS, teams=())
+    elif why == "no_integration":
+        behaviors = replace(BEHAVIORS, teams=(replace(team, integration=""),))
+    else:
+        behaviors = replace(BEHAVIORS, teams=(team,))
+        monkeypatch.setattr(tk, why, _refused)
+
+    async def _load(*_a: Any, **_k: Any) -> tb.TicketBehaviors:
+        return behaviors
+
+    monkeypatch.setattr(tb, "load", _load)
+    answer = await tk.sync_one(world.db, a, recreate=True, base_url=BASE, now=NOW)
+    if why in {"removed", "no_integration"}:
+        assert answer["connected"] is False and "no longer opens tickets" in answer["reason"]
+    else:
+        assert answer["refused"]["code"] == "refused" and settings == [team.sync]
+    assert a.tickets == held and github.writes == writes and world.its.issues == {}
+
+
+@pytest.mark.asyncio
+async def test_a_detach_from_a_shared_github_issue_is_written_on_github(world: World, github: GitHub) -> None:
+    a, b, c = world.cases
+    await _share(world, target="infra")
+    assert (await world.one(a, detach=True, actor="person"))["action"] == "detached"
+    _assert_off(github.issues[FIRST], a, b, c)
+    await _next_pass_opens_nothing(world, github)
 
 
 # --- What the caller is told ----------------------------------------------------------------

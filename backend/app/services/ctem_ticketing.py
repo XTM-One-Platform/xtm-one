@@ -1889,6 +1889,8 @@ def _record_failed_creation(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     target: str = "",
+    pinned: bool = False,
+    replaces: str = "",
 ) -> None:
     """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
 
@@ -1902,6 +1904,7 @@ def _record_failed_creation(
     """
     previous = pending_creation(case, target)
     attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
+    replaces = replaces or str(((previous or {}).get("sync") or {}).get("replaces") or "")
     entry = {
         "integration": (integration or "").strip()[:80],
         "key": "",
@@ -1923,6 +1926,8 @@ def _record_failed_creation(
             steps=clean_steps(steps),
             **({"steps_proposed": True} if isinstance(steps, ProposedSteps) else {}),
             **_target_extra(target),
+            **({"pinned": True} if pinned else {}),
+            **({"replaces": replaces} if replaces else {}),
         ),
     }
     kept = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
@@ -2401,6 +2406,8 @@ async def ensure_ticket(
     asset_lines: Sequence[str] = (),
     attachment: str = "",
     shown_priority: str = "",
+    pinned: bool = False,
+    replaces: str = "",
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -2419,9 +2426,14 @@ async def ensure_ticket(
     *shown_priority* (#5645) is the priority the case shows its reader: a case with no loop severity
     takes its severity (:func:`ticket_severity`). A ticket created with no priority sent says why in
     the outcome's notes (``priority: not sent, <reason>``), never a bare success.
+
+    *pinned* (#6692): the ticket takes the place of one a person gave to its behaviour (#5541), so routing never
+    moves it either; a pending creation keeps it for its retry. *replaces* is the key of the ticket whose place it
+    takes: a pending creation keeps it, so the retry stays with the same behaviour (:func:`pinned_targets`).
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
+    pinned = pinned or bool(((pending_creation(case, target) or {}).get("sync") or {}).get("pinned"))
     if target:
         if managed_ticket(case, target) is not None:
             outcome.notes.append("already linked")
@@ -2478,6 +2490,8 @@ async def ensure_ticket(
             preconditions=preconditions,
             steps=steps,
             target=target,
+            pinned=pinned,
+            replaces=replaces,
         )
         return outcome
     _drop_pending_creation(case, target)
@@ -2512,6 +2526,7 @@ async def ensure_ticket(
             priority=remote.priority,
             **known,
             **_target_extra(target),
+            **({"pinned": True} if pinned else {}),
         ),
     )
     if outcome.created and attachment:
@@ -4819,6 +4834,22 @@ async def sync_case(
     return outcome
 
 
+async def _assets_of_target(
+    db: AsyncSession, case: CtemCase, behaviors: Any, target: str, *, base_url: str
+) -> tuple[list[str], str]:
+    """The asset lines and attachment of a new ticket of *target* (#6692): the assets routed to it, or all of them
+    when a person chose that behaviour for the case (:func:`pinned_targets`) or routing gives it none."""
+    from app.services import ctem_ticketing_targets as tt
+
+    facts = list(await tt.case_asset_facts(db, case))
+    assets = facts
+    if not pinned_targets(case, behaviors):
+        routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
+        assets = next((part.assets for part in routed if part.target.id == target), facts) or facts
+    lines, attachment = tt.assets_block(assets, base_url=base_url)
+    return list(lines), attachment
+
+
 async def relink_ticket(
     db: AsyncSession,
     case: CtemCase,
@@ -4857,6 +4888,8 @@ async def relink_ticket(
     there and routing never moves it. A live ticket of another behaviour is followed status-only too.
     #6692: a ticket other open cases follow is left to them (:func:`_leave_ticket`), on its own behaviour's tracker
     when *behaviors* is given, wherever this case would retire it. A link to such a ticket names those cases.
+    Without *key*, *target* is the behaviour of the ticket replaced: the new one is opened there, with the assets
+    routed to it, and stays pinned when the replaced one was.
     """
     from app.services.ctem_ticketing_targets import correlation_for
 
@@ -4969,6 +5002,11 @@ async def relink_ticket(
     refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
     if refused:
         return SyncOutcome(notes=[refused["reason"]], refused=refused)
+    asset_lines: list[str] = []
+    attachment = ""
+    if target and behaviors is not None:
+        asset_lines, attachment = await _assets_of_target(db, case, behaviors, target, base_url=base_url)
+    pinned = bool((current.get("sync") or {}).get("pinned"))
     # #6692: a ticket other open cases follow is left to them, off this case for good, before the new one is opened:
     # its label no longer leads back to it, and a creation that fails is retried as a new ticket.
     left: list[str] = []
@@ -4992,6 +5030,11 @@ async def relink_ticket(
         preconditions=preconditions,
         steps=steps,
         policy=None if by_person else sync,
+        target=target,
+        asset_lines=asset_lines,
+        attachment=attachment,
+        pinned=pinned,
+        replaces=str(current.get("key") or ""),
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
@@ -5159,6 +5202,14 @@ async def sync_one(
         behavior, adapter = await _adopting_behavior(db, behaviors, relinked)
     else:
         adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
+    target = behavior.id if repository and behavior is not None else ""
+    if recreate and not (relinked or detach) and (replaced := managed_ticket(case)) is not None:
+        # #6692: the new ticket is opened by the behaviour of the ticket it replaces, on the same tracker, never by
+        # another one: when that behaviour opens no ticket any more, the answer says so and nothing changes.
+        behavior = behaviors.by_id(ticket_target(replaced))
+        adapter = (await _ticket_side(db, behaviors, replaced))[0]
+        if uses_team_behaviors(behaviors) and behavior is not None:
+            target = behavior.id
     if detach and isinstance(adapter, str) and (held_ticket := managed_ticket(case)) is not None:
         # #6692: the ticket's own behaviour may be connected when the default one is not.
         own_side = (await _ticket_side(db, behaviors, held_ticket))[0]
@@ -5227,7 +5278,7 @@ async def sync_one(
             steps=steps,
             shown_priority=shown_priority,
             replace=replace,
-            target=behavior.id if repository and behavior is not None else "",
+            target=target,
             behaviors=behaviors,
         )
         # #6564: by the key the tracker gave the linked ticket, which may be written otherwise than the one asked.
@@ -5653,8 +5704,11 @@ def pinned_targets(case: CtemCase, behaviors: Any) -> list[Any]:
     it is, so the scheduled pass never moves the ticket back to the team the assets route to.
     """
     tickets = managed_tickets(case)
-    if not any((t.get("sync") or {}).get("pinned") for t in tickets):
+    # #6692: a new ticket asked in the place of another and not opened yet is retried with the same team.
+    waiting = [t for t in case.tickets or [] if is_pending_creation(t) and (t.get("sync") or {}).get("replaces")]
+    if not waiting and not any((t.get("sync") or {}).get("pinned") for t in tickets):
         return []
+    tickets = [*tickets, *waiting]
     out: list[Any] = []
     for ticket in tickets:
         target = behaviors.by_id(ticket_target(ticket))
