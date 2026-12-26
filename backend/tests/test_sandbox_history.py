@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import os
 import shutil
 import subprocess
@@ -207,6 +209,104 @@ def test_a_history_that_could_not_be_built_is_noted_and_the_command_still_runs(t
     assert "could not read .xtm-history.bundle on the image 'x'" in history.not_built_words(note, "x")
     assert "the image 'x' has no git" in history.not_built_words("no-git\n", "x")
     assert history.not_built_words("", "x") == ""
+
+
+@pytest.fixture
+def heavy(tmp_path: Path) -> Path:
+    """A repository served as its provider packed it: every version of one file stored whole, no delta.
+
+    Over 100 objects: git keeps a smaller fetch as loose files, whose deltas the bundle computes by itself.
+    """
+    repo = tmp_path / "heavy"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    lines = [hashlib.sha256(str(n).encode()).hexdigest() for n in range(800)]
+    for version in range(40):
+        lines[version] = f"version {version}"
+        (repo / "catalog.txt").write_text("\n".join(lines))
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", f"v{version}")
+    _git(repo, "repack", "-a", "-d", "-f", "-q", "--depth=0", "--window=0")
+    # Served with the deltas it has, as a provider does: none is computed for the fetch.
+    _git(repo, "config", "pack.window", "0")
+    return repo
+
+
+def _objects(bundle: history.Bundle, tmp_path: Path, name: str) -> list[str]:
+    (tmp_path / f"{name}.bundle").write_bytes(bundle.data)
+    _git(tmp_path, "clone", "-q", "--mirror", f"{name}.bundle", f"{name}.git")
+    _git(tmp_path / f"{name}.git", "fsck", "--full", "--strict")
+    return sorted(_git(tmp_path / f"{name}.git", "rev-list", "--all", "--objects").splitlines())
+
+
+async def test_a_history_over_the_threshold_is_repacked_with_every_object(
+    heavy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched = await make_bundle(f"file://{heavy}", ref="main")
+    monkeypatch.setattr(history, "REPACK_OVER_BYTES", 1024)
+    repacked = await make_bundle(f"file://{heavy}", ref="main")
+    assert len(repacked.data) * 3 < len(fetched.data)
+    assert repacked.commit == fetched.commit and repacked.branches == fetched.branches
+    assert _objects(repacked, tmp_path, "repacked") == _objects(fetched, tmp_path, "fetched")
+    # A history over the bound as it was fetched is served once its deltas are computed again.
+    bound = len(repacked.data) * 2
+    assert (await make_bundle(f"file://{heavy}", ref="main", max_bytes=bound)).commit == fetched.commit
+    monkeypatch.setattr(history, "REPACK_OVER_BYTES", 1024**3)
+    with pytest.raises(HistoryError, match="over the"):
+        await make_bundle(f"file://{heavy}", ref="main", max_bytes=bound)
+
+
+@pytest.mark.parametrize("broken", ["fails", "times out", "no time left"])
+async def test_a_repack_that_does_not_end_leaves_the_history_as_fetched(
+    heavy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    fetched = await make_bundle(f"file://{heavy}", ref="main")
+    monkeypatch.setattr(history, "REPACK_OVER_BYTES", 1024)
+    if broken == "fails":
+        monkeypatch.setattr(history, "REPACK_LIMITS", ("-c", "pack.threads=many"))
+    elif broken == "times out":
+        monkeypatch.setattr(history, "REPACK_TIMEOUT_SECONDS", 0.001)
+    else:
+        monkeypatch.setattr(history, "REPACK_DEADLINE_SECONDS", 0)
+    kept = await make_bundle(f"file://{heavy}", ref="main")
+    assert _objects(kept, tmp_path, "kept") == _objects(fetched, tmp_path, "fetched")
+    assert len(kept.data) > len(fetched.data) // 2
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_git_stopped_early_leaves_no_child_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: bool
+) -> None:
+    fake = tmp_path / "bin" / "git"
+    fake.parent.mkdir()
+    fake.write_text(
+        f"#!/bin/sh\nsleep 60 &\necho $! >{tmp_path}/child.tmp\nmv {tmp_path}/child.tmp {tmp_path}/child\nwait\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    env = {"PATH": os.environ["PATH"]}
+    running = asyncio.create_task(history._git(["repack"], env=env, cwd=str(tmp_path), timeout=60 if cancelled else 2))
+    for _ in range(100):
+        if (tmp_path / "child").exists():
+            break
+        await asyncio.sleep(0.02)
+    child = int((tmp_path / "child").read_text())
+    if cancelled:
+        running.cancel()
+    with pytest.raises(asyncio.CancelledError if cancelled else HistoryError):
+        await running
+    for _ in range(100):
+        if not _alive(child):
+            break
+        await asyncio.sleep(0.02)
+    assert not _alive(child)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 def test_a_rewrite_without_history_removes_the_bundle_an_earlier_checkout_left() -> None:
