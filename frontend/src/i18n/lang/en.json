@@ -25305,7 +25305,7 @@
   "Today or earlier, that day included.": "Today or earlier, that day included.",
   "The first day whose cost counts for this person, in UTC. Example: the first of the month. A choice made after that day is replaced by this one.": "The first day whose cost counts for this person, in UTC. Example: the first of the month. A choice made after that day is replaced by this one.",
   "Charge this person": "Charge this person",
-  "Not applied: the person charged above carries the whole cost, with their department.": "Not applied: the person charged above carries the whole cost, with their department.",
+  "Not applied: the person charged for the quota and cost carries it all, with their department.": "Not applied: the person charged for the quota and cost carries it all, with their department.",
   "Nothing matches": "Nothing matches",
   "About the people list": "About the people list",
   "The department each active person counts for in LLM analytics, and what decided it. A main department you set here decides first, then the directory and the group rules. It applies to new usage.": "The department each active person counts for in LLM analytics, and what decided it. A main department you set here decides first, then the directory and the group rules. It applies to new usage.",

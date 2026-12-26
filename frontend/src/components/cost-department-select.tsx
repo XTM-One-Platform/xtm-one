@@ -52,7 +52,7 @@ export function CostDepartmentSelect({
       : t_i18n("Where the built-in members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.");
   const reason =
     notApplied === "carrier"
-      ? t_i18n("Not applied: the person charged above carries the whole cost, with their department.")
+      ? t_i18n("Not applied: the person charged for the quota and cost carries it all, with their department.")
       : scope === "agent"
         ? t_i18n("Not applied: this agent has an owner, whose department carries its whole cost.")
         : t_i18n("Not applied: no home member is a built-in agent. Each member's cost counts for its owner's department.");
