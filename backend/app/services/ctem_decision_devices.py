@@ -9,10 +9,11 @@ risk, or closed by decision, on that CVE. Read by the #5971 hold (:mod:`app.serv
 - :func:`compares_devices`: whether the decision is about a flaw or its fix, whose devices are compared. For any other
   subject (a threat, a blind spot on a device) the subject itself is what the person decided;
 - :func:`case_members`: what the signals of a closed case carried: subject, CVEs, devices, facts, fixed version;
-- :func:`note_covered`: a signal keyed by its subject is updated in place by a later sighting, which replaces the
-  devices it names. The first such change after the close records on the case what the signal said at the decision
-  (a ``covered_devices`` event, served to no reader), and :func:`case_members` reads that record. A close whose
-  signals changed before this rule covers what they name now;
+- :func:`note_covered`: a signal that leaves its closed case (#6416), or whose devices a sighting changes, is recorded
+  on the case as it was at the decision (a ``covered_devices`` event, served to no reader), and :func:`case_members`
+  reads that record. A flaw re-seen on a device the case did not hold gets a signal of its own instead
+  (:mod:`app.services.ctem_member_devices`, #6728). A close whose signals changed before this rule covers what they
+  name now;
 - :func:`coverage`: which cases cover the devices of a signal, the devices of all of them added up. One decision per
   case and several cases per CVE is the normal shape.
 """
@@ -33,6 +34,8 @@ from app.services.ctem_settled_devices import Devices, devices_covered, named_de
 
 #: The case event holding what a signal said when its case closed: ``issue`` the signal, ``evidence`` the record.
 COVERED_KIND = "covered_devices"
+#: Its ``to_value`` once no device of the signal is left to compare (#6728); empty while a comparison is owed.
+COMPARED = "compared"
 
 
 @dataclass(frozen=True)
@@ -218,6 +221,7 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
             kind=COVERED_KIND,
             at=at,
             issue=issue,
+            to_value=COMPARED if leaves else None,
             evidence=covered_record(member_of(said)),
         )
     )
@@ -267,6 +271,7 @@ async def coverage(db: AsyncSession, signal: Any, decisions: Sequence[Decision],
 
 
 __all__ = [
+    "COMPARED",
     "COVERED_KIND",
     "Decision",
     "Member",
