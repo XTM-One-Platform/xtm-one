@@ -50,7 +50,13 @@ def _signal(ref: str, *assets: str, version: str | None = None, cve: str | None 
 
 def _opencti(ref: str, *assets: str, outcomes: tuple[tuple[str, str], ...] = (), cve: str = CVE) -> rules.SourceIssue:
     return rules.SourceIssue(
-        source="opencti", external_id=ref, name=cve, cve=cve, assets=assets, first_seen_at=NOW, version_outcomes=outcomes
+        source="opencti",
+        external_id=ref,
+        name=cve,
+        cve=cve,
+        assets=assets,
+        first_seen_at=NOW,
+        version_outcomes=rules.version_facts(outcomes),
     )
 
 
@@ -115,7 +121,7 @@ def _reconciled(row: dict[str, Any], *, findings: Any = (), names: Any = None, i
 
 
 def _devices(row: dict[str, Any]) -> list[str]:
-    return (row["version_missing"] or {}).get("devices", [])
+    return list((row["version_missing"] or {}).get("devices", []))
 
 
 def _inventory(asset_id: str, *versions: str) -> dict[str, Any]:
@@ -173,7 +179,8 @@ def test_a_finding_then_the_inventory_give_the_version_of_the_device() -> None:
     assert _reconciled(row, findings=[_finding(A, "26.7")])["version_unverified"] is False
     inventory = _inventory("asset-a", "26.7")
     assert _reconciled(row, names={A: "asset-a"}, inventory=inventory)["version_unverified"] is False
-    assert _devices(_reconciled(row, names={A: "asset-a", B: "asset-b"}, inventory=_inventory("asset-b", "26.7"))) == [A]
+    elsewhere = _reconciled(row, names={A: "asset-a", B: "asset-b"}, inventory=_inventory("asset-b", "26.7"))
+    assert _devices(elsewhere) == [A]
 
 
 def test_a_device_known_elsewhere_never_clears_another_whatever_the_source() -> None:
@@ -213,13 +220,17 @@ def test_same_device_and_cve_is_the_same_product_whatever_its_names() -> None:
 
 def test_a_patch_inventory_answer_is_read_product_by_product() -> None:
     answer = {
-        "versions": [{"product": "Google Chrome", "version": "149.0"}, {"product": "Mozilla Firefox", "version": "9.1"}],
+        "versions": [
+            {"product": "Google Chrome", "version": "149.0"},
+            {"product": "Mozilla Firefox", "version": "9.1"},
+        ],
         **_inventory("asset-a", "Mozilla Firefox 9.1", "Google Chrome unknown"),
     }
     assert missing.inventory_versions(answer) == {"asset-a": [("Mozilla Firefox", "9.1")]}
     case = _case(fixed_versions={"Google Chrome": "150.0", "Mozilla Firefox": "10.0"})
     names = {A: "asset-a"}
-    assert _devices(_reconciled(_row(case, _signal("s1", A, products=("Google Chrome",))), names=names, inventory=answer))
+    chrome = _row(case, _signal("s1", A, products=("Google Chrome",)))
+    assert _devices(_reconciled(chrome, names=names, inventory=answer)) == [A]
     firefox = _row(case, _signal("s1", A, products=("Mozilla Firefox",)))
     assert _reconciled(firefox, names=names, inventory=answer)["version_unverified"] is False
 

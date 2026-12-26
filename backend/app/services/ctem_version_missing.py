@@ -212,7 +212,8 @@ def marks_of(
     out = {
         "marks": marks,
         "not_known": not_known,
-        "readings": [r for m in every for r in _member_readings(m)] + _validation_readings(validations if marks else ()),
+        "readings": [r for m in every for r in _member_readings(m)]
+        + _validation_readings(validations if marks else ()),
         # The members this viewer cannot see may sit on other devices: the case is then never a one-device case.
         "devices": len({_key(n) for m in every for n in _names(getattr(m, "assets", None))}) + restricted,
         "products": list(dict.fromkeys(_names(products))),
@@ -299,9 +300,7 @@ def _answers(
 
 # --------------------------------------------------------------------------- the open evidence requests
 
-_VERSION_WORD = re.compile(
-    r"\b(?:versions?|versi[oó]n(?:es)?|builds?)\b|バージョン", re.IGNORECASE
-)
+_VERSION_WORD = re.compile(r"\b(?:versions?|versi[oó]n(?:es)?|builds?)\b|バージョン", re.IGNORECASE)
 #: The version a fix brings is no running version.
 _FIX_VERSION = re.compile(
     r"\b(?:fix(?:ed)?|patched|target|vendor|corrig[ée]e?|corregida)\s+(?:versions?|versi[oó]n|builds?)\b"

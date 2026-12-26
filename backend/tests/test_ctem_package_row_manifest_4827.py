@@ -173,7 +173,8 @@ def _reason(running: dict[str, Any] | None, *members: Any) -> str | None:
     marks = version_missing.marks_of(members, members)
     names = {"assets": {"acme/mono": "repo-1"}}
     version_missing.clear(marks, {"names": names}, version_missing.inventory_versions(running))
-    return match.verdict(marks)["version_unverified_reason"]
+    reason = match.verdict(marks)["version_unverified_reason"]
+    return str(reason) if reason else None
 
 
 def _inventory(version: str, source: str = "github") -> dict[str, Any]:
