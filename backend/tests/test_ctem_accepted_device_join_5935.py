@@ -174,6 +174,7 @@ def _held_on(session: _Session, signal: CtemSignal, case: CtemCase, world: dict[
     assert _issues(session) == []
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.SIGHTING_NOTE)]
+    assert events[0].to_value == "held_accepted"
     assert case.state == "accepted_risk"
     # The open case is untouched: no member, no retitle (the device count), no new key.
     assert world["retitled"] == 0

@@ -148,6 +148,11 @@ describe("caseSources and noSignalOrigin", () => {
     expect(noSignalOrigin([{ kind: "created", to: "upgrade:fortios", reason: "signal 057f8fb5" }])).toBe("restricted");
     expect(noSignalOrigin([{ kind: "created", to: "upgrade:fortios", reason: null }, { kind: "signal", to: null }])).toBe("restricted");
   });
+
+  it("does not read a signal the case only held as the one that opened it (#6714)", () => {
+    const created = { kind: "created", to: "upgrade:fortios", reason: null };
+    for (const to of ["held_closed", "held_accepted"]) expect(noSignalOrigin([created, { kind: "signal", to }])).toBe("legacy");
+  });
 });
 
 describe("CaseSectionReason", () => {

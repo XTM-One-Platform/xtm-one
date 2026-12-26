@@ -214,7 +214,7 @@ async def test_an_active_member_signal_with_the_same_facts_opens_no_case(opening
         "epss_step": 0.1,
     }
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
-    assert [(e.case_id, e.kind) for e in events] == [(opening["case"].id, "signal")]
+    assert [(e.case_id, e.kind, e.to_value) for e in events] == [(opening["case"].id, "signal", "held_closed")]
     assert events[0].issue == f"signal:{signal.id}"
     assert opening["case"].state == "resolved"
     assert opening["case"].resolution_kind == "closed_by_decision"

@@ -20223,6 +20223,8 @@
   "The signals of this case could not be read.": "Les signaux de ce dossier n'ont pas pu être lus.",
   "See the loop trace": "Voir la trace de la boucle",
   "A signal joined the case": "Un signal a rejoint le dossier",
+  "Seen again, the case stays closed": "Vu à nouveau, le cas reste clos",
+  "Seen again, the risk stays accepted": "Vu à nouveau, le risque reste accepté",
   "Recorded a validation": "A enregistré une validation",
   "Escalated: SLA breached": "Escaladé : SLA dépassé",
   "Stalled: waiting on nobody": "À l'arrêt : n'attend personne",
