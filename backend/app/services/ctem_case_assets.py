@@ -1020,11 +1020,15 @@ def _fold_pinned(
 
 
 def _named_in(labels: Mapping[str, Mapping[str, str]], scopes: Sequence[str]) -> dict[str, str]:
-    """Per asset, its name in the *scopes* of one member (pure): the one that tells it apart when a case needs it."""
+    """Per asset, its name in the *scopes* of one member (pure): the one that tells it apart when a case needs it.
+
+    Of two names as long, the last in order: the same one whatever the order of the cases, so :func:`_one_label` ends.
+    """
     out: dict[str, str] = {}
     for scope in scopes:
         for asset_id, label in labels.get(scope, {}).items():
-            if len(label) > len(out.get(asset_id, "")):
+            held = out.get(asset_id, "")
+            if (len(label), label) > (len(held), held):
                 out[asset_id] = label
     return out
 

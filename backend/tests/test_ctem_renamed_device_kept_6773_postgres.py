@@ -21,6 +21,8 @@ from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
+from app.services import ctem_cases_store as store
+from app.services import ctem_cases_view as view_of
 from tests.test_ctem_case_host_join_6596_postgres import NOW, _alone
 from tests.test_ctem_same_name_devices_6688_postgres import DEVICE, World, _rows, world
 
@@ -81,6 +83,14 @@ async def _ticket(world: World, issues: list[dict[str, Any]] | None) -> set[str]
     return {n.lower() for n in (scope or {}).get("names") or ()}
 
 
+async def _list_count(world: World) -> int:
+    """The device count of the case's row in the list."""
+    cases = await store.list_cases(world.session, organization_id=world.org, vertical="cyber")
+    view = await view_of.viewer_view(world.session, str(world.admin), "cyber")
+    (row,), _counts = view_of.list_for_viewer(cases, view, open_only=True)
+    return int(row["asset_count"])
+
+
 def _labels(*assets: str) -> set[str]:
     return {f"{NEW} ({a[:8]})" for a in assets}
 
@@ -98,6 +108,7 @@ async def _check(world: World, exposed: set[str], fixed: set[str], names: set[st
     assert not any(a.get("ambiguous") for a in page["assets"])
     for asset in exposed | fixed:
         assert await world.lists(asset=asset)
+    assert await _list_count(world) == count
     wanted = {rows[a]["name"].lower() for a in exposed}
     assert await _ticket(world, page["issues"]) == wanted
     verdicts = await _verdicts(world)
