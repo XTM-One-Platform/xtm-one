@@ -25,6 +25,8 @@ PROVIDER = "openaev"
 #: The OpenAEV event and the trigger path of a listed asset.
 LISTED_EVENT = "asset_created"
 LISTED_PATH = "surface_drift"
+#: The trigger path of an OpenAEV finding.
+FINDING_PATH = "new_exposure"
 #: The evidence keys written on a listed asset's signal once a port or a scan result was read.
 PORTS = "ports"
 PORTS_WITHOUT_PROTOCOL = "ports_without_protocol"

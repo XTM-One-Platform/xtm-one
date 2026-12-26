@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
+from app.models.organization import Organization
 from app.services import ctem_exposure_read as facts
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,9 @@ def _same_instance(evidence: Mapping[str, Any], integration_id: str | None) -> b
 
 
 def _listed() -> Any:
+    # The organization leads the index on the trigger path: without it every signal would be read.
     return and_(
+        CtemSignal.organization_id.in_(select(Organization.id)),
         CtemSignal.source_provider == facts.PROVIDER,
         CtemSignal.trigger_path == facts.LISTED_PATH,
         CtemSignal.evidence["event"].astext == facts.LISTED_EVENT,
@@ -149,6 +152,7 @@ async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
         select(CtemSignal.evidence)
         .where(
             CtemSignal.organization_id == row.organization_id,
+            CtemSignal.trigger_path == facts.FINDING_PATH,
             CtemSignal.source_provider == facts.PROVIDER,
             CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
             cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].contains([asset_id]),
