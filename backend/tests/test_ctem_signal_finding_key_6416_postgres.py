@@ -23,6 +23,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
+from app.services.ctem_decision_devices import COVERED_KIND
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -167,7 +168,9 @@ async def test_another_label_under_a_callers_own_key_is_written_on_the_closed_ca
         await session.commit()
         assert again.joined_case is None and again.gate_fields_changed is False
         events = (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
-    assert [(e.from_value, e.to_value) for e in events] == [("Port open", TOOL)]
+    # #6703: beside the claim, one record of what the signal said at the close.
+    assert sorted(e.kind for e in events) == [COVERED_KIND, "signal"]
+    assert [(e.from_value, e.to_value) for e in events if e.kind == "signal"] == [("Port open", TOOL)]
     assert again.subject_label == PORT and again.evidence["summary"] == "Port open"
     assert again.evidence[signals.LATER_SUMMARIES_EVIDENCE] == [TOOL]
 
@@ -203,9 +206,10 @@ async def test_a_changed_summary_on_a_closed_case_is_written_and_sends_the_signa
     assert stored.evidence["summary"] == "One routine tool action"
     assert stored.evidence[signals.LATER_SUMMARIES_EVIDENCE] == ["The same action repeated twenty times"]
     assert seen.gate_fields_changed is True
-    assert [(e.kind, e.from_value, e.to_value, e.reason) for e in events] == [
+    # #6703: beside the claim, one record of what the signal said at the close.
+    assert sorted(e.kind for e in events) == [COVERED_KIND, "signal"]
+    assert [(e.from_value, e.to_value, e.reason) for e in events if e.kind == "signal"] == [
         (
-            "signal",
             "One routine tool action",
             "The same action repeated twenty times",
             signals.CHANGED_EVIDENCE_CLOSED_REASON,
