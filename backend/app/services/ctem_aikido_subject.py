@@ -11,7 +11,9 @@ in an inventory; the values left over were listed on the case as hosts the inven
 :func:`subject_of` tells the values apart and :func:`split_unmatched` is the one rule both the scope gate
 (when it decides) and the case reads (on a stored decision) apply to the values no inventory row carries:
 
-- an Aikido id, and the bare name of a repository named ``owner/name`` on the same signal: never listed;
+- an Aikido id, and the bare name of a repository named ``owner/name`` on the same signal: never listed. An
+  all-digit value that is no name of the finding is such an id even when the evidence no longer holds it: a
+  later sighting, or a finding folded into the signal, replaces the evidence, never the stored decision;
 - the image, once the finding's own repository is in the inventory: not listed as missing, answered apart,
   because it may still ship the old package (a patch case does not close on its repository alone);
 - everything else is listed: an unknown repository is a real gap, whatever else of the finding matched.
@@ -152,7 +154,7 @@ def split_unmatched(
         key = _key(value)
         if subject.image and key == subject.image and key not in subject.repositories:
             (images if known else listed).append(value)
-        elif key in subject.ids or key in subject.bare_names:
+        elif key in subject.ids or key in subject.bare_names or (key.isdigit() and key not in subject.repositories):
             continue
         elif not (repository_held and key in subject.repositories):
             listed.append(value)

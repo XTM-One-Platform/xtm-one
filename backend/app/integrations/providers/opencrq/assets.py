@@ -45,6 +45,7 @@ from ._common import (
     _grc_primary_asset_link,
     _one_line,
     _quarantined,
+    _refuse_unless_listed,
     _resolve_tenant,
     _trpc,
     _unscored_wording,
@@ -613,29 +614,171 @@ def _latest_history_entry(history: list[dict]) -> dict:
     )
 
 
-#: Duplicate groups the dedupe answer shows whole; the rest are counted by category only.
+#: Duplicate groups an identifier proves that the dedupe answer writes out; the rest are counted by category only.
 _DEDUPE_SAMPLE = 15
-#: Duplicates listed under one sampled survivor.
+#: Duplicates listed under one of them.
 _DEDUPE_SAMPLE_DUPLICATES = 5
+#: Name-only groups left alone that the answer writes out: their own sample, never hidden by the proven ones.
+_DEDUPE_NAME_ONLY_SAMPLE = 20
+#: Duplicates listed under a name-only group of a plan: a person confirms it is one machine from all of them.
+_DEDUPE_NAME_ONLY_DUPLICATES = 25
+
+
+def _survivor_ids(value: Any) -> tuple[list[str] | None, str | None]:
+    """``(ids, refusal)`` of the ``survivor_ids`` argument; ids are ``None`` only when it was not given.
+
+    Not given merges every proven group and an empty list merges none, so a malformed value is
+    refused, never read as either.
+    """
+    if value is None:
+        return None, None
+    if not isinstance(value, list) or not all(isinstance(i, str) and i.strip() for i in value):
+        return None, (
+            "survivor_ids must be a list of supporting asset UUIDs (an empty list merges nothing; leave it out "
+            "for the default selection). Nothing was sent to OpenCRQ."
+        )
+    return list(dict.fromkeys(i.strip() for i in value)), None
 
 
 def _dedupe_entry(entry: Any) -> str:
-    """``name (id)`` of one asset of a dedupe report; an unnamed asset by its id."""
+    """``name (id)`` of one asset of a dedupe report, with what joined it when told; an unnamed asset by its id."""
     if not isinstance(entry, dict):
         return "unknown asset"
     name = _one_line(str(entry.get("name") or "")) or "unnamed"
-    return f"{name} ({entry.get('id') or 'no id'})"
+    joined = _one_line(entry.get("joinedBy"), 60)
+    return f"{name} ({entry.get('id') or 'no id'}{f', joined by {joined}' if joined else ''})"
 
 
-def _fmt_dedupe(result: Any, dry_run: bool) -> str:
-    """What ``supportingAssets.dedupeAssets`` answered: counts, groups per category and a bounded sample.
+def _dedupe_duplicates(group: dict[str, Any]) -> list[Any]:
+    return list(group.get("duplicates") or [])
 
-    The report can name thousands of assets, so only ``_DEDUPE_SAMPLE`` groups are written out; every
-    group is counted under its survivor's category.
+
+def _dedupe_survivor(group: dict[str, Any]) -> dict[str, Any]:
+    raw = group.get("survivor")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _largest_first(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(groups, key=lambda g: -len(_dedupe_duplicates(g)))
+
+
+def _dedupe_by_category(groups: list[dict[str, Any]]) -> list[str]:
+    by_category: dict[str, list[int]] = {}
+    for group in groups:
+        counts = by_category.setdefault(str(_dedupe_survivor(group).get("categoryId") or "uncategorised"), [0, 0])
+        counts[0] += 1
+        counts[1] += len(_dedupe_duplicates(group))
+    return [f"- {cat}: {g} / {d}" for cat, (g, d) in sorted(by_category.items(), key=lambda kv: -kv[1][1])]
+
+
+def _dedupe_sample_line(group: dict[str, Any]) -> str:
+    duplicates = _dedupe_duplicates(group)
+    listed = ", ".join(_dedupe_entry(d) for d in duplicates[:_DEDUPE_SAMPLE_DUPLICATES])
+    more = len(duplicates) - _DEDUPE_SAMPLE_DUPLICATES
+    return f"- keeps {_dedupe_entry(group.get('survivor'))}, folds {listed}" + (f" and {more} more" if more > 0 else "")
+
+
+def _dedupe_name_only_line(group: dict[str, Any], limit: int | None, also_proven: bool) -> str:
+    """One name-only group, with up to *limit* duplicates (``None``: all of them)."""
+    duplicates = _dedupe_duplicates(group)
+    line = f"- survivor {_dedupe_entry(group.get('survivor'))}; same hostname: " + ", ".join(
+        _dedupe_entry(d) for d in duplicates[:limit]
+    )
+    if limit is not None and len(duplicates) > limit:
+        line += f"; {len(duplicates) - limit} more NOT SHOWN, do not select this group"
+    return line + ("; its id also selects a proven group" if also_proven else "")
+
+
+def _fmt_dedupe(result: Any, dry_run: bool, survivor_ids: list[str] | None = None) -> str:
+    """What ``supportingAssets.dedupeAssets`` answered: what is merged, on what evidence, and what is left alone.
+
+    OpenCRQ lists every group it finds and marks the ones this call merges (``selected``) and the ones
+    only a hostname holds together (``nameOnly``). An older OpenCRQ marks nothing and merges them all.
     """
     if not isinstance(result, dict):
         return "OpenCRQ answered the dedupe with no report."
     report = [g for g in result.get("report") or [] if isinstance(g, dict)]
+    groups = int(result.get("groups") or len(report))
+    merged = int(result.get("assetsMerged") or 0)
+    if (report or merged) and not any("selected" in g for g in report):
+        return _fmt_unmarked_dedupe(result, report, dry_run, survivor_ids)
+    read = int(result.get("assetsRead") or 0)
+    selected = [g for g in report if g.get("selected") is True]
+    folded = {d.get("id") for g in selected for d in _dedupe_duplicates(g) if isinstance(d, dict)}
+    # A name-only group folds the survivors of proven ones: what another selected group folds is no survivor.
+    survivors = {_dedupe_survivor(g).get("id") for g in selected} - folded
+    left = [g for g in report if g.get("selected") is not True]
+    proven, proven_left = (([g for g in part if g.get("nameOnly") is not True]) for part in (selected, left))
+    named, named_left = (([g for g in part if g.get("nameOnly") is True]) for part in (selected, left))
+    proven_ids = {_dedupe_survivor(g).get("id") for g in [*proven, *proven_left]}
+
+    found = f"{groups} duplicate group(s) among {read} supporting asset(s) read"
+    into = f"{merged} duplicate(s) of {len(selected)} group(s) into {len(survivors)} survivor(s)"
+    if dry_run:
+        head = [f"Dry run, nothing changed: {found}; applying would merge {into if selected else 'nothing'}."]
+    elif selected:
+        head = [f"Merged {into}; {found}. Findings and posture are rescored on the survivors."]
+    else:
+        head = [f"Nothing was merged; {found}."]
+    if groups == 0:
+        head[0] += " No duplicate found."
+    if named_left:
+        head.append(
+            f"Left alone: {len(named_left)} group(s) where only the hostname matches, which may be different machines."
+        )
+    if proven_left:
+        head.append(f"Left alone: {len(proven_left)} group(s) an identifier proves that survivor_ids does not name.")
+    chosen = {_dedupe_survivor(g).get("id") for g in selected}
+    unmatched = [i for i in survivor_ids or [] if i not in chosen]
+    if unmatched:
+        head.append(
+            f"{len(unmatched)} of the survivor_ids given selected nothing (no group has it as its survivor now): "
+            + ", ".join(_one_line(i, 80) for i in unmatched)
+            + "."
+        )
+    if selected:
+        head += ["By category, groups merged / duplicates:", *_dedupe_by_category(selected)]
+    parts = ["\n".join(head)]
+
+    def section(title: str, lines: list[str]) -> None:
+        if lines:
+            parts.append(_quarantined(title, "\n".join(lines), "supporting asset names"))
+
+    # What a merge folded on a name alone is listed whole: it is the only record of it.
+    limit = _DEDUPE_NAME_ONLY_DUPLICATES if dry_run else None
+    section(
+        f"{'Would be merged' if dry_run else 'Merged'} on the hostname alone ({len(named)} group(s)):",
+        [_dedupe_name_only_line(g, limit, _dedupe_survivor(g).get("id") in proven_ids) for g in _largest_first(named)],
+    )
+    shown = _largest_first(proven)[:_DEDUPE_SAMPLE]
+    section(
+        f"{'Would be merged' if dry_run else 'Merged'} on an identifier, "
+        f"sample, largest groups first ({len(shown)} of {len(proven)}):",
+        [_dedupe_sample_line(g) for g in shown],
+    )
+    shown = _largest_first(named_left)[:_DEDUPE_NAME_ONLY_SAMPLE]
+    section(
+        f"Left alone, only the hostname matches, largest groups first ({len(shown)} of {len(named_left)}):",
+        [
+            _dedupe_name_only_line(g, _DEDUPE_NAME_ONLY_DUPLICATES, _dedupe_survivor(g).get("id") in proven_ids)
+            for g in shown
+        ],
+    )
+    if named_left:
+        parts.append(
+            "To merge one of them, the user must confirm its assets are one machine. survivor_ids then replaces the "
+            "default selection: name every group to merge, proven ones included, and none that is not shown whole."
+        )
+    if dry_run and selected:
+        same = "" if survivor_ids is None else " and the same survivor_ids"
+        parts.append(f"Check the plan with the user, then call again with dry_run false{same} to merge.")
+    return "\n".join(parts)
+
+
+def _fmt_unmarked_dedupe(
+    result: dict[str, Any], report: list[dict[str, Any]], dry_run: bool, survivor_ids: list[str] | None
+) -> str:
+    """The report of an OpenCRQ that merges every group it lists, a shared hostname being enough."""
     groups = int(result.get("groups") or len(report))
     merged = int(result.get("assetsMerged") or 0)
     read = int(result.get("assetsRead") or 0)
@@ -646,30 +789,28 @@ def _fmt_dedupe(result: Any, dry_run: bool) -> str:
         else f"Merged {merged} duplicate supporting asset(s) into {groups} survivor(s) among {read} read. "
         "Findings and posture are rescored on the survivors."
     )
-    if not report:
-        return head + (" No duplicate found." if groups == 0 else "")
-    by_category: dict[str, list[int]] = {}
-    for group in report:
-        raw = group.get("survivor")
-        survivor: dict[str, Any] = raw if isinstance(raw, dict) else {}
-        counts = by_category.setdefault(str(survivor.get("categoryId") or "uncategorised"), [0, 0])
-        counts[0] += 1
-        counts[1] += len(group.get("duplicates") or [])
-    counted = ["By category (groups / duplicates):"]
-    counted += [f"- {cat}: {g} / {d}" for cat, (g, d) in sorted(by_category.items(), key=lambda kv: -kv[1][1])]
-    shown = sorted(report, key=lambda g: -len(g.get("duplicates") or []))[:_DEDUPE_SAMPLE]
-    counted.append(f"Sample, largest groups first ({len(shown)} of {len(report)}):")
-    lines: list[str] = []
-    for group in shown:
-        duplicates = [d for d in group.get("duplicates") or []]
-        listed = ", ".join(_dedupe_entry(d) for d in duplicates[:_DEDUPE_SAMPLE_DUPLICATES])
-        more = len(duplicates) - _DEDUPE_SAMPLE_DUPLICATES
-        lines.append(
-            f"- keeps {_dedupe_entry(group.get('survivor'))}, folds {listed}"
-            + (f" and {more} more" if more > 0 else "")
+    shown = _largest_first(report)[:_DEDUPE_SAMPLE]
+    counted = [
+        head,
+        "By category (groups / duplicates):",
+        *_dedupe_by_category(report),
+        f"Sample, largest groups first ({len(shown)} of {len(report)}):",
+    ]
+    notes = [
+        "This OpenCRQ version also merges groups that share only a hostname, and does not say which ones.",
+    ]
+    if survivor_ids is not None:
+        # The manifest listed the field and the answer shows it was not applied (an instance mid-upgrade).
+        notes.append(
+            "survivor_ids was NOT applied: this plan is not the one asked for, do not merge from it."
+            if dry_run
+            else "survivor_ids was NOT applied: every group was merged. Tell the user."
         )
-    note = "Check the sample with the user, then call again with dry_run false to merge." if dry_run else ""
-    return _quarantined(head + "\n" + "\n".join(counted), "\n".join(lines), "supporting asset names", note)
+    elif dry_run:
+        notes.append("Check the sample with the user, then call again with dry_run false to merge.")
+    return _quarantined(
+        "\n".join(counted), "\n".join(_dedupe_sample_line(g) for g in shown), "supporting asset names", *notes
+    )
 
 
 def _evidence_reset_refusal(evidence_id: str, detail: dict) -> str | None:
@@ -1297,9 +1438,20 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             return err
         return f"Deleted {len(ids)} supporting asset(s)."
 
-    async def dedupe_opencrq_supporting_assets(dry_run: Any = None, tenant_id: str = "") -> str:
+    async def dedupe_opencrq_supporting_assets(
+        dry_run: Any = None, survivor_ids: Any = None, tenant_id: str = ""
+    ) -> str:
         if not isinstance(dry_run, bool):
             return "dry_run is required: true to read the plan, false to merge (run true first)."
+        ids, refusal = _survivor_ids(survivor_ids)
+        if refusal:
+            return refusal
+        payload: dict[str, Any] = {"dryRun": dry_run}
+        if ids is not None:
+            # An OpenCRQ that does not know the field drops it and merges every group.
+            if err := await _refuse_unless_listed(headers, "supportingAssets.dedupeAssets", "survivorIds"):
+                return err
+            payload["survivorIds"] = ids
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
@@ -1310,14 +1462,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 headers,
                 "supportingAssets.dedupeAssets",
                 "dedupe supporting assets",
-                input={"dryRun": dry_run},
+                input=payload,
                 mutation=True,
                 tenant_id=tenant,
                 client=client,
             )
         if err:
             return err
-        return _fmt_dedupe(result, dry_run)
+        return _fmt_dedupe(result, dry_run, ids)
 
     async def list_opencrq_asset_dependencies(
         supporting_asset_id: str = "",
@@ -2647,10 +2799,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             name="dedupe_opencrq_supporting_assets",
             description=(
                 "Fold the OpenCRQ tenant's duplicate supporting assets: OpenCRQ re-runs its identity "
-                "matching over every observation and merges each group into its oldest "
-                "connector-observed asset (findings, evidences and links move to it). Run with "
-                "dry_run true first: it answers the groups per category and a sample, nothing "
-                "changed. dry_run false merges and cannot be undone: confirm the plan with the user first."
+                "matching over every observation and merges each group an identifier proves into its "
+                "oldest connector-observed asset (findings, evidences and links move to it). A group "
+                "where only the hostname matches is listed and left alone unless survivor_ids names it. "
+                "Run with dry_run true first: it answers the plan, nothing changed. dry_run false merges "
+                "and cannot be undone: confirm the plan with the user first."
             ),
             input_schema={
                 "type": "object",
@@ -2659,9 +2812,22 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                         "type": "boolean",
                         "description": "true: the plan only. false: merge.",
                     },
+                    "survivor_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Survivor ids of the groups to merge, from the dry run. Replaces the default "
+                            "selection: every group not named is left alone, [] merges nothing. An id selects "
+                            "every group it survives, proven and hostname-only. Name a hostname-only group "
+                            "only once the user confirmed it is one machine. A group can grow after a sync: "
+                            "repeat the dry run with the same survivor_ids just before merging."
+                        ),
+                    },
                     **_tenant_prop,
                 },
                 "required": ["dry_run"],
+                # A misspelled survivor_ids must not fall back to the default selection.
+                "additionalProperties": False,
             },
             source=_SOURCE,
         ),

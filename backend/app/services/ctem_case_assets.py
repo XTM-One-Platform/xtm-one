@@ -1034,12 +1034,19 @@ async def _signal_names_by_case(
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_primary_assets import decision_assets
-    from app.services.ctem_signals import finding_ref_id
+    from app.services.ctem_case_devices import listed_assets
+    from app.services.ctem_object_references import reference_evidence
 
     rows = (
         await db.execute(
-            select(CtemCase.id, CtemCase.vertical, CtemSignal.subject_kind, CtemSignal.subject_ref, CtemSignal.decision)
+            select(
+                CtemCase.id,
+                CtemCase.vertical,
+                CtemSignal.subject_kind,
+                CtemSignal.subject_ref,
+                CtemSignal.decision,
+                reference_evidence(),
+            )
             .join(CtemCaseIssue, CtemCaseIssue.case_id == CtemCase.id)
             .join(
                 CtemSignal,
@@ -1054,11 +1061,8 @@ async def _signal_names_by_case(
     ).all()
     names_by_case: dict[str, list[str]] = {}
     verticals: dict[str, str] = {}
-    for case_id, vertical, kind, ref, decision in rows:
-        # #4418: an OpenAEV finding id is never an asset name of the case.
-        own = (ref,) if kind == "asset" and ref and not finding_ref_id(ref) else ()
-        names = [*own, *decision_assets(decision or {})]
-        names_by_case.setdefault(str(case_id), []).extend(names)
+    for case_id, vertical, kind, ref, decision, evidence in rows:
+        names_by_case.setdefault(str(case_id), []).extend(listed_assets(kind, ref, decision, evidence))
         verticals[str(case_id)] = str(vertical or "cyber")
     return names_by_case, verticals
 

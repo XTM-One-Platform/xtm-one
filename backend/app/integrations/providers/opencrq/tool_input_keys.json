@@ -238,9 +238,12 @@
         "supportingAssets.dedupeAssets"
       ],
       "fields": [
-        "dryRun"
+        "dryRun",
+        "survivorIds"
       ],
-      "conditional": [],
+      "conditional": [
+        "survivorIds"
+      ],
       "closed": true
     }
   ],

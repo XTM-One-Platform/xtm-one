@@ -1556,6 +1556,7 @@ order:
      `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
      that settles nothing, and a row whose evidence names no integration is
      flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
+     (nor any other OpenAEV reference, #6699: `ctem_object_references.object_reference`)
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

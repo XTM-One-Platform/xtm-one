@@ -6031,6 +6031,8 @@ def inventory_additions(profile: Any, rows: list[Any]) -> dict[str, list[Any]]:
     party, code) is not an inventory row: it is left out. Only ``to_validate``
     signals count.
     """
+    from app.services import ctem_object_references as references
+
     have_assets = {gate.stable_key(a.name) for a in profile.assets_exposure}
     have_products = {e.product.strip().lower() for e in profile.software}
     have_domains = {d.lower() for d in profile.owned_domains}
@@ -6041,8 +6043,12 @@ def inventory_additions(profile: Any, rows: list[Any]) -> dict[str, list[Any]]:
         if row.state != "to_validate":
             continue
         if row.subject_kind == "asset":
-            # #4418: an OpenAEV finding id is no inventory asset.
-            key = "" if signals.finding_ref_id(row.subject_ref) else gate.stable_key(row.subject_ref)[:200]
+            # #4418, #6699: an OpenAEV reference is no inventory asset; the host an OpenAEV asset names is.
+            name = row.subject_ref
+            if references.object_reference(name):
+                asset = references.is_asset_reference("asset", name)
+                name = next(iter(references.evidence_names(name, row.evidence)), "") if asset else ""
+            key = gate.stable_key(name)[:200]
             if key and key not in have_assets:
                 have_assets.add(key)
                 assets.append(key)
