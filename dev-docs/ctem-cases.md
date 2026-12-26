@@ -379,13 +379,20 @@ what the loop waits on are read beside the other details, never after them (#630
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
 An upgrade case counts its own assets (#4871): the totals read the assets its
-signals name (`inventory_scope` `case`), the other assets running the product
+signals name and the ones their gate decision proved (`inventory_scope` `case`;
+`ctem_case_versions.case_members`, the list the page shows and the "version not
+read" marker checks, #6705), the other assets running the product
 are `same_product_elsewhere` (count, ids, names), never counted; when the
 signals name no asset the read stays product-wide (`inventory_scope`
 `product`) and the card says so. Per asset only its newest reading counts; each
 row names its assets (`asset_names`), and an asset whose older reading by
 another source lists another version is named in `disagreements` with both
 sources and dates, shown on the card and never counted below the fix.
+A decision keeps ten links at most (`ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT`)
+and a signal lists 1,000 assets at most, so a case can reach more assets than it
+lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
+assets, and it closes on the inventory only when every asset running the product
+is on the fix (`product_on_fixed`, served for such a case alone).
 
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
