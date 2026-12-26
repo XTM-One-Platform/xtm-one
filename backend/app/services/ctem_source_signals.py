@@ -75,4 +75,5 @@ def signal_of(issue: rules.SourceIssue, fix: rules.Remediation) -> SignalInput |
         evidence=evidence,
         # The same CVE on two products is two fixes, so two signals (one per case key).
         dedupe_key=default_dedupe_key(path, issue.source, f"{issue.external_id}|{fix.key}", SUBJECT_KIND, ref),
+        whole_device_list=True,
     )

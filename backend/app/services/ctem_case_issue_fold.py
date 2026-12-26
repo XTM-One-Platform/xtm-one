@@ -165,6 +165,27 @@ def join_identity(signal: Any) -> tuple[Any, ...] | None:
     return member_identity(signal) or advisory_identity(signal)
 
 
+def unmatched_devices(signal: Any) -> frozenset[str]:
+    """The devices *signal* names that its decision matched to no inventory asset, case folded (#6739, pure).
+
+    :func:`member_identity` compares the matched assets alone: two signals on two devices the inventory lacks have the
+    same one, and folding them would take one device from the case. A decision that recorded no match reads the evidence.
+    None for a signal that carries a device id: :func:`member_identity` compares that id, whatever name it goes by.
+    """
+    from app.services.ctem_case_signal_devices import device_of
+    from app.services.ctem_primary_assets import decision_unmatched_assets
+    from app.services.ctem_settled_devices import named_devices
+
+    if device_of(signal):
+        return frozenset()
+    held = getattr(signal, "decision", None)
+    decision: dict[str, Any] = held if isinstance(held, dict) else {}
+    if isinstance(decision.get("reconcile"), dict):
+        return frozenset(a.casefold() for a in decision_unmatched_assets(decision, signal))
+    kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
+    return frozenset(named_devices(kind, ref, getattr(signal, "evidence", None)).names)
+
+
 def _member_join(case_id: Any, *, open_only: bool) -> Any:
     clause = (
         (CtemCaseIssue.case_id == case_id)
@@ -191,7 +212,8 @@ async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.U
     )
     if signal.id is not None:
         query = query.where(CtemSignal.id != signal.id)
-    rows = list((await db.execute(query)).scalars())
+    unmatched = unmatched_devices(signal)
+    rows = [row for row in (await db.execute(query)).scalars() if unmatched_devices(row) == unmatched]
     names = member_identity(signal)
     if names is None:
         return next((row for row in rows if join_identity(row) == identity), None)
@@ -384,12 +406,12 @@ async def repair_duplicate_members(
                 .where(CtemSignal.organization_id == organization_id)
             )
         ).all()
-        groups: dict[Identity, list[tuple[CtemCaseIssue, CtemSignal]]] = defaultdict(list)
+        groups: dict[tuple[Any, ...], list[tuple[CtemCaseIssue, CtemSignal]]] = defaultdict(list)
         devices = await _devices_of(db, organization_id, (signal for _issue, signal in found))
         for issue, signal in found:
             identity = member_identity(signal, devices)
             if identity is not None:
-                groups[identity].append((issue, signal))
+                groups[(*identity, unmatched_devices(signal))].append((issue, signal))
         removed: list[tuple[CtemCaseIssue, CtemSignal, int]] = []
         for group in groups.values():
             if len(group) < 2:
