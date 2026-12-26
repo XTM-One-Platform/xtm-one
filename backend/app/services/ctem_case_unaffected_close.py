@@ -143,7 +143,11 @@ def member_verdict(
     status = row.get("status")
     if status == "fixed":
         line = f"{name}: not affected, on the fix; {seen_text}{tail}"
-        return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(row.get("products_read_at")))
+        # #6721: a reading dated by its sync says nothing newer than the device's last contact, as in the case's table.
+        read_at, contact = _aware(row.get("products_read_at")), _aware(row.get("contact_at"))
+        if read_at and contact:
+            read_at = min(read_at, contact)
+        return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at)
     # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
     if row.get("moved_past"):
@@ -591,6 +595,7 @@ async def decide_case(
     rows = await read_case_rows(db, case, signals, named)
     ids = [str(r["asset_id"]) for r in rows if r.get("asset_id")]
     seen = await _last_seen(db, ids)
+    contacts = {asset_id: at for asset_id, (_source, at) in seen.items()}
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals, named))
@@ -600,7 +605,12 @@ async def decide_case(
     rows = fold_open_at_source(rows, open_at)
     moved = await _moved_past(db, case, signals, rows, named)
     rows = [
-        {**r, "settled_by_current": settled.get(key), "moved_past": key in moved}
+        {
+            **r,
+            "settled_by_current": settled.get(key),
+            "moved_past": key in moved,
+            "contact_at": contacts.get(str(r.get("asset_id") or "")),
+        }
         for r in rows
         for key in (asset_key(r.get("name")),)
     ]
