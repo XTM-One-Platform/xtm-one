@@ -14,7 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from fastapi import Response
+from fastapi import HTTPException, Response
 from sqlalchemy import func, select
 
 from app.api.v1 import ctem_cases as api
@@ -23,13 +23,19 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
-from app.models.organization_asset_record import OrganizationAssetRecord
+from app.models.organization_asset_record import (
+    OrganizationAssetGroup,
+    OrganizationAssetGroupMember,
+    OrganizationAssetRecord,
+)
 from app.models.user import User
 from app.services import ctem_case_issue_fold as fold
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_case_unaffected_close as close
+from app.services import ctem_cases_store as store
+from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import CVE, NOW, _alone, _case
@@ -165,6 +171,32 @@ class World:
         out: dict[str, Any] = await api.get_ctem_case(self.case_id, Response(), self.session, user)
         return out
 
+    async def group(self, *assets: str) -> uuid.UUID:
+        """An asset group holding every record of *assets*."""
+        group = OrganizationAssetGroup(
+            organization_id=self.org, source="manual", external_id=uuid.uuid4().hex, name="Lab", name_key="lab"
+        )
+        self.session.add(group)
+        await self.session.flush()
+        wanted = [uuid.UUID(a) for a in assets]
+        found = select(OrganizationAssetRecord.id).where(OrganizationAssetRecord.asset_id.in_(wanted))
+        for record_id in (await self.session.scalars(found)).all():
+            self.session.add(OrganizationAssetGroupMember(group_id=group.id, record_id=record_id))
+        await self.session.commit()
+        return group.id
+
+    async def lists(self, *, asset: str | None = None, group: uuid.UUID | None = None, name: str | None = None) -> bool:
+        """Whether the case list of one asset, of an asset group or of a name holds the case."""
+        self.session.expire_all()
+        assets = None
+        if asset or group:
+            asset_id = uuid.UUID(asset) if asset else None
+            assets = await api._inventory_assets(self.session, self.org, asset_id=asset_id, group_id=group)
+        cases = await store.list_cases(self.session, organization_id=self.org, vertical="cyber")
+        view = await view_of.viewer_view(self.session, str(self.admin), "cyber")
+        rows, _counts = view_of.list_for_viewer(cases, view, assets=assets, asset=name, open_only=True)
+        return [r["id"] for r in rows] == [str(self.case_id)]
+
 
 @pytest.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
@@ -280,6 +312,42 @@ async def test_the_ambiguous_row_stays_while_one_signal_did_not_resolve(world: W
     rows = _rows(page)
     assert set(rows) == {first, None} and rows[None]["ambiguous"]
     assert page["asset_count"] == page["owner_basis"]["affected"] == page["asset_table"]["total"] == 2
+
+
+async def test_the_open_cases_of_an_asset_are_found_by_its_id(world: World) -> None:
+    """Two devices of the case and a third of their name it is not about, each on its own page and in its group."""
+    first, second = await world.asset(HOST, "d1"), await world.asset(HOST, "d2")
+    third = await world.asset(HOST, "d3")
+    await world.join("d1")
+    await world.join("d2")
+    assert [await world.lists(asset=a) for a in (first, second, third)] == [True, True, False]
+    assert [await world.lists(group=await world.group(a)) for a in (first, third)] == [True, False]
+    assert await world.lists(name=f" {HOST.upper()} "), "a name answers for every device that has it"
+    assert await world.lists(name=f"{HOST} ({first[:8]})") and not await world.lists(name="another-host")
+
+
+async def test_one_device_of_a_shared_name_lists_its_case_alone(world: World) -> None:
+    """Nothing tells the names apart in the case: only the id says which of the two it is about."""
+    first, second = await world.asset(HOST, "d1"), await world.asset(HOST, "d2")
+    await world.join("d1")
+    assert (await world.lists(asset=first), await world.lists(asset=second)) == (True, False)
+
+
+async def test_the_open_case_of_a_renamed_device_is_on_its_own_asset(world: World) -> None:
+    held, other = await world.asset("old-name", "d2"), await world.asset("new-name", "i9", source="intune")
+    await world.join("d2", "new-name")
+    assert (await world.lists(asset=held), await world.lists(asset=other)) == (True, False)
+    assert await world.lists(group=await world.group(held)) and not await world.lists(group=await world.group(other))
+
+
+async def test_a_case_that_carries_no_asset_id_is_found_by_the_name(world: World) -> None:
+    """One asset of the name, or a device the inventory does not hold: the name is all there is."""
+    only = await world.asset("srv-1", "d1")
+    await world.join("d1", "srv-1")
+    assert await world.lists(asset=only)
+    with pytest.raises(HTTPException) as unknown:
+        await world.lists(asset=str(world.case_id))
+    assert unknown.value.status_code == 404
 
 
 async def _stored_fold(world: World, *, member_open: bool = True) -> tuple[CtemSignal, CtemSignal]:

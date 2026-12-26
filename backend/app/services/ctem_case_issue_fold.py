@@ -63,7 +63,7 @@ MEMBER_EVENT_KINDS: tuple[str, ...] = ("signal", "issue_closed", "issue_reopened
 #: The decision key naming the member a joining signal folded into.
 FOLDED_INTO = "folded_into_member"
 #: What the history of a case says of an issue :func:`split_devices` added.
-SPLIT_REASON = "its own device, listed until now under another of the same name (#6688)"
+SPLIT_REASON = "its own device, listed until now under another of the same name"
 #: The evidence key of the source's own id of the entry (repository, branch, image) a finding sits on (#6580).
 SOURCE_ENTRY_EVIDENCE = "source_entry"
 #: The decision key set (ISO 8601) on a case signal its source closed, removed when the source reopens it (#6580).

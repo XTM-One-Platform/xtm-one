@@ -153,7 +153,9 @@ computer are one issue, two computers of one name are two. An id the inventory d
 and its ambiguous name is never settled. When the inventory cannot be read, the page falls back to the names and the
 close pass closes nothing. The assets of a case that share a name are listed as `name (first 8 of the asset id)`;
 an issue carries `asset_ids` (name to asset) and each row of the asset table a unique `key`. In the table, a finding
-that has an asset never joins, by its name, the row of another asset nor an ambiguous one.
+that has an asset never joins, by its name, the row of another asset nor an ambiguous one. The open cases of an
+asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
+carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
 `split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
 cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
