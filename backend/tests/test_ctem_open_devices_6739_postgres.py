@@ -256,6 +256,13 @@ def test_a_member_is_the_same_only_on_the_same_devices() -> None:
     # The inventory matched them: the identity compares the assets, whatever each source writes.
     assert fold.unmatched_devices(signal("lap-b", reconcile={"assets": ["LAP-B.corp.example"]})) == frozenset()
     assert fold.unmatched_devices(signal("x", reconcile={"assets": [], "unmatched_assets": ["x"]})) == {"x"}
+    # A device id settles the device (#6688): the name it goes by never sets two of its signals apart.
+    known = [signal("id-1", name, reconcile={"unmatched_assets": [name]}) for name in ("lap-b", "lap-b-old")]
+    for row in known:
+        row.source_provider, row.source_external_id = "crowdstrike", "id-1:finding"
+        row.evidence = {**row.evidence, "cve_id": CVE}
+    held = [(fold.member_identity(row, {}), fold.unmatched_devices(row)) for row in known]
+    assert held[0] == held[1] == (("crowdstrike", (CVE,), ("device:id-1",)), frozenset())
 
 
 def test_the_running_versions_of_a_sighting_of_some_devices_are_not_taken() -> None:

@@ -2511,7 +2511,7 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
     | the custom webhook sources | names no device |
 
   - every other caller records a signal whose subject is the asset, the identity, the supplier or the threat: it never changes device.
-- A signal joining a case folds into an open member only when both name the same devices, those the inventory lacks included (`ctem_case_issue_fold.unmatched_devices`, #6739).
+- A signal joining a case folds into an open member only when both name the same devices, those the inventory lacks included (`ctem_case_issue_fold.unmatched_devices`, #6739). A signal that carries a device id is compared by that id, never by the name (#6688).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
   - A row the case settled on an inventory asset is compared by that asset, never by the name the case gives it (`devices_covered(pinned=)`, #6688): `macbook-pro (aaaa1111)` is no inventory name, and the name of a renamed device may be another asset's.
 
