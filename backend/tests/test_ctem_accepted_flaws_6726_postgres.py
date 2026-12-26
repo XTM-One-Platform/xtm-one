@@ -329,6 +329,32 @@ async def test_a_flaw_its_source_closed_still_merges(world: Any, recorded: bool)
     assert await world.count(CtemCase) == 2
 
 
+@pytest.mark.parametrize(
+    ("cve", "said"),
+    [(B, B), (A, None), (None, "open issues that name no flaw .1.")],
+    ids=["other", "covered", "no signal"],
+)
+async def test_an_open_issue_is_judged_on_its_signal_wherever_it_is(
+    world: Any, cve: str | None, said: str | None
+) -> None:
+    """The signal of a member may be in no case: it still names the flaw, never its internal id."""
+    accepted = await devices._accept(world, "srv-a")
+    other = await _duplicate(world, A, "srv-a")
+    async with world.sessions() as session:
+        session.add(CtemCaseIssue(case_id=other, source="opencti", external_id="late", open=True))
+        if cve:
+            loose = world.signal("srv-a", cve=cve, evidence={"source_issue": "opencti:late"})
+            loose.source_provider, loose.source_external_id = "opencti", "late"
+            session.add(loose)
+        await session.commit()
+    if said is None:
+        await _merge(world, accepted, other)
+        return
+    with pytest.raises(rules.CaseRuleError, match=said) as refused:
+        await _merge(world, accepted, other)
+    assert "opencti:late" not in str(refused.value)
+
+
 async def test_a_merge_waits_for_the_inventory(world: Any) -> None:
     accepted, other = await devices._accept(world, "srv-a"), await _duplicate(world, A, "lap-c")
     world.unreadable = True

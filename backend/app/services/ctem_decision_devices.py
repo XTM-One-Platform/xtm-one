@@ -444,11 +444,20 @@ async def merge_refusal(db: AsyncSession, target: Any, sources: Sequence[Any], *
             continue
         asked.append(signal)
         outside += signal_outside(flaws, signal)
-    outside += [
-        ref
-        for (case, ref), is_open in state.items()
-        if is_open and (case, ref) not in told and ref not in flaws.members
-    ]
+    untold = {ref for (case, ref), is_open in state.items() if is_open and (case, ref) not in told} - flaws.members
+    if untold:
+        # The signal of an issue may be in no case, or in another one: it still says which flaw this is.
+        recorded = select(CtemSignal).where(
+            CtemSignal.organization_id == target.organization_id,
+            CtemSignal.source_provider.in_({ref.partition(":")[0] for ref in untold}),
+            CtemSignal.source_external_id.in_({ref.partition(":")[2] for ref in untold}),
+        )
+        for signal in (await db.execute(recorded)).scalars():
+            if (ref := source_issue_of(signal)) in untold:
+                told.add((None, ref))
+                asked.append(signal)
+                outside += signal_outside(flaws, signal)
+    unnamed = sum((None, ref) not in told for ref in untold)
     devices: list[str] = []
     members = (await case_members(db, [target])).get(target.id, [])
     members = [m for m in members if (m.cves & flaws.cves) or m.about in flaws.subjects]
@@ -468,12 +477,13 @@ async def merge_refusal(db: AsyncSession, target: Any, sources: Sequence[Any], *
         if covered is None:
             return "The case to keep is accepted as a risk, and the inventory could not be read. Try again later."
         devices += [name for name, by in covered.items() if not by]
-    if not outside and not devices:
+    if not outside and not devices and not unnamed:
         return ""
     what = "; ".join(
         part
         for part in (
             f"open flaws {_some(outside)}" if outside else "",
+            f"open issues that name no flaw ({unnamed})" if unnamed else "",
             f"devices {_some(devices)}" if devices else "",
         )
         if part
