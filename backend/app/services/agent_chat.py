@@ -1853,6 +1853,16 @@ def bound_messaging_platforms(agent: Agent) -> set[str]:
     return integrations | bots
 
 
+#: The stop reason of a turn that paused for approval with no channel to answer it.
+#: Its text is the approval prompt, not an answer: the output contract must not judge it.
+APPROVAL_PAUSE_STOP_REASON = "approval_pause"
+
+
+def answer_is_judged(response: Any) -> bool:
+    """Whether the output contract judges *response*'s text as the turn's answer."""
+    return response.stop_reason != APPROVAL_PAUSE_STOP_REASON
+
+
 async def _reprompt_for_schema(
     loop_kwargs: dict[str, Any],
     structured_output: dict[str, Any] | None,
@@ -1866,7 +1876,7 @@ async def _reprompt_for_schema(
     and the error list, and answers again; the call is counted in the turn's
     trace like the mandatory-transfer routing call.
     """
-    from app.tools.agent_loop import _resolve_effective_max_tokens
+    from app.tools.agent_loop import _resolve_effective_max_tokens, close_open_tool_calls
 
     llm = loop_kwargs["llm"]
     model = loop_kwargs.get("model")
@@ -1878,7 +1888,7 @@ async def _reprompt_for_schema(
         extra["reasoning_effort"] = loop_kwargs["reasoning_effort"]
     retry = await llm.chat(
         messages=[
-            *loop_kwargs["messages"],
+            *close_open_tool_calls(loop_kwargs["messages"]),
             ChatMessage(role="assistant", content=answer),
             ChatMessage(role="user", content=corrective),
         ],
@@ -8594,6 +8604,7 @@ async def run_agent_chat(
                 response = _ChatApprovalResp(
                     content=no_approval_channel_message(_hitl),
                     tool_calls=None,
+                    stop_reason=APPROVAL_PAUSE_STOP_REASON,
                     # Required on ChatResponse and easy to miss here: without it
                     # this handler raises instead of delivering the message it
                     # exists to deliver, so the client that cannot collect an
@@ -8807,7 +8818,7 @@ async def run_agent_chat(
                 # The apology or the forced synthesis's timeout notice, not an
                 # answer the agent finished: a later run may get one.
                 _eval_degraded.append({"kind": DEGRADED_TIMED_OUT, "stop_reason": response.stop_reason})
-            if response.content and not answer_cut_by_budget(response):
+            if response.content and not answer_cut_by_budget(response) and answer_is_judged(response):
                 from app.services.structured_output import (
                     SCHEMA_VIOLATION_STOP_REASON,
                     deliver_json_answer_with_contract,

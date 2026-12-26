@@ -708,6 +708,31 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
     return resolve_provider_answer_budget(llm, model)
 
 
+def close_open_tool_calls(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Close each open tool call with a "not run" result (#6432).
+
+    A provider rejects a tool call that has no result right after its message,
+    and a loop exit can leave one open. Returns a new list; the input is unchanged.
+    """
+    from app.llm.base import ChatMessage
+
+    answered = {m.tool_call_id for m in messages if m.role == "tool" and m.tool_call_id}
+    closed: list[ChatMessage] = []
+    for message in messages:
+        closed.append(message)
+        for call in message.tool_calls or []:
+            if call.id not in answered:
+                closed.append(
+                    ChatMessage(
+                        role="tool",
+                        content=f"The {call.name} call was not run: the turn ended before its result.",
+                        tool_call_id=call.id,
+                        name=call.name,
+                    )
+                )
+    return closed
+
+
 # ---------------------------------------------------------------------------
 # Tool count cap
 #

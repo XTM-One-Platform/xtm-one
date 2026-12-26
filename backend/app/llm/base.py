@@ -1683,6 +1683,9 @@ class ChatResponse:
             * ``"degenerate_repetition"`` — set by the agentic runtime when
               the answer turned into a repetition loop and the run ended on
               the guard's notice. Not a completed answer.
+            * ``"approval_pause"`` — set by the agentic runtime when a chat turn pauses for
+              approval with no channel to answer it. Its text is the approval prompt, not an
+              answer, and the output contract does not judge it. Not a completed answer.
             * ``"cancelled"`` / ``"timeout"`` — runtime aborts.
 
         pending_task_ids: Background task ids still in flight when
