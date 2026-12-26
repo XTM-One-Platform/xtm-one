@@ -122,7 +122,7 @@ def test_an_open_false_case_no_longer_holds_once_the_sync_observed_the_repositor
         hosts={},
         now=NOW,
         stale_days=THRESHOLD,
-        record_sources=staleness.CODE_REPOSITORY_SOURCES,
+        record_sources=code.SOURCES,
     )
     assert not verdict.holds and verdict.reason == rescope.SEEN_AGAIN
 
@@ -136,7 +136,7 @@ def test_the_pass_close_leaves_other_sources_to_an_explicit_rescope() -> None:
         hosts={},
         now=NOW,
         stale_days=THRESHOLD,
-        record_sources=staleness.CODE_REPOSITORY_SOURCES,
+        record_sources=code.SOURCES,
     )
     assert verdict.holds and verdict.reason == rescope.NO_RULE
     host = SimpleNamespace(
@@ -152,7 +152,7 @@ def test_the_pass_close_leaves_other_sources_to_an_explicit_rescope() -> None:
         hosts={"www.acme.io": SimpleNamespace(last_seen_at=NOW)},
         now=NOW,
         stale_days=THRESHOLD,
-        record_sources=staleness.CODE_REPOSITORY_SOURCES,
+        record_sources=code.SOURCES,
     ).holds
 
 
