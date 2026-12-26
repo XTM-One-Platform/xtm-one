@@ -885,6 +885,8 @@ class WorkItemAnswer(BaseModel):
     text: str | None = None
     # The review date of an accept-risk answer on a CTEM remediation decision; text is its reason (#5174).
     accepted_until: datetime | None = None
+    # The person says the accepted risk has no end date (#6744); never with accepted_until.
+    no_end_date: bool = False
 
 
 @router.post("/{work_item_id}/answer")
@@ -904,6 +906,7 @@ async def answer_work_item(
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
             writer=person_writer(is_admin=user.is_admin, user_id=user.id),
             accepted_until=body.accepted_until,
+            no_end_date=body.no_end_date,
             # A person's card answer: an accept-risk option records the acceptance (#5174).
             from_card=True,
         )

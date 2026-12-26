@@ -159,6 +159,7 @@ async def read_decided(
     signal brings covers nothing. The devices are compared last, only when nothing else sends the signal on.
     """
     from app.services import ctem_accepted_device as acceptances
+    from app.services import ctem_accepted_risks as ledger
     from app.services import ctem_case_loop as loop
     from app.services.ctem_decision_devices import Decision, Reading, compares_devices, coverage
     from app.services.ctem_settled_relevance import closes_for_key
@@ -187,7 +188,7 @@ async def read_decided(
     if not decisions:
         return Reading()
     fix = loop.fix_of(signal)
-    accepted = await acceptances.acceptances_of(db, signal, fix, vertical=vertical, now=now)
+    accepted = await ledger.decisions_on(db, signal, vertical=vertical, now=now)
     return await coverage(db, signal, [*decisions, *accepted], acceptances.signal_sides(signal, fix)[1])
 
 
@@ -222,7 +223,7 @@ def write_decided(signal: Any, reading: Reading, now: datetime) -> None:
 
 def case_names(decisions: Iterable[Decision]) -> str:
     """The case ids of *decisions*, as a reason names them (pure)."""
-    return ", ".join(dict.fromkeys(str(d.case.id) for d in decisions))
+    return ", ".join(dict.fromkeys(str(d.case.id) for d in decisions if d.case.id is not None))
 
 
 def fact_params(reading: Reading) -> dict[str, Any]:
@@ -257,7 +258,9 @@ async def hold_on_decided(db: AsyncSession, signal: Any, *, vertical: str, keys:
         return reading.held[0].case
     write_decided(signal, reading, now)
     for held in reading.held:
-        note = acceptances.MEMBER_SIGHTING_NOTE if held.accepted else SIGHTING_NOTE
+        if held.case.id is None:
+            continue  # An accepted risk of no case.
+        note = acceptances.SIGHTING_NOTE if held.accepted else SIGHTING_NOTE
         db.add(sighting_event(held.case, signal, note, now, accepted=held.accepted))
     return reading.held[0].case
 

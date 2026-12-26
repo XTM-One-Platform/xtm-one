@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read again once.
+"""#6685, #6703, #6744: the signals held on a closed case or by an accepted risk, read again when that may have changed.
 
-They were held ``settled_not_relevant``, ``decided_no_new_fact``, or ``accepted_risk`` on a case (an acceptance of the
-organization policy names no case and is not read).
+Two kinds: those held ``settled_not_relevant``, ``decided_no_new_fact`` or ``accepted_risk`` before the devices were
+compared, once; and those an accepted risk holds, each time an entry ends, reaches its date or covers less
+(:func:`accepted_due`).
 
 No other pass takes these holds: only a new sighting decided them again, and a watchlist signal not seen for the
 retention window is deleted. :func:`recheck_settled_holds` reads each one again with
 :func:`app.services.ctem_settled_relevance.read_hold`, or for a person's decision with
-:func:`app.services.ctem_accepted_device.read_accepted` then :func:`app.services.ctem_decided_hold.read_decided`:
+:func:`app.services.ctem_accepted_risks.covering` then :func:`app.services.ctem_decided_hold.read_decided`:
 
 - held for a device no close or acceptance covered: it goes back through the scope gate, and the case sweep opens or
   joins its case. At most :data:`OPEN_MAX` signals a run, so a run leads to that many new cases at most; several
@@ -32,13 +33,16 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
+from app.models.ctem_accepted_risk import CtemAcceptedRisk
+from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services import ctem_member_devices as members
 from app.services import ctem_scope_gate_store as store
 from app.services.ctem_settled_relevance import HOLD_RULE, read_hold, write_hold
 
 logger = logging.getLogger(__name__)
 
+#: The reasons of a signal an accepted risk holds.
+_ACCEPTED_CODES = frozenset({"accepted_risk", "accepted_same_devices", "accepted_no_new_fact"})
 #: The holds one run reads at most.
 READ_BATCH = 200
 #: The signals one run sends back to the gate at most.
@@ -69,6 +73,7 @@ def settled_holds_select(at: datetime, size: int) -> Any:
 async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
     from app.services import ctem_accepted_device as accepted
+    from app.services import ctem_accepted_risks as ledger
     from app.services import ctem_case_loop as loop
     from app.services import ctem_decided_hold as decided
 
@@ -81,7 +86,7 @@ async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
         if settled.held:
             write_hold(row, settled, at)
         return "held"
-    acceptance = await accepted.read_accepted(db, row, fix, vertical="cyber", now=at)
+    acceptance = await ledger.covering(db, row, vertical="cyber", now=at)
     if acceptance.held and not acceptance.unread:
         await accepted.write_accepted(db, row, acceptance, at)
         return "held"
@@ -91,7 +96,30 @@ async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     if decision.held:
         decided.write_decided(row, decision, at)
         return "held"
+    if (row.decision or {}).get("reason_code") in _ACCEPTED_CODES:
+        return "new device"  # Nothing holds it any more: its accepted risk ended, or covers less.
     return "new device" if acceptance.new_device or decision.new_device else "held"
+
+
+async def accepted_due(db: AsyncSession, at: datetime, size: int) -> list[CtemSignal]:
+    """The signals held by an accepted risk, to read again since an entry ended or was narrowed (#6744).
+
+    Oldest attempt first, those tried before the change. An entry none is left for is due no more.
+    """
+    risk, clock = CtemAcceptedRisk, store.recheck_clock()
+    query = select(risk).where(risk.recheck_at <= at).order_by(risk.recheck_at)
+    out: list[CtemSignal] = []
+    for entry in list((await db.execute(query)).scalars()):
+        held = select(CtemSignal).where(
+            CtemSignal.organization_id == entry.organization_id, text(ACCEPTED_HOLD_WHERE), clock < entry.recheck_at
+        )
+        if out:
+            held = held.where(CtemSignal.id.not_in([row.id for row in out]))
+        found = list((await db.execute(held.order_by(clock).limit(max(size - len(out), 0)))).scalars())
+        out += found
+        if not found and len(out) < size and not any(r.organization_id == entry.organization_id for r in out):
+            entry.recheck_at = None
+    return out
 
 
 async def recheck_settled_holds(
@@ -108,6 +136,10 @@ async def recheck_settled_holds(
     rows: list[tuple[CtemSignal, Any]] = [
         (row, None) for row in (await db.execute(settled_holds_select(at, READ_BATCH))).scalars()
     ]
+    if len(rows) < READ_BATCH:
+        seen = {row.id for row, _ in rows}
+        due = await accepted_due(db, at, READ_BATCH - len(rows))
+        rows += [(row, None) for row in due if row.id not in seen]
     if len(rows) < READ_BATCH:
         tried = at - timedelta(seconds=RETRY_SECONDS)
         waiting = await db.execute(members.waiting_members_select(tried, READ_BATCH - len(rows)))
@@ -146,6 +178,7 @@ async def recheck_settled_holds(
         else:
             if member is None:
                 row.decision = {**(row.decision or {}), HOLD_RULE_KEY: HOLD_RULE}
+                store.mark_gate_attempt(row, at)
             counts["still_held"] = counts.get("still_held", 0) + 1
     progress.phases["read"] = round(time.monotonic() - started, 3)
     await db.commit()

@@ -21,8 +21,9 @@ ORIGIN_DIRECT = "direct"
 #: How it was accepted: a decision card, the case page, several cases at once, an agent applying a person's answer,
 #: entered directly, moved from the exposure policy.
 VIA_CARD, VIA_CASE, VIA_BULK, VIA_AGENT, VIA_DIRECT, VIA_POLICY = "card", "case", "bulk", "agent", "direct", "policy"
-#: Whose words the reason is: the person's own, or the text a card proposed and the person confirmed.
-REASON_PERSON, REASON_CARD = "person", "card"
+#: Whose words the reason is: the person's own, the text a card proposed and the person confirmed, or the platform's
+#: sentence when no reason was given.
+REASON_PERSON, REASON_CARD, REASON_NONE = "person", "card", "none"
 
 
 def _now() -> datetime:
@@ -85,6 +86,11 @@ class CtemAcceptedRisk(Base):
     #: ``REASON_*``; ``None`` when it is not known.
     reason_source: Mapped[str | None] = mapped_column(String(10), nullable=True)
     reason: Mapped[str] = mapped_column(String(2000), nullable=False, default="", server_default="")
+    #: What the entry leaves out because the history could not establish it (``ctem_accepted_risk_fill``), for a
+    #: person to confirm: ``[{code, ...}]``.
+    to_confirm: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     #: ``None``: a person said it has no end date.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Set when it ended before its date.

@@ -2490,7 +2490,8 @@ async def join_case(
 
     A source reader's signal about an issue a case already groups joins that
     case instead of opening a second one; ``False`` when the signal opens no case,
-    and while case opening is paused for the case's vertical (#2536).
+    while case opening is paused for the case's vertical (#2536), and when *case* is
+    accepted as a risk for other flaws (#6726).
     """
     decision = signal.decision or {}
     if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
@@ -2500,6 +2501,12 @@ async def join_case(
     if not await case_opening.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
+    if case.state == "accepted_risk":
+        from app.services.ctem_accepted_risks import takes
+
+        # #6726: an accepted case takes no flaw its entry does not cover.
+        if not await takes(db, case, signal, now=at):
+            return False
     if not await _link(db, signal, case, vertical=case.vertical, events=events, now=at, created=False):
         await flag_decisions_on_join(db, signal, case, events=events, now=at)
     return True

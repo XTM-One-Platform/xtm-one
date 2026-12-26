@@ -2155,27 +2155,6 @@ def lookup_value(recorded: str, *, applicable: bool, resolved: bool) -> str:
     return LOOKUP_NOT_NEEDED if resolved else LOOKUP_NOT_READ
 
 
-def _accepted(
-    profile: OrganizationProfile, facts: SignalFacts, resolution: Resolution, today: date
-) -> dict[str, Any] | None:
-    subjects = {facts.subject_ref.strip().lower(), *(c.lower() for c in _cve_ids(facts))}
-    subjects |= {p.lower() for p in resolution.products}
-    places = {a.name.lower() for a in resolution.assets} | {g.lower() for g in resolution.groups}
-    places |= {a.group.lower() for a in resolution.assets if a.group}
-    for risk in profile.prioritization_policy.accepted_risks:
-        if risk.expires_on < today or risk.subject.strip().lower() not in subjects:
-            continue
-        if risk.scope and risk.scope.strip().lower() not in places:
-            continue
-        return {
-            "subject": risk.subject,
-            "scope": risk.scope,
-            "owner": risk.owner,
-            "expires_on": risk.expires_on.isoformat(),
-        }
-    return None
-
-
 def _excluded(profile: OrganizationProfile, resolution: Resolution) -> dict[str, Any] | None:
     products = {p.lower() for p in resolution.products}
     groups = {g.lower() for g in resolution.groups} | {a.group.lower() for a in resolution.assets if a.group}
@@ -2403,6 +2382,7 @@ def decide(
     primary_assets: PrimaryAssetIndex | None = None,
     today: date,
     resolution: Resolution | None = None,
+    accepted: tuple[str, str, dict[str, Any]] | None = None,
 ) -> Decision:
     """Both gates on one signal; the record lists every input it read.
 
@@ -2823,15 +2803,13 @@ def decide(
         )
     checks: list[dict[str, Any]] = record["policy_checks"]
 
-    accepted = _accepted(profile, facts, resolution, today)
     if accepted:
-        checks.append({"rule": "accepted_risk", **accepted, "passed": False})
-        return done(
-            "watchlist",
-            f"accepted risk owned by {accepted['owner']} until {accepted['expires_on']}",
-            code="accepted_risk",
-            params={"owner": str(accepted["owner"]), "until": str(accepted["expires_on"])},
+        # #6744: the accepted-risk ledger covers everything the signal names (``ctem_accepted_risks.covering``).
+        reason, code, params = accepted
+        checks.append(
+            {"rule": "accepted_risk", "owner": params["owner"], "expires_on": params["until"], "passed": False}
         )
+        return done("watchlist", reason, code=code, params=params)
 
     # #4557: an OpenAEV finding opens a case only when it is a weakness, read, active and linked to
     # something; a note, a passive observation, an orphan or an unread finding is context only.

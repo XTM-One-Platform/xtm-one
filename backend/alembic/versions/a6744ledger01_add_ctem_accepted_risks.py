@@ -90,14 +90,14 @@ _COPY = f"""
     FROM {_SETTINGS} s, {_ROWS}
     WHERE {_READABLE}
       AND NOT EXISTS (SELECT 1 FROM {_TABLE} r WHERE r.organization_id = s.organization_id AND r.origin = 'direct')
-"""
+"""  # noqa: S608 - no input: every name is a module constant
 
 # Then the list leaves the JSON, unless one of its rows could not be read.
 _STRIP = f"""
     UPDATE {_SETTINGS} s SET settings = s.settings #- '{{prioritization_policy,accepted_risks}}'
     WHERE s.settings #> '{{prioritization_policy,accepted_risks}}' IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM {_ROWS} WHERE NOT ({_READABLE}))
-"""
+"""  # noqa: S608 - no input: every name is a module constant
 
 _RESTORE = f"""
     UPDATE {_SETTINGS} s
@@ -108,7 +108,7 @@ _RESTORE = f"""
               ORDER BY r.created_at, r.id) AS rows
           FROM {_TABLE} r WHERE r.origin = 'direct' AND r.ended_at IS NULL GROUP BY r.organization_id) held
     WHERE held.organization_id = s.organization_id AND s.settings ? 'prioritization_policy'
-"""
+"""  # noqa: S608 - no input: every name is a module constant
 
 
 def _account(name: str, table: str) -> sa.Column[object]:
@@ -168,6 +168,7 @@ def upgrade() -> None:
             sa.Column("decision_item_id", postgresql.UUID(as_uuid=True), nullable=True),
             sa.Column("reason_source", sa.String(10), nullable=True),
             sa.Column("reason", sa.String(2000), nullable=False, server_default=""),
+            _json("to_confirm"),
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
             _json("history"),

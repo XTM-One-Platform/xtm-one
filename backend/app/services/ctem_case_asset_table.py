@@ -1584,7 +1584,7 @@ async def _accepted_assets_of(db: AsyncSession, case: Any, names: Iterable[str])
     A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
     named. *names* are the devices the table lists.
     """
-    from app.services.ctem_accepted_device import accepted_names
+    from app.services.ctem_accepted_risks import accepted_names
 
     return await accepted_names(db, case, names, now=datetime.now(UTC))
 
