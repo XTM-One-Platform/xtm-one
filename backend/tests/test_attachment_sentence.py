@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import AsyncIterator, Iterable, Iterator
+from typing import Any
 
 import pytest
 
@@ -28,7 +30,7 @@ _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 _SENTENCE = "Das Bild ist angeh\u00e4ngt, sieh es dir an."
 
 
-def _own_nodes(function: ast.AST):
+def _own_nodes(function: ast.AST) -> Iterator[ast.AST]:
     """The nodes of *function*, those of a function nested in it left out."""
     stack = list(ast.iter_child_nodes(function))
     while stack:
@@ -38,7 +40,7 @@ def _own_nodes(function: ast.AST):
             stack.extend(ast.iter_child_nodes(node))
 
 
-def _claims_in(nodes) -> dict[int, int]:
+def _claims_in(nodes: Iterable[ast.AST]) -> dict[int, int]:
     """``id(node) -> line`` of the strings of *nodes* that say a file is attached."""
     return {
         id(node): node.lineno
@@ -64,8 +66,9 @@ def _undeclared(module: ast.Module) -> list[int]:
             continue
         declared = {ast.unparse(a["attachment_sentence"]) for a in given if "attachment_sentence" in a}
         claims = _claims_in(nodes)
-        if ast.get_docstring(function) is not None:
-            claims.pop(id(function.body[0].value), None)
+        first = function.body[0]
+        if isinstance(first, ast.Expr):
+            claims.pop(id(first.value), None)
         for result, arguments in zip(results, given, strict=True):
             # An error carries no file: "no file 'x' is attached to this conversation" claims nothing.
             if "is_error" in arguments and "files" not in arguments:
@@ -123,7 +126,15 @@ class _Model(BaseLLMProvider):
         self._rounds = rounds
         self.calls = 0
 
-    async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[ToolDefinition] | None = None,
+        **kwargs: Any,
+    ) -> ChatResponse:
         index, self.calls = self.calls, self.calls + 1
         if index < len(self._rounds):
             return ChatResponse(
@@ -131,13 +142,21 @@ class _Model(BaseLLMProvider):
             )
         return ChatResponse(content="Done.", model=model or "stub")
 
-    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs):
+    async def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[ToolDefinition] | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[str]:
         yield "Done."
 
-    async def embed(self, text, model=None):
+    async def embed(self, text: str, model: str | None = None) -> list[float]:
         return [0.0]
 
-    async def list_models(self):
+    async def list_models(self) -> list[Any]:
         return []
 
 
@@ -155,10 +174,10 @@ def _call(call_id: str) -> ToolCall:
         pytest.param([[_call("a")], [_call("b"), _call("c")]], id="replayed in a parallel round"),
     ],
 )
-async def test_the_sentence_follows_the_result_on_every_path_of_the_loop(rounds) -> None:
+async def test_the_sentence_follows_the_result_on_every_path_of_the_loop(rounds: list[list[ToolCall]]) -> None:
     """A direct result, a cached replay and a mirrored duplicate all lose the sentence with the pixels."""
 
-    async def _grab(**_kwargs) -> ToolResult:
+    async def _grab(**_kwargs: Any) -> ToolResult:
         return ToolResult(
             tool_call_id="",
             content=f"Seite 1. {_SENTENCE} Quelle: a.png",

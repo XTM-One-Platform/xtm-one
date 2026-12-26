@@ -4764,7 +4764,7 @@ class _CachedToolResult:
     __slots__ = ("attachment_sentence", "content", "files", "stored_at", "ttl")
 
     def __init__(
-        self, content: str, files: list | None = None, ttl: float | None = None, attachment_sentence: str = ""
+        self, content: str, files: list[Any] | None = None, ttl: float | None = None, attachment_sentence: str = ""
     ) -> None:
         self.content = content
         self.files = list(files) if files else None
@@ -4791,7 +4791,7 @@ class _DedupedCall:
     __slots__ = ("attachment_sentence", "content", "files", "success")
 
     def __init__(
-        self, content: str, success: bool = True, files: list | None = None, attachment_sentence: str = ""
+        self, content: str, success: bool = True, files: list[Any] | None = None, attachment_sentence: str = ""
     ) -> None:
         self.content = content
         self.success = success
