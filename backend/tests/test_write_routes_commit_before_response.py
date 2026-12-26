@@ -183,7 +183,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "source ids of an asset), inside begin_nested; past the depth since a patch case reads the gate's products on "
         "its members (#6661, #6705); a read only, nothing written through the session"
     ),
-    r"depth limit at (_read_asset_rows|_case_scope|_read_scope_ids|matches_of_names) in "
+    r"depth limit at signal_names in app\.services\.ctem_case_versions\.signal_member_issues": (
+        "#6705: the names the case's signals give their devices, SELECTs only (the signals' assets, the inventory "
+        "asset of a device id); past the depth since the case page settles a name several assets carry"
+    ),
+    r"depth limit at (_read_asset_rows|_case_scope|_case_names|_read_scope_ids|matches_of_names) in "
     r"app\.services\.ctem_case_versions\.(_read_newest_versions|_case_scope|_read_scope_ids)": (
         "inventory reads only (select on the asset software, asset and source record tables); since #6247 the list "
         "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
