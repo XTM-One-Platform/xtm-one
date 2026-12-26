@@ -2866,8 +2866,10 @@ def threat_package_for(
 
 
 def _served_history(events: list[CtemCaseEvent], page: int | None = None) -> list[CtemCaseEvent]:
-    """The history rows a case read serves: the versions record left out, then the newest *page* (#2429)."""
-    rows = [e for e in events if e.kind != VERSIONS_KIND]
+    """The history rows a case read serves: the records only rules read left out, then the newest *page* (#2429)."""
+    from app.services.ctem_decision_devices import COVERED_KIND
+
+    rows = [e for e in events if e.kind not in (VERSIONS_KIND, COVERED_KIND)]
     return rows if page is None else rows[:page]
 
 
