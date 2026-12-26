@@ -25350,5 +25350,5 @@
   "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "Exposition non confirmée : un scan de ports a trouvé un port ouvert, OpenAEV ne l'a pas encore nommé",
   "No port open among the ports scanned": "Aucun port ouvert parmi les ports scannés",
   "Port open, not named by OpenAEV yet": "Port ouvert, pas encore nommé par OpenAEV",
-  "Waiting for the port name": "En attente du port"
+  "Waiting for port name": "En attente du port"
 }
