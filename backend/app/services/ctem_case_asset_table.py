@@ -525,6 +525,16 @@ def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
     return None
 
 
+def _unsettled_reason(retest: Mapping[str, Any]) -> str:
+    """Both facts of a *retest* the inventory's reading differs from with no date to order them (pure, #6749)."""
+    read = f"{retest['provider'] or 'retest'} read {retest['version']} on {str(retest['at'])[:10]}"
+    where = "below the fix" if retest["status"] == "below_fixed" else "at or above the fix"
+    return (
+        f"{read}, {where}, but the inventory reads {', '.join(retest['unsettled_by'])} and no date says which is newer: "
+        "not proven fixed"
+    )
+
+
 def _silent_since(row: Mapping[str, Any], now: datetime | None) -> str | None:
     seen = row.get("last_seen")
     if not seen or now is None:
@@ -620,7 +630,8 @@ def row_state(
       newest reading runs it below the fix; or another product on the device is still reported open.
     - ``not_proven`` (#6632): a source stopped listing the case product, or another one, while the device sent it
       no newer data (:func:`unproven`), and no version at or above the fix was read since its last listing. On a
-      record its EDR replaced (#6688), a version below the fix read since then makes the row ``exposed``.
+      record its EDR replaced (#6688), a version below the fix read since then makes the row ``exposed``. #6749: also a
+      retest and an inventory reading that differ, when no date says which is newer (:func:`_current_retest`).
     - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
     - ``not_affected``: the inventory reads the device and the product is not on it.
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
@@ -636,6 +647,10 @@ def row_state(
     if row.get("accepted"):
         return "accepted", "risk accepted on this asset", None
     validated = row.get("validated") or None
+    # #6749: a retest no date places before or after the inventory's reading decides neither way.
+    unsettled = validated if validated and validated.get("unsettled_by") else None
+    if unsettled:
+        validated = None
     open_sources = [s for s in row.get("sources") or () if s["state"] == "open"]
     held_sources = [s for s in row.get("sources") or () if s["state"] == "not_proven"]
     listed = [*open_sources, *held_sources]
@@ -684,6 +699,8 @@ def row_state(
     if status == "below_fixed" and any(s.get("below_fix") for s in held_sources):
         # #6688: a computer enrolled again is not silent: its version was read since, and it is below the fix.
         return "exposed", below, row.get("reading_at")
+    if unsettled:
+        return other_open or ("not_proven", _unsettled_reason(unsettled), unsettled["at"])
     if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
         return other_open or held
     # #6694: a retest read a version no known fix can be compared with (a release line the case holds no fix for).
@@ -908,7 +925,11 @@ def closing(
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
     held = counts["not_proven"]
     if held:
-        blockers.append(f"{_devices(held)} not proven fixed (the source gave no newer assessment)")
+        # #6749: a retest and the inventory that differ with no date to order them, apart from a source gone quiet.
+        undated = sum(1 for r in rows if r["state"] == "not_proven" and (r.get("validated") or {}).get("unsettled_by"))
+        reasons = ["the source gave no newer assessment"] if held > undated else []
+        reasons += ["no date says whether the check or the inventory is newer"] if undated else []
+        blockers.append(f"{_devices(held)} not proven fixed ({', or '.join(reasons)})")
     if past_cap:
         blockers.append(past_cap_blocker)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
@@ -1155,45 +1176,78 @@ def _validated_by_asset(
     return out
 
 
-def _retest_overruled(
+#: How a reading stands against the fix, and a version on a release line the case holds no fix for.
+_PLACED = frozenset({"below_fixed", "fixed"})
+_NO_LINE = "no_line"
+
+
+def _statuses(labels: Iterable[str], fix_keys: Mapping[str, Fix]) -> set[str | None]:
+    """How each reading stands against the fix of the product it names (pure)."""
+    return {_status_of(label, [label], fix_of_reading(label, fix_keys))[0] for label in labels}
+
+
+def _current_retest(
     row: Mapping[str, Any],
     builds: Iterable[str],
     *,
+    reading: str | None,
     contact: str | None,
     labels: Iterable[str],
     fix_keys: Mapping[str, Fix],
-) -> bool:
-    """Whether a newer inventory reading replaces the retest that read *row* below the fix (pure, #6721).
+) -> dict[str, Any] | None:
+    """The retest of *row* as the newest reading leaves it (pure, #6721, #6749), below the fix or at it alike.
 
-    The reading must be dated after the retest, of the product the retest read, and placed: at or above the fix, below
-    it, or on a Windows build line the case holds no fix for. Doubt keeps the retest:
+    *reading* is how the inventory's reading is placed (:data:`_PLACED`, :data:`_NO_LINE`), ``None`` when it says
+    nothing. The answer is ``None`` once a newer reading replaces the retest, or once a source reported fixed later
+    what the retest read below the fix. It is the retest itself when it is the newest, when the reading agrees or is
+    of another product, and when the device's last *contact* is before it: the inventory's date is then only its
+    sync's. When the two differ and no date says which is newer, the retest settles nothing: ``unsettled_by`` holds
+    what the inventory reads.
 
-    - the inventory's date is its sync's, on a silent device too: a device whose last *contact* is before the retest
-      sent nothing since;
-    - the row's date is the newest of its products: unless every one was read since the retest (``_read_since``, the
-      date the close pass reads), only a Windows build above the retest's proves it, a device never goes back.
+    The row's date is the newest of its products. The reading is newer when every one was read since the retest
+    (``_read_since``, the date the close pass reads), or when its Windows build is above the retest's: a device never
+    goes back to a lower one, so a lower build needs the date.
     """
     from app.services import ctem_fixed_version as fixed_versions
 
-    retest = row.get("validated") or {}
-    if retest.get("status") != "below_fixed":
-        return False
-    if row["version_status"] not in {"below_fixed", "fixed"} and not row["missing_fix_lines"]:
-        return False
-    at, read = retest["at"], list(builds)
-    if not _older(at, row["reading_at"]) or _older(contact, at):
-        return False
-    build = fixed_versions.windows_build(retest["version"])
+    retest: dict[str, Any] | None = row.get("validated")
+    if not retest or retest.get("status") not in _PLACED:
+        return retest
+    status, at, read_at = retest["status"], retest["at"], row["reading_at"]
+    build, read, every = fixed_versions.windows_build(retest["version"]), list(builds), list(labels)
     if build:
-        same = bool(read)
+        mine = [label for label in every if _is_windows(label)] if read else []
+    elif len(set(fix_keys.values())) <= 1:
+        mine = every
     else:
         own = fix_of_reading(retest.get("product"), fix_keys)
-        same = len(set(fix_keys.values())) <= 1 or (
-            own is not None and any(fix_of_reading(label, fix_keys) == own for label in labels)
-        )
-    if not same or _older(at, row["_read_since"]):
-        return same
-    return build is not None and all(fixed_versions.compare_versions(b, build) == 1 for b in read)
+        mine = [label for label in every if own is not None and fix_of_reading(label, fix_keys) == own]
+    others = [label for label in every if label not in mine]
+    if status == "fixed" and reading == "below_fixed" and "below_fixed" in _statuses(others, fix_keys):
+        # A retest of one product says nothing of another one of the case the inventory reads below its own fix.
+        return None
+    if _older(contact, at):
+        return retest
+    fixed_since = any(s["state"] == "fixed" and _older(at, _proof_at(s)) for s in row["sources"])
+    if status == "below_fixed" and fixed_since:
+        return None
+    if reading is None or (read_at and not _older(at, read_at)):
+        return retest
+    if not mine:
+        return retest
+    higher = build is not None and all(fixed_versions.compare_versions(b, build) == 1 for b in read)
+    if read_at and (_older(at, row["_read_since"]) or higher):
+        # A retest at the fix the newer reading confirms still answers a source that listed the finding before it.
+        return retest if status == reading == "fixed" else None
+    if reading == status or (status == "fixed" and reading == "below_fixed" and fixed_since and not read_at):
+        return retest
+    if others and _statuses(mine, fix_keys) == {status}:
+        # The inventory agrees on the product the retest read: another product of the case is what differs.
+        return None
+    if (copy := row.get("_second_copy")) and str(retest["version"]) in copy["fixed"]:
+        # #6720: both read the copy on the fix; the older one beside it is what decides the row.
+        return retest
+    return {**retest, "unsettled_by": mine}
 
 
 def fold(
@@ -1223,10 +1277,10 @@ def fold(
 
     #6338: *products* (``(product, fix)``, :func:`case_products`) split each row per product: a finding of
     another product is a sub-line (``other_products``); *validations* (the case's) give the newest reading
-    a retest made, newer than a source's word (#6721: one below the fix is dropped once a newer inventory reading
-    replaces it, :func:`_retest_overruled`); *accepted_assets* are the names of the assets whose risk a person
-    accepted. Each row then carries ``state``, ``state_reason`` and ``state_at`` (:func:`row_state`), and the table
-    ``closing`` (:func:`closing`).
+    a retest made, newer than a source's word (#6721, #6749: dropped once a newer reading replaces it, and settling
+    nothing while no date says which is newer, :func:`_current_retest`); *accepted_assets* are the names of the
+    assets whose risk a person accepted. Each row then carries ``state``, ``state_reason`` and ``state_at``
+    (:func:`row_state`), and the table ``closing`` (:func:`closing`).
 
     #6581: *remediation_kind* says whether a version can close the case at all
     (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
@@ -1235,6 +1289,7 @@ def fold(
     #6688: *contacts* is each inventory asset's last contact, replaced records left out: the row's ``last_seen``.
     """
     from app.services import ctem_case_check_evidence as evidence
+    from app.services import ctem_case_versions as case_versions
     from app.services import ctem_fixed_version as fixed_versions
     from app.services.ctem_case_assets import PROVENANCE_ISSUE
     from app.services.ctem_case_versions import windows_reading
@@ -1344,6 +1399,8 @@ def fold(
         )
         _index(key, [name, *(asset.get("aliases") or [])])
 
+    # #6749: what the inventory itself reads, before the versions the findings name are listed beside it.
+    inventory_labels = {key: list(rows[key]["running_versions"]) for key in inventory_read}
     for finding in findings:
         asset_id = finding.get("asset_id")
         name = str(finding.get("asset_name") or finding.get("asset_key") or "").strip()
@@ -1443,18 +1500,9 @@ def fold(
             target = _as_fix(dict.fromkeys([*_fixes(fix), row["fixed_version"]]))
         elif row["fixed_version"]:
             target = row["fixed_version"]
-        status, _reason, line_fix = _status_of(product, [v for _label, v, _of in readings], target)
+        status, reason, line_fix = _status_of(product, [v for _label, v, _of in readings], target)
         if by_source and row["version_status"] in {"not_read", "not_comparable"} and status:
             row["version_status"] = status
-        if isinstance(target, str) and not names_macos(product) and status != "not_comparable":
-            row["fixed_version"] = target
-        else:
-            retest = row["validated"]
-            same = not per_product or (retest and fix_of_reading(retest.get("product"), fix_keys) == target)
-            if retest and same and (not readings or not _older(retest["at"], row["reading_at"])):
-                status, _reason, line_fix = _status_of(product or fix_product, [retest["version"]], target)
-            # The fix of the version's own line; every line while no version is read, none on a line without a fix.
-            row["fixed_version"] = line_fix or (None if status else _fix_text(target))
         row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
         # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
         # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it.
@@ -1483,11 +1531,27 @@ def fold(
             unproven = by_source or _windows_gap(row, builds)
             lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
             row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
-        labels = [label for label, _v, _of in given_readings]
-        if _retest_overruled(
-            row, builds, contact=(contacts or {}).get(str(row["asset_id"])), labels=labels, fix_keys=fix_keys
-        ):
-            row["validated"] = None
+        # #6749: what the inventory reads of the case, placed against its fix. A source's version is no reading of it.
+        reading = row["version_status"] if row["version_status"] in _PLACED else None
+        if reading is None and (row["missing_fix_lines"] or reason == case_versions.FIX_NOT_KNOWN_FOR_LINE):
+            reading = _NO_LINE
+        row["validated"] = retest = _current_retest(
+            row,
+            builds,
+            reading=reading if not by_source or row["reading_at"] else None,
+            contact=(contacts or {}).get(str(row["asset_id"])),
+            labels=inventory_labels.get(key) or [label for label, _v, _of in given_readings],
+            fix_keys=fix_keys,
+        )
+        if isinstance(target, str) and not names_macos(product) and status != "not_comparable":
+            row["fixed_version"] = target
+        else:
+            same = not per_product or (retest and fix_of_reading(retest.get("product"), fix_keys) == target)
+            newest = not readings or (retest and not _older(retest["at"], row["reading_at"]))
+            if retest and same and newest and not retest.get("unsettled_by"):
+                status, _reason, line_fix = _status_of(product or fix_product, [retest["version"]], target)
+            # The fix of the version's own line; every line while no version is read, none on a line without a fix.
+            row["fixed_version"] = line_fix or (None if status else _fix_text(target))
         row.pop("_read_since")
         row.pop("_closed_on")
         checked = None
@@ -1545,8 +1609,6 @@ def fold(
     on_findings = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_FINDING)
     on_validations = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_VALIDATION)
     ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
-    from app.services import ctem_case_versions as case_versions
-
     cap = case_versions.MAX_ASSETS if not_listed else None
     total = len(ordered) + not_listed
     return {
