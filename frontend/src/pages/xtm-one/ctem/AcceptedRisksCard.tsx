@@ -12,12 +12,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { SettingsCard } from "@/components/ui/settings-form";
 import { useActiveAcceptedRisks, type AcceptedRisk } from "@/hooks/api/useCtemAcceptedRisksApi";
 import { useFormatter } from "@/i18n";
+import { formatEndDay } from "@/lib/accepted-risk-end-day";
 import { ACCEPTED_RISKS_CARD, PROFILE_CARD_PARAM } from "@/lib/organization-profile-tabs";
 
 const RisksIcon = ({ className }: { className?: string }) => <Icon name="circle-check" size={16} className={className} aria-hidden />;
 
 export function AcceptedRisksCard() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { data, isLoading, isError } = useActiveAcceptedRisks();
   const [params] = useSearchParams();
   const card = useRef<HTMLDivElement>(null);
@@ -31,7 +32,7 @@ export function AcceptedRisksCard() {
     if (risk.covers.kind === "place") return risk.covers.names.join(", ");
     return risk.covers.count ? t_i18n("{count, plural, one {# device} other {# devices}}", { count: risk.covers.count }) : "-";
   };
-  const endsOn = (risk: AcceptedRisk): string => risk.expires_at?.slice(0, 10) ?? t_i18n("No end date");
+  const endsOn = (risk: AcceptedRisk): string => (risk.expires_at ? formatEndDay(intl, risk.expires_at) : t_i18n("No end date"));
 
   const columns: DataTableColumn<AcceptedRisk>[] = [
     { key: "title", header: "Accepted risk", cell: (risk) => risk.title, sortValue: (risk) => risk.title.toLowerCase(), csv: (risk) => risk.title },

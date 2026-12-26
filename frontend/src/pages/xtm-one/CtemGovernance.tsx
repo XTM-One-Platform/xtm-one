@@ -28,6 +28,7 @@ import { useCtemLoopMeasures } from "@/hooks/api/useCtemCasesApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
 import { CTEM_BAND_CONFIG, CTEM_PRODUCT_INFO } from "@/lib/constants";
+import { formatEndDay } from "@/lib/accepted-risk-end-day";
 import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import { safeExternalUrl } from "@/lib/utils";
 import type { CtemVertical } from "@/types";
@@ -472,7 +473,7 @@ export default function CtemGovernance() {
           <HiddenChartValues
             caption={t_i18n("Accepted risks by days until expiry")}
             head={[t_i18n("Subject"), t_i18n("Owner"), t_i18n("Expires")]}
-            rows={risks.map((r) => [r.subject, r.owner, r.expires_on])}
+            rows={risks.map((r) => [r.subject, r.owner, formatEndDay(intl, r.expires_on)])}
           />
         </HeroCard>
 

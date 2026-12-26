@@ -54,7 +54,7 @@ describe("AcceptedRisksCard", () => {
     card();
     const [first, second] = await screen.findAllByTestId("ctem-accepted-risk-row");
     expect(first.textContent).toContain("2 devices");
-    expect(first.textContent).toContain("2027-03-12");
+    expect(first.textContent).toContain("Mar 12, 2027");
     expect(within(first).getByRole("link", { name: "CVE-2026-1001 on 2 devices" }).getAttribute("href")).toBe("/ctem/cases/c-1");
     expect(first.textContent).toContain("Patch the flaw");
     expect(within(second).queryByRole("link")).toBeNull();
