@@ -46,6 +46,7 @@ LIBRARY_HOOKS: dict[str, str] = {
     "get_field_value": "pydantic-settings PydanticBaseSettingsSource abstract method",
     "settings_customise_sources": "pydantic-settings BaseSettings hook",
     "_validate_tool_result": "mcp.ClientSession hook the platform turns off",
+    "_handle_unexpected_content_type": "mcp StreamableHTTPTransport hook (mcp_client._StreamableHTTPTransport)",
     "__getattr__": "module-level lazy attribute (PEP 562)",
     "stream_response": "starlette StreamingResponse hook (chat_web_transport.EventStreamResponse)",
 }

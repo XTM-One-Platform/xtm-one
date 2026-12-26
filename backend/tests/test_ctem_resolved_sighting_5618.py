@@ -205,7 +205,7 @@ async def test_no_new_fact_opens_no_case_and_records_the_sighting(opening: dict[
     assert decision["reason_code"] == loop.RESOLVED_NO_NEW_FACT_CODE == "resolved_no_new_fact"
     assert decision["reason_params"]["case_id"] == str(opening["resolved"].id)
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
-    assert [(e.case_id, e.kind) for e in events] == [(opening["resolved"].id, "signal")]
+    assert [(e.case_id, e.kind, e.to_value) for e in events] == [(opening["resolved"].id, "signal", "held_closed")]
     assert opening["resolved"].state == "resolved"
     assert not any(isinstance(r, CtemCase) for r in session.added)
 

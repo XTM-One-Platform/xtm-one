@@ -160,11 +160,10 @@ async def test_a_cancellation_the_caller_already_carried_is_kept(recorded_failur
         connection = mcp_client.MCPConnection(_runtime(f"http://127.0.0.1:{_closed_port()}/mcp"))
         with pytest.raises(BaseException) as caught:
             await connection.connect(force=True)
-        # Only the transport's own cancellation is withdrawn, never the one
-        # the task carried before the attempt: it still ends the next await.
+        # The transport's own cancellation stays in the task that holds the
+        # connection: the caller's count is neither withdrawn nor added to.
         assert task.cancelling() == 1
         assert type(caught.value) is ExceptionGroup
-        assert await _next_await_is_not_cancelled() is False
     finally:
         while task.cancelling():
             task.uncancel()

@@ -33,6 +33,8 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import ctem_case_plan_reads as plan_reads
+
 #: Why a distribution's own build is not compared with an upstream fix.
 DISTRIBUTION_BUILD = "distribution build: fixes are backported under its own numbering"
 #: Why a product only the gate names, with no fix of the case that applies to it, is not compared.
@@ -248,14 +250,12 @@ async def read_on_members(
     #: Asset id -> the gate's labels the inventory lists on it.
     found_on: dict[str, set[str]] = {}
     out: list[tuple[str, str | list[str] | None, dict[str, State]]] = []
-    for label, below_fix in sorted(gate.labels.items()):
-        # An operating system is read on the assets' OS build, never as an installed product.
-        if versions.os_family_of(label):
-            continue
-        async with db.begin_nested():
-            rows = await versions._read_asset_rows(
-                db, case.organization_id, versions.product_keys(label), asset_names, None, case.id
-            )
+    # An operating system is read on the assets' OS build, never as an installed product.
+    installed = [label for label in sorted(gate.labels) if not versions.os_family_of(label)]
+    async with db.begin_nested():
+        read = await plan_reads.asset_rows(db, case.organization_id, installed, names=asset_names, case_id=case.id)
+    for label in installed:
+        rows = read[label]
         for row in rows:
             if versions.matches_case(label, row.get("vendor"), row.get("product")):
                 found_on.setdefault(str(row.get("asset_id")), set()).add(label)
@@ -268,7 +268,7 @@ async def read_on_members(
             )
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
-        fixed = fix_of(label, below_fix, pairs)
+        fixed = fix_of(label, gate.labels[label], pairs)
         if states := await asyncio.to_thread(member_states, label, fixed, kept):
             out.append((label, fixed, states))
     already |= {str(state["seen"]["asset_id"]) for _label, _fixed, states in out for state in states.values()}
