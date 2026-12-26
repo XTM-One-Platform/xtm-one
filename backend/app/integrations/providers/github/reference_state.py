@@ -885,7 +885,7 @@ def dequeued_from_timeline(repo: str, number: int, data: Any) -> PullRequestEven
     reason = (_text(removal.get("reason")) or "unknown").lower()
     from .pr_events import queue_run_hint
 
-    hint = queue_run_hint(repo.lower(), reason, when)
+    hint = queue_run_hint(repo.lower(), number, reason, when)
     return PullRequestEvent(
         kind="dequeued",
         repo=repo.lower(),
