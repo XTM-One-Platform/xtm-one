@@ -473,7 +473,8 @@ async def bulk_delete_worksets(
             detail="Pass ids, or resolved_only, rather than deleting everything.",
         )
 
-    rows = (await db.execute(query)).scalars().all()
+    # Id order, the order every transaction locks several worksets in.
+    rows = (await db.execute(query.order_by(Workset.id))).scalars().all()
     refused = [row for row in rows if row.is_company_managed and not user.is_admin]
     if refused:
         # Refused, not silently skipped: reporting "deleted 3" for a request

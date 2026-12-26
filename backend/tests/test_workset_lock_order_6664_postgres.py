@@ -286,6 +286,27 @@ async def test_a_purge_waits_for_the_workset_before_it_locks_a_document(monkeypa
                 assert await session.scalar(select(func.count()).select_from(model)) == 0
 
 
+async def test_a_bulk_delete_purges_its_worksets_in_id_order(monkeypatch):
+    from app.api.v1.worksets import WorksetBulkDeleteRequest, bulk_delete_worksets
+
+    purged: list[uuid.UUID] = []
+
+    async def _record(_db, workset):
+        purged.append(workset.id)
+
+    async with _tools(monkeypatch) as (user, _executor, factory, _llm):
+        ids = [uuid.UUID(int=n) for n in (3, 1, 2)]
+        async with factory() as session:
+            for workset_id in ids:
+                session.add(Workset(id=workset_id, user_id=user.id, key=f"bulk-{workset_id.int}"))
+                await session.flush()
+            await session.commit()
+            monkeypatch.setattr("app.services.workset.purge_workset", _record)
+            body = WorksetBulkDeleteRequest(ids=[str(workset_id) for workset_id in ids])
+            await bulk_delete_worksets(body, user=await session.get(User, user.id), db=session)
+    assert purged == sorted(ids)
+
+
 # ── A writer that locks the other way round ──────────────────────────────────
 
 
