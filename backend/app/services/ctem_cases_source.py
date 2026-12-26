@@ -3237,6 +3237,7 @@ async def _signal_members(
         db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
     )
     from app.services.ctem_case_devices import listed_assets
+    from app.services.ctem_case_loop import signal_products
     from app.services.ctem_primary_assets import (
         decision_primary_assets,
         decision_scope_kinds,
@@ -3277,6 +3278,10 @@ async def _signal_members(
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),
+            # #6705: what tells the version of its device from another product's or another device's.
+            products=tuple(signal_products(s)),
+            device_id=_evidence_text(s.evidence, "device_id"),
+            repository=_evidence_text(s.evidence, "repository"),
             # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
             # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
             # #5323: then the OpenCRQ scores the scope gate read for it, below the evidence and OpenCTI.
@@ -3440,6 +3445,12 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     return out
 
 
+def _evidence_text(evidence: Any, name: str) -> str | None:
+    """A text field of a signal's evidence, ``None`` when it holds none (pure)."""
+    value = evidence.get(name) if isinstance(evidence, dict) else None
+    return value.strip()[:300] or None if isinstance(value, str) else None
+
+
 def signal_running_version(evidence: Any) -> str | None:
     """The running version(s) a signal's evidence reports, joined, else ``None`` (#2755, pure).
 
@@ -3516,6 +3527,7 @@ def enrich_signal_issues(
             replace(
                 issue,
                 cve=named[0],
+                cves=tuple(dict.fromkeys(c.upper() for c in named)),
                 kev=True if kev_cves else (None if unknown else False),
                 kev_cves=kev_cves,
                 unknown_cves=unknown,

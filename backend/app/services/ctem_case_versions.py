@@ -1741,6 +1741,44 @@ async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
     return all_on_fixed(await for_case(db, case))
 
 
+def without_devices(answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """An answer of :func:`for_case` read ``with_devices``, as it reads without them (pure, #6705)."""
+    served = {k: v for k, v in (answer or {}).items() if k not in {"devices", "devices_elsewhere", GATE_NOT_READ}}
+    return served or None
+
+
+async def versions_without_fix(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """The running versions of a patch *case* whose fix is not known, read ``with_devices``, else ``None`` (#6705).
+
+    For the "version not read" marker alone. :func:`patch_products` stays empty for such a case: it also decides
+    whether the case has a known fix, and what the close pass reads.
+    """
+    if getattr(case, "remediation_kind", None) != "patch" or patch_products(case):
+        return None
+    _names, named, member_ids = await patch_case_members(db, case)
+    own = [*fixed_versions.product_fixes(getattr(case, "fixed_versions", None)), getattr(case, "product_label", None)]
+    labels = {_key(label): str(label) for label in ([p for p in own if p] or named)}
+    answers = [
+        (
+            label,
+            None,
+            await read_running_versions(
+                db,
+                case.organization_id,
+                product_label=label,
+                fixed_version=None,
+                with_devices=True,
+                case_id=getattr(case, "id", None),
+                platform_neutral=True,
+                newest_reading=True,
+                member_ids=member_ids,
+            ),
+        )
+        for label in labels.values()
+    ]
+    return merge_product_answers(answers, with_devices=True)
+
+
 async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -> dict[str, Any] | None:
     """The running versions of an upgrade *case* (its product, its fixed version), else ``None``.
 

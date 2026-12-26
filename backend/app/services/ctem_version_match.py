@@ -29,18 +29,18 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import logging
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_cases as rules
-from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_missing as version_missing
 
 logger = logging.getLogger(__name__)
 
@@ -335,92 +335,41 @@ def with_validated_versions(running: Mapping[str, Any] | None, validations: Any)
     return out
 
 
-def unverified_reason(issues: Any, validations: Any = None, running: Mapping[str, Any] | None = None) -> str | None:
-    """Why a case's running version is not verified, else ``None`` (pure, #2004).
+def verdict(state: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The marker fields of a case row from its marks (``ctem_version_missing.marks_of``; pure, #2004, #6705).
 
-    *issues* are the case's open OpenCTI issues with their details
-    (``ctem_cases.SourceIssue``). The case is to validate when one of them has
-    an installed version OpenCTI cannot place (outcome ``unknown``) or names no
-    running version at all. Nothing is discarded and nothing is derived from
-    versions: membership, priority and SLA are unchanged; the marker clears when
-    OpenCTI places every running version.
-
-    A signal member that names a CVE (#2041) carries no version outcome: it is
-    unverified the same way, unless an OpenCTI issue of the same CVE is in
-    *issues* (that issue's outcomes judge it) or the signal reports the running
-    version itself (``installed_version``, read from its evidence, #2755).
-    Missing data is unverified.
-
-    *validations* (the case's validation entries, #2980): a conclusive exposure or
-    remediation validation that recorded a running version (:func:`validated_versions`)
-    clears "no running version reported". A version OpenCTI cannot place stays to
-    validate: OpenCTI's outcome is read live on every view, so it is always the newer fact.
-
-    *running* (#4827): the case's running versions as the inventory serves them
-    (``ctem_case_versions.for_case``). A parsed version the inventory reads for the case's
-    product on its in-scope assets is a reported running version: it clears "no running
-    version reported" the way a conclusive validation does. "Not known" stays.
+    ``version_unverified`` and ``version_unverified_reason`` are the agents' reading; the screens read
+    ``version_unverified_code`` (``not_reported`` or ``not_known``) and ``version_missing``, what is missing.
     """
-    not_known: set[str] = set()
-    not_reported = False
-    issues = list(issues or ())
-    judged = {_clean(getattr(i, "cve", None)).upper() for i in issues if getattr(i, "source", None) == "opencti"}
-    for issue in issues:
-        source = getattr(issue, "source", None)
-        if source == "signal":
-            cve = _clean(getattr(issue, "cve", None)).upper()
-            if cve and cve not in judged and not _clean(getattr(issue, "installed_version", None)):
-                not_reported = True
-            continue
-        if source != "opencti" or getattr(issue, "not_affected", None):
-            continue
-        # Typed facts (#2038); a pair stored before it reads the same way.
-        outcomes = rules.version_facts(getattr(issue, "version_outcomes", None))
-        if not outcomes and not _clean(getattr(issue, "installed_version", None)):
-            not_reported = True
-            continue
-        not_known.update(_clean(f.version) for f in outcomes if _clean(f.outcome) == UNKNOWN and _clean(f.version))
-    if not_known:
-        return f"{UNVERIFIED_NOT_KNOWN} {', '.join(sorted(not_known))}"
-    if not_reported and (validated_versions(validations) or inventory_reports_version(running)):
-        return None
-    return UNVERIFIED_NOT_REPORTED if not_reported else None
+    missing = version_missing.missing_of(state) if state else None
+    if missing is None:
+        return {
+            "version_unverified": False,
+            "version_unverified_reason": None,
+            "version_unverified_code": None,
+            "version_missing": None,
+        }
+    not_known = missing["versions"]
+    return {
+        "version_unverified": True,
+        "version_unverified_reason": (
+            f"{UNVERIFIED_NOT_KNOWN} {', '.join(not_known)}" if not_known else UNVERIFIED_NOT_REPORTED
+        ),
+        "version_unverified_code": version_missing.NOT_KNOWN if not_known else version_missing.NOT_REPORTED,
+        "version_missing": missing,
+    }
 
 
-def inventory_reports_version(running: Mapping[str, Any] | None) -> bool:
-    """Whether the inventory reads a parsed running version of the case's product (pure, #4827).
+def unverified_reason(issues: Any, validations: Any = None) -> str | None:
+    """Why the running version of a case with these open members is not verified, else ``None`` (pure, #2004).
 
-    The rows of ``running`` are the in-scope assets running the product (the rows of other
-    repositories are set apart as ``elsewhere``); a row read from a validation or a signal is not
-    the inventory's.
+    An installed version OpenCTI cannot place (outcome ``unknown``), or a device a member names with no running
+    version that no other member and no conclusive validation (#2980) gives (#6705, per device). Nothing is
+    discarded and nothing is derived from versions: membership, priority and SLA are unchanged.
     """
-    if not running:
-        return False
-    for row in running.get("versions") or ():
-        if not isinstance(row, Mapping):
-            continue
-        version = _clean(row.get("version"))
-        sources = {str(s) for s in row.get("sources") or () if s}
-        if not version or version == UNKNOWN or not sources - {VALIDATION_SOURCE, "signal"}:
-            continue
-        if fixed_versions.parse_version(version) is not None:
-            return True
-    return False
-
-
-def reconcile_unverified(case_row: dict[str, Any], running: Mapping[str, Any] | None) -> None:
-    """Clear "no running version reported" on a case row the inventory answers (in place, #4827).
-
-    The case row computes ``version_unverified`` from its members alone; the read that also
-    holds the inventory's running versions calls this so both facts agree.
-    """
-    if case_row.get("version_unverified_reason") == UNVERIFIED_NOT_REPORTED and inventory_reports_version(running):
-        case_row["version_unverified"] = False
-        case_row["version_unverified_reason"] = None
-
-
-#: The remediation kinds whose running versions the inventory reads (``ctem_case_versions.for_case``).
-_INVENTORY_KINDS = ("upgrade", "patch")
+    members = list(issues or ())
+    reason = verdict(version_missing.marks_of(members, members, validations))["version_unverified_reason"]
+    return str(reason) if reason else None
 
 
 #: #6247: seconds an inventory answer of a case is reused by the list reads of every viewer on this worker.
@@ -440,10 +389,15 @@ UNREAD_FAILED = "failed"
 #: ``version_inventory_unread`` of a row whose inventory read did not answer within the budget.
 UNREAD_PENDING = "pending"
 
-#: #6247: ``memo key -> (monotonic time, answer)`` of the inventory reads that answered.
-_read_memo: dict[tuple[str, str], tuple[float, Mapping[str, Any] | None]] = {}
-#: #6247: the inventory read of each memo key in flight on this worker, shared by every list read that wants it.
-_reads_in_flight: dict[tuple[str, str], asyncio.Task[Mapping[str, Any] | None]] = {}
+#: #6303: seconds the case read waits for the same answers: it serves one case, not a page.
+CASE_READ_BUDGET_SECONDS = 10.0
+
+#: #6247: ``memo key -> (monotonic time, answer)`` of the reads that answered. Shared by every viewer: a key
+#: names everything its answer depends on, and nothing in an answer depends on who reads.
+_read_memo: dict[tuple[str, str], tuple[float, Any]] = {}
+#: #6247: the read of each memo key in flight on this worker, shared by every read that wants it. One read may
+#: answer several keys (the facts of a page, #6705): it answers ``{key: answer}``.
+_reads_in_flight: dict[tuple[str, str], asyncio.Task[dict[tuple[str, str], Any]]] = {}
 _read_slots: asyncio.Semaphore | None = None
 
 
@@ -484,48 +438,69 @@ def _memo_key(case: Any) -> tuple[str, str]:
     return str(case.id), stamp
 
 
-def _held(key: tuple[str, str], now: float) -> tuple[bool, Mapping[str, Any] | None]:
+def _held(key: tuple[str, str], now: float) -> tuple[bool, Any]:
     held = _read_memo.get(key)
     if held is None or now - held[0] >= READ_MEMO_SECONDS:
         return False, None
     return True, held[1]
 
 
-def _keep(key: tuple[str, str], answer: Mapping[str, Any] | None) -> None:
+def _keep(key: tuple[str, str], answer: Any) -> None:
     if key not in _read_memo and len(_read_memo) >= _READ_MEMO_MAX:
         _read_memo.clear()
     _read_memo[key] = (time.monotonic(), answer)
 
 
-def _read_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[Mapping[str, Any] | None]:
-    """The inventory read of *case*, one per memo key on this worker, in its own session (#6247).
+def _read_later(
+    keys: list[tuple[str, str]], read: Callable[[AsyncSession], Awaitable[dict[tuple[str, str], Any]]]
+) -> asyncio.Task[dict[tuple[str, str], Any]]:
+    """The read answering *keys*, one per memo key on this worker, in its own session (#6247).
 
-    It outlives the request that started it: its answer is kept for the next read. A failure is
+    It outlives the request that started it: its answers are kept for the next read. A failure is
     never kept, so the next read tries again.
     """
-    running = _reads_in_flight.get(key)
-    if running is not None:
-        return running
-    from app.services import ctem_case_versions as case_versions
 
-    async def read() -> Mapping[str, Any] | None:
+    async def run() -> dict[tuple[str, str], Any]:
         async with _slots(), _open_session() as own:
-            answer = await case_versions.for_case(own, case)
-        _keep(key, answer)
-        return answer
+            answers = await read(own)
+        for key, answer in answers.items():
+            _keep(key, answer)
+        return answers
 
-    task = asyncio.create_task(read(), name=f"ctem-list-inventory-read:{key[0]}")
-    _reads_in_flight[key] = task
+    task = asyncio.create_task(run(), name=f"ctem-list-inventory-read:{keys[0][0]}")
+    for key in keys:
+        _reads_in_flight[key] = task
 
-    def done(t: asyncio.Task[Mapping[str, Any] | None]) -> None:
-        _reads_in_flight.pop(key, None)
+    def done(t: asyncio.Task[dict[tuple[str, str], Any]]) -> None:
+        for key in keys:
+            _reads_in_flight.pop(key, None)
         if not t.cancelled() and t.exception() is not None:
             logger.warning(
-                "CTEM cases: inventory read of case %s failed on a list read", key[0], exc_info=t.exception()
+                "CTEM cases: version read of case %s (%d reads) failed", keys[0][0], len(keys), exc_info=t.exception()
             )
 
     task.add_done_callback(done)
     return task
+
+
+def _inventory_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[dict[tuple[str, str], Any]]:
+    """The inventory read of *case*, its devices included (#6705): the one in flight, else a new one."""
+    from app.services import ctem_case_versions as case_versions
+
+    async def read(own: AsyncSession) -> dict[tuple[str, str], Any]:
+        return {key: await case_versions.for_case(own, case, with_devices=True)}
+
+    return _reads_in_flight.get(key) or _read_later([key], read)
+
+
+def _without_fix_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[dict[tuple[str, str], Any]]:
+    """The inventory read of a patch *case* with no known fix, which :func:`_inventory_later` never reads (#6705)."""
+    from app.services import ctem_case_versions as case_versions
+
+    async def read(own: AsyncSession) -> dict[tuple[str, str], Any]:
+        return {key: await case_versions.versions_without_fix(own, case)}
+
+    return _reads_in_flight.get(key) or _read_later([key], read)
 
 
 async def shared_for_case(case: Any) -> dict[str, Any] | None:
@@ -538,84 +513,109 @@ async def shared_for_case(case: Any) -> dict[str, Any] | None:
     The case read waits for the answer (it serves the versions); a failed read raises, as ``for_case``
     did on the request session, and is never kept. The caller gets a copy it may change.
     """
+    from app.services.ctem_case_versions import without_devices
+
     snapshot = _case_snapshot(case)
     key = _memo_key(snapshot)
     hit, answer = _held(key, time.monotonic())
     if not hit:
-        answer = await asyncio.shield(_read_later(key, snapshot))
-    return copy.deepcopy(dict(answer)) if answer is not None else None
+        answer = (await asyncio.shield(_inventory_later(key, snapshot)))[key]
+    return copy.deepcopy(without_devices(answer))
+
+
+def _facts_key(case: Any, names: set[str]) -> tuple[str, str]:
+    """The memo key of a case's facts: they depend on the names asked for, which are the viewer's (#6705)."""
+    case_id, stamp = _memo_key(case)
+    return case_id, f"{stamp}|facts|{hashlib.sha256(chr(0).join(sorted(names)).encode()).hexdigest()}"
 
 
 async def reconcile_rows_unverified(
     db: AsyncSession, rows: list[dict[str, Any]], *, budget: float | None = None
 ) -> list[str]:
-    """Clear "no running version reported" on the list rows the inventory answers (in place, #5903).
+    """Clear on the rows the devices whose running version the inventory or a finding gives (in place, #5903, #6705).
 
-    The list row computes ``version_unverified`` from its members and validations alone
-    (``ctem_cases_view.summary``); the case read reconciles it with the inventory's running
-    versions (#4827). Both list reads (``list_ctem_cases`` and the REST list) call this on the
-    rows of the page they return, so a case reads the same in the list and in the case read.
-    Only the rows whose reason is :data:`UNVERIFIED_NOT_REPORTED` are read: their cases in one
-    query on *db*, then the inventory of each.
+    A row computes its marks from its members and validations alone (``ctem_cases_view.summary``, under
+    ``ctem_version_missing.MARKS``, taken off here). Both list reads (``list_ctem_cases`` and the REST list) call
+    this on the page they return, and both case reads on their one case, so a case reads the same everywhere.
+    Only the marked rows are read: their cases in one query on *db*, then the facts of the whole page
+    (``ctem_version_missing.read_facts``: their findings in one statement) and the inventory of each case.
 
-    #6247: the inventory reads never run on *db* nor once per request: each case's answer is kept
-    per case version (``updated_at``) for :data:`READ_MEMO_SECONDS` and shared by every concurrent
-    read (one read in flight per case on the worker), each in a session of its own, at most
-    :data:`READ_CONCURRENCY` at once. The page waits *budget* seconds (:data:`READ_BUDGET_SECONDS`)
-    at most. A row whose read failed or did not answer stays unverified and says so:
-    ``version_inventory_unread`` (:data:`UNREAD_FAILED` or :data:`UNREAD_PENDING`). Answers the ids
-    of those rows, which the response lists (``versions_unread``).
+    #6247: those reads never run on *db* nor once per request: each answer is kept per case version
+    (``updated_at``) for :data:`READ_MEMO_SECONDS` and shared by every concurrent read (one read in flight per
+    case on the worker), each in a session of its own, at most :data:`READ_CONCURRENCY` at once. The page waits
+    *budget* seconds (:data:`READ_BUDGET_SECONDS`) at most. A row still marked with a read that failed or did not
+    answer says so: ``version_inventory_unread`` (:data:`UNREAD_FAILED` or :data:`UNREAD_PENDING`). Answers the
+    ids of those rows, which the response lists (``versions_unread``).
     """
-    wanted = [
-        row
-        for row in rows
-        if row.get("version_unverified_reason") == UNVERIFIED_NOT_REPORTED
-        and row.get("remediation_kind") in _INVENTORY_KINDS
-        and row.get("id")
-    ]
-    if not wanted:
+    states = [(row, state) for row in rows if (state := row.pop(version_missing.MARKS, None)) and row.get("id")]
+    if not states:
         return []
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCase
+    from app.services.ctem_case_versions import patch_products
 
-    ids = [uuid.UUID(str(row["id"])) for row in wanted]
+    ids = [uuid.UUID(str(row["id"])) for row, _state in states]
     cases = {
         str(c.id): _case_snapshot(c) for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(ids)))).scalars()
     }
+    found = [(row, state, case) for row, state in states if (case := cases.get(str(row["id"]))) is not None]
     now = time.monotonic()
-    answers: dict[str, Mapping[str, Any] | None] = {}
-    pending: dict[str, asyncio.Task[Mapping[str, Any] | None]] = {}
-    for row in wanted:
-        case = cases.get(str(row["id"]))
-        if case is None:
-            continue
-        key = _memo_key(case)
+    held: dict[tuple[str, str], Any] = {}
+    pending: dict[tuple[str, str], asyncio.Task[dict[tuple[str, str], Any]]] = {}
+
+    def wanted(key: tuple[str, str]) -> bool:
+        """Whether *key* is still to read: neither kept, nor in flight, nor asked by another row."""
         hit, answer = _held(key, now)
         if hit:
-            answers[str(row["id"])] = answer
-        else:
-            pending[str(row["id"])] = _read_later(key, case)
+            held[key] = answer
+        elif key in _reads_in_flight:
+            pending[key] = _reads_in_flight[key]
+        return key not in held and key not in pending
+
+    # The facts first: one read for the page, never behind the inventory reads of its cases.
+    asked = {str(case.id): version_missing.wanted_names(state) for _row, state, case in found}
+    facts_keys = {case_id: _facts_key(cases[case_id], names) for case_id, names in asked.items()}
+    missing = {case_id: key for case_id, key in facts_keys.items() if wanted(key)}
+    if missing:
+
+        async def read_facts(own: AsyncSession) -> dict[tuple[str, str], Any]:
+            answers = await version_missing.read_facts(own, {c: cases[c] for c in missing}, asked)
+            return {missing[case_id]: answer for case_id, answer in answers.items()}
+
+        task = _read_later(list(missing.values()), read_facts)
+        pending.update(dict.fromkeys(missing.values(), task))
+    inventory_keys: dict[str, tuple[str, str]] = {}
+    for _row, _state, case in found:
+        case_id, stamp = _memo_key(case)
+        no_fix = case.remediation_kind == "patch" and not patch_products(case)
+        key = inventory_keys[case_id] = (case_id, f"{stamp}|no-fix" if no_fix else stamp)
+        if wanted(key):
+            pending[key] = (_without_fix_later if no_fix else _inventory_later)(key, case)
     if pending:
         # ``asyncio.wait`` never cancels on its timeout: a read past the budget goes on and serves the next read.
         await asyncio.wait(set(pending.values()), timeout=READ_BUDGET_SECONDS if budget is None else budget)
     unread: list[str] = []
-    for row in wanted:
-        row_id = str(row["id"])
-        if row_id in answers:
-            reconcile_unverified(row, answers[row_id])
-            continue
-        task = pending.get(row_id)
-        if task is None:
-            continue
-        if not task.done():
-            row["version_inventory_unread"] = UNREAD_PENDING
-        elif task.cancelled() or task.exception() is not None:
-            row["version_inventory_unread"] = UNREAD_FAILED
-        else:
-            reconcile_unverified(row, task.result())
-            continue
-        unread.append(row_id)
+    for row, state, case in found:
+        case_id = str(case.id)
+        answers: list[Any] = []
+        why: str | None = None
+        for key in (facts_keys[case_id], inventory_keys[case_id]):
+            answer = held.get(key)
+            task_of = pending.get(key)
+            if task_of is not None:
+                if not task_of.done():
+                    why = UNREAD_PENDING
+                elif task_of.cancelled() or task_of.exception() is not None:
+                    why = why or UNREAD_FAILED
+                else:
+                    answer = task_of.result().get(key)
+            answers.append(answer)
+        version_missing.clear(state, answers[0], version_missing.inventory_versions(answers[1]))
+        row.update(verdict(state))
+        if why and row["version_unverified"]:
+            row["version_inventory_unread"] = why
+            unread.append(str(row["id"]))
     return unread
 
 
