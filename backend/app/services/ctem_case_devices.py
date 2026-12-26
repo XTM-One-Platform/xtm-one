@@ -59,16 +59,17 @@ _NAMES_NO_ASSET = frozenset({"opencti"})
 _RAISED_ON = re.compile(r":(asset|record):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
 
 
-def listed_assets(subject_kind: object, subject_ref: object, decision: object) -> tuple[str, ...]:
+def listed_assets(subject_kind: object, subject_ref: object, decision: object, evidence: object) -> tuple[str, ...]:
     """The asset names a signal gives its case, as the case page lists them (pure).
 
     Its subject when it is an asset, then the inventory assets its gate decision matched (#2635),
-    read at each count: nothing is stored. An OpenAEV finding id is never an affected asset (#4418).
+    read at each count: nothing is stored. An OpenAEV reference is never an affected asset (#4418): the host
+    it stands for is (:func:`~app.services.ctem_object_references.subject_assets`, #6699).
     """
+    from app.services.ctem_object_references import subject_assets
     from app.services.ctem_primary_assets import decision_assets
-    from app.services.ctem_signals import finding_ref_id
 
-    own = (str(subject_ref),) if subject_kind == "asset" and subject_ref and not finding_ref_id(subject_ref) else ()
+    own = subject_assets(subject_kind, subject_ref, decision, evidence)
     return tuple(dict.fromkeys([*own, *decision_assets(decision or {})]))
 
 
@@ -180,6 +181,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
     """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_object_references import reference_evidence
     from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 
     await db.flush()
@@ -197,6 +199,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
                 CtemSignal.last_seen_at,
                 CtemSignal.first_seen_at,
                 *(CtemSignal.evidence[key].label(f"evidence_{key}") for key in _EVIDENCE_KEYS),
+                reference_evidence(),
             )
             .join(CtemCaseIssue, CtemCaseIssue.external_id == cast(CtemSignal.id, String))
             .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
@@ -221,7 +224,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
             source=SIGNAL_SOURCE,
             external_id=signal_id,
             name=str(row.subject_ref or ""),
-            assets=listed_assets(row.subject_kind, row.subject_ref, row.decision),
+            assets=listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
             assets_not_in_inventory=tuple(decision_unmatched_assets(row.decision or {}, signal)),
             assets_not_in_inventory_more=decision_unmatched_assets_more(row.decision or {}, signal),
         )
