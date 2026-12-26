@@ -25281,5 +25281,6 @@
   "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}": "Aucun port ouvert : {count, plural, one {# port scanné} other {# ports scannés}} en {protocols}",
   "Port open": "Port ouvert",
   "Port scans read": "Scans de ports lus",
-  "Waiting for a port scan": "En attente d'un scan de ports"
+  "Waiting for a port scan": "En attente d'un scan de ports",
+  "Listed, nothing read open yet": "Listé, rien lu d'ouvert pour l'instant"
 }
