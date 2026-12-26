@@ -7,7 +7,7 @@
  * shaded; the accepted risks of the prioritization policy by days until they
  * expire; and the SLA adherence OpenCRQ will feed, stated as not configured.
  *
- * Every mark comes from the posture history or the organization profile; a
+ * Every mark comes from the posture history, the organization profile or the accepted-risk ledger (#6744); a
  * missing value draws the dashed not-configured state with one way to fill it.
  */
 import { useState } from "react";
@@ -16,18 +16,19 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
-import { PageSkeleton } from "@/components/ui/skeleton";
+import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useElementWidth } from "@/components/custom-dashboard/charts/common";
 import { useAuth } from "@/hooks/useAuth";
 import { useNow } from "@/hooks/useTick";
 import { useMe } from "@/hooks/api/useAuthApi";
+import { useActiveAcceptedRisks } from "@/hooks/api/useCtemAcceptedRisksApi";
 import { useCtemPosture, useCtemPostureHistory } from "@/hooks/api/useCtemMetricsApi";
 import { useCtemLoopMeasures } from "@/hooks/api/useCtemCasesApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
 import { CTEM_BAND_CONFIG, CTEM_PRODUCT_INFO } from "@/lib/constants";
-import { profileFieldHref } from "@/lib/organization-profile-tabs";
+import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import { safeExternalUrl } from "@/lib/utils";
 import type { CtemVertical } from "@/types";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
@@ -329,6 +330,7 @@ export default function CtemGovernance() {
   const { data: posture, isLoading } = useCtemPosture(vertical);
   const { data: histResp } = useCtemPostureHistory(vertical);
   const { data: context } = useOrganizationContext();
+  const acceptedRisks = useActiveAcceptedRisks();
   const save = usePatchOrganizationContext();
   const [editing, setEditing] = useState(false);
   const today = new Date(useNow());
@@ -343,7 +345,10 @@ export default function CtemGovernance() {
   const history = historyWindow(histResp?.history ?? [], GOVERNANCE_DAYS, today);
   const days = history.map((h) => ({ label: formatTrendDay(intl, h.date), score: h.posture_score }));
   const recordedDays = days.filter((d) => d.score != null).length;
-  const risks = risksByExpiry(profile?.prioritization_policy?.accepted_risks ?? [], today);
+  const risks = risksByExpiry(
+    (acceptedRisks.data?.items ?? []).map((risk) => ({ subject: risk.title, owner: risk.owner?.name ?? "", expires_on: risk.expires_at ?? "" })),
+    today,
+  );
   const crq = posture?.products?.opencrq;
   const crqUrl = crq?.present ? safeExternalUrl(crq.url ?? undefined) : undefined;
 
@@ -450,11 +455,15 @@ export default function CtemGovernance() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <HeroCard title={t_i18n("Accepted risks")} testId="ctem-governance-risks">
-          {risks.length === 0 ? (
+          {acceptedRisks.isError ? (
+            <NotConfiguredFrame reason={t_i18n("Failed to load this section")} testId="ctem-governance-risks-error" />
+          ) : acceptedRisks.isLoading ? (
+            <Skeleton className="h-16 w-full" />
+          ) : risks.length === 0 ? (
             <NotConfiguredFrame
-              reason={t_i18n("No accepted risk with an expiry in the prioritization policy")}
-              action={isAdmin ? t_i18n("Open the prioritization policy") : undefined}
-              onAction={isAdmin ? () => navigate(profileFieldHref("accepted_risks")) : undefined}
+              reason={t_i18n("No accepted risk with an end date")}
+              action={t_i18n("Open the accepted risks")}
+              onAction={() => navigate(ACCEPTED_RISKS_PATH)}
               testId="ctem-governance-no-risks"
             />
           ) : (

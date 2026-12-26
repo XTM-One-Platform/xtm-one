@@ -436,7 +436,6 @@ export interface PrioritizationPolicy {
   internet_exposure_required: boolean;
   min_primary_asset_criticality: string;
   exclusions: { kind: string; value: string; reason: string }[];
-  accepted_risks: { subject: string; scope: string; owner: string; expires_on: string; reason: string }[];
   /** CTEM-08: the live PIR score (0 to 100) a flagged vulnerability must reach before a fleet run starts. Backend default 70. */
   pir_min_score_vulnerability?: number;
   /** CTEM-08: the same for threat activity (intrusion set, campaign, malware...). Backend default 75. */
@@ -1024,14 +1023,7 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         // Rows left blank in the editors are dropped, as the primary assets' are (#11543 S3).
         ...(form.assets_exposure ? { assets_exposure: form.assets_exposure.filter((asset) => asset.name.trim()) } : {}),
         ...(form.asset_groups ? { asset_groups: form.asset_groups.filter((group) => group.name.trim()) } : {}),
-        ...(form.prioritization_policy
-          ? {
-              prioritization_policy: {
-                ...form.prioritization_policy,
-                accepted_risks: form.prioritization_policy.accepted_risks.filter((risk) => risk.subject.trim()),
-              },
-            }
-          : {}),
+        ...(form.prioritization_policy ? { prioritization_policy: form.prioritization_policy } : {}),
         ...(form.enterprise_knowledge ? { enterprise_knowledge: form.enterprise_knowledge.filter((link) => link.knowledge_base_id) } : {}),
         ...(form.posture_target != null ? { posture_target: form.posture_target } : {}),
         ...(form.owned_domains ? { owned_domains: form.owned_domains } : {}),
