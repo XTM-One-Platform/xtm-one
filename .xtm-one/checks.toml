@@ -1791,58 +1791,45 @@ parts_option = "--part"
 parts_exit = 3
 pre_push = ["*.py"]
 
-# The formatter: CI gates it (the Backend lint job runs ruff format --check .).
-# Run it with affected=true: affected = "lines" hands scripts/format_changed.py
-# the Python files the checkout changed, a modified one as PATH:A-B,C-D (the
-# lines the change wrote), and it formats the file once through stdin and
-# keeps only the formatter's edits on those lines, so the answer is the diff of
-# the change's own lines; an edit spanning changed and untouched lines (one
-# statement) is named apart, drift on untouched lines is reported as
-# "pre-existing, not yours", never the diff of the ~3,400 drifted files. args: a path (or PATH:A-B, or . for the
-# whole backend); without args it runs as affected=true (affected_by_default),
-# since a checkout has no .git and the script cannot see the change itself.
-# A bare PATH or directory named as an arg is narrowed to the change's lines of
-# it (affected_narrows_args), as backend-format-fix does, so main's drift in a
-# file the change touched is never the answer; --whole PATH checks the file
-# whole. [tool.ruff.format] in pyproject.toml is the style; the check writes
-# nothing unless args carry --write (the same switch as backend-format-fix):
-# args ["--write"] writes the formatting of the change's lines in one call.
+# The formatter: CI gates it (the Backend lint job runs ruff format --check .), so
+# main is formatted and any drift in a changed file comes from the change: ruff
+# reads the changed files whole (affected = "files"). It never takes line ranges:
+# writing part of what ruff lays out again can drop or double the arguments of a
+# statement (#6759), so a PATH:A-B is a file ruff does not find, refused (exit 2).
+# Without args it runs on the change (affected_by_default), since a checkout has no
+# .git and ruff cannot see the change itself; a directory named as an arg (. for the
+# backend) is narrowed to its changed files (affected_narrows_args), --whole takes
+# the paths as given. --force-exclude: a file the ruff configuration excludes stays
+# excluded when it is named. [tool.ruff.format] in pyproject.toml is the style. The
+# check writes nothing: backend-format-fix does.
 [check.backend-format]
-description = "ruff format --check --diff on the lines the change wrote; no args: the change; args: PATH or directory (narrowed to its changed lines), PATH:A-B, --whole PATH (whole file), --write (write those lines in place, as backend-format-fix)"
-argv = ["python", "-m", "scripts.format_changed"]
+description = "ruff format --check --diff on the change's Python files, each read whole; no args: the change; args: PATH or directory (its changed files), --whole PATH (as given); no line ranges; writes nothing: backend-format-fix does"
+argv = ["ruff", "format", "--check", "--diff", "--force-exclude"]
 default_args = ["."]
 cwd = "backend"
 timeout = 300
 image = "python-dev"
 report = "lines"
-affected = "lines"
+affected = "files"
 affected_globs = ["*.py", "*.pyi"]
 affected_by_default = true
 affected_narrows_args = true
 
 # The formatter and the linter's safe fixes, applied: the files named as args
 # are rewritten in the checkout (the command's workspace changes come back like
-# any check's), so a drift backend-format reports is fixed by ruff, never
-# copied by hand from its diff. backend-format-fix takes the same changed-lines
-# mode as backend-format: with affected=true scripts/format_changed.py --fix
-# gets a modified file as PATH:A-B,C-D and writes only the formatter's edits
-# whose lines all sit in those ranges, so the untouched lines of a file main
-# never formatted stay as they are (a statement spanning both is named with
-# the PATH:X-Y that formats it whole); a new file is reformatted whole. Without args it runs on
-# the change (affected_by_default); a bare PATH or directory named as an arg
-# is narrowed to the change's lines of it (affected_narrows_args), so a file
-# main never formatted is not rewritten throughout; --whole in args formats
-# the paths as given, whole; PATH:A-B passes as is. backend-
-# lint-fix without args falls back to its default_args and only prints the
-# fixes as a diff. Read sandbox_checkout_diff after a run.
+# any check's), so what backend-format reports is fixed by ruff, never copied by
+# hand from its diff. backend-format-fix takes the same files as backend-format,
+# each formatted whole. backend-lint-fix without args falls back to its
+# default_args and only prints the fixes as a diff. Read sandbox_checkout_diff
+# after a run.
 [check.backend-format-fix]
-description = "ruff format applied, rewriting the checkout, on the lines the change wrote; no args: the change; args: PATH or directory (narrowed to its changed lines), PATH:A-B, or --whole PATH (whole file)"
-argv = ["python", "-m", "scripts.format_changed", "--fix"]
+description = "ruff format applied, rewriting the checkout: the change's Python files, each formatted whole; no args: the change; args: PATH or directory (its changed files), --whole PATH (as given); no line ranges"
+argv = ["ruff", "format", "--force-exclude"]
 cwd = "backend"
 timeout = 300
 image = "python-dev"
 report = "lines"
-affected = "lines"
+affected = "files"
 affected_globs = ["*.py", "*.pyi"]
 affected_by_default = true
 affected_narrows_args = true

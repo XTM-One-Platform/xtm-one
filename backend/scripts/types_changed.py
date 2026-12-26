@@ -45,8 +45,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
-from scripts.format_changed import lines_of, parse
-
+#: ``PATH:A-B,C-D``, the argument a check declared ``affected = "lines"`` gets for a modified file.
+_RANGES = re.compile(r"^(?P<path>.+?):(?P<ranges>\d+-\d+(?:,\d+-\d+)*)$")
 CONFIG = ("--config-file", "pyproject.toml")
 #: Files named from ``backend/`` map to their dotted module (``scripts/x.py`` is ``scripts.x``): ``scripts/`` has
 #: no ``__init__.py``, and a test importing it otherwise makes mypy see one file under two module names.
@@ -69,6 +69,23 @@ class Sorted:
     preexisting: dict[str, int] = field(default_factory=dict)
     #: Errors in files the scope does not name.
     outside: int = 0
+
+
+def parse(arg: str) -> tuple[str, list[str]]:
+    """``(path, ["A-B", ...])`` of one argument; no range for a whole file."""
+    found = _RANGES.match(arg)
+    if not found:
+        return arg, []
+    return found.group("path"), found.group("ranges").split(",")
+
+
+def lines_of(ranges: list[str]) -> set[int]:
+    """The 1-based line numbers the inclusive ranges name (``8-10`` is lines 8, 9 and 10)."""
+    out: set[int] = set()
+    for span in ranges:
+        start, end = (int(x) for x in span.split("-", 1))
+        out.update(range(start, end + 1))
+    return out
 
 
 def scope_of(args: list[str]) -> tuple[dict[str, set[int] | None], list[str]]:
