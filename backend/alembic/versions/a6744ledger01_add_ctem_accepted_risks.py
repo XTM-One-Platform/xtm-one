@@ -21,7 +21,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
   drops the table. A risk accepted on a case keeps its state, reason and date on the case itself.
 
 Revision ID: a6744ledger01
-Revises: a6728waiting1
+Revises: a6768consult1
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "a6744ledger01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "a6728waiting1"
+down_revision: str | None = "a6768consult1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
