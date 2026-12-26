@@ -4,9 +4,10 @@
 
 :func:`row_contradictions` and :func:`table_contradictions` (pure) check a folded asset table
 (``ctem_case_asset_table.fold``) against its own inputs, independently of the rule that built it:
-a row whose state contradicts its sources, versions or retest, a row counted affected while its state
-says it is not, a head count that is not the rows' count, a closing line that says "every device is
-fixed" over an exposed row, and a case resolved while a source still reports the finding open. #6581: on a
+a row whose state contradicts its sources, versions or retest, a row that rests on a check a newer reading
+contradicts (#6749), a row counted affected while its state says it is not, a head count that is not the rows'
+count, a closing line that says "every device is fixed" over an exposed row, and a case resolved while a source
+still reports the finding open. #6581: on a
 case its checks close (an exposed port, a control to restore), a row that contradicts the newest check that
 speaks for its asset (:func:`contradicts_check`).
 
@@ -37,11 +38,11 @@ ROW_CONTRADICTIONS = (
     "exposed_without_input",
     "closed_over_open_source",
     "fixed_over_unproven",
-    "old_reading_without_input",
     "counted_affected_when_not",
     "not_read_beside_version",
     "fix_not_a_version",
     "contradicts_check",
+    "rests_on_old_check",
 )
 #: Every contradiction a table (a case) can carry.
 TABLE_CONTRADICTIONS = (
@@ -79,6 +80,38 @@ def _sub_open(row: Mapping[str, Any]) -> bool:
     return any(_open(o.get("sources") or ()) for o in row.get("other_products") or ())
 
 
+def rests_on_old_check(row: Mapping[str, Any]) -> bool:
+    """Whether the state of *row* rests on a check that a newer reading of the same product contradicts (pure, #6749).
+
+    Read from the dates and versions the row shows, in both directions: ``exposed`` on a check below the fix alone,
+    ``fixed`` on one at the fix. A device last seen before its check contradicts nothing: it sent no newer reading.
+    """
+    from app.services import ctem_fixed_version as fixed_versions
+
+    check, state = row.get("validated") or {}, row.get("state")
+    said, at = check.get("status"), str(check.get("at") or "")
+    if (state, said) not in {("exposed", "below_fixed"), ("fixed", "fixed")} or not at:
+        return False
+    if str(row.get("state_at") or "") != at or not str(row.get("reading_at") or "") > at:
+        return False
+    if row.get("last_seen") and str(row["last_seen"]) < at:
+        return False
+    labels = [str(v) for v in row.get("running_versions") or ()]
+    build = fixed_versions.windows_build(check.get("version"))
+    if build:
+        lines = {line for v in labels if (line := fixed_versions.windows_build_line(v))}
+        if not lines:
+            return False
+        elsewhere = fixed_versions.windows_build_line(build) not in lines
+    else:
+        product = " ".join(str(check.get("product") or "").replace("_", " ").split()).casefold()
+        if not any(product in v.casefold() for v in labels):
+            return False
+        elsewhere = False
+    read = row.get("version_status")
+    return (read in {"below_fixed", "fixed"} and read != said) or (read == "not_comparable" and elsewhere)
+
+
 def row_contradictions(row: Mapping[str, Any]) -> list[str]:
     """The contradictions of one asset row between its state and its own inputs (pure)."""
     from app.services import ctem_case_asset_table as table
@@ -112,11 +145,8 @@ def row_contradictions(row: Mapping[str, Any]) -> list[str]:
         at = str(row.get("state_at") or "")
         if not at or any(str(s.get("last_seen") or "") > at for s in held):
             out.append("fixed_over_unproven")
-    if state == "old_reading" and (
-        # #6723: it rests on a dated reading below the fix, and a finding still open at a source wins over it.
-        not row.get("old_reading") or row.get("version_status") != "below_fixed" or open_sources or _sub_open(row)
-    ):
-        out.append("old_reading_without_input")
+    if rests_on_old_check(row):
+        out.append("rests_on_old_check")
     if state in _DONE and row.get("affected"):
         out.append("counted_affected_when_not")
     if row.get("version_status") == "not_read" and row.get("running_versions"):
@@ -212,17 +242,7 @@ def table_contradictions(
         if any(int(counts.get(s) or 0) != recount.get(s, 0) for s in set(counts) | set(recount)):
             out.append("state_counts_mismatch")
     text = str((answer.get("closing") or {}).get("text") or "")
-    # #6723: "every other device" leaves out the devices no source can read again, and those alone.
-    aside = text.startswith("Every other device is fixed")
-    left = [
-        r
-        for r in rows
-        if r.get("state") not in _DONE
-        and not (
-            aside and r.get("state") == "old_reading" and not (r.get("old_reading") or {}).get("holds_close", True)
-        )
-    ]
-    if (aside or text.startswith("Every device is fixed")) and left:
+    if text.startswith("Every device is fixed") and any(r.get("state") not in _DONE for r in rows):
         out.append("closing_says_fixed_over_open")
     if case_state == "resolved" and int(answer.get("open_at_source") or 0) > 0:
         out.append("resolved_over_open")

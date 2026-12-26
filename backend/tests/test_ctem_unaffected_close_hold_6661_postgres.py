@@ -66,7 +66,7 @@ async def _asset(
         canonical_key=uuid.uuid4().hex,
         name=name,
         name_key=name.lower(),
-        fields={k: {"value": v, "source": "scanner", "external_id": name} for k, v in os.items()},
+        fields={k: {"value": v, "source": "scanner"} for k, v in os.items()},
     )
     session.add(asset)
     await session.flush()
@@ -363,6 +363,53 @@ async def test_the_page_and_the_pass_agree_on_a_device_a_check_read_below_the_fi
         (row,) = (await asset_table.read(session, case, affected))["asset_table"]["rows"]
         assert row["state"] == state
         assert await _settle(session, case) is (state == "fixed")
+
+
+async def _state_and_close(session: Any, case: CtemCase, name: str) -> tuple[str, bool]:
+    """The state the page gives the one device of *case*, then whether the pass closes the case."""
+    await session.commit()
+    affected = await asset_table.affected_for_case(session, case, {"issues": [{"assets": [name], "open": True}]})
+    (row,) = (await asset_table.read(session, case, affected))["asset_table"]["rows"]
+    return row["state"], await _settle(session, case)
+
+
+def _checked(name: str, product: str, version: str, result: str) -> list[dict[str, Any]]:
+    read = [{"asset": name, "product": product, "version": version}]
+    entry = {"provider": "scan", "ref": "r1", "result": result, "conclusive": True, "evidence_type": "exposure"}
+    return [{**entry, "at": VERDICT_AT.isoformat(), "running_versions": read}]
+
+
+@pytest.mark.parametrize(("version", "state"), [("6.6.100", "exposed"), ("6.6.124", "fixed")])
+async def test_the_page_and_the_pass_agree_on_a_device_a_check_read_at_the_fix(version: str, state: str) -> None:
+    """#6749: the page kept the device fixed on the older check while the pass read it below the fix."""
+    async with _database() as sessions, sessions() as session:
+        case = await _patched(session, await _org(session), version)
+        case.validations = _checked("srv-1", "linux kernel", "6.6.124", "passed")
+        assert await _state_and_close(session, case, "srv-1") == (state, state == "fixed")
+
+
+@pytest.mark.parametrize(
+    ("runs", "checked", "result"),
+    [
+        pytest.param("10.0.26200.8000", "10.0.26200.7000", "failed", id="below the fix, then at it"),
+        pytest.param("10.0.26200.7000", "10.0.26200.8000", "passed", id="at the fix, then below"),
+        pytest.param("10.0.26300.1", "10.0.26200.8000", "passed", id="at the fix, then a release with no fix"),
+    ],
+)
+async def test_the_page_and_the_pass_agree_on_a_checked_windows_build(runs: str, checked: str, result: str) -> None:
+    """#6749: a build the inventory may give no date never closes a case the page holds, nor the other way round."""
+    async with _database() as sessions, sessions() as session:
+        org_id = await _org(session)
+        await _asset(session, org_id, "ws-1", os_family="Windows", os_version=runs)
+        over: dict[str, Any] = {
+            "product_label": "windows_11",
+            "fixed_versions": {"Windows 11 Version 25H2": "10.0.26200.8000"},
+        }
+        case = await _case(session, org_id, "ws-1", **over)
+        case.validations = _checked("ws-1", "Windows 11", checked, result)
+        state, closed = await _state_and_close(session, case, "ws-1")
+        assert closed is (state == "fixed")
+        assert state != "fixed" or runs == "10.0.26200.8000"
 
 
 async def test_an_operating_system_build_is_dated_by_the_source_that_read_it() -> None:

@@ -394,6 +394,17 @@ lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
 assets, and it closes on the inventory only when every asset running the product
 is on the fix (`product_on_fixed`, served for such a case alone).
 
+One function says which assets a name of a case is, for the page, the totals of an
+upgrade or patch case, the "version not read" marker and the closes
+(`ctem_case_assets.matches_of_names`, #6705): the name an asset shows, then that
+name without apostrophes, hyphens and spaces, then the names of its source records.
+A decision keeps the name a computer had that day, so a renamed computer is still
+counted, and a former name another computer shows today is that computer's. When
+several assets carry the name and the case settles it on none of them
+(`settle_ambiguous`), all are counted and the case never closes while the product is
+read on some of them only (`shared_name_unread`). An inventory that cannot be read
+closes nothing.
+
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
@@ -433,8 +444,9 @@ the list, the case page and the agents:
   One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
   (`ctem_case_asset_table.is_case_product`) only when both sides give one;
-- the inventory asset decides which device it is. A name several assets carry
-  proves nothing, unless both sides carry the same source device id;
+- the inventory asset decides which device it is. A name several assets carry is
+  the asset the case settles it on, by the source device id or by another name of
+  the device; settled on none, it is read once every asset of that name is;
 - a placeholder ("unknown", "Windows unknown", "N/A") is no version. The known
   version may be old or below the fix: the marker only says whether one was read;
 - an open evidence request that asks for a version names the machine to read. It
@@ -1983,8 +1995,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   closable; also a finding on a record its EDR replaced while the new record is
   not assessed yet, `not_assessed` on the source entry, #6688; a version below
   the fix read since the old record went silent makes that row `exposed`),
-  `old_reading` (#6723: the newest reading is below the fix, and it is no longer
-  current; see the next point),
   `fix_unknown` (a version is read, no fix is known for that product or
   platform), `no_data` (no source reads the product on the device: not in the
   inventory, silent past `SILENT_DAYS`, or no source reports it), `accepted` (a valid per-device acceptance of the case's
@@ -2023,29 +2033,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   state is fixed, not affected or accepted is never counted affected, a retest
   newer than an open source included; the live read gives the silent-device
   rule its clock.
-- An old reading below the fix (#6723, `services/ctem_old_reading.py`, one rule
-  for this table and for the close pass `ctem_case_unaffected_close`). An
-  operating system build is dated by the last contact of the source record that
-  gave it (`ctem_case_versions.build_record`: the field's source and external id,
-  never another record of the same source). The reading is old when that record is
-  marked as no longer returned by its source
-  (`organization_asset_records.missing_since`, `asset-model.md`) or when it is
-  past `attack_surface.stale_after_days`. The row then carries
-  `old_reading`: `at`, `sources`, `missing_since`, `seen_since` (the newest source
-  that saw the device on a later day), `holds_close` and `stale_after_days`. Its
-  sentence says whether the case waits for the device. It is never settled: it
-  stays in the default view, is counted apart (`state_counts.old_reading`), and a
-  finding still open at a source keeps the row `exposed`. It holds the close,
-  whatever its age: the stale rule never closes a case on a last reading below the
-  fix. `holds_close` is false in one case only: no issue of the case and none of
-  its signals names the device (a source that forgot it may no longer list it on
-  the live issue) and no validation ran on it (the inventory added it), its record is
-  marked, no source saw it on a later day, it is silent past the threshold, and no
-  other record of the device is live. The close pass sets such a device aside
-  (`left_aside`): it neither holds the close nor settles anything, so a case left
-  with those devices alone stays open, and its rows then say `holds_close`
-  (`hold_when_alone`). `closing.old_reading` serves the two counts (`holding`,
-  `released`) and the threshold.
 - Per-product fix (#6338 S5): a case whose map products carry different fixes
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names
@@ -2094,6 +2081,26 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
+- The newest reading decides (#6721, #6749, `_current_retest`): a retest and the
+  inventory's reading of the same product are compared by date, whether the retest
+  read the product below the fix or at it. A newer reading replaces the retest
+  (`validated` null): the row is `fixed`, `exposed` or, on a Windows build line
+  with no fix, `fix_unknown`. The retest holds when it is newer, when the reading
+  agrees with it, and when the device's last contact is before it (the reading's
+  date is then its sync's). A retest below the fix also gives way to a source
+  that reported the finding fixed later. A retest of one product never hides
+  another product of the case read below its own fix. Order comes from the date
+  every product of the row was read since (`products_read_at`), or from a Windows
+  build above the retest's; a lower build needs the date.
+- Two readings no date orders (#6749): when the retest and the inventory differ
+  and nothing says which is newer, the row is `not_proven`, its reason gives both
+  readings, `validated.unsettled_by` lists what the inventory reads and the close
+  is held. A source's open finding still speaks first.
+- The close pass compares the same dates: `Verdict.read_at` is never later than
+  the device's last contact, and a member a check read a version of is answered
+  only by a dated reading, a higher Windows build or a source's later fixed
+  finding. `ctem_case_consistency.rests_on_old_check` flags a row whose state
+  rests on a check that a newer reading of the same product contradicts.
 - One program, several spellings (#6720): an installed program's name is compared
   without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
   `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
@@ -2113,16 +2120,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (`bundled_in`, else the first install path) and carries `second_copy`
   (`{name, where}`). Below its fix the device is `exposed`; on a release line
   with no known fix it is `fix_unknown` and keeps the case open. A retest that
-  read the copy on the fix does not settle the other one; a source that closed
-  its finding on that copy's version after the inventory's reading does.
-- An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
-  from the row (`validated` null) once a newer inventory reading of the same
-  product is placed: at or above the fix, below it, or on a Windows build line
-  with no fix. The retest holds when the reading has no date, when the device's
-  last contact is before the retest (the reading's date is then its sync's), or
-  when the products of the row were not all read since (`products_read_at`),
-  unless the Windows build read is higher than the retest's. The close pass dates
-  a reading no later than the device's last contact too, so both agree.
+  read the copy on the fix does not settle the other one, dated or not; a source
+  that closed its finding on that copy's version after the inventory's reading
+  does.
 - Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
   product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
   Windows releases the organization's devices run (`builds_past_bound`) come

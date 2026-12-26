@@ -209,80 +209,23 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).queryByText("Last seen")).toBeNull();
   });
 
-  it("gives an old reading its date, what saw the device since, and whether the case waits for it (#6723)", () => {
-    const at = "2026-11-10T08:00:00Z";
-    const old = { at, sources: [DEFENDER], missing_since: null, seen_since: null, holds_close: true, stale_after_days: 30 };
-    const gone = { ...old, missing_since: "2026-12-18T08:00:00Z" };
-    const seen = { source: DEFENDER, at: "2026-12-20T08:00:00Z" };
-    const lap = (name: string, reading: CtemCaseAssetRow["old_reading"]) => row(name, "old_reading", { state_at: at, old_reading: reading });
-    const day = (iso: string) => iso.slice(0, 10);
-    const by = { source: "Microsoft Defender XDR" };
-    expect(stateReason(lap("a", old), provider, day)).toEqual({ key: "Last read below the fix on {date}: the device needs a new reading", values: { date: "2026-11-10" } });
-    expect(stateReason(lap("a", gone), provider, day)).toEqual({
-      key: "Last read below the fix on {date}. {source} has not returned the device since {gone}: it needs a new reading",
-      values: { ...by, date: "2026-11-10", gone: "2026-12-18" },
-    });
-    expect(stateReason(lap("a", { ...old, seen_since: seen }), provider, day)).toEqual({
-      key: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
-      values: { date: "2026-11-10", seenBy: by.source, seen: "2026-12-20" },
-    });
-    expect(stateReason(lap("a", { ...gone, seen_since: seen }), provider, day).values).toEqual({
-      ...by,
-      date: "2026-11-10",
-      gone: "2026-12-18",
-      seenBy: by.source,
-      seen: "2026-12-20",
-    });
-
-    const released = lap("lap-gone", { ...gone, holds_close: false });
-    const closing = (rows: CtemCaseAssetRow[], holding: number, count: number) =>
-      table(rows, { closing: { counts: { old_reading: holding + count }, closable: holding === 0, old_reading: { holding, released: count, stale_after_days: 30 } } });
-    // Never settled: it is in the view the table opens on.
-    const { unmount } = draw(closing([lap("lap-old", old), released, row("ok-01", "fixed")], 1, 1));
-    expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("data-state"))).toEqual(["old_reading", "old_reading"]);
-    const badge = screen.getAllByTestId("ctem-case-asset-state")[0];
-    expect(badge.textContent).toBe("Old reading (asset state)Nov 10, 2026");
-    expect(badge.getAttribute("aria-label")).toBe("Old reading (asset state): Last read below the fix on Nov 10, 2026: the device needs a new reading");
-    const line = () => screen.getByTestId("ctem-case-asset-closing");
-    expect(line().getAttribute("data-closable")).toBe("false");
-    expect(line().textContent).toContain("No device is left to fix, but 1 device was last read below the fix and needs a new reading: a person decides.");
-    expect(line().textContent).toContain("1 device last read below the fix does not hold the close: its source no longer returns it, only the inventory names it and no source has seen it for over 30 days.");
-    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Read those devices again/);
-    unmount();
-    draw(closing([released, row("ok-01", "fixed")], 0, 1));
-    expect(line().getAttribute("data-closable")).toBe("true");
-    expect(line().textContent).toContain("Every other device is fixed, not affected or accepted: the case closes at its next check.");
-    expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
-  });
-
-  it("tells apart two old readings their source stopped returning the same day, in the tooltip and the panel (#6723)", async () => {
-    const gone = {
-      at: "2026-11-10T08:00:00Z",
-      sources: [DEFENDER],
-      missing_since: "2026-12-18T08:00:00Z",
-      seen_since: null,
-      stale_after_days: 30,
-    };
-    const lap = (name: string, holds_close: boolean) => row(name, "old_reading", { state_at: gone.at, old_reading: { ...gone, holds_close } });
-    draw(table([lap("lap-a", true), lap("lap-b", false)]));
-    const mark = "Last read below the fix on Nov 10, 2026. Microsoft Defender XDR has not returned the device since Dec 18, 2026";
-    const held = `${mark}: it needs a new reading`;
-    const released = `${mark}, only the inventory names it and no source has seen it for over 30 days: the case does not wait for it`;
-    const badges = screen.getAllByTestId("ctem-case-asset-state");
-    expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual([held, released].map((text) => `Old reading (asset state): ${text}`));
-    fireEvent.click(badges[1]);
-    const panel = await screen.findByTestId("ctem-case-asset-drawer-reason");
-    expect(panel.textContent).toContain(released);
-  });
-
-  it("writes the counts of the closing line compact from 1,000, exact in the tooltip (#6723)", async () => {
-    const old_reading = { holding: 1350, released: 12500, stale_after_days: 30 };
-    draw(table([row("a", "exposed")], { closing: { counts: { exposed: 1, old_reading: 13850 }, closable: false, old_reading } }));
-    const line = screen.getByTestId("ctem-case-asset-closing");
-    expect(line.textContent).toContain("1.4K devices were last read below the fix and need a new reading");
-    expect(line.textContent).toContain("12.5K devices last read below the fix do not hold the close: their source no longer returns them");
-    fireEvent.focus(within(line).getByLabelText("Exact numbers"));
-    expect((await screen.findAllByText(/1,350 devices were last read .* 12,500 devices last read .* over 30 days\./)).length).toBeGreaterThan(0);
+  it.each([
+    ["below_fixed", "below the fix"],
+    ["fixed", "at or above the fix"],
+  ] as const)("gives both readings when no date orders a retest %s and the inventory (#6749)", (status, where) => {
+    const validated = { provider: DEFENDER, version: "24.16.0", at: "2026-12-11T00:00:00Z", status, unsettled_by: ["Node.js 24.22.1"] };
+    const undated = row("pc-01", "not_proven", { validated });
+    const on = () => "11 Dec 2026";
+    const facts = { version: "24.16.0", date: "11 Dec 2026", running: "Node.js 24.22.1" };
+    const tail = `read {version} on {date}, ${where}. The inventory reads {running}, and no date says which is newer: not proven fixed`;
+    expect(stateReason(undated, provider, on)).toEqual({ key: `{source} ${tail}`, values: { source: "Microsoft Defender XDR", ...facts } });
+    expect(stateReason({ ...undated, validated: { ...validated, provider: null } }, provider, on)).toEqual({ key: `A retest ${tail}`, values: facts });
+    // An open finding speaks first: the retest that settles nothing is not its reason.
+    const open = row("pc-02", "exposed", { validated });
+    expect(stateReason(open, provider, on).key).toBe("{source} reports it open");
+    draw(table([undated]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
   });
 
   it("says the source has not assessed the new record of a device it enrolled again", () => {
@@ -457,7 +400,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       ],
       { ids_only: { count: 1, providers: [DEFENDER] } },
     );
-    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, notProven: 0, oldReading: 0, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
+    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, notProven: 0, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
     draw(t);
     const closing = screen.getByTestId("ctem-case-asset-closing");
     expect(closing.getAttribute("data-closable")).toBe("false");
@@ -661,7 +604,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     });
 
     it("keeps every state that still needs work in view, a state it does not know included", () => {
-      const open = ["exposed", "not_proven", "old_reading", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
+      const open = ["exposed", "not_proven", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
       const settled = ["accepted", "fixed", "not_exposed", "not_affected"] as const;
       const view = assetRowsView(table([...open, ...settled].map((s) => row(s, s))), ASK);
       expect(view.rows.map((r) => r.state)).toEqual([...open]);

@@ -121,9 +121,9 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
       />
     </dl>
   );
-  // A check carries its date in its own facts below; a fix not proven and an old reading name their own dates.
+  // A check carries its date in its own facts below; a fix not proven names its own date, never a reading's.
   const check = row.by_check ? row.check : null;
-  const dated = row.state_at && !check && row.state !== "not_proven" && row.state !== "old_reading" && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  const dated = row.state_at && !check && row.state !== "not_proven" && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
@@ -162,20 +162,14 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  * reason of a "No data" or a "To check"; a press opens the finding panel, a hover or focus its structured tooltip. A press never opens the device page.
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
-  const { t_i18n, intl } = useFormatter();
-  // An old reading (#6723) rests on the inventory source that gave it, and its date is read without a hover.
-  const old = row.state === "old_reading" ? row.old_reading : null;
+  const { t_i18n } = useFormatter();
+  // A retest no date orders is the first fact of its row's reason (#6749), so its provider leads.
+  const undated = row.state === "not_proven" && row.validated?.unsettled_by?.length ? row.validated.provider : null;
   const lead = row.by_check
     ? row.check?.provider
-    : old
-      ? old.sources[0]
-      : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
-  const shortKey = shortReason(row);
-  const readAt = old ? intl.formatDate(old.at, { dateStyle: "medium" }) : null;
-  const short = readAt ?? (shortKey ? t_i18n(shortKey) : null);
+    : undated || (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
+  const short = shortReason(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
-  // The date alone does not say whether the case waits for the device: the button's name carries the whole reason.
-  const why = old ? stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" })) : null;
   return (
     <Tip content={<StateTipBody row={row} />}>
       <button
@@ -185,32 +179,15 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead ?? undefined}
-        aria-label={why ? `${label}: ${t_i18n(why.key, why.values)}` : short ? `${label}: ${short}` : label}
+        aria-label={short ? `${label}: ${t_i18n(short)}` : label}
         aria-haspopup="dialog"
       >
         <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead} /> : undefined}>
           {label}
         </ToneBadge>
-        {short && <span className="content-compact text-default-secondary">{short}</span>}
+        {short && <span className="content-compact text-default-secondary">{t_i18n(short)}</span>}
       </button>
     </Tip>
-  );
-}
-
-/** How a sentence writes its counts: compact as drawn, exact in its tooltip. */
-type Figure = (count: number) => string;
-
-/** A sentence with compact counts (from 1,000), and its exact numbers in a tooltip when one is compacted. */
-function CountedText({ write }: { write: (figure: Figure) => string }) {
-  const { t_i18n, intl } = useFormatter();
-  const text = write((count) => formatCount(intl.locale, count));
-  const exact = write((count) => exactCount(intl.locale, count));
-  return (
-    <>
-      {text}
-      {/* A node, not a string: a tooltip cuts a long string, and the last count would go. */}
-      {exact !== text && <InfoTip label={t_i18n("Exact numbers")} content={<span>{exact}</span>} className="ml-1 align-text-bottom" />}
-    </>
   );
 }
 
@@ -233,19 +210,15 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   }
   const checks = table.closing?.checks ?? null;
   if (checks?.closed) {
-    const { unproven } = checks;
-    const closed = (n: Figure): string =>
-      unproven > 0
-        ? t_i18n(
-            "{count, plural, one {The case is closed, but no check proves it fixed on {shown} device.} other {The case is closed, but no check proves it fixed on {shown} devices.}}",
-            { count: unproven, shown: n(unproven) },
-          )
+    const text =
+      checks.unproven > 0
+        ? t_i18n("{count, plural, one {The case is closed, but no check proves it fixed on # device.} other {The case is closed, but no check proves it fixed on # devices.}}", {
+            count: checks.unproven,
+          })
         : t_i18n("Every device is fixed, not exposed or accepted: the case is closed.");
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closed="true">
-        <p>
-          <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: closed(n) })} />
-        </p>
+        <p>{t_i18n("What closes this case: {text}", { text })}</p>
       </div>
     );
   }
@@ -254,70 +227,35 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
   const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
   const notProven = table.closing?.counts.not_proven ?? c.notProven;
-  // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
-  const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
-  const released = table.closing?.old_reading?.released ?? 0;
-  const holds = fixUnknown + noData + notProven + oldReading > 0;
-  const closes = (n: Figure): string => {
-    const conditions: string[] = [];
-    if (c.below > 0)
-      conditions.push(
-        c.fix
-          ? t_i18n("{count, plural, one {{shown} device reaches {fix} or later} other {{shown} devices reach {fix} or later}}", { count: c.below, shown: n(c.below), fix: c.fix })
-          : t_i18n("{count, plural, one {{shown} device reaches the fix} other {{shown} devices reach the fix}}", { count: c.below, shown: n(c.below) }),
-      );
-    if (c.bySource > 0)
-      conditions.push(
-        t_i18n("{count, plural, one {the sources stop reporting it on {shown} device} other {the sources stop reporting it on {shown} devices}}", {
-          count: c.bySource,
-          shown: n(c.bySource),
-        }),
-      );
-    if (checks)
-      for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
-        if (checks[kind] > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind], shown: n(checks[kind]) }));
-    const blockers: string[] = [];
-    if (fixUnknown > 0)
-      blockers.push(t_i18n("{count, plural, one {{shown} device has no known fix} other {{shown} devices have no known fix}}", { count: fixUnknown, shown: n(fixUnknown) }));
-    if (noData > 0) blockers.push(t_i18n("{count, plural, one {{shown} device has no data} other {{shown} devices have no data}}", { count: noData, shown: n(noData) }));
-    if (notProven > 0)
-      blockers.push(t_i18n("{count, plural, one {{shown} device is not proven fixed} other {{shown} devices are not proven fixed}}", { count: notProven, shown: n(notProven) }));
-    if (oldReading > 0)
-      blockers.push(
-        t_i18n(
-          "{count, plural, one {{shown} device was last read below the fix and needs a new reading} other {{shown} devices were last read below the fix and need a new reading}}",
-          { count: oldReading, shown: n(oldReading) },
-        ),
-      );
-    let text: string;
-    if (conditions.length === 0 && blockers.length === 0)
-      text =
-        released > 0
-          ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
-          : t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
-    else if (conditions.length > 0) {
-      text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
-      // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
-      if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
-    } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
-    else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
-    if (released === 0) return text;
-    // The reason is true of these devices alone: a device the case waits for can be missing from its source too.
-    return t_i18n(
-      "{count, plural, one {{closes} {shown} device last read below the fix does not hold the close: its source no longer returns it, only the inventory names it and no source has seen it for over {silence}.} other {{closes} {shown} devices last read below the fix do not hold the close: their source no longer returns them, only the inventory names them and no source has seen them for over {silence}.}}",
-      {
-        count: released,
-        shown: n(released),
-        closes: text,
-        silence: t_i18n("{count, plural, one {# day} other {# days}}", { count: table.closing?.old_reading?.stale_after_days ?? 0 }),
-      },
+  const conditions: string[] = [];
+  if (c.below > 0)
+    conditions.push(
+      c.fix
+        ? t_i18n("{count, plural, one {# device reaches {fix} or later} other {# devices reach {fix} or later}}", { count: c.below, fix: c.fix })
+        : t_i18n("{count, plural, one {# device reaches the fix} other {# devices reach the fix}}", { count: c.below }),
     );
-  };
+  if (c.bySource > 0)
+    conditions.push(t_i18n("{count, plural, one {the sources stop reporting it on # device} other {the sources stop reporting it on # devices}}", { count: c.bySource }));
+  if (checks)
+    for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
+      if (checks[kind] > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind] }));
+  const blockers: string[] = [];
+  if (fixUnknown > 0) blockers.push(t_i18n("{count, plural, one {# device has no known fix} other {# devices have no known fix}}", { count: fixUnknown }));
+  if (noData > 0) blockers.push(t_i18n("{count, plural, one {# device has no data} other {# devices have no data}}", { count: noData }));
+  if (notProven > 0) blockers.push(t_i18n("{count, plural, one {# device is not proven fixed} other {# devices are not proven fixed}}", { count: notProven }));
+  let text: string;
+  if (conditions.length === 0 && blockers.length === 0) text = t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
+  else if (conditions.length > 0) {
+    text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
+    // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
+    if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
+  } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
   const withoutLine = missingLines.length > 0 ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
-  const decision =
+  let decision =
     fixUnknown > 0
       ? missingLines.length > 0
         ? t_i18n(
@@ -329,26 +267,18 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
         : notProven > 0
           ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
-          : oldReading > 0
-            ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
-            : null;
-  const decide = decision
-    ? (n: Figure) =>
-        withoutLine > 0
-          ? t_i18n(
-              "{count, plural, one {{decision} {shown} other device stays without a known fix.} other {{decision} {shown} other devices stay without a known fix.}}",
-              { count: withoutLine, shown: n(withoutLine), decision },
-            )
-          : decision
-    : null;
+          : null;
+  if (decision && withoutLine > 0)
+    decision = t_i18n(
+      "{count, plural, one {{decision} # other device stays without a known fix.} other {{decision} # other devices stay without a known fix.}}",
+      { count: withoutLine, decision },
+    );
   return (
-    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={holds ? "false" : "true"}>
-      <p>
-        <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: closes(n) })} />
-      </p>
-      {decide && (
+    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={blockers.length === 0 ? "true" : "false"}>
+      <p>{t_i18n("What closes this case: {text}", { text })}</p>
+      {decision && (
         <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-closing-decision">
-          <CountedText write={(n) => t_i18n("Decision needed: {decision}", { decision: decide(n) })} />
+          {t_i18n("Decision needed: {decision}", { decision })}
         </p>
       )}
     </div>
