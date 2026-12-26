@@ -105,6 +105,11 @@ describe("CaseNextCheckLine on the case page (#6700)", () => {
     expect(line.querySelector(".truncate")).toBeNull();
   });
 
+  it("keeps the after-SLA cue at the end of the wrapped sentence", () => {
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toMatch(/a person will be asked \(after SLA/);
+  });
+
   it("names every host of a long list", () => {
     const hosts = "re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01";
     renderWithProviders(<CaseNextCheckLine wrap c={{ state: "analyzing", next_check: check({ action: hosts }) }} />);

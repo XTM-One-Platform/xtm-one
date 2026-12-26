@@ -61,6 +61,11 @@ export function CaseNextCheckLine({
   const date = intl.formatDate(check.due_at, DATE_TIME);
   const sentence = caseNextCheckSentence(check, date, t_i18n);
   const full = caseNextCheckSentence(check, date, t_i18n, true);
+  const afterSla = check.after_sla && (
+    <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
+      {t_i18n("after SLA (next check marker)")}
+    </span>
+  );
   return (
     <span
       className={cn(
@@ -73,11 +78,16 @@ export function CaseNextCheckLine({
       data-after-sla={check.after_sla ? "true" : "false"}
     >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      {wrap ? <span className="min-w-0 break-words">{full}</span> : <TruncatedText text={sentence} full={full} />}
-      {check.after_sla && (
-        <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
-          {t_i18n("after SLA (next check marker)")}
+      {wrap ? (
+        <span className="min-w-0 break-words">
+          {full}
+          {afterSla && <> ({afterSla})</>}
         </span>
+      ) : (
+        <>
+          <TruncatedText text={sentence} full={full} />
+          {afterSla}
+        </>
       )}
     </span>
   );
