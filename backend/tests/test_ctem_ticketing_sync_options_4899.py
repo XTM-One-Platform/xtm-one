@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from app.api.v1 import ticket_behaviors as api
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.services import ctem_ticketing as tk
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
@@ -23,8 +24,8 @@ ACCOUNT = "5b10ac8d82e05b22cc7d4ef5"
 USERS = [{"accountId": ACCOUNT, "displayName": "Ada Lovelace"}, {"accountId": "other", "displayName": "Grace Hopper"}]
 
 
-def _jira() -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+def _jira() -> tuple[jira_tk.JiraAdapter, list[tuple[str, str, dict[str, Any]]]]:
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     calls: list[tuple[str, str, dict]] = []
 
     async def _call(method, path, action, **kwargs):
@@ -66,7 +67,7 @@ async def test_assignable_users_search_the_project_and_name_each_account():
 
 @pytest.mark.asyncio
 async def test_assignable_users_not_read_answer_none():
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
 
     async def _down(*_a, **_k):
         raise tk.TicketingError("Jira is down", fix="reconnect", fix_code="reconnect_jira")
@@ -121,7 +122,7 @@ async def test_no_target_answers_the_reason(monkeypatch):
     ("reason", "code"),
     [
         (tk.NO_CREDENTIAL, "not_authorized"),
-        (tk.NO_JIRA_SITE, "no_site"),
+        (jira_tk.NO_SITE, "no_site"),
         (tk.INTEGRATION_GONE, "integration_missing"),
         ("jira has no ticketing sync yet", "unavailable"),
     ],
