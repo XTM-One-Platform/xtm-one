@@ -1340,7 +1340,9 @@ class ToolDefinition:
         repository_archive: The tool returns a repository's tree as one
             archive (``repo`` + ``ref`` arguments): what
             ``materialize_repository`` calls to check a repository out into
-            the workspace with the integration's own credential.
+            the workspace with the integration's own credential. It sets
+            ``commit`` in ``ToolResult.structured`` to the full id of the
+            commit the archive holds, when it could resolve the ref.
         repository_file: The tool returns one repository file's raw bytes
             (``repo`` + ``path`` + ``branch`` arguments, ``branch`` taking a
             commit SHA): what ``sandbox_checkout_diff`` calls to read a
@@ -1350,7 +1352,9 @@ class ToolDefinition:
             ``ToolResult.structured`` to a mapping with ``merge_base`` (the
             merge base commit SHA): what ``sandbox_checkout_rebase`` calls to
             rebase a checkout from the merge base of its commit and the ref,
-            as ``git rebase`` does.
+            as ``git rebase`` does. For a head that is a short commit id the
+            provider refuses, ``candidates`` lists the commits of the base
+            that start with it.
         workspace_files: The arguments taking a file of the run by
             ``file_id`` (``"file_id"``, ``"files[].file_id"``): with a
             workspace each gains a sibling ``workspace_path``, resolved by
