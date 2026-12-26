@@ -1490,9 +1490,7 @@ def _run_first[T](entries: list[T], fixes: Callable[[T], Iterable[str]], running
 
     if len(entries) <= most:
         return entries
-    order = sorted(
-        range(len(entries)), key=lambda i: not any(build_line(f) in running for f in fixes(entries[i]))
-    )
+    order = sorted(range(len(entries)), key=lambda i: not any(build_line(f) in running for f in fixes(entries[i])))
     return [entries[i] for i in sorted(order[:most])]
 
 

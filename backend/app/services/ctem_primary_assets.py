@@ -2081,9 +2081,7 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = 
     return proven_rows(reacher, ref, fixed_version=fixed_version)[0]
 
 
-def proven_rows(
-    reacher: Reacher, ref: str, *, fixed_version: Fixes = None
-) -> tuple[str, list[str]]:
+def proven_rows(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> tuple[str, list[str]]:
     """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
 
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
@@ -2113,9 +2111,7 @@ def proven_rows(
     return best, rows
 
 
-def finding_version_basis(
-    reacher: Reacher, cves: Iterable[str], *, fixed_version: Fixes = None, ref: str = ""
-) -> str:
+def finding_version_basis(reacher: Reacher, cves: Iterable[str], *, fixed_version: Fixes = None, ref: str = "") -> str:
     """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
 
     The running version a Defender (or another endpoint source's) vulnerability finding read on the device for
@@ -2137,9 +2133,7 @@ def finding_version_basis(
     return ""
 
 
-def running_version_not_affected(
-    reacher: Reacher, ref: str, *, fixed_version: Fixes = None
-) -> bool:
+def running_version_not_affected(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
     """Whether every version *reacher* reports for the labels *ref* names is proven not affected (#5238).
 
     The opposite proof of :func:`running_version_basis`: each label the asset runs that *ref* names
@@ -2173,9 +2167,7 @@ def running_version_not_affected(
     return True
 
 
-def versions_not_affected(
-    installed: Iterable[str], ref: str, *, fixed_version: Fixes = None
-) -> bool:
+def versions_not_affected(installed: Iterable[str], ref: str, *, fixed_version: Fixes = None) -> bool:
     """Whether every *installed* version is proven outside what *ref* and the CVE's fix name (#5238, pure).
 
     A range reference (``< 2.4.1``, ``>= 1.0, < 1.3``): every version compares with each bound and none
@@ -2265,9 +2257,7 @@ def _satisfies(installed: str, op: str, version: str) -> bool:
     return {"<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0, "!=": cmp != 0}.get(op, False)
 
 
-def version_in_reference(
-    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None
-) -> bool:
+def version_in_reference(label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None) -> bool:
     """Whether :func:`version_basis` verifies one *installed* version of *label* against *ref*."""
     return bool(version_basis(label, installed, ref, fixed_version=fixed_version))
 
@@ -2278,9 +2268,7 @@ def version_in_reference(
 VERSION_BASES: tuple[str, ...] = ("exact", "range", "below_fix", "release_named", "unread")
 
 
-def version_basis(
-    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None
-) -> str:
+def version_basis(label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None) -> str:
     """How one *installed* version of *label* is the version or in the range *ref* names (#2711 reopened, #3162).
 
     One of :data:`VERSION_BASES`, ``""`` when none is.

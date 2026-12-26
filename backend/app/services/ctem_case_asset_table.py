@@ -1597,9 +1597,7 @@ def fold(
         builds, windows, unproven = row.pop("_builds"), row.pop("_windows"), False
         if by_source and builds_known:
             # The build a source names is no reading of today, but it says which line the case holds no fix for.
-            builds = [
-                b for label, v, _of in given_readings if (b := verdicts.build_of(v)) and _is_windows(label)
-            ]
+            builds = [b for label, v, _of in given_readings if (b := verdicts.build_of(v)) and _is_windows(label)]
             windows = bool(builds)
         if windows and row["version_status"] not in {"below_fixed", "fixed"}:
             unproven = by_source or _windows_gap(row, builds)
