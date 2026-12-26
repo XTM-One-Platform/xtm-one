@@ -39,7 +39,7 @@ def test_a_title_naming_another_version_is_kept_and_both_values_are_stated(title
     assert titles.set_title_error(title) is None
     assert titles.title_version_gap(case) == {"product": "macOS", "named": "26.7.1", "fixes": ["26.7.3", "27.2.1"]}
     assert titles.title_version_note(case) == (
-        "The title names 26.7.1; the fix recorded on this case is 26.7.3 or 27.2.1."
+        "The title names 26.7.1; the macOS fix recorded on this case is 26.7.3 or 27.2.1."
     )
     assert case.title == title
 
@@ -79,9 +79,26 @@ def test_nothing_is_said_when_the_title_agrees_or_in_doubt(title: str) -> None:
 def test_the_fix_is_the_one_of_the_product_the_title_names() -> None:
     fixes = {"Google Chrome": "150.0.2", "Microsoft Edge": "151.0.4"}
     label = "Google Chrome, Microsoft Edge"
-    gap = titles.title_version_gap(_case("Upgrade to Google Chrome 151.0.4", fixes, product_label=label))
-    assert gap == {"product": "Google Chrome", "named": "151.0.4", "fixes": ["150.0.2"]}
+    case = _case("Upgrade to Google Chrome 151.0.4", fixes, product_label=label)
+    assert titles.title_version_gap(case) == {"product": "Google Chrome", "named": "151.0.4", "fixes": ["150.0.2"]}
+    assert titles.title_version_note(case) == (
+        "The title names 151.0.4; the Google Chrome fix recorded on this case is 150.0.2."
+    )
     assert titles.title_version_gap(_case("Upgrade to Google Chrome 150.0.2", fixes, product_label=label)) is None
+
+
+@pytest.mark.parametrize("label", ["macOS", "mac_os", None])
+def test_the_product_reads_macos_whatever_name_the_case_stores(label: str | None) -> None:
+    case = _case("Upgrade 3 devices to macOS 26.7.1", {"mac_os": ["26.7.3"]}, product_label=label)
+    assert titles.title_version_gap(case) == {"product": "macOS", "named": "26.7.1", "fixes": ["26.7.3"]}
+
+
+def test_a_fix_stored_under_another_letter_case_is_the_fix_of_the_product() -> None:
+    fixes = {"google chrome": "150.0.2"}
+    gap = titles.title_version_gap(_case("Upgrade to Google Chrome 150.0.1", fixes, product_label="Google Chrome"))
+    assert gap == {"product": "Google Chrome", "named": "150.0.1", "fixes": ["150.0.2"]}
+    agrees = _case("Upgrade to Google Chrome 150.0.2", fixes, product_label="Google Chrome")
+    assert titles.title_version_gap(agrees) is None
 
 
 def test_the_one_fix_kept_beside_the_label_is_read() -> None:

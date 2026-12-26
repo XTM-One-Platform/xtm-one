@@ -203,8 +203,9 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     """``{product, named, fixes}`` when the title names another version than the fix of its product (pure, #6694).
 
     The title is never refused nor rewritten: the case read, the answer of ``update_ctem_case`` and the page say it.
-    *fixes* holds one version per release line, empty when the case holds no fix for the product. In doubt, ``None``:
-    a title with several versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
+    *product* is a name a person reads (``macOS`` for a case stored under ``mac_os``). *fixes* holds one version per
+    release line, empty when the case holds no fix for the product. In doubt, ``None``: a title with several
+    versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
     """
     from app.services import ctem_fixed_version as fixed_versions
 
@@ -215,18 +216,19 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     label = " ".join(str(getattr(case, "product_label", None) or "").split())
     one_fix = str(getattr(case, "fixed_version", None) or "").strip()
     macos = fixed_versions.names_macos_alone
-    for product in sorted({*stored, label} - {""}, key=len, reverse=True):
+    for product in sorted({*stored, label} - {""}, key=lambda p: (-len(p), p != label, p)):
         named = _version_after(title, product)
         if named is None:
             continue
-        fixes = [f for p, own in stored.items() if p == product or (macos(p) and macos(product)) for f in own]
+        same = [p for p in stored if p.casefold() == product.casefold() or (macos(p) and macos(product))]
+        fixes = list(dict.fromkeys(f for p in same for f in stored[p]))
         if one_fix and one_fix not in fixes and (product == label or len(stored) <= 1):
             fixes.append(one_fix)
         if any(f == named or f.startswith(f"{named}.") or named.startswith(f"{f}.") for f in fixes):
             return None
         if any(fixed_versions.compare_versions(named, f) == 0 for f in fixes):
             return None
-        return {"product": product, "named": named, "fixes": fixes}
+        return {"product": "macOS" if macos(product) else product, "named": named, "fixes": fixes}
     return None
 
 
@@ -236,7 +238,8 @@ def title_version_note(case: Any) -> str | None:
     if gap is None:
         return None
     if gap["fixes"]:
-        return f"The title names {gap['named']}; the fix recorded on this case is {' or '.join(gap['fixes'])}."
+        fixes = " or ".join(gap["fixes"])
+        return f"The title names {gap['named']}; the {gap['product']} fix recorded on this case is {fixes}."
     return (
         f"The title names {gap['named']}; no fix of {gap['product']} is recorded on this case. "
         "Record it with cves=[{cve, basis, product, fixed_version}]."

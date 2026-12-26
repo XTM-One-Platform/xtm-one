@@ -452,8 +452,9 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
         {table.rows.length > 0 && <ClosingLine table={table} />}
         {titleGap && titleGap.fixes.length > 0 && (
           <p data-testid="ctem-case-title-version-gap">
-            {t_i18n("The title names {named}; the fix recorded on this case is {fixes}.", {
+            {t_i18n("The title names {named}; the {product} fix recorded on this case is {fixes}.", {
               named: titleGap.named,
+              product: titleGap.product,
               fixes: formatList(titleGap.fixes, intl.locale, "disjunction"),
             })}
           </p>
