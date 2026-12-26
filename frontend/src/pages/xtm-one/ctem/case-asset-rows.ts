@@ -94,9 +94,9 @@ export function sourcesByState(sources: readonly CtemCaseAssetSource[]): CtemCas
   return [...sources].sort((a, b) => SOURCE_STATE_RANK[a.state] - SOURCE_STATE_RANK[b.state]);
 }
 
-/** The latest `last_seen` of the sources in *state*, null when none is dated. */
+/** The latest word of the sources in *state*, null when none is dated: the evidence of a finding our rule settled (#6688), else the last listing. */
 function newestSeen(sources: readonly CtemCaseAssetSource[], state: CtemCaseAssetSourceState): string | null {
-  const dates = sources.filter((s) => s.state === state && s.last_seen).map((s) => s.last_seen as string);
+  const dates = sources.filter((s) => s.state === state).flatMap((s) => s.proven_at ?? s.last_seen ?? []);
   return dates.length > 0 ? dates.reduce((a, b) => (a > b ? a : b)) : null;
 }
 
@@ -230,6 +230,7 @@ export const STATE_REASON = {
   retestFixedAnon: "A retest read {version}, at or above the fix",
   atFix: "Runs a version at or above the fix",
   sourceFixed: "{source} reports it fixed",
+  currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   notInInventory: "Not in the inventory, and no source reports it",
@@ -308,8 +309,9 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
         return retestBy
           ? { key: STATE_REASON.retestFixed, values: { source: retestBy, version: retest.version } }
           : { key: STATE_REASON.retestFixedAnon, values: { version: retest.version } };
-      if (row.version_status === "fixed") return { key: STATE_REASON.atFix };
-      if (fixedAt) return { key: STATE_REASON.sourceFixed, values: { source: source(fixedAt.provider) } };
+      if (row.version_status === "fixed" || fixedAt?.settled_by === "version") return { key: STATE_REASON.atFix };
+      // Our rule settled it from the device's current record: the source never reported it fixed (#6688).
+      if (fixedAt) return { key: fixedAt.settled_by ? STATE_REASON.currentClean : STATE_REASON.sourceFixed, values: { source: source(fixedAt.provider) } };
       return { key: STATE_REASON.atFix };
     case "not_affected":
       return { key: STATE_REASON.notAffected };

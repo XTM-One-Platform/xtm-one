@@ -2,7 +2,7 @@
 // finding panel the badge opens, the other products on its one line, the closing line, the "Show assets not
 // affected" switch, the ids-only notice and a line per unread source.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -219,6 +219,39 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     const listed = screen.getAllByTestId("ctem-case-asset-last-listed");
     expect(listed).toHaveLength(1);
     expect(listed[0].textContent).toContain("Last listed");
+  });
+
+  it("exports the last listing in its own column, never as a contact", async () => {
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    draw(table([row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const [head, line] = (await saved[0].text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/).map((l) => l.split(","));
+    expect(line[head.indexOf("Last seen")]).toBe("");
+    expect(line[head.indexOf("Last listed")]).toContain("2026-12-21");
+    create.mockRestore();
+    revoke.mockRestore();
+  });
+
+  it("never says a source reported fixed a finding the device's current record settled", () => {
+    const settled = (settled_by: "version" | "assessment") =>
+      row("mac-01", "fixed", {
+        version_status: null,
+        sources: [{ ...row("mac-01", "exposed").sources[0], state: "fixed", settled_by, last_seen: "2026-12-21T10:00:00Z", proven_at: "2026-12-24T10:00:00Z", fixed_at: null }],
+        state_at: "2026-12-24T10:00:00Z",
+      });
+    expect(stateReason(settled("version"), provider)).toEqual({ key: "Runs a version at or above the fix" });
+    expect(stateReason(settled("assessment"), provider)).toEqual({
+      key: "{source} no longer finds it on this device's current record",
+      values: { source: "Microsoft Defender XDR" },
+    });
+    draw(table([settled("assessment")]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    const panel = screen.getByTestId("ctem-case-asset-drawer");
+    expect(within(panel).queryByText("Fixed at the source")).toBeNull();
+    expect(within(panel).getByText("Last listed").nextSibling?.textContent).toContain("21");
   });
 
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {

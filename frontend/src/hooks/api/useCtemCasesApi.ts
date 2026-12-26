@@ -793,6 +793,12 @@ export interface CtemCaseAssetSource {
   returned_at?: string | null;
   /** #6688: the finding is on a record the source replaced, and it has not assessed the device's new record yet. */
   not_assessed?: boolean;
+  /** #6688: the device runs a version below the fix, read since the replaced record went silent. */
+  below_fix?: boolean;
+  /** #6688: what of the device's current record settled the finding of a replaced one; the source never reported it fixed. */
+  settled_by?: "version" | "assessment" | null;
+  /** The date of that evidence; `last_seen` stays the finding's own last listing. */
+  proven_at?: string | null;
 }
 
 /** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */

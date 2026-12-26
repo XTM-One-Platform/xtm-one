@@ -132,18 +132,29 @@ async def test_an_upgraded_computer_is_fixed_though_its_new_record_is_silent_too
     assert done["closed"] == 1 and "held" not in done and not await world.member()
     row = await _row(world, case)
     assert (row["state"], row["running_versions"]) == ("fixed", ["macOS 26.7.3"])
+    # The finding stored fixed keeps the date the source last listed it (UX round 1 B1 on #6707).
+    source = row["sources"][0]
+    assert datetime.fromisoformat(source["last_seen"]) == LISTED
+    assert (source["settled_by"], source["fixed_at"]) == ("version", None)
     again = await _read(world, TODAY + DAY, [_record()] if listed else [], [])
     assert (again["closed"], again.get("reopened")) == (0, None)
     assert (await world.finding()).state == "fixed" and await world.state() == "resolved"
 
 
-async def test_a_new_record_not_assessed_yet_keeps_the_case_open(world: World) -> None:
-    await _computer(world)
+@pytest.mark.parametrize(
+    ("version", "read_at", "state"),
+    [("26.6.2", None, "exposed"), ("26.6.2", CONTACT - DAY, "not_proven"), ("27.1", None, "not_proven")],
+    ids=["below the fix", "read before the old record went silent", "no fix known on its line"],
+)
+async def test_a_new_record_not_assessed_yet_keeps_the_case_open(
+    world: World, version: str, read_at: datetime | None, state: str
+) -> None:
+    await _computer(world, version, new_contact=read_at)
     case = await _case(world, FIX)
     done = await _read(world, TODAY, [], [], contact=TODAY)
     assert done["held"] == 1 and done["closed"] == 0 and await world.member()
     row = await _row(world, case)
-    assert row["state"] in {"exposed", "not_proven"} and row["sources"][0]["not_assessed"]
+    assert (row["state"], row["sources"][0]["not_assessed"]) == (state, True)
     assert await _closed(world) == 0
 
 

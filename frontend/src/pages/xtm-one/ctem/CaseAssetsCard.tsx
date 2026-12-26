@@ -364,7 +364,7 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
         r.last_seen ? (
           <DateTimeCell value={r.last_seen} />
         ) : r.last_listed ? (
-          <span className="flex flex-col" data-testid="ctem-case-asset-last-listed">
+          <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" data-testid="ctem-case-asset-last-listed">
             <span className="content-compact text-default-secondary">{t_i18n("Last listed")}</span>
             <DateTimeCell value={r.last_listed} />
           </span>
@@ -377,6 +377,8 @@ export function CaseAssetsCard({ table }: { table: CtemCaseAssetTable }) {
       // With no version column the date of the check has its room at every width (#6581).
       hideBelow: empty.has("running") ? undefined : "4xl",
     },
+    // The file keeps the two dates apart, as the cell's label does (#6688).
+    { key: "last_listed", header: "Last listed", exportOnly: true, cell: () => null, csv: (r) => r.last_listed ?? "" },
     {
       key: "severity",
       header: "Severity",

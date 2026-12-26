@@ -1882,10 +1882,11 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `silent_since` or `returned_at`, never open nor fixed; only a version at or
   above the fix read since its last listing settles it, and the case is not
   closable; also a finding on a record its EDR replaced while the new record is
-  not assessed yet, `not_assessed` on the source entry, #6688), `fix_unknown` (a version is read, no fix
-  is known for that product or platform), `no_data` (no source reads the
-  product on the device: not in the inventory, silent past `SILENT_DAYS`, or no
-  source reports it), `accepted` (a valid per-device acceptance of the case's
+  not assessed yet, `not_assessed` on the source entry, #6688; a version below
+  the fix read since the old record went silent makes that row `exposed`),
+  `fix_unknown` (a version is read, no fix is known for that product or
+  platform), `no_data` (no source reads the product on the device: not in the
+  inventory, silent past `SILENT_DAYS`, or no source reports it), `accepted` (a valid per-device acceptance of the case's
   CVE, or the case itself accepted), `fixed`, `not_affected`. The latest dated
   reading wins: a conclusive retest (`validations[].running_versions`) newer
   than an open finding makes the row `fixed`; a source's `fixed` newer than the
@@ -1905,9 +1906,11 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `fixed_version`, `first_seen`, `last_seen`, `fixed_at`. A finding of a
   replaced EDR record is read on the computer's current record
   (`exposure-findings.md`, #6688): its state and its running version are
-  today's. The row's `last_seen` is the asset's last contact over its inventory
-  records, a replaced one left out, never a source's last listing; with no
-  contact known (a code repository) `last_listed` holds that listing's date and
+  today's. When our rule settles it, `settled_by` (`version` or `assessment`)
+  and `proven_at` say on what evidence, `last_seen` stays the finding's own last
+  listing and `fixed_at` is null: the source never reported it fixed. The row's
+  `last_seen` is the asset's last contact over its inventory records, a replaced
+  one left out, never a source's last listing; with no contact known (a code repository) `last_listed` holds that listing's date and
   the page shows it under its own label. The table adds
   `state_counts` and `closing` (`counts`, `closable`, `text`: "Closes when ...",
   `blockers`, `decision`: what a person decides when no path closes it).

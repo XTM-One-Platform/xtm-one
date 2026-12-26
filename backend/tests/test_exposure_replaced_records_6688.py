@@ -108,12 +108,67 @@ def test_an_assessed_computer_reads_fixed_with_no_known_fix(state: str) -> None:
     assert row["running_versions"] == ["macOS 26.7.3"], "today's version, never the old record's"
 
 
-def test_a_new_record_not_assessed_yet_is_not_fixed_and_says_so() -> None:
-    waiting = judge([CurrentRecord("d-2")], Reading(("26.6.2",), READ), ASSET)
-    row = _row(table.as_current(_finding(), waiting))
-    assert (row["state"], row["closable"]) == ("not_proven", False)
-    assert "replaced the record of this device" in row["state_reason"]
-    assert row["sources"][0]["not_assessed"] is True
+@pytest.mark.parametrize(
+    ("current", "why", "reason"),
+    [
+        (CurrentRecord("d-2"), "version", "runs a version at or above the fix"),
+        (
+            CurrentRecord("d-2", True, READ),
+            "assessment",
+            "defender no longer finds it on the current record of the device",
+        ),
+    ],
+    ids=["version", "assessment"],
+)
+@pytest.mark.parametrize("state", ["open", "fixed"])
+def test_a_settled_finding_keeps_its_own_last_listing(
+    state: str, current: CurrentRecord, why: str, reason: str
+) -> None:
+    """The date of our evidence is never a listing, nor a date the source reported it fixed."""
+    settled = judge([current], Reading(("26.7.3",), READ, True), ASSET)
+    row = _row(table.as_current(_finding(state=state, fixed_at=READ.isoformat()), settled))
+    source = row["sources"][0]
+    assert (source["last_seen"], source["fixed_at"]) == (LISTED.isoformat(), None)
+    assert (source["settled_by"], source["proven_at"]) == (why, READ.isoformat())
+    assert (row["state"], row["state_reason"], row["state_at"]) == ("fixed", reason, READ.isoformat())
+
+
+@pytest.mark.parametrize("settled_first", [True, False])
+def test_a_source_with_one_settled_finding_is_not_said_to_report_it_fixed(settled_first: bool) -> None:
+    settled = table.as_current(_finding(), judge([CurrentRecord("d-2", True, READ)], Reading(), ASSET))
+    said = _finding(id="f2", asset_id=str(ASSET), state="fixed", fixed_at=LISTED.isoformat())
+    findings = [settled, said] if settled_first else [said, settled]
+    (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
+    (source,) = row["sources"]
+    assert (source["settled_by"], source["fixed_at"], source["proven_at"]) == ("assessment", None, READ.isoformat())
+
+
+@pytest.mark.parametrize(
+    ("reading", "state"),
+    [
+        pytest.param(Reading(("26.6.2",), READ, below_fix=True), "exposed", id="below the fix"),
+        # Read before the old record went silent: the rule drops both words of the reading.
+        pytest.param(Reading(("26.6.2",), READ), "not_proven", id="an old reading"),
+        pytest.param(Reading(("27.1",), READ), "not_proven", id="no fix known on its line"),
+        pytest.param(Reading(), "not_proven", id="no version"),
+    ],
+)
+def test_a_new_record_not_assessed_yet_is_exposed_only_below_the_fix(reading: Reading, state: str) -> None:
+    waiting = judge([CurrentRecord("d-2")], reading, ASSET)
+    row = _row(table.as_current(_finding(), waiting), fix="26.7.3")
+    assert (row["state"], row["sources"][0]["not_assessed"]) == (state, True)
+    why = "runs a version below the fix" if state == "exposed" else "replaced the record of this device"
+    assert why in row["state_reason"]
+    assert row["closable"] is (state == "exposed"), (
+        "an exposed computer closes at the fix, the others wait for a person"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "below"), [("26.6.2", True), ("26.7.3", False), ("27.1", False), ("Tahoe 26.7", False)]
+)
+def test_a_version_below_the_fix_of_its_line_is_said_so(version: str, below: bool) -> None:
+    assert _on(version, ("macOS", "26.7.3")).below_fix is below
 
 
 def test_the_last_contact_is_read_on_a_row_with_a_version_reading_too() -> None:

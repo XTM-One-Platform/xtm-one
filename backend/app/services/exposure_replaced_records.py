@@ -71,6 +71,8 @@ class Reading:
     read_at: datetime | None = None
     #: Whether every version read is at or above the fix of its own release line.
     on_fix: bool = False
+    #: Whether one of them is below it: the computer is exposed, whatever its record says.
+    below_fix: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,7 +193,8 @@ def read_version(
     on_fix = bool(states) and all(s == "fixed" for s in states)
     # The oldest of the readings: what every one of them proves.
     known = [d for d in (_aware(d) for d in dates) if d is not None]
-    return Reading(tuple(dict.fromkeys(shown)), min(known) if len(known) == len(dates) and known else None, on_fix)
+    read_at = min(known) if len(known) == len(dates) and known else None
+    return Reading(tuple(dict.fromkeys(shown)), read_at, on_fix, "below_fixed" in states)
 
 
 @dataclass
@@ -389,9 +392,9 @@ async def _judge_all(
             finding, products[finding], os_row=systems.get(asset_id), software=installed.get(asset_id, ())
         )
         since = records.last_contact.get(record)
-        if reading.on_fix and (reading.read_at is None or (since is not None and reading.read_at < since)):
+        if reading.read_at is None or (since is not None and reading.read_at < since):
             # Read before the old record's last contact: it says nothing of the computer as enrolled today.
-            reading = replace(reading, on_fix=False)
+            reading = replace(reading, on_fix=False, below_fix=False)
         out[finding] = judge(_current(finding), reading, asset_id)
     return out
 
