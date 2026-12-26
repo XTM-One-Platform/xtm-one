@@ -1105,11 +1105,8 @@ async def test_execute_wait_unknown_until_ids_are_not_already_done(monkeypatch):
     assert result.reason == wp.WAIT_REASON_ELAPSED
 
 
-def test_waiting_for_narration_is_a_stall_when_open_task_ids_exist():
-    text = "I launched the investigations, waiting for the background tasks."
-    assert al._looks_like_unfinished_action(text, open_task_ids=[_PENDING_TASK_ID])
-    # Without open ids, "waiting for" is still a genuine handback.
-    assert not al._looks_like_unfinished_action(text)
+def test_waiting_for_narration_alone_is_not_a_stall():
+    assert not al._looks_like_unfinished_action("I launched the investigations, waiting for the background tasks.")
 
 
 def test_collect_spawned_task_ids_parses_spawn_tool_results():
@@ -1271,14 +1268,170 @@ async def test_final_answer_with_only_never_started_children_ends_the_run(
     [
         ({"a": "pending"}, "Report: done.", ["a"]),
         ({"a": "pending", "b": "running"}, "Report: done.", []),
-        ({"a": "pending"}, "Still waiting for the analyst.", []),
+        ({"a": "pending"}, "Still waiting for the analyst.", ["a"]),
+        ({"a": "running"}, "Still waiting for the analyst.", []),
         ({}, "Report: done.", []),
         ({"a": "pending"}, "  ", []),
     ],
 )
 def test_never_started_task_ids(statuses: dict[str, str], answer: str, expected: list[str]) -> None:
-    """Only an all-pending set under a deliverable answer is left behind."""
+    """Only an all-pending set under a non-empty answer is left behind, whatever the answer says."""
     assert al.never_started_task_ids(["a", *(["b"] if "b" in statuses else [])], statuses, answer) == expected
+
+
+# The same statement in several languages and wordings: none of them is read.
+_STILL_WAITING_ANSWERS = [
+    "Still waiting for the analyst.",
+    "J'attends encore la réponse de l'analyste.",
+    "Ich warte noch auf den Analysten.",
+    "アナリストの回答を待っています。",
+    "Report: three vendors are waiting for a patch.",
+]
+
+
+@pytest.mark.parametrize("answer", _STILL_WAITING_ANSWERS)
+async def test_never_started_children_are_decided_on_their_status_not_on_the_wording(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None, answer: str
+) -> None:
+    """After one whole park the model is told the rule; its next answer ends the run in any language."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        return False, dict.fromkeys(ids, "pending")
+
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM([ChatResponse(content=answer, model="stub", stop_reason="stop")])  # type: ignore[no-untyped-call]
+    messages = _spawned_transcript()
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=1, total_seconds=30),
+        wait_condition=_condition,
+    )
+    note = al.never_started_note([_PENDING_TASK_ID])
+    assert note not in [m.content for m in llm.seen_messages[0]]
+    assert note in [m.content for m in llm.seen_messages[1]]
+    assert llm.call_count == 2
+    assert response.content == answer
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+
+
+async def test_a_model_that_calls_wait_after_the_note_keeps_waiting(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """The tool call the note names keeps the run open until the child finishes."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    state = {"status": "pending"}
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        return state["status"] == "completed", dict.fromkeys(ids, state["status"])
+
+    class _FinishesOnExplicitWait(_ScriptedLLM):
+        async def chat(self, messages, model=None, tools=None, **kwargs):  # type: ignore[no-untyped-def]
+            if self.call_count == 1:
+                state["status"] = "completed"
+            return await super().chat(messages, model=model, tools=tools, **kwargs)
+
+    definitions, executor = _dummy_executor()
+    llm = _FinishesOnExplicitWait(  # type: ignore[no-untyped-call]
+        [
+            ChatResponse(content="Launched.", model="stub", stop_reason="stop"),
+            ChatResponse(
+                content="",
+                model="stub",
+                stop_reason="tool_calls",
+                tool_calls=[ToolCall(id="w1", name="wait", arguments={"duration": "1s", "until": _PENDING_TASK_ID})],
+            ),
+            ChatResponse(content="The analyst found nothing.", model="stub", stop_reason="stop"),
+        ]
+    )
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=_spawned_transcript(),
+        tools=definitions,
+        executor=executor,
+        max_iterations=6,
+        wait_policy=wp.WaitPolicy(per_call_seconds=1, total_seconds=30),
+        wait_condition=_condition,
+    )
+    assert response.content == "The analyst found nothing."
+    assert not response.pending_task_ids
+
+
+async def test_no_never_started_note_when_the_children_finish_during_the_park(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    polls = {"n": 0}
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        polls["n"] += 1
+        done = polls["n"] > 2
+        return done, dict.fromkeys(ids, "completed" if done else "pending")
+
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM(  # type: ignore[no-untyped-call]
+        [
+            ChatResponse(content="Launched.", model="stub", stop_reason="stop"),
+            ChatResponse(content="All done.", model="stub", stop_reason="stop"),
+        ]
+    )
+    messages = _spawned_transcript()
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=5, total_seconds=30),
+        wait_condition=_condition,
+    )
+    assert response.content == "All done."
+    assert al.never_started_note([_PENDING_TASK_ID]) not in [m.content for m in messages]
+
+
+@pytest.mark.parametrize("answer", _STILL_WAITING_ANSWERS)
+@pytest.mark.parametrize("status", ["running", "completed"])
+async def test_an_open_child_the_loop_cannot_park_on_asks_for_one_round(
+    _quiet_langfuse: None, answer: str, status: str
+) -> None:
+    """Without the built-in ``wait``, the child's status decides the extra round, not the wording."""
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        return status == "completed", dict.fromkeys(ids, status)
+
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM(  # type: ignore[no-untyped-call]
+        [
+            ChatResponse(
+                content="",
+                model="stub",
+                stop_reason="tool_calls",
+                tool_calls=[ToolCall(id="n1", name="noop", arguments={})],
+            ),
+            ChatResponse(content=answer, model="stub", stop_reason="stop"),
+        ]
+    )
+    messages = _spawned_transcript()
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=8,
+        wait_policy=wp.WaitPolicy.disabled(),
+        wait_condition=_condition,
+    )
+    assert response.content == answer
+    notes = [m for m in messages if m.content == al.open_tasks_note([_PENDING_TASK_ID])]
+    assert len(notes) == (1 if status == "running" else 0)
+    assert llm.call_count == (3 if status == "running" else 2)
 
 
 def _spawned_transcript() -> list[ChatMessage]:

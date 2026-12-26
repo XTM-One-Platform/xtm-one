@@ -2591,9 +2591,6 @@
         "_NEGATION_BEFORE_PROMISE_RE",
         "_RESUME_PROMISE_RE",
         "_WARNING_PREDICATE_RE"
-      ],
-      "word_lists": [
-        "_WAITING_NARRATION_RE"
       ]
     },
     "tools/base.py": {
