@@ -3589,6 +3589,7 @@ async def upsert_state(
                 value={},
                 notes=[],
                 workspace_id=filed_into,
+                created_by_agent_id=safe_uuid(acting_agent_id) if acting_agent_id else None,
             )
             _apply(state)
             # Crystal-clear ownership: a brand-new entry defaults its owner to the
@@ -3663,6 +3664,50 @@ async def upsert_state(
         )
 
 
+class SeveralCreatedEntriesError(ValueError):
+    """The agent created this key for several people: the caller names one by its id (#6666)."""
+
+
+async def _created_entry(db: AsyncSession, writer: CompanyManagedWriter, key: str) -> SharedState | None:
+    """The personal entry *writer*'s agent created and still owns, whoever it was acting for (#6666).
+
+    A run acting for a person who may not write the agent's fleet workspace
+    leaves the entry in that person's scope, out of reach of the agent's other
+    runs. The agent may resolve or delete it from any of them, never write its
+    value: only those two operations read through here, after their own lookup
+    found nothing. *key* is the entry's key, or its id when several people hold
+    one. Raises :class:`SeveralCreatedEntriesError` naming the ids then.
+    """
+    if writer.agent_id is None:
+        return None
+    entry_id = safe_uuid(key)
+    named = SharedState.key == key
+    rows = (
+        (
+            await db.execute(
+                select(SharedState)
+                .where(
+                    or_(named, SharedState.id == entry_id) if entry_id is not None else named,
+                    SharedState.created_by_agent_id == writer.agent_id,
+                    SharedState.owner_agent_id == writer.agent_id,
+                    SharedState.workspace_id.is_(None),
+                    SharedState.is_company_managed.is_not(True),
+                )
+                .order_by(SharedState.updated_at.asc(), SharedState.id)
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(rows) > 1:
+        ids = ", ".join(f"{row.id} (person {row.user_id})" for row in rows)
+        raise SeveralCreatedEntriesError(
+            f"this agent created {key!r} for several people; nothing was changed. Pass one entry's id as key: {ids}"
+        )
+    return rows[0] if rows else None
+
+
 async def resolve_state(
     *,
     user_id: str | None,
@@ -3679,7 +3724,9 @@ async def resolve_state(
 
     Returns the serialized entry, or ``None`` when no entry the caller may write
     exists for the key (resolve never *creates* an entry - that would be
-    meaningless). Stamps ``resolved_at`` so the retention sweep can eventually
+    meaningless). An entry the acting agent created for another person is
+    resolved too (:func:`_created_entry`), its answer carrying
+    ``created_for_user_id``. Stamps ``resolved_at`` so the retention sweep can eventually
     purge it. Raises :class:`CompanyManagedWriteRefusedError` for a
     company-managed entry *writer* may only read.
     """
@@ -3696,6 +3743,8 @@ async def resolve_state(
         _readable, writable = await _workspace_tiers(db, user_id)
         lookup = _visible_state_query(uid, key, writable, writer, prefer_workspace_id)
         state = (await db.execute(lookup)).scalars().first()
+        created = await _created_entry(db, writer, key) if state is None else None
+        state = state or created
         if state is None or await _gate_write(db, writer, state, "resolve") is None:
             return None
         state.status = SHARED_STATE_RESOLVED_STATUS
@@ -3711,7 +3760,10 @@ async def resolve_state(
             state.notes = log[-_MAX_NOTES:]
         await db.commit()
         await db.refresh(state)
-        return serialize_state(state, now=now)
+        answer = serialize_state(state, now=now)
+        if created is not None:
+            answer["created_for_user_id"] = str(state.user_id) if state.user_id else None
+        return answer
 
 
 async def resolve_state_by_id(
@@ -4375,7 +4427,9 @@ async def delete_state(
     """Delete a shared-state entry the caller may write, by key. True when removed.
 
     *prefer_workspace_id*: the acting agent's home fleet workspace, whose row
-    is deleted before the caller's own unfiled one (#3607).
+    is deleted before the caller's own unfiled one (#3607). When neither
+    exists, an entry the acting agent created for another person is
+    (:func:`_created_entry`).
 
     Raises :class:`CompanyManagedWriteRefusedError` for a company-managed entry
     *writer* may only read.
@@ -4392,6 +4446,8 @@ async def delete_state(
         _readable, writable = await _workspace_tiers(db, user_id)
         lookup = _visible_state_query(uid, key, writable, writer, prefer_workspace_id)
         state = (await db.execute(lookup)).scalars().first()
+        if state is None:
+            state = await _created_entry(db, writer, key)
         if state is None or await _gate_write(db, writer, state, "delete") is None:
             return False
         await db.delete(state)

@@ -1631,6 +1631,7 @@ async def handed_agents(payload: Mapping[str, Any]) -> dict[str, str]:
                 user_id=person,
                 created_by_agent_id=safe_uuid(payload.get("created_by_agent_id")),
                 agent_ids=participants,
+                owner_agent_id=safe_uuid(payload.get("owner_agent_id")),
             )
     except Exception as exc:
         logger.warning(

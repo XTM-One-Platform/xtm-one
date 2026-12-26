@@ -330,6 +330,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/shared_state.py", "_visible_state_query"): (
         "orders the visible rows of a company-managed agent's lookup; it filters nothing"
     ),
+    ("services/shared_state.py", "_created_entry"): (
+        "leaves company-managed rows out of the personal entries an agent created and may clear itself (#6666); "
+        "it narrows, never widens, and lists nothing to a caller"
+    ),
     # The company-managed unique slot (#2938, uq_shared_states_managed_owner_key)
     # is (owner_agent_id, key) over company-managed unfiled rows: the probe asks
     # whether that index slot is taken, to refuse a create that would collide.

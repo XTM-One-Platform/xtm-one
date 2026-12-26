@@ -64,7 +64,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, or_, select
@@ -73,6 +73,11 @@ from app.core.config import settings
 from app.core.security_options import security_option
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.work_item import WORK_ITEM_ACTION_MODES, WorkItem
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -809,6 +814,43 @@ def serialize(item: WorkItem) -> dict:
     return serialize_work_item(item)
 
 
+async def person_may_use_agent(db: AsyncSession, user: User, agent_id: uuid.UUID) -> bool:
+    """Whether *user* may use *agent_id*: THE check of a one-off, at its scheduling and when it runs."""
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+    from app.models.agent import Agent
+
+    group_ids = await get_user_group_ids(db, user.id)
+    usable = await db.execute(
+        select(Agent.id).where(
+            Agent.id == agent_id, user_visible_filter(Agent, user.id, group_ids, is_admin=user.is_admin)
+        )
+    )
+    return usable.scalar_one_or_none() is not None
+
+
+async def refuse_unusable_agent(db: AsyncSession, user_id: object, agent_id: object) -> None:
+    """Refuse a one-off the runner would refuse at its time: its person cannot use the agent (#6666).
+
+    An agent reached through a handover may act for a person who cannot open
+    it; a one-off runs as that person, so it could only fail later. A work
+    item the agent files for itself runs as the agent's own person instead.
+    """
+    from app.models.agent import Agent
+
+    user_uuid, agent_uuid = safe_uuid(str(user_id or "")), safe_uuid(str(agent_id or ""))
+    user = await _user(db, user_uuid) if user_uuid is not None else None
+    if user is None or agent_uuid is None or await person_may_use_agent(db, user, agent_uuid):
+        return
+    name = (await db.execute(select(Agent.name).where(Agent.id == agent_uuid))).scalar_one_or_none()
+    raise ScheduledWorkItemError(
+        f"{user.full_name or user.email} cannot use the agent {name or agent_uuid} directly, and a one-off runs as "
+        "that person: it would be refused at its time, so nothing was scheduled. What works instead: a work item "
+        f"the agent files on itself (create_work_item, owner_agent_id {agent_uuid}) with not_before set to that "
+        "time; its work item inbox takes it from then.",
+        status_code=403,
+    )
+
+
 async def create_scheduled_work_item(
     *,
     user_id: str,
@@ -820,8 +862,13 @@ async def create_scheduled_work_item(
     description: str | None = None,
     conversation_id: str | None = None,
     priority: str = "medium",
+    refuse_if_unusable: bool = False,
 ) -> dict:
-    """Create a scheduled item owned by *agent_id*, acting for *user_id*."""
+    """Create a scheduled item owned by *agent_id*, acting for *user_id*.
+
+    *refuse_if_unusable* (the scheduling tool) refuses at once what the runner
+    would refuse at its time (:func:`refuse_unusable_agent`), nothing written.
+    """
     from app.core.database import async_session
     from app.models.work_item import WORK_ITEM_PRIORITIES
 
@@ -837,6 +884,8 @@ async def create_scheduled_work_item(
         raise ScheduledWorkItemError("A scheduled work item needs a short title.")
     now = datetime.now(UTC)
     async with async_session() as db:
+        if refuse_if_unusable:
+            await refuse_unusable_agent(db, user_uuid, agent_uuid)
         waiting = (
             await db.execute(
                 select(WorkItem.id)
@@ -1242,6 +1291,7 @@ async def reschedule_scheduled_work_item(
         _refuse_when_settled(item, "rescheduled" if due is not None else "changed")
         if due is not None:
             _refuse_restart_cut_reschedule(item)
+            await refuse_unusable_agent(db, item.user_id, item.owner_agent_id)
         acting = _acting_details(agent_uuid, authority, agent_name)
         previous_due, previous_status = item.due_at, item.status
         now = datetime.now(UTC)

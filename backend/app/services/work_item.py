@@ -1216,7 +1216,7 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     as the owner agent's own person, so no other tier admits it and the hand-off
     is dropped without anyone seeing it. This tier admits it to the owner
     agent's own tools, dispatch and settlement (never to a person's read), on
-    one of three grants only (Sam's decisions on #858 and #1967):
+    one of four grants only (Sam's decisions on #858 and #1967, then #6666):
 
     1. the creator may open the owner agent: their own, company-managed and not
        narrowed, or shared with them or one of their groups
@@ -1228,7 +1228,11 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
        agent, outside the exposure rule's refusal (a non-exposed home member
        of another fleet stays out): the handover an owner or an administrator
        configured is the grant, whatever the person may open, unless it is
-       deprecated (its configurer lost access to the owner agent).
+       deprecated (its configurer lost access to the owner agent);
+    4. the owner agent created the item itself (#6666): a follow-up it filed
+       for itself in a turn acting for a person who cannot open it (reached
+       through grant 3) would else be in nobody's queue. The grant is the
+       agent's own authorship, never the person's or an administrator's reach.
 
     Nothing else widens: the same check refuses the hand-off at creation
     (:func:`_refuse_unreachable_owner`), so an item no tier gives its owner
@@ -1255,7 +1259,11 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     return and_(
         WorkItem.owner_agent_id == agent_id,
         WorkItem.user_id.is_not(None),
-        or_(WorkItem.user_id.in_(granted_people), WorkItem.created_by_agent_id.in_(handing_agents)),
+        or_(
+            WorkItem.created_by_agent_id == agent_id,
+            WorkItem.user_id.in_(granted_people),
+            WorkItem.created_by_agent_id.in_(handing_agents),
+        ),
     )
 
 
@@ -1486,6 +1494,7 @@ async def agents_reached_by_hand_off(
     user_id: uuid.UUID,
     created_by_agent_id: uuid.UUID | None,
     agent_ids: Iterable[uuid.UUID],
+    owner_agent_id: uuid.UUID | None = None,
 ) -> dict[str, str]:
     """``{agent: its owner}`` of the *agent_ids* a grant of :func:`_handed_to_clause` reaches.
 
@@ -1493,6 +1502,8 @@ async def agents_reached_by_hand_off(
     an item, may hand to each agent. A platform event of the item wakes the
     listeners of those agents (``platform_events``): naming another person's
     agent on an item reaches it no further than handing it the item does.
+    *owner_agent_id*, the item's owner, is what grant 4 (an item the agent
+    filed for itself) compares with its creator.
     """
     from sqlalchemy import literal
 
@@ -1505,6 +1516,8 @@ async def agents_reached_by_hand_off(
         grants = [_creator_may_open_agent(user, agent_id)]
         if created_by_agent_id is not None:
             grants += [_fleets_connected(creator, agent_id), _creator_hands_over_to(creator, agent_id)]
+            if agent_id == owner_agent_id == created_by_agent_id:
+                grants.append(true())
         owner = (await db.execute(select(Agent.user_id).where(Agent.id == agent_id, or_(*grants)))).scalar_one_or_none()
         if owner is not None:
             reached[str(agent_id)] = str(owner)
@@ -1532,7 +1545,7 @@ async def _refuse_unreachable_owner(
     if owner_agent_id is None or user_id is None or is_company_managed or writer.agent_id is None:
         return
     if created_by_agent_id is not None and created_by_agent_id == owner_agent_id:
-        return
+        return  # Grant 4: an agent always reads what it filed for itself (#6666).
     from sqlalchemy import literal
 
     from app.models.agent import Agent
@@ -7360,6 +7373,8 @@ async def get_work_item(
         **same_red,
         "read_only": not _writable(reader, item, policies),
         "peer_read_only": peer_read_only,
+        # The reader owns the item: "write to its owner agent" would send it to itself (#6666).
+        "reader_is_owner": item.owner_agent_id is not None and str(item.owner_agent_id) == str(reader.agent_id),
         "oversight_read": oversight_read,
     }
 

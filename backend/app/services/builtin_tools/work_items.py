@@ -488,8 +488,14 @@ def _full_item_text(
     if it.get("read_only"):
         lines.append("  - company-managed, read-only for this agent")
     elif it.get("peer_read_only"):
-        # Read through the fleet member tier only (#5605): a write answers not found.
-        lines.append("  - read-only for this agent (fleet peer): write to its owner agent instead")
+        # Read through a read tier only (#5605): a write answers not found.
+        if it.get("reader_is_owner"):
+            lines.append(
+                "  - read-only for this run: this agent owns the item, but another person's agent filed it and "
+                "no grant lets this agent change it; an administrator or the person who filed it can"
+            )
+        else:
+            lines.append("  - read-only for this agent (fleet peer): write to its owner agent instead")
     payload = it.get("payload") or {}
     lines.append("")
     if payload:
