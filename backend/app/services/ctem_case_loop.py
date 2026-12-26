@@ -476,6 +476,13 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         # #5584: a control or coverage case is titled on its subject, never on the reason the source
         # appended to the label ("<device>: the version is unknown"): no version text on these cases.
         subject = asset
+    if kind == "close_exposure":
+        # #6700: a new asset is no exposure: its case is titled on what was read on it, never on the source's label.
+        from app.services.ctem_exposure_title import opening_title
+
+        observed = opening_title(signal)
+        if observed is not None:
+            return CaseFix(key=key, kind=kind, title=observed)
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
 
@@ -3292,6 +3299,7 @@ async def record_validation(
     not_tested: list[Any] | None = None,
     partial_scenario: dict[str, Any] | None = None,
     protocol_mismatch: str | None = None,
+    open_ports: list[str] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
@@ -3361,7 +3369,8 @@ async def record_validation(
     the requested ids that were not tested and the scenario's played part (``played``, ``total``, its
     untested ids, its steps that did not execute and summary) and ``protocol_mismatch`` (#4623, the reason
     a check proves nothing about the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
-    the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. The caller commits.
+    the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. ``open_ports`` (#6700): the ports
+    a ``failed`` check read open; the title of a new-asset case then names them. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -3380,6 +3389,8 @@ async def record_validation(
     }
     if (protocol_mismatch or "").strip():
         entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_DETAIL_MAX)
+    if open_ports and result == "failed":
+        entry["open_ports"] = [str(p)[:20] for p in open_ports][:50]
     untested_ids = _untested_ids(not_tested)
     if untested_ids:
         entry["not_tested"] = untested_ids
@@ -3551,6 +3562,11 @@ async def record_validation(
         moved = case_status.after_validation(case, now, result=result, actor=actor, evidence=evidence)
         if moved is not None:
             db.add(moved)
+    if result == "failed":
+        # #6700: a case titled "no open port seen yet" says what the check read.
+        from app.services.ctem_exposure_title import retitle_drift_case
+
+        await retitle_drift_case(db, case, now=now)
     if events is not None:
         events.frame(case, "validation", now)
     return case
@@ -6203,6 +6219,7 @@ async def sweep(
         "data_context_read": 0,
         "demo_cards_expired": 0,
         "titles_recounted": 0,
+        "exposures_retitled": 0,
     }
     postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
@@ -6337,7 +6354,12 @@ async def sweep(
     async def _titles() -> None:
         # #6683: a title that ends with a device count follows the case, the inventory's later merges included.
         from app.services.ctem_case_title_count import recount_open_titles
+        from app.services.ctem_exposure_title import retitle_open_drift_cases
 
+        # #6700: first, since it is a few reads and the recount may use the whole deadline.
+        counts["exposures_retitled"] = await retitle_open_drift_cases(
+            db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+        )
         counts["titles_recounted"] = await recount_open_titles(
             db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
         )

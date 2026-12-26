@@ -23,7 +23,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -114,6 +114,11 @@ def _settled() -> Any:
     return and_(CtemSignal.state == "discarded", _reason(NO_OPEN_PORT_CODE))
 
 
+def label_without_ports(label: str) -> str:
+    """The label of a listed asset before :func:`_write_ports` named its ports in it (pure)."""
+    return _PORT_SUFFIX.sub("", label)
+
+
 def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
     """Write the ports of *found* on *row* and name them in its label; whether one was new."""
     evidence = facts.with_ports(_evidence(row), found)
@@ -121,7 +126,7 @@ def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
         return False
     if row.subject_label:
         suffix = ", open on " + ", ".join(evidence[facts.PORTS][:5])
-        label = _PORT_SUFFIX.sub("", str(row.subject_label))[: 300 - len(suffix)] + suffix
+        label = label_without_ports(str(row.subject_label))[: 300 - len(suffix)] + suffix
         row.subject_label = label
         evidence["message"] = label
     row.evidence = evidence
@@ -142,37 +147,55 @@ def finding_ports(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{**port, "protocol": port["protocol"] or str(evidence.get(FINDING_PROTOCOL) or "")}]
 
 
-async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
-    """Write on *row* the ports of the active findings already recorded on its asset; whether one was found."""
+async def _port_findings(
+    db: AsyncSession, organization_id: uuid.UUID, asset_ids: set[str], *, limit: int | None = None
+) -> list[dict[str, Any]]:
+    """The port findings recorded on one of the OpenAEV assets *asset_ids*; the latest *limit* when given."""
     from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
 
-    asset_id = str(row.source_external_id or "")
-    if not asset_id:
-        return False
-    rows = await db.execute(
-        select(CtemSignal.evidence)
-        .where(
-            CtemSignal.organization_id == row.organization_id,
-            CtemSignal.trigger_path == facts.FINDING_PATH,
-            CtemSignal.source_provider == facts.PROVIDER,
-            # One stored value PostgreSQL cannot parse is no match, never an error for the whole read.
-            when_json_parseable(
-                CtemSignal.evidence,
-                and_(
-                    CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
-                    cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].contains([asset_id]),
-                ),
+    query = select(CtemSignal.evidence).where(
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.trigger_path == facts.FINDING_PATH,
+        CtemSignal.source_provider == facts.PROVIDER,
+        # One stored value PostgreSQL cannot parse is no match, never an error for the whole read.
+        when_json_parseable(
+            CtemSignal.evidence,
+            and_(
+                CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
+                cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].has_any(cast(sorted(asset_ids), ARRAY(Text))),
             ),
-        )
-        .order_by(CtemSignal.last_seen_at.desc())
-        .limit(facts.PORTS_KEPT)
+        ),
     )
-    known = _integrations(_evidence(row))
-    found: list[dict[str, Any]] = []
-    for evidence in rows.scalars():
-        if isinstance(evidence, dict) and (not known or any(_same_instance(evidence, i) for i in known)):
-            found += finding_ports(evidence)
-    return _write_ports(row, found)
+    if limit is not None:
+        query = query.order_by(CtemSignal.last_seen_at.desc()).limit(limit)
+    return [e for e in (await db.execute(query)).scalars() if isinstance(e, dict)]
+
+
+async def recorded_ports(
+    db: AsyncSession, organization_id: uuid.UUID, signals: Sequence[CtemSignal]
+) -> dict[str, list[dict[str, Any]]]:
+    """The ports of the active findings recorded on the asset of each of *signals*, by signal id."""
+    from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
+
+    asset_ids = {str(s.source_external_id) for s in signals if s.source_external_id}
+    if not asset_ids:
+        return {}
+    findings = await _port_findings(db, organization_id, asset_ids, limit=facts.PORTS_KEPT * len(asset_ids))
+    out: dict[str, list[dict[str, Any]]] = {}
+    for signal in signals:
+        known = _integrations(_evidence(signal))
+        for evidence in findings:
+            if str(signal.source_external_id or "") not in (evidence.get(FINDING_ASSET_IDS) or []):
+                continue
+            if not known or any(_same_instance(evidence, i) for i in known):
+                out.setdefault(str(signal.id), []).extend(finding_ports(evidence))
+    return out
+
+
+async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
+    """Write on *row* the ports of the active findings already recorded on its asset; whether one was found."""
+    found = await recorded_ports(db, row.organization_id, [row])
+    return _write_ports(row, found.get(str(row.id), []))
 
 
 async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: list[dict[str, Any]]) -> None:
@@ -206,23 +229,8 @@ async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: li
     }
     if not waiting:
         return
-    found = await db.execute(
-        select(CtemSignal.evidence).where(
-            CtemSignal.organization_id == organization_id,
-            CtemSignal.trigger_path == facts.FINDING_PATH,
-            CtemSignal.source_provider == facts.PROVIDER,
-            # One stored value PostgreSQL cannot parse is no match, never an error for the whole read.
-            when_json_parseable(
-                CtemSignal.evidence,
-                and_(
-                    CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
-                    cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].has_any(cast(sorted(waiting), ARRAY(Text))),
-                ),
-            ),
-        )
-    )
-    for evidence in found.scalars():
-        if isinstance(evidence, dict) and finding_ports(evidence):
+    for evidence in await _port_findings(db, organization_id, set(waiting)):
+        if finding_ports(evidence):
             waiting -= {str(i) for i in evidence.get(FINDING_ASSET_IDS) or []}
     for finding in findings:
         if finding.get("trigger_path") == facts.LISTED_PATH and str(finding.get("external_id")) in waiting:
@@ -320,6 +328,11 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
     decision.pop("severity_capped_by", None)
     row.decision = {**decision, "severity": severity, "sla_hours": hours}
     pending = loop.PendingEvents()
+    from app.services.ctem_exposure_title import retitle_drift_case
+
+    if await retitle_drift_case(db, case, now=now):
+        pending.verticals.add(case.vertical)
+        pending.frame(case, "title", now)
     if case.severity is None or loop.severity_rank(severity) < loop.severity_rank(case.severity):
         before, case.severity = case.severity, severity
         due = now + timedelta(hours=hours)

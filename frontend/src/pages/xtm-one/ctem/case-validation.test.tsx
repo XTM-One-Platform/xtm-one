@@ -295,6 +295,18 @@ describe("CaseValidation", () => {
     expect(words).toEqual(["Failed", "Exposure confirmed"]);
   });
 
+  // #6700: a proof too old to count confirms nothing, so its badge never contradicts the title and the asset row.
+  it.each([
+    [false, "Inconclusive", "neutral"],
+    [true, "Exposure confirmed", "red"],
+    [undefined, "Exposure confirmed", "red"],
+  ] as const)("draws a failed exposure proof with conclusive %s as %s", (conclusive, word, tone) => {
+    const row = { ...SAFE, result: "failed" as const, evidence_type: "exposure", conclusive, run_order: undefined };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[row]} history={[]} />);
+    const badge = screen.getByTestId("ctem-case-validation-result");
+    expect([badge.textContent, badge.getAttribute("data-tone")]).toEqual([word, tone]);
+  });
+
   it("shows the next check of a validating case, or the stall the sweep raised, and nothing on another state", () => {
     const next_check = { kind: "time" as const, due_at: "2026-12-12T09:00:00Z", action: "re-read the versions", after_sla: false };
     const { unmount } = renderWithProviders(
