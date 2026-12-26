@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -1464,19 +1464,32 @@ def source_fix_of(evidence: dict[str, Any]) -> CaseFix | None:
     )
 
 
-#: Most platforms a case keeps a fix for (the evidence is source data, bounded).
-MAX_FIXED_PLATFORMS = 12
+#: Most products or platforms a case keeps a fix for (the evidence is source data, bounded). #6721: a Windows advisory
+#: names more than 20 releases; past the bound the releases the devices run are kept first, the rest is logged.
+MAX_FIXED_PLATFORMS = 64
 
 
 #: Most running versions kept per product of a ``fixes`` entry (#2883).
 MAX_FIX_RUNNING_VERSIONS = 20
 
 
-#: Most release lines a case keeps a fix for per product (#3954).
-MAX_FIX_LINES = 8
+#: Most release lines a case keeps a fix for per product (#3954); #6721: every build line of Windows fits.
+MAX_FIX_LINES = 32
 
 
-def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
+def _run_first[T](entries: list[T], fixes: Callable[[T], Iterable[str]], running: set[Any], most: int) -> list[T]:
+    """At most *most* of *entries*, those with a fix on a Windows line of *running* first, their order kept (#6721)."""
+    from app.services.ctem_fixed_version import windows_build_line
+
+    if len(entries) <= most:
+        return entries
+    order = sorted(
+        range(len(entries)), key=lambda i: not any(windows_build_line(f) in running for f in fixes(entries[i]))
+    )
+    return [entries[i] for i in sorted(order[:most])]
+
+
+def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, Any]]:
     """The ``fixes`` facts of a signal's evidence, cleaned and bounded (#2883, pure).
 
     Each entry is ``{product, fixed_version, running_versions}``: the version that fixes the
@@ -1485,6 +1498,10 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     (#3954, :func:`ctem_fixed_version.release_lines`); two entries on one line keep the higher
     fixed version and every running version. An entry without a product or a fixed version is
     dropped; nothing is read from free text.
+
+    #6721: past :data:`MAX_FIXED_PLATFORMS` products (or :data:`MAX_FIX_LINES` lines of one), the releases a device
+    runs are kept first: the Windows builds of *runs* and of the entries' own running versions. What is left out is
+    logged.
     """
     from app.services.ctem_fixed_version import (
         compare_versions,
@@ -1492,6 +1509,7 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
         names_macos_alone,
         parse_version,
         release_lines,
+        windows_build_line,
     )
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
@@ -1521,14 +1539,26 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
         product_key = "macos" if names_macos_alone(product) else product.casefold()
         held = by_product.get(product_key)
         if held is None:
-            if len(by_product) >= MAX_FIXED_PLATFORMS:
-                continue
             held = by_product[product_key] = []
         held.append(
             {"product": held[0]["product"] if held else product, "fixed_version": fixed, "running_versions": running}
         )
     out: list[dict[str, Any]] = []
-    for product_key, entries in by_product.items():
+    running_lines = {
+        line
+        for v in (*runs, *(v for entries in by_product.values() for e in entries for v in e["running_versions"]))
+        if (line := windows_build_line(v)) is not None
+    }
+    kept_products = _run_first(
+        list(by_product.items()), lambda item: (e["fixed_version"] for e in item[1]), running_lines, MAX_FIXED_PLATFORMS
+    )
+    if len(kept_products) < len(by_product):
+        names = {key for key, _entries in kept_products}
+        left = [entries[0]["product"] for key, entries in by_product.items() if key not in names]
+        logger.info(
+            "CTEM fixes: %d products past the %d kept: %s", len(left), MAX_FIXED_PLATFORMS, ", ".join(left[:20])
+        )
+    for product_key, entries in kept_products:
         versions = [e["fixed_version"] for e in entries]
         lines = release_lines(versions)
         if product_key == "macos":
@@ -1539,14 +1569,19 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
             line = lines[entry["fixed_version"]]
             kept = per_line.get(line)
             if kept is None:
-                if len(per_line) < MAX_FIX_LINES:
-                    per_line[line] = dict(entry)
+                per_line[line] = dict(entry)
                 continue
             if (compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
                 kept["fixed_version"] = entry["fixed_version"]
             kept["running_versions"] = [*kept["running_versions"], *entry["running_versions"]]
+        kept_lines = _run_first(list(per_line.values()), lambda e: (e["fixed_version"],), running_lines, MAX_FIX_LINES)
+        if len(kept_lines) < len(per_line):
+            left_out = len(per_line) - len(kept_lines)
+            logger.info(
+                "CTEM fixes: %d release lines of %s past the %d kept", left_out, entries[0]["product"], MAX_FIX_LINES
+            )
         ordered = sorted(
-            per_line.values(),
+            kept_lines,
             key=lambda e: (parse_version(e["fixed_version"]) is None, parse_version(e["fixed_version"]) or ()),
         )
         for entry in ordered:
@@ -1555,15 +1590,16 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _with_product_fixes(fix: CaseFix, evidence: dict[str, Any]) -> CaseFix:
+def _with_product_fixes(fix: CaseFix, evidence: dict[str, Any], runs: Iterable[str] = ()) -> CaseFix:
     """*fix* of a CVE case with the fixed version of each product its signal's ``fixes`` names (#2883).
 
     ``fixed_versions`` then holds ``{product: version}`` (a CVE case is never an upgrade case, so no
     inventory comparison reads it per platform), or ``{product: [version, ...]}`` for a product
     fixed on several release lines (#3954, lowest line first); ``fixed_version`` is set when every
     product has one line and they share one version. Without ``fixes`` the fix is returned unchanged.
+    *runs*: see :func:`signal_fixes_of`.
     """
-    fixes = signal_fixes_of(evidence)
+    fixes = signal_fixes_of(evidence, runs)
     if not fixes:
         return fix
     lines: dict[str, list[str]] = {}
@@ -1577,12 +1613,13 @@ def _with_product_fixes(fix: CaseFix, evidence: dict[str, Any]) -> CaseFix:
     return fix
 
 
-def merged_product_fixes(held: Any, offered: Any) -> dict[str, Any]:
+def merged_product_fixes(held: Any, offered: Any, runs: Iterable[str] = ()) -> dict[str, Any]:
     """The ``{product: version | [version, ...]}`` fixes of a CVE case with those a joining signal offers (#3954, pure).
 
     Per product, every release line either side names is kept, the higher fix of a line wins, so a
     case stored with one collapsed fix (the highest line) takes the other lines when a signal names
-    them. ``{}`` when neither side holds a fix.
+    them. ``{}`` when neither side holds a fix. What the case holds comes first when the products are bounded, after
+    the releases of *runs*, the builds its devices run (#6721).
     """
     from app.services.ctem_fixed_version import fixes_of_product
 
@@ -1590,36 +1627,79 @@ def merged_product_fixes(held: Any, offered: Any) -> dict[str, Any]:
     for side in (held, offered):
         for product, value in (side or {}).items() if isinstance(side, dict) else ():
             entries += [{"product": str(product), "fixed_version": v} for v in fixes_of_product(value)]
-    fixes = signal_fixes_of({"fixes": entries})
+    fixes = signal_fixes_of({"fixes": entries}, runs)
     out: dict[str, list[str]] = {}
     for f in fixes:
         out.setdefault(f["product"], []).append(f["fixed_version"])
     return {p: v[0] if len(v) == 1 else v for p, v in out.items()}
 
 
-def case_product_fixes(held: Any, signals: list[Any], opencti: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def case_product_fixes(
+    held: Any, signals: list[Any], opencti: Mapping[str, Any] | None = None, runs: Iterable[str] = ()
+) -> dict[str, Any]:
     """The per-product fixes of a CVE patch case: what it holds, its signals' and OpenCTI's (#4331, pure).
 
     *held* is the case's ``fixed_versions``; each of *signals* offers the products its
     ``evidence.fixes`` names (#2883); *opencti* maps a CVE id to the ``{product, fixed_version}``
     entries of the Software OpenCTI says ``remediates`` it, and only the CVEs the signals name are
     read from it. Every product keeps one fix per release line (#3954), bounded by
-    :data:`MAX_FIXED_PLATFORMS`; the products the case holds come first, so a bound never drops one.
+    :data:`MAX_FIXED_PLATFORMS`; the products the case holds come first, so a bound never drops one, except for a
+    Windows release of *runs*, the builds the devices run (#6721).
     """
     fixes = dict(held) if isinstance(held, dict) else {}
     cves: list[str] = []
     for signal in signals:
         evidence = getattr(signal, "evidence", None)
         if isinstance(evidence, dict) and signal_fixes_of(evidence):
-            offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), evidence).fixed_versions
-            fixes = merged_product_fixes(fixes, offered)
+            offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), evidence, runs).fixed_versions
+            fixes = merged_product_fixes(fixes, offered, runs)
         if (cve := signal_cve(signal)) and cve not in cves:
             cves.append(cve)
     entries = [e for cve in cves for e in (opencti or {}).get(cve) or () if isinstance(e, dict)]
     if entries:
-        offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), {"fixes": entries}).fixed_versions
-        fixes = merged_product_fixes(fixes, offered)
+        offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), {"fixes": entries}, runs).fixed_versions
+        fixes = merged_product_fixes(fixes, offered, runs)
     return fixes
+
+
+def fix_count(fixes: Any) -> int:
+    """How many fixes a ``{product: version | [version, ...]}`` map holds, one per product and release line (pure)."""
+    from app.services.ctem_fixed_version import fixes_of_product
+
+    return sum(len(fixes_of_product(v)) for v in fixes.values()) if isinstance(fixes, Mapping) else 0
+
+
+async def builds_past_bound(db: AsyncSession, organization_id: Any, offered: int) -> list[str]:
+    """#6721: the Windows builds the organization's devices run, read only when *offered* fixes may pass the bound."""
+    if offered <= min(MAX_FIXED_PLATFORMS, MAX_FIX_LINES):
+        return []
+    from app.services.ctem_case_versions import windows_builds
+
+    return await windows_builds(db, organization_id)
+
+
+def fixes_change(before: Any, after: Any, *, labels: tuple[str | None, str | None] | None = None) -> tuple[str, str]:
+    """The ``(before, after)`` values of a history note on a change of a case's fixes (pure).
+
+    Both maps as JSON when they fit the column; #6721: else how many fixes each holds and how many were added,
+    never a cut JSON. *labels*: the case's product label before and after, said first.
+    """
+    from app.services.ctem_fixed_version import fixes_of_product
+
+    heads = [f"{label or '-'}: " for label in labels] if labels else ["", ""]
+    values = [head + json.dumps(held, sort_keys=True) for head, held in zip(heads, (before, after), strict=True)]
+    if all(len(v) <= COLUMN_MAX for v in values):
+        return values[0], values[1]
+
+    def pairs(held: Any) -> set[tuple[str, str]]:
+        return {(str(p), f) for p, v in held.items() for f in fixes_of_product(v)}
+
+    def said(held: Any) -> str:
+        return f"{fix_count(held)} fixes on {len(held)} products"
+
+    added = len(pairs(after) - pairs(before))
+    heads = [h if len(h) <= COLUMN_MAX - 80 else f"{h[: COLUMN_MAX - 83]}...: " for h in heads]
+    return heads[0] + said(before), f"{heads[1]}{said(after)}, {added} added or raised"
 
 
 def platform_fixes_of(raw: Any) -> dict[str, str]:
@@ -1629,9 +1709,11 @@ def platform_fixes_of(raw: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for platform, version in raw.items():
         p, v = str(platform or "").strip()[:80], str(version or "").strip()[:100]
-        if p and v and len(out) < MAX_FIXED_PLATFORMS:
+        if p and v:
             out[p] = v
-    return out
+    if len(out) > MAX_FIXED_PLATFORMS:
+        logger.info("CTEM fixes: %d platforms past the %d kept", len(out) - MAX_FIXED_PLATFORMS, MAX_FIXED_PLATFORMS)
+    return dict(list(out.items())[:MAX_FIXED_PLATFORMS])
 
 
 def severity_of(decision: dict[str, Any] | None) -> tuple[str | None, int | None, list[str]]:
@@ -2786,6 +2868,7 @@ def _replaces_label(case: CtemCase, weighted: str) -> bool:
     A label that lists the products of the map (#4331, :func:`products_label`) already agrees.
     """
     keys = {_fold(k) for k in (case.fixed_versions or {})}
+    keys |= {_fold(shown) for shown in _label_names(case.fixed_versions or {}).values()}
     parts = {_fold(p) for p in str(case.product_label or "").split(PRODUCTS_LABEL_SEPARATOR)} - {""}
     return (
         _fold(weighted) != _fold(case.product_label)
@@ -2806,20 +2889,32 @@ def shares_one_fix(fixes: Mapping[str, Any]) -> bool:
     return len({str(v) for v in fixes.values()}) <= 1
 
 
+def _label_names(fixes: Mapping[str, Any]) -> dict[str, str]:
+    """Per product of a fix map, the name a label says: ``Windows`` once for several Windows releases (#6721, pure)."""
+    from app.services.ctem_case_versions import os_family_of
+
+    products = [str(p) for p in fixes if str(p).strip()]
+    releases = {p for p in products if os_family_of(p) == "Windows"}
+    return {p: "Windows" if len(releases) > 1 and p in releases else p for p in products}
+
+
 def products_label(fixes: Mapping[str, Any], current: str | None) -> str | None:
     """The label of a patch case whose fix map names *fixes* (#4331, pure).
 
     One product keeps *current*; several are listed, *current* first when it is one of them and
     the others in the map's order, cut to the column (200), so the label, the title and the map
-    agree. A *current* label the map does not name is kept: the #3949 rule replaces it.
+    agree. A *current* label the map does not name is kept: the #3949 rule replaces it. #6721: several
+    releases of Windows are said once, ``Windows``, never listed.
     """
-    products = [str(p) for p in fixes if str(p).strip()]
-    folded = {_fold(p): p for p in products}
+    names = _label_names(fixes)
+    products = list(names)
+    folded = {_fold(p): shown for p, shown in names.items()}
+    folded |= {_fold(shown): shown for shown in names.values()}
     # A label that already lists products leads with its first one.
     lead = _fold(str(current or "").split(PRODUCTS_LABEL_SEPARATOR)[0])
     if len(products) < 2 or lead not in folded:
         return current
-    ordered = [folded[lead], *(p for p in products if _fold(p) != lead)]
+    ordered = list(dict.fromkeys([folded[lead], *names.values()]))
     label = ""
     for product in ordered:
         candidate = f"{label}{PRODUCTS_LABEL_SEPARATOR}{product}" if label else product
@@ -6570,10 +6665,7 @@ def repaired_cve_case(case: Any, signals: list[Any]) -> tuple[str, str] | None:
     if before_label and case.product_label != before_label and before_label in (case.title or ""):
         case.title = case.title.replace(before_label, case.product_label)[:COLUMN_MAX]
 
-    def summary(label: str | None, held: dict[str, Any]) -> str:
-        return f"{label or '-'}: {json.dumps(held, sort_keys=True)}"[:COLUMN_MAX]
-
-    return summary(before_label, before_fixes), summary(case.product_label, fixes)
+    return fixes_change(before_fixes, fixes, labels=(before_label, case.product_label))
 
 
 async def _cve_repair_cursor(vertical: str) -> str | None:
@@ -6673,19 +6765,22 @@ PRODUCT_FIX_BATCH = 100
 PRODUCT_FIX_REASON = "repair #4331: one fix per affected product"
 
 
-def repaired_product_fixes(case: Any, signals: list[Any], opencti: Mapping[str, Any] | None) -> tuple[str, str] | None:
+def repaired_product_fixes(
+    case: Any, signals: list[Any], opencti: Mapping[str, Any] | None, runs: Iterable[str] = ()
+) -> tuple[str, str] | None:
     """Fold every product a CVE patch case's signals and OpenCTI fix into its map (#4331, pure).
 
     :func:`case_product_fixes` over the attached *signals* and the OpenCTI ``remediates``
     Software of their CVEs; the label then lists every product (:func:`products_label`) and a
     title that quotes the old label quotes the new one. ``fixed_version`` is cleared once the map
     holds several products or lines. Answers ``(before, after)`` summaries when the case changed,
-    ``None`` when nothing did, so a second pass is a no-op. Any other case is never read.
+    ``None`` when nothing did, so a second pass is a no-op. Any other case is never read. *runs*: the builds the
+    devices run, kept first when the products are bounded (#6721).
     """
     if case.remediation_kind != "patch":
         return None
     before_label, before_fixes = case.product_label, dict(case.fixed_versions or {})
-    fixes = case_product_fixes(before_fixes, signals, opencti)
+    fixes = case_product_fixes(before_fixes, signals, opencti, runs)
     label = products_label(fixes, before_label)
     if fixes == before_fixes and label == before_label:
         return None
@@ -6696,10 +6791,7 @@ def repaired_product_fixes(case: Any, signals: list[Any], opencti: Mapping[str, 
     if before_label and label != before_label and before_label in (case.title or ""):
         case.title = case.title.replace(before_label, label or "", 1)[:COLUMN_MAX]
 
-    def summary(shown: str | None, held: dict[str, Any]) -> str:
-        return f"{shown or '-'}: {json.dumps(held, sort_keys=True)}"[:COLUMN_MAX]
-
-    return summary(before_label, before_fixes), summary(label, fixes)
+    return fixes_change(before_fixes, fixes, labels=(before_label, label))
 
 
 async def _product_fix_cursor(vertical: str) -> str | None:
@@ -6807,11 +6899,18 @@ async def repair_product_fixes(
     cves = list(dict.fromkeys(c for s in (x for v in signals.values() for x in v) if (c := signal_cve(s))))
     opencti = await _opencti_product_fixes(db, cves)
     repaired = 0
+    builds: dict[Any, list[str]] = {}
     for case in cases:
         attached = signals.get(case.id)
         if not attached:
             continue
-        if (change := repaired_product_fixes(case, attached, opencti)) is not None:
+        named = {c for s in attached if (c := signal_cve(s))}
+        offered = fix_count(case.fixed_versions) + sum(len(opencti.get(c) or ()) for c in named)
+        offered += sum(len(signal_fixes_of(getattr(s, "evidence", None))) for s in attached)
+        if case.organization_id not in builds and (runs := await builds_past_bound(db, case.organization_id, offered)):
+            builds[case.organization_id] = runs
+        runs = builds.get(case.organization_id, [])
+        if (change := repaired_product_fixes(case, attached, opencti, runs)) is not None:
             before, after = change
             db.add(
                 _event(
@@ -8464,13 +8563,20 @@ def _one_product(left: str | None, right: str | None) -> bool:
 
 
 def record_mapped_fixes(
-    db: AsyncSession, case: Any, mappings: list[dict[str, str]], *, actor: str | None, now: datetime
+    db: AsyncSession,
+    case: Any,
+    mappings: list[dict[str, str]],
+    *,
+    actor: str | None,
+    now: datetime,
+    runs: Iterable[str] = (),
 ) -> bool:
     """Fold the fixes a patch *case*'s advisory mappings name into its ``fixed_versions`` (#6263, point 6).
 
     So the inventory read of the Affected assets card runs once the loop learned the fix after opening.
     Merged per product and release line (:func:`merged_product_fixes`, never lowered), one ``note``
     event with the before and after map; ``False`` when nothing changed or the case is not a patch case.
+    :func:`refused_fixes` then says which fix was not stored, and why. *runs*: see :func:`signal_fixes_of`.
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return False
@@ -8478,7 +8584,8 @@ def record_mapped_fixes(
     if not offered:
         return False
     held = dict(case.fixed_versions or {})
-    fixes = merged_product_fixes(held, {})
+    runs = [*runs, *(fixed for _product, fixed in offered)]  # what a person or an agent records is kept first
+    fixes = merged_product_fixes(held, {}, runs)
     # The case's one fix when it is of a product the map does not hold: it is never replaced by another product's.
     apart = case.fixed_version if case.fixed_version not in held.values() else None
     if not held and apart and any(_one_product(p, case.product_label) for p, _fix in offered):
@@ -8486,23 +8593,55 @@ def record_mapped_fixes(
         fixes, apart = {case.product_label: apart}, None
     for product, fixed in offered:
         # One fold per entry (#6694): two fixes of one product in one call are two release lines, never the last one.
-        fixes = merged_product_fixes(fixes, {product: fixed})
-    if fixes == held or len(fixes) > MAX_FIXED_PLATFORMS:
+        fixes = merged_product_fixes(fixes, {product: fixed}, runs)
+    if fixes == held:
         return False
     case.fixed_versions = fixes
     case.fixed_version = (apart or next(iter(fixes.values()))) if shares_one_fix(fixes) else None
+    before, after = fixes_change(held, fixes)
     db.add(
         _event(
             case.id,
             actor or rules.SYSTEM_ACTOR,
             "note",
             now,
-            from_value=json.dumps(held, sort_keys=True)[:COLUMN_MAX],
-            to_value=json.dumps(fixes, sort_keys=True)[:COLUMN_MAX],
+            from_value=before,
+            to_value=after,
             reason="fixed version of the case's advisory, learned after opening (#6263)",
         )
     )
     return True
+
+
+def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The fixes of *mappings* a *case* does not hold after :func:`record_mapped_fixes`, each with why (pure, #6721).
+
+    ``[{product, fixed_version, reason}]``: never a fix dropped without a word. A fix the case holds is not listed.
+    """
+    from app.services.ctem_fixed_version import fix_for_line, product_fixes, same_version
+
+    held = product_fixes(getattr(case, "fixed_versions", None))
+    out: list[dict[str, str]] = []
+    for mapping in mappings:
+        product, fixed = mapping.get("product"), mapping.get("fixed_version")
+        if not product or not fixed:
+            continue
+        named = " ".join(product.split())[:80]
+        own = [f for p, fixes in held.items() if _one_product(p, named) for f in fixes]
+        if any(f == fixed or same_version(f, fixed) for f in own):
+            continue
+        if getattr(case, "remediation_kind", None) != "patch":
+            reason = f"a {getattr(case, 'remediation_kind', None) or 'manual'} case holds no fix per product"
+        elif not own:
+            reason = f"the case already holds the fixes of {len(held)} products, its limit"
+        elif higher := fix_for_line(fixed, own):
+            reason = f"a higher fix of this release line is recorded: {higher}"
+        else:
+            reason = f"the case already holds {len(own)} release lines of this product, its limit"
+        entry = {"product": product, "fixed_version": fixed, "reason": reason}
+        if entry not in out:
+            out.append(entry)
+    return out
 
 
 def mapped_cves(evidence: str | None) -> list[str]:
