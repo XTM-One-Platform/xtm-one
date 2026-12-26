@@ -1902,15 +1902,27 @@ def _utc(value: datetime | None) -> datetime:
     return rules.as_utc(value) or datetime.min.replace(tzinfo=UTC)
 
 
+def signal_joined_clause() -> Any:
+    """SQL: the ``signal`` events of a signal that joined its case, never of one it only held (#6729).
+
+    The same reading as ``ctem_cases.signal_joined``. A join leaves ``to_value`` empty, which ``NOT IN``
+    alone would drop.
+    """
+    return and_(
+        CtemCaseEvent.kind == "signal",
+        or_(CtemCaseEvent.to_value.is_(None), CtemCaseEvent.to_value.not_in(rules.SIGNAL_HELD)),
+    )
+
+
 async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[CtemCaseIssue], after: datetime) -> bool:
-    """Whether every row is a ``signal:<id>`` member whose ``signal`` event on *case_id* is after *after* (#5672)."""
+    """Whether every row is a ``signal:<id>`` member that joined *case_id* after *after* (#5672)."""
     from app.services.ctem_case_loop import SIGNAL_SOURCE
 
     if any(r.source != SIGNAL_SOURCE for r in rows):
         return False
     wanted = {f"{SIGNAL_SOURCE}:{r.external_id}" for r in rows}
     query = select(CtemCaseEvent).where(
-        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "signal", CtemCaseEvent.issue.in_(wanted)
+        CtemCaseEvent.case_id == case_id, signal_joined_clause(), CtemCaseEvent.issue.in_(wanted)
     )
     joined = {e.issue for e in (await db.execute(query)).scalars() if _utc(e.at) > after}
     return wanted <= joined
@@ -2253,7 +2265,6 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     from sqlalchemy import func
 
     from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
-    from app.services.ctem_decision_devices import COVERED_KIND
 
     event = CtemCaseEvent
     reason = sql_case(
@@ -2261,7 +2272,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     ).label("reason")
     rows = await db.execute(
         select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
-        .where(event.case_id.in_(case_ids), event.kind.not_in((VERSIONS_KIND, COVERED_KIND)))
+        .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
         .order_by(event.at.asc())
     )
     for row in rows.all():

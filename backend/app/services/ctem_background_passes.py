@@ -592,7 +592,7 @@ async def _parked_recheck(deadline: float) -> None:
 
 
 async def _settled_recheck(deadline: float) -> None:
-    """#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read once."""
+    """#6685: the signals held on a settled case before the devices were compared, read again once."""
     from app.services import ctem_scope_gate_store, ctem_settled_recheck
 
     if not ctem_settled_recheck.settled_recheck_due() or await _paused():
@@ -719,12 +719,18 @@ async def _evidence_health(deadline: float) -> None:
 
 
 async def _exposure_rescan_plans(deadline: float) -> None:
-    """#4301: an open close_exposure case is linked to the recurring OpenAEV scan covering its host."""
+    """#4301: an open close_exposure case is linked to the recurring OpenAEV scan covering its host.
+
+    #6698: first, the listed assets with no case yet are settled on the scans that read them.
+    """
     from app.core.database import async_session
-    from app.services import ctem_exposure_rescan
+    from app.services import ctem_exposure_hold, ctem_exposure_rescan
 
     if await _paused():
         return
+    counts = await ctem_exposure_hold.settle_held(deadline=deadline)
+    if counts:
+        logger.info("CTEM listed assets read on their port scans: %s", counts)
     async with async_session() as db:
         planned = await ctem_exposure_rescan.attach_rescan_plans(db, deadline=deadline)
         await db.commit()
