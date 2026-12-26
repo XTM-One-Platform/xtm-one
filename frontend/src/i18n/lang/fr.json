@@ -25272,5 +25272,9 @@
   "Runs of these agents, last 30 days": "Exécutions de ces agents, 30 derniers jours",
   "New owner's agentic quota, {period}": "Quota agentique du nouveau propriétaire, {period}",
   "Agentic quota shared by the whole platform, {period}": "Quota agentique partagé par toute la plateforme, {period}",
-  "{used} used, no limit": "{used} utilisés, sans limite"
+  "{used} used, no limit": "{used} utilisés, sans limite",
+  "Becomes a case if OpenAEV finds a port open on it": "Devient un dossier si OpenAEV y trouve un port ouvert",
+  "Becomes a case once OpenAEV finds a port open on it": "Devient un dossier dès qu'OpenAEV y trouve un port ouvert",
+  "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposition non confirmée : OpenAEV a listé cet actif, aucun scan de ports concluant lu pour l'instant",
+  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "Non exposé : {count, plural, one {# port scanné} other {# ports scannés}} en {protocols}, aucun ouvert"
 }
