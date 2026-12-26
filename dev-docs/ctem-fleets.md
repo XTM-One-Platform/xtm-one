@@ -1908,7 +1908,8 @@ platform present, agents online first, the case's own asset included when the
 case names one), named on the card, which says the result measures only those
 assets. `launch` with `asset_ids` duplicates the scenario, retargets every
 inject of the copy to exactly those assets (`inject_assets`, no
-`inject_asset_groups`, content targets aligned) and launches the copy; the
+`inject_asset_groups`, content targets and target type aligned; an inject on
+its own manual target list is left out and named, #6668) and launches the copy; the
 original scenario is never written, and a copy that cannot be fully retargeted
 is deleted with nothing launched (`simulations._retargeted_copy`). OpenAEV's
 own launch targets (`ScenarioTargetsInput`) are not used: they add targets to

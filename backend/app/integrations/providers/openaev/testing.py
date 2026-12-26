@@ -415,17 +415,27 @@ async def payload_version_contracts(
 
 
 def readiness_line(answer: Any) -> str:
-    """Why OpenAEV holds an atomic test back from launch, from its read or write answer.
+    """Why OpenAEV holds an inject back from launch, from its read or write answer.
 
     OpenAEV (from openaev #9569) lists the contract fields left empty under
     ``inject_missing_mandatory_fields`` and refuses the launch with a 400
-    naming them; an older version only answers ``inject_ready`` false. A ready
-    test, or an answer without ``inject_ready``, adds no line.
+    naming them; an older version only answers ``inject_ready`` false. The
+    update of a scenario inject names them in ``inject_healthchecks`` instead
+    (detail ``MANDATORY_CONTENT``, #6668). A ready inject, or an answer without
+    ``inject_ready``, adds no line.
     """
     if not isinstance(answer, dict) or answer.get("inject_ready") is not False:
         return ""
     missing = answer.get("inject_missing_mandatory_fields")
     fields = [str(f) for f in missing if f] if isinstance(missing, list) else []
+    checks = answer.get("inject_healthchecks")
+    if not fields and isinstance(checks, list):
+        named = [
+            str(c.get("field") or c.get("type") or "")
+            for c in checks
+            if isinstance(c, dict) and c.get("detail") == "MANDATORY_CONTENT"
+        ]
+        fields = list(dict.fromkeys(f for f in named if f))
     if fields:
         return (
             "NOT READY: mandatory field(s) "
@@ -435,7 +445,7 @@ def readiness_line(answer: Any) -> str:
             "JSON, or asset_ids / asset_group_ids for the targets)."
         )
     return (
-        "NOT READY: OpenAEV reports this atomic test not ready to launch and "
+        "NOT READY: OpenAEV reports this inject not ready to launch and "
         "this version does not name the field; compare its content with the "
         "mandatory fields of its injector contract."
     )

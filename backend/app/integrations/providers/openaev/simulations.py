@@ -50,6 +50,7 @@ from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
     _aev_link,
     _api,
+    _manual_content_targets,
     _relation_ids,
     _require_response,
     _scope_path,
@@ -66,6 +67,7 @@ from ._common import (
     recursive_cleanup_roots,
     session_context_lines,
     simulation_results_answer,
+    target_selector,
     tool_client,
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
@@ -74,6 +76,7 @@ from .export_targets import ExportNeutraliseError, neutralise_export
 from .injects import stored_inject_input, superseded_by
 from .read_scope import area_scope, count_text, with_scope
 from .run_lists import EXERCISE_STATUSES, empty_list, list_header, newest_first, read_status, status_filter
+from .testing import readiness_line
 
 logger = logging.getLogger(__name__)
 
@@ -223,17 +226,39 @@ def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[
     The relations are what OpenAEV targets; a content that also names
     ``assets`` / ``asset_groups`` is aligned so the copy never carries the
     group back through its content.
+
+    #6668: a content whose target type is ``asset-groups`` makes the group
+    just emptied mandatory, so OpenAEV would refuse to run it: the type
+    becomes ``assets``. An inject on its own target list keeps it (no change),
+    and any other target type is left as stored.
     """
+    if own_target_list(stored) is not None:
+        return {}
     change: dict[str, Any] = {"inject_assets": list(asset_ids), "inject_asset_groups": []}
     content = stored.get("inject_content")
-    if isinstance(content, dict) and ("assets" in content or "asset_groups" in content):
-        aligned = dict(content)
-        if "assets" in aligned:
-            aligned["assets"] = list(asset_ids)
-        if "asset_groups" in aligned:
-            aligned["asset_groups"] = []
+    if not isinstance(content, dict):
+        return change
+    aligned = dict(content)
+    if "assets" in aligned:
+        aligned["assets"] = list(asset_ids)
+    if "asset_groups" in aligned:
+        aligned["asset_groups"] = []
+    if target_selector(content) == "asset-groups":
+        aligned["target_selector"] = "assets"
+    if aligned != content:
         change["inject_content"] = aligned
     return change
+
+
+def own_target_list(stored: dict[str, Any]) -> list[str] | None:
+    """The targets an inject names in its own content (``target_selector`` ``manual``), else None.
+
+    #6668: its injector reads that list and never the inject's assets, so no retarget reaches it.
+    """
+    content = stored.get("inject_content")
+    if not isinstance(content, dict) or target_selector(content) != "manual":
+        return None
+    return _manual_content_targets(content)
 
 
 def inject_decides(stored: dict[str, Any]) -> bool:
@@ -451,7 +476,12 @@ def register(
         return errors
 
     async def _sample_plan(
-        scenario_id: str, asset_ids: list[str], inject_ids: list[str], approved: list[str] | None = None
+        scenario_id: str,
+        asset_ids: list[str],
+        inject_ids: list[str],
+        approved: list[str] | None = None,
+        *,
+        copied: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str]:
         """Which injects of the scenario a sample copy runs, read before any write.
 
@@ -467,6 +497,9 @@ def register(
         never the scenario's enabled state, and an approved inject built disabled for safety is
         planned (the caller enables it for the launch). An approved inject that is not of the
         scenario or does not run on the sampled platforms is left out with its reason.
+
+        #6668: an inject on its own target list cannot be sampled on a copy (*copied*): it is left out
+        like a platform mismatch. In place it is kept, whatever the sampled platforms.
         """
         resp, err = await _api(
             base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "list scenario injects"
@@ -513,10 +546,22 @@ def register(
         cache: dict[str, list[str] | None] = {}
         kept: list[dict[str, Any]] = []
         excluded: list[str] = []
+        own_listed = False
         for row in candidates:
+            own = own_target_list(row) if asset_ids else None
+            if own is not None and not copied:
+                # In place it keeps its list: the sampled assets' platforms do not matter to it.
+                kept.append({"row": row, "platforms": []})
+                continue
             contract_platforms = await _contract_platforms(row, cache)
             reason = ""
-            if contract_platforms is None and asset_ids:
+            if own is not None:
+                own_listed = True
+                reason = (
+                    f"it runs on its own target list ({', '.join(own) or 'empty'}), "
+                    "so the copy would not measure only the sampled assets"
+                )
+            elif contract_platforms is None and asset_ids:
                 reason = "its injector contract could not be read, so its platforms are unknown"
             elif asset_ids:
                 off = platform_mismatches(contract_platforms or [], platforms)
@@ -528,7 +573,8 @@ def register(
                 continue
             line = f"{row['inject_id']} ({row.get('inject_title') or 'untitled'}): {reason}"
             if named:
-                return rows, [], [], f"inject {line}. An inject is never retargeted across platforms."
+                never = "An inject is never retargeted across platforms or off its own target list."
+                return rows, [], [], f"inject {line}. {never}"
             excluded.append(line)
         excluded += unapproved
         if not kept and approved is not None:
@@ -544,7 +590,12 @@ def register(
                 [],
                 [],
                 (
-                    "no enabled inject of the scenario runs on the sampled assets' platforms: "
+                    "no enabled inject of the scenario "
+                    + (
+                        "can run on the sampled assets alone: "
+                        if own_listed
+                        else "runs on the sampled assets' platforms: "
+                    )
                     + "; ".join(excluded)
                     + "."
                 ),
@@ -561,13 +612,14 @@ def register(
 
         With *asset_ids* every kept inject targets exactly those assets (no
         group) and an inject whose contract platforms do not match them is
-        never retargeted; with *inject_ids* the copy keeps only those injects.
+        never retargeted, nor is one on its own target list (#6668): both are left out;
+        with *inject_ids* the copy keeps only those injects.
         Returns ``(copy_id, note)``; an empty copy_id means nothing was
         launched and *note* says why. The original scenario is never written.
         A copy that cannot be fully narrowed is deleted, so nothing outside
         the sample can be reached through it.
         """
-        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
+        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids, copied=True)
         if refusal:
             return "", f"Sample launch refused: {refusal} Nothing was launched."
         resp, err = await _api(base_url, headers, "post", f"/api/scenarios/{scenario_id}", "duplicate scenario")
@@ -614,6 +666,8 @@ def register(
                 return await _drop(f"inject {row.get('inject_id')} could not be removed from the copy ({err}).")
         runs = [(k, copy_of[str(k["row"]["inject_id"])]) for k in kept]
         staggered, chained = _stagger_plan([k["row"] for k in kept], stagger_seconds)
+        #: #6668: the copy's injects OpenAEV answers as not ready once retargeted, by copy inject id.
+        not_ready: dict[str, str] = {}
         for k, row in runs:
             delay = staggered.get(str(k["row"]["inject_id"]))
             if not asset_ids and delay is None:
@@ -637,7 +691,7 @@ def register(
             body, refusal = stored_inject_input(stored, change)
             if refusal:
                 return await _drop(f"inject {row.get('inject_id')}: {refusal}")
-            _, err = await _api(
+            answered, err = await _api(
                 base_url,
                 headers,
                 "put",
@@ -647,6 +701,13 @@ def register(
             )
             if err:
                 return await _drop(f"inject {row.get('inject_id')} could not be retargeted ({err}).")
+            unready = readiness_line(json_of(answered))
+            if unready:
+                original = k["row"]
+                label = f"{original['inject_id']} ({original.get('inject_title') or 'untitled'})"
+                not_ready[str(row["inject_id"])] = f"{label}: {unready}"
+        if len(not_ready) == len(runs):
+            return await _drop("no inject is ready to run: " + "; ".join(not_ready.values()))
         if asset_ids:
             scope = (
                 f"its copy {copy_id} targets exactly {len(asset_ids)} asset(s) [{', '.join(asset_ids)}] "
@@ -661,15 +722,19 @@ def register(
                 if not rename_err and copy_label
                 else f"The copy keeps OpenAEV's '(duplicate)' name: the rename failed ({rename_err})."
             ),
-            f"Injects the copy runs ({len(runs)}):",
+            f"Injects the copy runs ({len(runs) - len(not_ready)}):",
         ]
         lines += [
             f"- {row.get('inject_id')} (copy of {k['row']['inject_id']}) "
             f"{k['row'].get('inject_title') or 'untitled'}, platforms: {', '.join(k['platforms']) or 'any'}"
             for k, row in runs
+            if str(row["inject_id"]) not in not_ready
         ]
+        if not_ready:
+            lines.append(f"Not ready, ended in ERROR by OpenAEV before they run ({len(not_ready)}):")
+            lines += [f"- {line}" for line in not_ready.values()]
         if excluded:
-            lines.append("Left out of the copy, never retargeted across platforms:")
+            lines.append("Left out of the copy, never retargeted across platforms or off their own target list:")
             lines += [f"- {line}" for line in excluded]
         if staggered:
             values = sorted(staggered.values())
@@ -720,6 +785,10 @@ def register(
         and an approved inject built disabled for safety that runs on the sampled platforms is enabled
         for this launch and disabled again after it (*redisable*). The note lists the approved injects
         that run, those left disabled and why, and confirms nothing outside the approved set runs.
+
+        #6668: an inject on its own target list (:func:`own_target_list`) keeps it and runs on it, and the
+        note names that list. An inject OpenAEV answers as not ready is named with its missing field; when
+        none is ready nothing is launched.
 
         #6026: *safety* is the payload each inject disabled for safety carried when the gate was filed. Such
         an inject is never enabled for the launch while it runs that payload (same contract and content): a
@@ -849,6 +918,8 @@ def register(
         restore: list[str] = []
         redisable: list[str] = []
         targeted: list[str] = []
+        own_lists: dict[str, list[str]] = {}
+        not_ready: dict[str, str] = {}
         kept_off: list[str] = []
         for iid, stored in stored_of.items():
             if iid in runs or (iid in built_off and iid not in out_of_band):
@@ -890,8 +961,15 @@ def register(
                 kept_off.append(iid)
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
 
-        def _stopped(what: str) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
-            """#6600: the scenario is no longer the one planned: nothing is launched, the caller puts it back."""
+        def _stopped(
+            what: str,
+            then: str = "Launch again, or, to run a successor, file the validation gate again with it in "
+            "approved_inject_ids.",
+        ) -> tuple[bool, str, list[str], dict[str, int], list[str], dict[str, bool]]:
+            """Nothing is launched and the caller puts the scenario back; *then* says what to do next.
+
+            #6600: the scenario is no longer the one planned. #6668: no inject is ready to run.
+            """
             stays = ""
             if targeted:
                 stays += f" The case assets stay the targets of {', '.join(targeted)}; the next launch sets them again."
@@ -900,8 +978,7 @@ def register(
             return (
                 False,
                 f"Case validation stopped: {what}. Nothing was "
-                f"launched; the activations and delays this launch changed are put back.{stays} Launch again, or, to "
-                "run a successor, file the validation gate again with it in approved_inject_ids.",
+                f"launched; the activations and delays this launch changed are put back.{stays} {then}",
                 restore,
                 delays,
                 redisable,
@@ -931,7 +1008,7 @@ def register(
                     redisable,
                     expected,
                 )
-            _, err = await _api(
+            answered, err = await _api(
                 base_url,
                 headers,
                 "put",
@@ -949,9 +1026,25 @@ def register(
                     expected,
                 )
             if asset_ids:
-                targeted.append(iid)
+                own = own_target_list(fresh)
+                if own is None:
+                    targeted.append(iid)
+                else:
+                    own_lists[iid] = own
             if iid in moved:
                 delays[iid] = _inject_delay(fresh)
+            # #6668: only the update answers the inject's readiness; the scenario inject read carries none.
+            unready = readiness_line(json_of(answered))
+            if unready:
+                not_ready[iid] = unready
+        if all(i in not_ready for i in runs):
+            return _stopped(
+                "no inject is ready to run: "
+                + "; ".join(
+                    f"{i} ({stored_of[i].get('inject_title') or 'untitled'}): {not_ready[i].rstrip('.')}" for i in runs
+                ),
+                then="Fill the missing field(s), then launch again.",
+            )
         # #5431: the approved injects built disabled for safety run for this launch only (after the
         # retarget, whose full PUT carries the stored activation), and are disabled again after it.
         for iid in [i for i in runs if i in built_off]:
@@ -976,11 +1069,28 @@ def register(
             if asset_ids
             else "the scenario's own targets"
         )
+        ready = [i for i in runs if i not in not_ready]
+        on_target = [i for i in ready if i not in own_lists]
+        counts = [f"{len(on_target)} inject(s) run on {target}"] if on_target else []
+        if len(ready) > len(on_target):
+            counts.append(
+                f"{len(ready) - len(on_target)} inject(s) run on their own target list, not on the case assets"
+            )
+        if not_ready:
+            counts.append(f"{len(not_ready)} inject(s) not ready, ended in ERROR by OpenAEV before they run")
+
+        def _run_text(iid: str) -> str:
+            if iid in not_ready:
+                return not_ready[iid].rstrip(".")
+            if iid in own_lists:
+                return f"runs on its own target list ({', '.join(own_lists[iid]) or 'empty'}), not on the case assets"
+            return "runs"
+
         lines = [
             f"Case {case_id}: scenario {scenario_id} completed in place and launched itself (no copy); "
-            f"{len(runs)} inject(s) run on {target}.",
+            f"{'; '.join(counts)}.",
             *[
-                f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): runs"
+                f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): {_run_text(i)}"
                 + (", enabled for this launch, disabled again once the simulation is created" if i in redisable else "")
                 for i in runs
             ],
@@ -988,7 +1098,7 @@ def register(
             *left_off,
         ]
         if approved is not None:
-            lines.append(f"Approved by the validation gate: {len(approved)} inject(s); {len(runs)} run.")
+            lines.append(f"Approved by the validation gate: {len(approved)} inject(s); {len(ready)} run.")
         if out_of_band:
             lines.append(
                 f"Enabled out of band since the validation gate was filed: {', '.join(out_of_band)}; "
@@ -997,13 +1107,18 @@ def register(
         if excluded:
             lines.append("Left out, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
-        if asset_ids:
+        if targeted:
             # #4934: in place, the case scenario now targets these assets; the case note says so.
             lines.append(
                 f"Targets now on the case scenario: {', '.join(asset_ids)}. Write them in the case note "
                 "(update_ctem_case note); a later full-scope run of this case launches with case_id and "
                 "the case's assets as asset_ids, which resets the targets to them, and runs every inject "
                 "(the injects this sample disabled are re-enabled once its simulation is created)."
+            )
+        if own_lists:
+            lines.append(
+                f"Not retargeted, each keeps its own target list: {', '.join(own_lists)}. Their result measures "
+                "that list, not the case assets: say so in the case note."
             )
         if staggered:
             values = sorted(staggered.values())
