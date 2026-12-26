@@ -206,7 +206,7 @@ async def test_a_new_end_date_accepts_no_new_flaw(world: Any) -> None:
         await session.commit()
         marks = select(CtemCaseEvent).where(CtemCaseEvent.kind == COVERED_KIND, CtemCaseEvent.issue == FLAWS_ISSUE)
         [mark] = (await session.execute(marks)).scalars().all()
-        assert json.loads(mark.evidence or "")["cves"] == [A]
+        assert json.loads(mark.evidence or "")["cves"] == [A] and mark.to_value
         assert (await accepted_flaws(session, [case]))[accepted].cves == {A}
 
 

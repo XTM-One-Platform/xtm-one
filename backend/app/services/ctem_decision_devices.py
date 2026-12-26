@@ -401,6 +401,7 @@ async def record_flaws(db: AsyncSession, case: Any, *, at: datetime, deciding: b
             kind=COVERED_KIND,
             at=at,
             issue=FLAWS_ISSUE,
+            to_value="recorded",  # Empty on this kind means a device comparison is owed (#6728).
             evidence=json.dumps(said),
         )
     )
