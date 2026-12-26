@@ -42,8 +42,8 @@ from typing import Any
 
 from app.services import ctem_aikido_subject as aikido_subject
 from app.services import ctem_exposure_read as exposure_read
-from app.services.ctem_fixed_version import names_macos
 from app.services.ctem_primary_assets import (
+    FlawVersions,
     PrimaryAssetIndex,
     ProductIndex,
     contains_word,
@@ -1344,22 +1344,16 @@ def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
     return [], FIX_SOURCE_NONE
 
 
-#: #6609: the upper bound that closes an affected range of ``evidence.software_versions`` (``macOS 0 (<27.2)``).
-_RANGE_FIX = re.compile(r"<\s*(\d[\w.]*)\s*[)\]]?\s*$")
+#: ``macOS 0 (<27.2)``: an entry of ``evidence.software_versions`` with the range its bracket closes.
+_BRACKETED_RANGE = re.compile(r"(.+?)\s*[(\[]\s*(<[^()\[\]]+?)\s*[)\]]?\s*$")
 
 
-def macos_range_fixes(evidence: dict[str, Any]) -> list[str]:
-    """#6609: the fixes the affected ranges of macOS in ``evidence.software_versions`` end at (pure).
-
-    The list mixes the products of the CVE: only the entries naming macOS itself are read.
-    """
+def evidence_ranges(evidence: dict[str, Any]) -> list[tuple[str, str]]:
+    """#6750: the ``(name, version)`` of the affected ranges ``evidence.software_versions`` lists (pure)."""
     listed = evidence.get("software_versions")
-    found: list[str] = []
-    for entry in listed if isinstance(listed, (list, tuple)) else ():
-        match = _RANGE_FIX.search(entry) if isinstance(entry, str) and names_macos(entry) else None
-        if match and match[1] not in found:
-            found.append(match[1])
-    return found
+    entries = listed if isinstance(listed, (list, tuple)) else ()
+    read = (_BRACKETED_RANGE.match(entry) for entry in entries if isinstance(entry, str))
+    return list(dict.fromkeys((m[1].strip(), m[2].strip()) for m in read if m))
 
 
 def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1377,20 +1371,21 @@ def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def macos_fixes(facts: SignalFacts, software: list[str]) -> list[str]:
-    """#6609: the fixes of macOS itself among the signal's, the only ones a Mac is compared with (pure).
+def flaw_versions(facts: SignalFacts, software: list[str]) -> FlawVersions:
+    """#6750: the fixes and the affected ranges of the signal's CVE, each with the product it is of (pure).
 
-    The fixes whose product is macOS. A fix that names no product counts only when *software*, every reference
-    of the signal, is macOS: on a CVE of several products it may be the one of iOS or Safari, so nothing is
-    known. Without any, the upper bounds of the macOS ranges the evidence lists.
+    The ranges OpenCTI states, else those the evidence lists.
     """
     fixes, source = signal_fixes(facts)
     named = _evidence_product_fixes(facts.evidence) if source == FIX_SOURCE_EVIDENCE else list(facts.cve_product_fixes)
-    own = list(dict.fromkeys(version for product, version in named if names_macos(product)))
-    if not own and software and all(names_macos(ref) for ref in software):
-        others = {version for _product, version in named}
-        own = [version for version in fixes if version not in others]
-    return own or macos_range_fixes(facts.evidence)
+    ranges = facts.cve_ranges or tuple(evidence_ranges(facts.evidence))
+    return FlawVersions(tuple(fixes), tuple(named), ranges, tuple(software))
+
+
+def _range_fixes(facts: SignalFacts, resolution: Resolution) -> list[str]:
+    flaw = flaw_versions(facts, resolution.software_refs)
+    refs = dict.fromkeys(str(hop.get("reference") or "") for hop in resolution.primary_assets)
+    return list(dict.fromkeys(fix for ref in refs if ref for fix in flaw.of(ref)[0]))
 
 
 def resolve(
@@ -1531,9 +1526,8 @@ def resolve(
         # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
         # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
         by_word = facts.trigger_path not in THREAT_PATHS
-        fixes = signal_fixes(facts)[0] or None
+        fixes = flaw_versions(facts, software)
         cves = matched_cve_ids(facts)
-        macos = macos_fixes(facts, software) if any(names_macos(ref) for ref in refs) else None
         # #5700: the signal's CVEs, so an endpoint finding's running version on the same CVE verifies a hop.
         out.primary_assets = primary_assets.reach(
             refs,
@@ -1543,7 +1537,6 @@ def resolve(
             titles_by_word=by_word,
             cves=cves,
             running_versions=evidence_running_versions(facts.evidence),
-            macos_fixes=macos,
         )
         out.primary_asset_totals = primary_assets.totals(
             refs,
@@ -1552,7 +1545,6 @@ def resolve(
             titles_by_word=by_word,
             fixed_version=fixes,
             cves=cves,
-            macos_fixes=macos,
         )
         out.shared_names = _shared_names(facts, keys, evidence_keys, primary_assets)
     if out.products and not narrow:
@@ -2432,9 +2424,9 @@ def decide(
     )
     incomplete = not resolution.resolved and any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
     fixes, fix_source = signal_fixes(facts)
-    if not fixes and (bounds := macos_range_fixes(facts.evidence)):
-        # #6609: the fixes a Mac was compared with, read from the ranges the evidence lists.
-        fixes, fix_source = bounds, FIX_SOURCE_EVIDENCE
+    if not fixes and (bounds := _range_fixes(facts, resolution)):
+        # #6609, #6750: the ends of the affected ranges the reached products were compared with.
+        fixes, fix_source = bounds, FIX_SOURCE_REMEDIATES if facts.cve_ranges else FIX_SOURCE_EVIDENCE
     # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
     # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
     unproven_reach = (

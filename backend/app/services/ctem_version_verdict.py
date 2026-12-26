@@ -21,6 +21,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from functools import lru_cache
+from itertools import pairwise
 from typing import NamedTuple
 
 from app.services.ctem_fixed_version import compare_versions, parse_version, same_version
@@ -60,6 +61,8 @@ _SPAN = re.compile(r"(v?\d+(?:\.\w+)+)\s*-\s*(v?\d+(?:\.\w+)+)", re.IGNORECASE)
 _ANY_LAST = re.compile(r"(?:\.(?:x|\*))+$", re.IGNORECASE)
 #: ``1.5.4 Build 260428``: a version, then words and whole numbers. Another dotted number or a sign is no such end.
 _WORDED = re.compile(r"(<=?)\s*(v?\d+(?:\.\d+)+)(\s+(?=[^\s\d.<>=*]*[a-z(])[^.<>=*]*)", re.IGNORECASE)
+#: The bracket that closes a reported version, its build tag: ``27.0.1 (26A434)``.
+_BRACKET = re.compile(r"\s*\([^()]*\)\s*$")
 #: A commit identifier in the place of a version: it orders nothing.
 _COMMIT = re.compile(r"(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}", re.IGNORECASE)
 
@@ -106,10 +109,10 @@ def numbers(version: str) -> Point:
 def read_version(value: str | None) -> tuple[str, bool]:
     """``(version, whether a name precedes it)`` of a reported *value*: ``Windows 11 10.0.26200.9911``, ``Tahoe 26.7``.
 
-    A value that starts with a number is the version as written. Behind a name the longest dotted number is, and what
-    it leaves out is not known: the name stands for a release.
+    A value that starts with a number is the version as written, a closing bracket left out: ``26.7 (25G56)`` is
+    26.7. Behind a name the longest dotted number is, and what it leaves out is not known: the name is a release.
     """
-    text = _visible(value)
+    text = _BRACKET.sub("", _visible(value))
     if _LEADING.match(text):
         return text, False
     found = _DOTTED.findall(text)
@@ -143,7 +146,7 @@ def branch_points(fixes: Iterable[str]) -> frozenset[Point]:
     """The numbers after which the release lines of a product part, read from the *fixes* of one flaw."""
     points: set[Point] = set()
     known = sorted({numbers(f) for f in fixes} - {()})
-    for left, right in zip(known, known[1:], strict=False):
+    for left, right in pairwise(known):
         width = max(len(left), len(right))
         a, b = (p + (0,) * (width - len(p)) for p in (left, right))
         at = _shared(a, b)
@@ -181,10 +184,10 @@ def _side_by_side(left: Point, right: Point) -> bool:
     return min(left[at], right[at]) >= _BUILD_FROM
 
 
-def _side_by_side_last(left: Point, right: Point) -> bool:
-    """Whether both part on a build number, the last one included."""
+def _two_builds(left: Point, right: Point) -> bool:
+    """Whether both part on a build number, the last one included; behind a shared build they are two revisions."""
     at = _shared(left, right)
-    return at < min(len(left), len(right)) and min(left[at], right[at]) >= _BUILD_FROM
+    return at < min(len(left), len(right)) and min(left[at], right[at]) >= _BUILD_FROM and not _on_build(left, right)
 
 
 def _leaves_out(have: Point, bound: Point, *, named: bool) -> bool:
@@ -432,6 +435,9 @@ def _listed(text: str, have: Point, ranges: Mapping[str, Sequence[str]]) -> int:
 def _by_fixes(text: str, have: Point, known: list[str], *, named: bool, every_fix: bool) -> Verdict:
     if not known:
         return Verdict(UNKNOWN)
+    if len(have) == 1 and all(on_a_build(f) for f in known):
+        # ``22H2`` or ``133`` beside a fix numbered by a build: it does not show the build.
+        return Verdict(UNKNOWN, INCOMPLETE)
     points = branch_points(known)
     depth = max((len(p) + 1 for p in points if p == have[: len(p)]), default=0)
     if depth and len(have) < depth:
@@ -466,14 +472,16 @@ def _on_line(text: str, have: Point, own: list[str], *, named: bool, every_fix: 
     if not above:
         return Verdict(FIXED, None, fix)
     if _leaves_out(have, want, named=named):
-        return Verdict(UNKNOWN, INCOMPLETE)
-    if len(above) < len(own) and not every_fix:
-        # Between two fixes the nearer one is the one of its line: 8.7.1 is below 8.7.2, whatever 8.5.5 says.
+        return Verdict(UNKNOWN, INCOMPLETE, fix)
+    if len(above) < len(own):
         passed = max((f for f in own if f not in above), key=lambda f: (_shared(have, numbers(f)), numbers(f)))
+        # Between two fixes the nearer one is the one of its line: 8.7.1 is below 8.7.2, whatever 8.5.5 says.
         if at <= _shared(have, numbers(passed)):
             # Two builds of one line are two products (4.8.4813 and 4.8.9366); two patch numbers place it nowhere.
-            builds = _side_by_side_last(numbers(passed), want)
-            return Verdict(UNKNOWN, SEVERAL_PRODUCTS if builds else BETWEEN, fix)
+            if _two_builds(numbers(passed), want):
+                return Verdict(UNKNOWN, SEVERAL_PRODUCTS, fix)
+            if not every_fix:
+                return Verdict(UNKNOWN, BETWEEN, fix)
     return Verdict(BELOW, None, above[-1] if every_fix else fix)
 
 
@@ -483,6 +491,101 @@ def names_release(ranges: Mapping[str, Sequence[str]]) -> bool:
     builds = {end[: at + 1] for end in ends for at, n in enumerate(end) if _is_build(n, at)}
     first = {min((b for b in builds if end[: len(b)] == b), key=len, default=()) for end in ends}
     return len(first) == 1 and first != {()}
+
+
+def other_scale(version: str | None, bound: str | None) -> bool:
+    """Whether one is a release number and the other a build number: neither is below the other."""
+    return _other_scale(numbers(read_version(version)[0]), numbers(str(bound or "")))
+
+
+def on_a_build(version: str | None) -> bool:
+    """Whether *version* holds a build number, a numbering of its product alone (10.0.26200.9911)."""
+    return any(_is_build(n, at) for at, n in enumerate(numbers(read_version(version)[0])))
+
+
+def build_line(version: str | None) -> Point | None:
+    """The numbers of *version* up to its build (``10.0.26200.10251`` is on 10.0.26200), ``None`` without a build."""
+    have = numbers(read_version(version)[0])
+    return next((have[: at + 1] for at, n in enumerate(have) if _is_build(n, at)), None)
+
+
+def build_of(value: str | None) -> str | None:
+    """The version *value* reports when it holds a build number (``Windows 11 10.0.26200.9911``), else ``None``."""
+    text = read_version(value)[0]
+    return text if on_a_build(text) else None
+
+
+def moved_past(build: str | None, closed_on: Iterable[str | None]) -> bool:
+    """Whether a device on *build* left every build its source closed the finding on (#6721).
+
+    *closed_on* are the builds the closed findings name. Proven only by a finding closed on a lower revision of the
+    same build, and by none closed on this one or a higher one: a source that stops reporting a device still on the
+    build it was found on, or a device moved to another release, proves nothing.
+    """
+    line = build_line(build)
+    same = [b for given in closed_on if (b := build_of(given)) and build_line(b) == line]
+    return line is not None and bool(same) and all(compare_versions(str(build_of(build)), b) == 1 for b in same)
+
+
+def release_lines(versions: Iterable[str]) -> dict[str, Point | str]:
+    """The release line of each fixed *version* of one product (#3954).
+
+    Its build when it holds one, else its first number; the first two when fixes that share the first differ on the
+    second. A version that does not parse is a line of its own.
+    """
+    known = {v: numbers(read_version(v)[0]) if parse_version(v) is not None else () for v in versions}
+    seconds: dict[Point, set[Point]] = {}
+    for point in known.values():
+        seconds.setdefault(point[:1], set()).add(point[1:2])
+    return {
+        v: (build_line(v) or point[: 2 if len(seconds[point[:1]]) > 1 else 1]) if point else v.strip().lower()
+        for v, point in known.items()
+    }
+
+
+def system_line(version: str | None) -> Point | None:
+    """The release line of an operating system's *version*: its build when it holds one, else its first number."""
+    return build_line(version) or numbers(read_version(version)[0])[:1] or None
+
+
+def highest_per_system_line(fixes: Iterable[str]) -> list[str]:
+    """The highest of *fixes* on each release line of one operating system, lowest line first (#6694).
+
+    Several flaws leave several fixes of one line, all needed. A value that is no version is kept, last.
+    """
+    values = list(dict.fromkeys(fixes))
+    best: dict[Point, str] = {}
+    for value in values:
+        if (line := system_line(value)) is not None and (
+            line not in best or (compare_versions(read_version(value)[0], read_version(best[line])[0]) or 0) > 0
+        ):
+            best[line] = value
+    return [best[line] for line in sorted(best)] + [v for v in values if system_line(v) is None]
+
+
+def _on_no_build_of(have: Point, fixes: Iterable[str]) -> bool:
+    """Whether *have* and every one of *fixes* hold a build, and none the same (6.2.9200 beside 6.3.9600)."""
+    mine = build_line(".".join(map(str, have)))
+    lines = [build_line(f) for f in fixes]
+    return mine is not None and bool(lines) and None not in lines and mine not in lines
+
+
+def on_another_build(version: str | None, release: str) -> bool:
+    """Whether *version* is on another build than the one *release* names (10.0.19045.5371 and 10.0.17763.0)."""
+    return _side_by_side(numbers(read_version(version)[0]), numbers(release))
+
+
+def complete_first(versions: Iterable[str]) -> list[str]:
+    """The *versions* one device reports, those behind a release name left out when another is written whole."""
+    known = [(v, read_version(v)) for v in versions]
+    read = [(v, named) for v, (text, named) in known if text]
+    return [v for v, named in read if not named] or [v for v, _named in read]
+
+
+def range_ends(ranges: Mapping[str, Sequence[str]]) -> list[str]:
+    """The versions the *ranges* end before: each is the first one not affected, so a fix."""
+    read = (bounds_of(text) for texts in ranges.values() for text in texts)
+    return list(dict.fromkeys(v for bounds in read for op, v in bounds or () if op == "<" and not v.endswith("*")))
 
 
 # --- The two places ---------------------------------------------------------------------------------------------------
@@ -500,12 +603,12 @@ def gate_reading(
     *release*: the reference names one of them, so a device on another build does not run it. Without it the build may
     be a release its source stopped listing: unknown, as in the case.
     """
-    if said.reason not in KEPT:
-        return said.status
     text, known = read_version(version)[0], parts_of(fixes)
     have = numbers(text)
-    if system and known and all(_side_by_side(have, numbers(f)) for f in known):
+    if system and (said.reason in KEPT or not said.stated) and _on_no_build_of(have, known):
         return NOT_AFFECTED if release else UNKNOWN
+    if said.reason not in KEPT:
+        return said.status
     if said.reason == OLDER_LINE:
         return BELOW
     if not known:
@@ -516,18 +619,81 @@ def gate_reading(
     return BELOW if (any(lower) if own else all(lower)) else NOT_AFFECTED
 
 
+def system_reading(said: Verdict, version: str | None) -> str:
+    """What both places answer on the version of the device's own operating system.
+
+    A release no fix or range speaks of may have its own fix or none: unknown. So may one that differs from the only
+    fix by its first number (26.5.2 and 27.2).
+    """
+    if said.reason in KEPT:
+        return UNKNOWN
+    if said.status == BELOW and not said.stated and said.fix:
+        return BELOW if _shared(numbers(read_version(version)[0]), numbers(said.fix)) else UNKNOWN
+    return said.status
+
+
 def case_reading(said: Verdict, version: str | None, fixes: Iterable[str], *, system: bool = False) -> str:
     """What the case answers on *said*: a version is compared with the fix of its major, or major.minor, number."""
-    if said.reason not in KEPT:
-        return said.status
+    return _case_reading(said, version, fixes, system=system)[0]
+
+
+def _case_reading(
+    said: Verdict, version: str | None, fixes: Iterable[str], *, system: bool = False
+) -> tuple[str, str | None]:
     text, known = read_version(version)[0], parts_of(fixes)
     have = numbers(text)
-    if not known or (system and all(_side_by_side(have, numbers(f)) for f in known)):
-        return UNKNOWN
+    if system and (said.reason in KEPT or not said.stated) and _on_no_build_of(have, known):
+        return UNKNOWN, None
+    if said.reason not in KEPT:
+        return said.status, said.fix
+    if not known:
+        return UNKNOWN, None
     if len(known) > 1:
         major = [f for f in known if numbers(f)[:1] == have[:1]]
         known = major if len({numbers(f)[1:2] for f in major}) < 2 else [f for f in major if numbers(f)[:2] == have[:2]]
     if not known:
-        return UNKNOWN
+        return UNKNOWN, None
     fix = max(known, key=lambda f: parse_version(f) or ())
-    return BELOW if (compare_versions(text, fix) or 0) < 0 else FIXED
+    return (BELOW if (compare_versions(text, fix) or 0) < 0 else FIXED), fix
+
+
+#: The reasons that say no fix is known for the version's own release line.
+_NO_FIX_FOR_IT = frozenset({NO_LINE, OLDER_LINE, BETWEEN_RANGES, OTHER_BUILD})
+
+
+class CaseVerdict(NamedTuple):
+    status: str
+    fix: str | None
+    #: Whether nothing is known because no fix names the release line of the version.
+    no_line: bool
+
+
+def case_verdict(
+    version: str | None,
+    fixes: Iterable[str],
+    *,
+    ranges: Mapping[str, Sequence[str]] | None = None,
+    partial: bool = False,
+    system: bool = False,
+    own_os: bool = False,
+) -> CaseVerdict:
+    """How *version* stands on the *fixes* of a case, those of all its flaws: every one of a line is needed.
+
+    *ranges*, *partial*: as :func:`verdict`. *system*, *own_os*: as :func:`case_reading` and :func:`system_reading`.
+    """
+    known = list(fixes)
+    said = verdict(version, known, ranges=ranges, partial=partial, every_fix=True)
+    if own_os:
+        status = system_reading(said, version)
+        fix = said.fix if status != UNKNOWN or said.reason == INCOMPLETE else None
+    else:
+        status, fix = _case_reading(said, version, known, system=system)
+    read = bool(read_version(version)[0])
+    no_line = said.reason in _NO_FIX_FOR_IT or said.status != UNKNOWN
+    return CaseVerdict(status, fix, status == UNKNOWN and read and no_line)
+
+
+def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
+    """The fix of *fixes* that applies to *version*, ``None`` when it is on a line no fix names (#3954)."""
+    said = case_verdict(version, fixes)
+    return said.fix if said.status != UNKNOWN else None

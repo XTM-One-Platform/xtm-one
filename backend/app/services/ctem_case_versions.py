@@ -47,6 +47,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_program_names import joined, program_key, program_words
 
 if TYPE_CHECKING:
@@ -392,18 +393,14 @@ def windows_reading(reading: str | None) -> tuple[bool, str | None]:
     build: ``(True, None)``.
     """
     text = str(reading or "")
-    build = fixed_versions.windows_build(text)
+    build = verdicts.build_of(text)
     name = text.replace(build, " ") if build else re.sub(rf"\s+{UNKNOWN}\s*$", "", text, flags=re.IGNORECASE)
     return windows_release(name) is not None, build
 
 
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
     """The first *width* numeric parts of a dotted *version* (``10.0.26200.9911`` -> ``(10, 0, 26200)``), else ``None``."""
-    if width == 3 and (line := fixed_versions.windows_build_line(str(version or ""))) is not None:
-        return line
-    if width == 1 and (read := fixed_versions.macos_version(str(version or ""))) is not None:
-        version = read[0]  # #6609: ``Tahoe 26.5`` is on line 26
-    parts = str(version or "").strip().split(".")
+    parts = verdicts.read_version(str(version or ""))[0].split(".")
     if len(parts) < width or not all(p.isdigit() for p in parts[:width]):
         return None
     return tuple(int(p) for p in parts[:width])
@@ -497,10 +494,11 @@ class FixResolver:
         ranges: Iterable[Mapping[str, Any]] = (),
         product: str | None = None,
     ) -> None:
-        # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
-        # only, the rule the gate decides on, even when the case holds one fix.
+        from app.services.ctem_primary_assets import is_operating_system
+
+        # #6609, #6721: the product is an operating system: its releases are side by side, and the rule is the gate's.
         self.macos = fixed_versions.names_macos(product)
-        # #6721: a Windows build is the fix of its own build line only, even when the case holds one fix.
+        self.system = self.macos or is_operating_system(product)
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -591,35 +589,15 @@ class FixResolver:
 
     def line_fix(self, version: str) -> str | None:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
-        if self.macos:
-            return fixed_versions.macos_line_fix(version, self._macos_fixes()) if self.lines else None
-        return fixed_versions.fix_for_line(version, self.lines) if self.lines else None
+        return self._verdict(version, self.lines).fix if self.lines else None
 
-    def _macos_fixes(self) -> list[str]:
-        """The fixes a macOS case compares a version with (#6609): its lines, else its macOS fix, else the generic one."""
-        single = self.by_platform.get(_key("macOS")) if self.by_platform else self.generic
-        return self.lines or ([single] if single else [])
-
-    def _macos_status(self, version: str) -> tuple[str, str | None]:
-        fixes = self._macos_fixes()
-        status = fixed_versions.macos_status(version, fixes)
-        if status:
-            return ("below_fixed" if status == fixed_versions.MACOS_BELOW_FIX else "fixed"), None
-        no_line = (
-            fixed_versions.macos_version(version) is not None and fixed_versions.macos_line_fix(version, fixes) is None
-        )
-        return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if no_line else None
+    def _verdict(self, version: str, fixes: Iterable[str]) -> verdicts.CaseVerdict:
+        return verdicts.case_verdict(version, fixes, system=self.system, own_os=self.macos)
 
     @staticmethod
     def build_fix(fixed: str | None) -> bool:
-        """Whether *fixed* is a Windows build: it applies to its own build line only (#6721)."""
-        return fixed_versions.windows_build_line(fixed) is not None
-
-    def _no_line(self, version: str, fixes: Iterable[str]) -> str | None:
-        """Why no fix of *fixes* applies to *version*: no fix of its line, ``None`` when the version is unreadable."""
-        if all(self.build_fix(f) for f in fixes):
-            return FIX_NOT_KNOWN_FOR_LINE if self.build_fix(version) else None
-        return None if fixed_versions.parse_version(version) is None else FIX_NOT_KNOWN_FOR_LINE
+        """Whether *fixed* holds a build number: it applies to its own release line only (#6721)."""
+        return verdicts.on_a_build(fixed)
 
     def status(self, version: str, platform: str | None) -> tuple[str, str | None]:
         """``(status, reason)`` of *version* on *platform*; reason only for a fix not known there."""
@@ -632,28 +610,18 @@ class FixResolver:
             target = self.target
             on_target = target is not None and (fixed_versions.compare_versions(version, target) or 0) >= 0
             return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
-        if self.macos:
-            return self._macos_status(version)
-        if self.lines:
-            line_fix = self.line_fix(version)
-            if line_fix is None:
-                return "not_comparable", self._no_line(version, self.lines)
-            cmp = fixed_versions.compare_versions(version, line_fix)
-            return ("below_fixed" if (cmp or 0) < 0 else "fixed"), None
-        if self.by_platform:
-            fixed = self.by_platform.get(_key(platform))
+        fixes = self.lines or [self.generic or ""]
+        if self.by_platform and not self.lines:
+            fixed = self.by_platform.get(_key("macOS" if self.macos else platform))
             if fixed is None:
-                return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
-        else:
-            fixed = self.generic
-        if self.build_fix(fixed) and fixed_versions.fix_for_line(version, [str(fixed)]) is None:
-            return "not_comparable", self._no_line(version, [str(fixed)])
-        cmp = fixed_versions.compare_versions(version, fixed or "")
-        if cmp is None:
-            return "not_comparable", None
-        if cmp < 0:
+                return "not_comparable", None if self.macos else FIX_NOT_KNOWN_FOR_PLATFORM
+            fixes = [fixed]
+        said = self._verdict(version, fixes)
+        if said.status == verdicts.UNKNOWN:
+            return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if said.no_line else None
+        if said.status == verdicts.BELOW:
             return "below_fixed", None
-        if self.unverified:
+        if self.unverified and not self.macos:
             return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
         return "fixed", None
 
@@ -670,8 +638,7 @@ def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) 
     status, reason = resolver.status(version, None)
     if reason == FIX_NOT_KNOWN_FOR_LINE:
         return status, reason, None
-    own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
-    return status, reason, own(version, known)
+    return status, reason, resolver._verdict(version, known).fix
 
 
 def os_rows(
@@ -691,7 +658,7 @@ def os_rows(
         asset_id = str(asset.get("asset_id") or "")
         if not asset_id or asset_id in skipped:
             continue
-        if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
+        if named_line and verdicts.system_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
         rows.append(
@@ -4423,7 +4390,7 @@ async def windows_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[s
                     fields["os_family"]["value"].astext == "Windows",
                 )
             )
-            return sorted({build for (version,) in result.all() if (build := fixed_versions.windows_build(version))})
+            return sorted({build for (version,) in result.all() if (build := verdicts.build_of(version))})
     except Exception:  # the order of the kept fixes then follows the order received
         logger.info("CTEM Windows builds of the organization unread", exc_info=True)
         return []

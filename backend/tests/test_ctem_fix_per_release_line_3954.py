@@ -19,6 +19,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_scope_gate as gate
+from app.services import ctem_version_verdict as verdicts
 
 NODE_FIXES = [
     {"product": "Node.js", "fixed_version": "22.23.4", "running_versions": ["22.20.0"]},
@@ -39,20 +40,20 @@ def _row(version: str, asset: str) -> dict[str, Any]:
 
 
 def test_release_lines_split_on_the_major_then_the_minor() -> None:
-    assert fixed_versions.release_lines(LINES) == {"22.23.4": (0, 22), "24.22.1": (0, 24), "26.12.1": (0, 26)}
-    openssl = fixed_versions.release_lines(["3.0.15", "3.1.7", "1.1.1w"])
-    assert openssl["3.0.15"] == (0, 3, 0) and openssl["3.1.7"] == (0, 3, 1) and openssl["1.1.1w"] == (0, 1)
+    assert verdicts.release_lines(LINES) == {"22.23.4": (22,), "24.22.1": (24,), "26.12.1": (26,)}
+    openssl = verdicts.release_lines(["3.0.15", "3.1.7", "1.1.1w"])
+    assert openssl["3.0.15"] == (3, 0) and openssl["3.1.7"] == (3, 1) and openssl["1.1.1w"] == (1,)
 
 
 def test_each_version_takes_the_fix_of_its_own_line() -> None:
-    assert fixed_versions.fix_for_line("24.22.1", LINES) == "24.22.1"
-    assert fixed_versions.fix_for_line("22.20.0", LINES) == "22.23.4"
-    assert fixed_versions.fix_for_line("26.13.0", LINES) == "26.12.1"
+    assert verdicts.fix_for_line("24.22.1", LINES) == "24.22.1"
+    assert verdicts.fix_for_line("22.20.0", LINES) == "22.23.4"
+    assert verdicts.fix_for_line("26.13.0", LINES) == "26.12.1"
     # A line no fix names, or a version nobody can parse, has no applicable fix: to validate.
-    assert fixed_versions.fix_for_line("20.19.0", LINES) is None
-    assert fixed_versions.fix_for_line("unknown", LINES) is None
+    assert verdicts.fix_for_line("20.19.0", LINES) is None
+    assert verdicts.fix_for_line("unknown", LINES) is None
     # One fix applies to every version, as before.
-    assert fixed_versions.fix_for_line("20.19.0", ["26.12.1"]) == "26.12.1"
+    assert verdicts.fix_for_line("20.19.0", ["26.12.1"]) == "26.12.1"
     assert fixed_versions.fixes_of_product("24.22.1") == ["24.22.1"]
     assert fixed_versions.fixes_of_product(["22.23.4", " ", "22.23.4", "24.22.1"]) == ["22.23.4", "24.22.1"]
 

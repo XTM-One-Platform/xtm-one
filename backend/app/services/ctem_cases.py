@@ -38,14 +38,12 @@ from typing import Any
 from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
 from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import (
-    MACOS_FIXED,
     compare_versions,
     fold_by_platform,
-    macos_status,
     names_macos,
     smallest_fixing_every,
-    windows_build_line,
 )
+from app.services.ctem_version_verdict import FIXED, build_line, case_verdict
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"
@@ -613,12 +611,12 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
     if names_macos(issue.product):
-        # #6694: macOS keeps two maintained lines: 27.1 is not fixed by the 26.7.3 of another line.
-        return all(macos_status(version, fixes) == MACOS_FIXED for version in running)
+        # #6694: an operating system keeps several maintained lines: 27.1 is not fixed by the 26.7.3 of another one.
+        return all(case_verdict(version, fixes, own_os=True).status == FIXED for version in running)
     for fixed in fixes:
         for version in running:
-            if windows_build_line(fixed) is not None and windows_build_line(version) != windows_build_line(fixed):
-                return False  # #6721: a Windows build is the fix of its own release line only
+            if build_line(fixed) is not None and build_line(version) != build_line(fixed):
+                return False  # #6721: a fix numbered by a build is the one of its own release line only
             cmp = compare_versions(version, fixed)
             if cmp is None or cmp < 0:
                 return False

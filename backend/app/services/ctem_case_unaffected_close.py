@@ -285,7 +285,8 @@ async def close_hold(
     from app.services import ctem_not_relevant_close as not_relevant
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_close_decision import not_relevant_answer
-    from app.services.ctem_fixed_version import compare_versions, windows_build
+    from app.services.ctem_case_asset_table import _device_build
+    from app.services.ctem_fixed_version import compare_versions
     from app.services.ctem_version_match import validated_versions
 
     found = not_relevant.holds_of(case, rows, now=now)
@@ -294,20 +295,20 @@ async def close_hold(
     read = await _read_times(db, case, verdicts)
     # #6749: the version the newest check read on each member. The case's table compares that check with the date of
     # the inventory's reading itself, so the pass does too: a build with no date never answers it.
-    checked: dict[str, str] = {}
+    checked: dict[str, dict[str, Any]] = {}
     for row in validated_versions(getattr(case, "validations", None)):
         if row["asset"]:
-            checked.setdefault(asset_key(row["asset"]), row["version"])
+            checked.setdefault(asset_key(row["asset"]), row)
 
     def fixed_since(bound: datetime) -> bool:
         return all(v.on_fix and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
 
     def answered(v: Verdict, bound: datetime) -> bool:
         """Whether *v* is on the fix and read, or reported fixed by its source, since the check of *bound*."""
-        version = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
-        at = read.get(asset_key(v.name)) if version is None else v.read_at
+        check = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
+        at = read.get(asset_key(v.name)) if check is None else v.read_at
         # A Windows build above the one checked came after it: a device never goes back to a lower one.
-        build = windows_build(version)
+        build = _device_build(check["version"], check.get("product")) if check else None
         higher = build is not None and bool(v.builds) and all(compare_versions(b, build) == 1 for b in v.builds)
         return v.on_fix and (
             _newer(at, bound) or _newer(v.source_fixed_at, bound) or (higher and _newer(v.newest_at, bound))
@@ -571,13 +572,13 @@ async def _moved_past(
     """#6721: the asset keys of the members on a Windows build line without a fix whose device left the closed build.
 
     The findings behind the member's own signals are read, only when a member is in that case
-    (``ctem_fixed_version.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
+    (``ctem_version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
     names of the signals: a device that shares its name is read on its own findings (#6688).
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import windows_reading
-    from app.services.ctem_fixed_version import moved_past
+    from app.services.ctem_version_verdict import moved_past
     from app.services.exposure_findings import of_signals
 
     builds = {
