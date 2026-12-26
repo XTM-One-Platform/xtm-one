@@ -137,7 +137,7 @@ class CtemCase(Base):
         ),
         CheckConstraint(
             "state <> 'accepted_risk' OR ((owner_user_id IS NOT NULL OR owner_group_id IS NOT NULL)"
-            " AND accepted_reason IS NOT NULL AND accepted_until IS NOT NULL)",
+            " AND accepted_reason IS NOT NULL)",
             name="ck_ctem_cases_accepted_risk_complete",
         ),
         # One owner (#5271): a team or a person, never both.
