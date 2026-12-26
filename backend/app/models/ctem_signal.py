@@ -85,10 +85,12 @@ PARKED_PROOF = "(coalesce(decision ->> 'profile_read_at', decision ->> 'decided_
 
 #: #6685: the decision key naming the rule a settled hold was decided on (``ctem_settled_relevance.HOLD_RULE``).
 HOLD_RULE_KEY = "hold_rule"
-#: #6685: the rows of ``ix_ctem_signals_settled_hold``: the settled holds decided before the devices were compared.
-#: Every hold written since names its rule, so the index only empties.
-SETTLED_HOLD_WHERE = (
-    "(state = 'watchlist' AND (decision ->> 'reason_code') = 'settled_not_relevant'"
+#: #6685, #6703: the rows of ``ix_ctem_signals_case_hold``: the signals held on a closed or accepted case before the
+#: devices were compared. An acceptance of the policy names no case. Every hold written since names its rule, so the
+#: index only empties.
+CASE_HOLD_WHERE = (
+    "(state = 'watchlist' AND ((decision ->> 'reason_code') IN ('settled_not_relevant', 'decided_no_new_fact')"
+    " OR ((decision ->> 'reason_code') = 'accepted_risk' AND (decision -> 'reason_params' ->> 'case_id') IS NOT NULL))"
     f" AND (decision ->> '{HOLD_RULE_KEY}') IS NULL)"
 )
 
@@ -135,11 +137,11 @@ class CtemSignal(Base):
             postgresql_where=text(PARKED_WHERE),
         ),
         # #6685: the settled holds read again once, without reading the decision of every watchlist row
-        # (migration s6685settled1).
+        # (migration a6703casehold1).
         Index(
-            "ix_ctem_signals_settled_hold",
+            "ix_ctem_signals_case_hold",
             text("coalesce(gate_attempted_at, updated_at)"),
-            postgresql_where=text(SETTLED_HOLD_WHERE),
+            postgresql_where=text(CASE_HOLD_WHERE),
         ),
     )
 

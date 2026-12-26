@@ -2198,7 +2198,8 @@ async def open_from_signal(
     # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
     _forget_open_cases(signal.organization_id, vertical)
     # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
-    # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
+    # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again. A signal
+    # that names a device no acceptance covers goes on (#6703).
     from app.services.ctem_accepted_device import hold_on_accepted
 
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
@@ -2241,8 +2242,9 @@ async def open_from_signal(
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
-        # #5961: a member's signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key
-        # whose newest resolved case a person closed by decision opens nothing either, active or passive.
+        # #5961: a signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key whose
+        # newest resolved case a person closed by decision opens nothing either, active or passive, while it names
+        # only the devices decided (#6703).
         from app.services.ctem_decided_hold import hold_on_decided
 
         if await hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
@@ -2429,6 +2431,8 @@ NOT_RELEVANT_SAME_DEVICES_CODE = "not_relevant_same_devices"
 NOT_RELEVANT_SEVERAL_CODE = "not_relevant_several_cases"
 #: #5961: the ``reason_code`` of a member's signal with no new fact on a key a person closed by decision.
 DECIDED_NO_NEW_FACT_CODE = "decided_no_new_fact"
+#: #6703: the same for a flaw or its fix, held on the devices the closed case covered.
+DECIDED_SAME_DEVICES_CODE = "decided_same_devices"
 
 
 def cve_case_keys(signal: Any) -> set[str]:

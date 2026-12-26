@@ -17,7 +17,10 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
 from app.services import ctem_decided_hold as decided
 from app.services import ctem_resolved_sighting as sighting
+from app.services import ctem_settled_devices as settled_devices
 from app.services import ctem_settled_relevance as settled
+from app.services.ctem_decision_devices import Member
+from app.services.ctem_settled_devices import Devices
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -88,6 +91,7 @@ def _accepted_case(until: datetime = UNTIL, keys: list[str] | None = None, demo:
 
 def _members(**facts: Any) -> dict[str, Any]:
     return {
+        "members": [Member(decided.subject_of("asset", DEVICE), frozenset({CVE}), Devices((DEVICE.lower(),)), {})],
         "subjects": {decided.subject_of("asset", DEVICE)},
         "facts": {"kev": False, "pir": False, "cvss": 6.8, "epss": 0.02, **facts},
         "fixed_versions": {FIXED},
@@ -127,13 +131,12 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def not_declared(*_a: object, **_k: object) -> bool:
         return False
 
-    async def of_key(_db: object, _org: object, _vertical: str, keys: tuple[str, ...], now: datetime) -> list[Any]:
-        # The store read's own Python filter: a key matched whole, a valid acceptance only.
-        return [
-            c
-            for c in state["cases"]
-            if any(k in keys for k in loop.join_keys(c)) and accepted.is_valid_acceptance(c, now)
-        ]
+    async def valid(_db: object, _org: object, _vertical: str, _held: object, now: datetime) -> list[Any]:
+        # The store read's own Python filter: a valid acceptance only; the keys are matched by its caller.
+        return [c for c in state["cases"] if accepted.is_valid_acceptance(c, now)]
+
+    async def no_inventory_hit(*_a: object, **_k: object) -> dict[str, tuple[str, ...]]:
+        return {}
 
     async def members(*_a: object, **_k: object) -> dict[str, Any]:
         return dict(state["members"])
@@ -151,7 +154,8 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settled, "settled_case_for_key", nothing)
     monkeypatch.setattr(decided, "decided_case_for_key", nothing)
     monkeypatch.setattr(decided, "decided_members", members)
-    monkeypatch.setattr(accepted, "accepted_cases_of_key", of_key)
+    monkeypatch.setattr(accepted, "_valid_on", valid)
+    monkeypatch.setattr(settled_devices, "_candidates", no_inventory_hit)
     monkeypatch.setattr(accepted, "owner_name", owner)
     return state
 
@@ -172,8 +176,9 @@ async def test_a_member_signal_with_no_new_fact_is_held_on_the_accepted_cve_case
     assert signal.state == "watchlist" and signal.case_id is None
     decision = signal.decision or {}
     assert decision["outcome"] == "watchlist"
-    assert decision["reason_code"] == accepted.ACCEPTED_RISK_CODE == "accepted_risk"
-    assert decision["reason_params"] == {"owner": "Owner", "until": "2027-03-16", "case_id": str(case.id)}
+    assert decision["reason_code"] == accepted.ACCEPTED_SAME_DEVICES_CODE == "accepted_same_devices"
+    held = {"owner": "Owner", "until": "2027-03-16", "case_id": str(case.id)}
+    assert decision["reason_params"] == {**held, "cvss_step": 1.0, "epss_step": 0.1}
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.MEMBER_SIGHTING_NOTE)]
     assert events[0].to_value == "held_accepted"
@@ -228,7 +233,7 @@ async def test_a_member_signal_naming_a_fixed_version_no_member_recorded_is_held
     assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
     assert opening["taken"] == 0  # no twin case
     assert signal.state == "watchlist" and signal.case_id is None
-    assert (signal.decision or {})["reason_code"] == accepted.ACCEPTED_RISK_CODE
+    assert (signal.decision or {})["reason_code"] == accepted.ACCEPTED_SAME_DEVICES_CODE
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind) for e in events] == [(case.id, "signal")]
     assert [r for r in session.added if isinstance(r, (CtemCaseIssue, CtemCase))] == []
@@ -292,14 +297,14 @@ async def test_the_5618_passive_hold_still_answers_when_no_acceptance_holds(
 async def test_the_5935_device_hold_answers_first(opening: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     device_case = _accepted_case(keys=[f"patch:asset/{DEVICE.lower()}"])
 
-    async def device_read(*_a: object, **_k: object) -> CtemCase:
-        return device_case
+    async def device_read(*_a: object, **_k: object) -> tuple[CtemCase, str]:
+        return device_case, f"CVE {CVE}"
 
     async def never(*_a: object, **_k: object) -> Any:
         raise AssertionError("the #5971 member read runs only when the #5935 device read held nothing")
 
-    monkeypatch.setattr(accepted, "_hold_on_device", device_read)
-    monkeypatch.setattr(accepted, "hold_on_member", never)
+    monkeypatch.setattr(accepted, "_device_acceptance", device_read)
+    monkeypatch.setattr(accepted, "acceptances_of", never)
     signal = _signal()
     assert await loop.open_from_signal(_db(_Session()), signal, now=NOW) is None
     assert opening["taken"] == 0

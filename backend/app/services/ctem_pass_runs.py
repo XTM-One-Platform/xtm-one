@@ -57,7 +57,7 @@ PASS_NAMES: tuple[str, ...] = (
     "parked_recheck",
     # #6320: the signals held for a score read nowhere, their scores read again.
     "score_recheck",
-    # #6685: the signals held on a settled case before the devices were compared, read again once.
+    # #6685, #6703: the signals held on a closed or accepted case before the devices were compared, read again once.
     "settled_recheck",
     "signal_inbox",
 )
