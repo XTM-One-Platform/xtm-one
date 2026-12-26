@@ -13,8 +13,9 @@ is recomputed from what the case holds:
 - its devices: one keeps its name, more read ``on <N> devices``.
 
 Only a rule-made patch title is rewritten (``Patch CVE-...`` or ``Patch <N> CVEs``):
-a title a person or an agent set (``update_ctem_case`` ``title``) is kept. A changed
-title is carried onto the case's open decisions (``ctem_decision_retitle``).
+of a title a person or an agent set (``update_ctem_case`` ``title``), the final device
+count alone follows (``ctem_case_title_count``, #6683). A changed title is one ``title``
+event, carried onto the case's open decisions (``ctem_decision_retitle``).
 """
 
 from __future__ import annotations
@@ -22,10 +23,14 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from typing import Any
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_devices import CaseDevices
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +47,9 @@ _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: A title this module (or the case opening) wrote: ``Patch CVE-...`` or ``Patch <N> CVEs``.
 _RULE_TITLE = re.compile(r"^Patch (?:CVE-\d{4}-\d{4,}\b|\d+ CVEs\b)", re.IGNORECASE)
 #: A rule title that counts its devices (#5924): recomputed even when the case holds one host.
-_COUNTED = re.compile(r" on \d+ devices$", re.IGNORECASE)
+_COUNTED = re.compile(r" on \d+ devices?$", re.IGNORECASE)
+#: Why the platform wrote a patch title again.
+RETITLED = "the CVEs and the devices the case holds"
 
 
 def is_rule_title(title: object) -> bool:
@@ -84,7 +91,7 @@ def recomputed_title(case: Any, cves: Iterable[str], devices: Iterable[str]) -> 
     Kept: a case that is not a patch case, a title no rule wrote, no CVE known, a title
     already right, and a one-CVE one-device case (its opening title names them already),
     unless that title counts devices (``on 2 devices`` written over two names of one host, #5924).
-    *devices* are one name per distinct host (:func:`ctem_case_owner.case_hosts`).
+    *devices* are one name per device (:meth:`ctem_case_devices.CaseDevices.names`).
     """
     if getattr(case, "remediation_kind", None) != "patch" or not is_rule_title(case.title):
         return None
@@ -102,48 +109,58 @@ def _case_key_cves(case: Any) -> list[str]:
     return [c for k in case.keys or [] if (c := cve_of_key(k))]
 
 
-async def _case_reads(db: AsyncSession, case: Any) -> tuple[list[str], list[str]]:
-    """The CVEs and one name per distinct host the signals of *case* name, with its key CVEs.
+class DevicesUnreadError(Exception):
+    """The devices of a case could not all be read, so a title that counts them is kept."""
 
-    #5924: names of one canonical inventory asset (``host-a``, ``host-a.corp.example``) are one device.
+
+async def _case_reads(db: AsyncSession, case: Any, devices: CaseDevices | None = None) -> tuple[list[str], list[str]]:
+    """The CVEs the signals and the keys of *case* name, and one name per device of the case.
+
+    The devices are those the case page lists (``asset_count``, #6683): names of one canonical inventory asset
+    (``host-a``, ``host-a.corp.example``) are one device (#5924). While they cannot all be read, a title that
+    counts devices is kept (:class:`DevicesUnreadError`); one that names a single device is written over the names
+    as given, and the next sweep corrects its count.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import case_hosts, case_signal_asset_names
+    from app.services.ctem_case_devices import case_devices
     from app.services.ctem_scope_gate import case_cve_ids
 
+    devices = devices if devices is not None else await case_devices(db, case)
+    if not devices.countable and _COUNTED.search(str(case.title).strip()):
+        raise DevicesUnreadError
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
     cves = list(_case_key_cves(case))
-    devices: list[str] = []
     for signal in signals:
         cves.extend(case_cve_ids(signal.subject_ref, signal.subject_label, signal.evidence))
-        devices.extend(case_signal_asset_names(signal))
-    hosts = await case_hosts(db, getattr(case, "organization_id", None), list(dict.fromkeys(devices)))
-    return list(dict.fromkeys(c.upper() for c in cves)), hosts
+    return list(dict.fromkeys(c.upper() for c in cves)), devices.names()
 
 
-async def retitle_patch_case(db: AsyncSession, case: Any) -> bool:
+async def retitle_patch_case(
+    db: AsyncSession, case: Any, *, now: datetime | None = None, devices: CaseDevices | None = None
+) -> bool:
     """Recompute the title of a CVE patch case after a merge or a join; whether it changed.
 
-    Never raises: a title left as it was is logged, the merge or the join stands.
+    One ``title`` event by ``system``. Never raises: a title left as it was is logged, the merge or the join
+    stands.
     """
     if getattr(case, "remediation_kind", None) != "patch" or not is_rule_title(getattr(case, "title", None)):
         return False
     try:
         await db.flush()
         async with db.begin_nested():
-            cves, devices = await _case_reads(db, case)
+            cves, names = await (_case_reads(db, case) if devices is None else _case_reads(db, case, devices))
+    except DevicesUnreadError:
+        logger.info("CTEM case %s: its devices could not all be read, its title is kept", case.id)
+        return False
     except Exception:
         logger.warning("CTEM case %s: its title could not be recomputed", case.id, exc_info=True)
         return False
-    title = recomputed_title(case, cves, devices)
+    title = recomputed_title(case, cves, names)
     if title is None:
         return False
-    old = case.title or ""
-    case.title = title
-    from app.services.ctem_decision_retitle import refresh_open_decisions
+    from app.services.ctem_cases import SYSTEM_ACTOR
 
-    await refresh_open_decisions(db, case.id, old, title)
-    return True
+    return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC))
 
 
 def set_title_error(title: str) -> str | None:

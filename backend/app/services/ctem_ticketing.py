@@ -931,6 +931,18 @@ async def linked_cases(db: AsyncSession, case: CtemCase, ticket: dict[str, Any])
     """
     key = str(ticket.get("key") or "")
     integration = str(ticket.get("integration") or "")
+    found = [
+        row
+        for row in await _cases_naming(db, case, key, CtemCase.state.in_(OPEN_STATES), limit=SHARED_LIMIT)
+        if row.state in OPEN_STATES and _linked_ticket(row, integration, key) is not None
+    ]
+    return ordered_cases(found)
+
+
+async def _cases_naming(
+    db: AsyncSession, case: CtemCase, key: str, *conditions: Any, limit: int = 5 * SHARED_LIMIT
+) -> list[CtemCase]:
+    """The other cases of the organization whose ticket list names *key* and that meet *conditions*, by id."""
     execute = getattr(db, "execute", None)
     if not key or execute is None:
         return []
@@ -943,26 +955,37 @@ async def linked_cases(db: AsyncSession, case: CtemCase, ticket: dict[str, Any])
             CtemCase.organization_id == case.organization_id,
             CtemCase.demo.is_(False),
             CtemCase.id != case.id,
-            CtemCase.state.in_(OPEN_STATES),
+            *conditions,
             sql_cast(CtemCase.tickets, String).contains(f'"{key}"', autoescape=True),
         )
         .order_by(CtemCase.id)
-        .limit(SHARED_LIMIT)
+        .limit(limit)
     )
-    result = await execute(statement)
-    scalars = getattr(result, "scalars", None)
+    scalars = getattr(await execute(statement), "scalars", None)
     if scalars is None:
         return []
-    rows = scalars().all()
-    found = [
-        row
-        for row in rows
-        if isinstance(row, CtemCase)
-        and row.id != case.id
-        and row.state in OPEN_STATES
-        and _linked_ticket(row, integration, key) is not None
-    ]
-    return ordered_cases(found)
+    return [row for row in scalars().all() if isinstance(row, CtemCase) and row.id != case.id]
+
+
+async def left_cases(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[tuple[CtemCase, dict[str, Any]]]:
+    """The cases that followed *ticket* and left it (#6692), whatever their state, each with its record of it.
+
+    A case that still follows it, status-only included (#6225), did not leave. *case* is one still following it.
+    """
+    integration, key = str(ticket.get("integration") or ""), str(ticket.get("key") or "")
+    found: list[tuple[CtemCase, dict[str, Any]]] = []
+    for row in await _cases_naming(db, case, key):
+        entries = [
+            t
+            for t in row.tickets or []
+            if isinstance(t, dict)
+            and str(t.get("key") or "") == key
+            and str(t.get("integration") or "") == integration
+            and t.get("sync")
+        ]
+        if entries and all(is_retired(t) and not _legacy_relink_retired(t) for t in entries):
+            found.append((row, entries[-1]))
+    return found
 
 
 def ordered_cases(cases: Sequence[CtemCase]) -> list[CtemCase]:
@@ -1155,13 +1178,16 @@ async def _replace_body(
     *,
     replaced: Sequence[str] = (),
     with_fields: bool = False,
+    earlier: Sequence[Mapping[str, Any]] = (),
+    case_ids: Collection[str] = (),
 ) -> tuple[str, str]:
     """Write *draft*'s description on a ticket the sync created, unless a person's words would be lost (#6448).
 
     Answers why the description was kept (``""`` when written) and the digest of what was written.
     *records* are the ticket's sync records, *replaced* the lines the sync is known to have written before.
     *with_fields* writes the title and the fields too, first: a description is the last write, so a refusal
-    never leaves one nobody kept the digest of.
+    never leaves one nobody kept the digest of. #6692: *earlier* are the records of the cases that left (a text
+    still as the sync wrote it for one of them is the sync's), *case_ids* the cases whose section headings are.
     """
     read = getattr(adapter, "read_body", None)
     if read is None:
@@ -1170,8 +1196,14 @@ async def _replace_body(
     draft = _with_shown_severity(draft, current.text or "")
     new = f"{draft.description}\n{markdown_to_plain(draft.description)}"
     reason = ownership.keep_reason(
-        current, new, digests=[str(r.get("body_digest") or "") for r in records], replaced=replaced
+        current,
+        new,
+        digests=[str(r.get("body_digest") or "") for r in records],
+        replaced=replaced,
+        case_ids=case_ids,
     )
+    if reason and ownership.body_digest(current.text) in {r.get("body_digest") for r in earlier}:
+        reason = ""
     if reason == ownership.KEPT_DROPS:
         # #6608: no digest, and the case may have changed since. With the title and the assets aside nothing is
         # dropped, and nobody changed the description since the sync created the ticket: the text is the sync's.
@@ -1179,7 +1211,7 @@ async def _replace_body(
         untouched = getattr(adapter, "body_untouched", None)
         if (
             untouched is not None
-            and not ownership.keep_reason(facts_aside, new, digests=(), replaced=replaced)
+            and not ownership.keep_reason(facts_aside, new, digests=(), replaced=replaced, case_ids=case_ids)
             and await untouched(key)
         ):
             reason = ""
@@ -1235,10 +1267,12 @@ async def _render_group(
     base_url: str,
     now: datetime,
     plan: Sequence[str] | None = None,
+    gone: Sequence[tuple[CtemCase, dict[str, Any]]] = (),
 ) -> tuple[str, list[str]]:
     """Write the rendering of a ticket the sync created for every case following it (#5937, #6448).
 
-    *plan* replaces the approved steps of *case*. Answers why the description was kept (``""`` when written,
+    *plan* replaces the approved steps of *case*. The text of the cases *gone* from the ticket is the sync's own
+    (#6692). Answers why the description was kept (``""`` when written,
     every record then stamped together) and the steps of the cases the ticket was never looked at for (#6608: the
     others' did not change). Raises :class:`TicketingError`.
     """
@@ -1260,6 +1294,12 @@ async def _render_group(
                 db, member, sync, base_url=base_url, provider=provider, now=now, steps=plans[member.id]
             )
             replaced += alone.description.split("\n")
+    if not written:
+        # #6692: so are the steps and the text of the cases that left.
+        for member, entry in gone[:SHARED_LIMIT]:
+            steps = await _plan_of(db, member, entry)
+            past = await own_draft(db, member, sync, base_url=base_url, provider=provider, now=now, steps=steps)
+            replaced += [*steps, *await _unapproved_on(db, member, entry), *past.description.split("\n")]
     if plan is not None:
         plans[case.id] = clean_steps(plan)
     if shared:
@@ -1280,7 +1320,16 @@ async def _render_group(
             correlation,
         )
     records = [entry.get("sync") or {} for _member, entry in group]
-    kept, digest = await _replace_body(adapter, key, draft, records, replaced=replaced, with_fields=True)
+    kept, digest = await _replace_body(
+        adapter,
+        key,
+        draft,
+        records,
+        replaced=replaced,
+        with_fields=True,
+        earlier=[entry.get("sync") or {} for _member, entry in gone],
+        case_ids=[str(member.id) for member, _entry in [*group, *gone]],
+    )
     if shared:
         await _label_shared(adapter, key, draft)
     if not kept:
@@ -1332,6 +1381,7 @@ async def render_shared(
     base_url: str = "",
     now: datetime | None = None,
     others: Sequence[CtemCase] | None = None,
+    gone: Sequence[tuple[CtemCase, dict[str, Any]]] | None = None,
 ) -> bool:
     """Write the one rendering of a shared open ticket (#5937) when its set of cases changed; ``True`` when written.
 
@@ -1345,6 +1395,8 @@ async def render_shared(
     (#6608). A failed write is logged, retried next sync.
     #6608: a rendering of an earlier format is written once more for the same cases when one of them has
     approved steps, and one kept for its lines is compared once with the ticket's history (:func:`_settled`).
+    #6692: *gone*, given when a case just left, are the cases that followed the ticket, each with its record of it:
+    the ticket is then written even when it was never rendered for them together.
     """
     write = getattr(adapter, "rewrite_body", None)
     if write is None or str(ticket.get("status") or "open") not in ("open", "in_progress"):
@@ -1356,7 +1408,7 @@ async def render_shared(
     record = group[0][1].get("sync") or {}
     shared = len(group) > 1
     signature = shared_signature([member for member, _entry in group]) if shared else ""
-    same_cases = str(record.get("shared_signature") or "") == signature
+    same_cases = not gone and str(record.get("shared_signature") or "") == signature
     if same_cases and not (shared and _format_due(record)):
         return False
     if same_cases and (
@@ -1370,7 +1422,13 @@ async def render_shared(
     try:
         if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
             return False
-        kept, steps = await _render_group(db, case, ticket, adapter, sync, others, base_url=base_url, now=now)
+        if gone is None:
+            # #6692: a case that left while the ticket could not be written is cleaned with the next rendering.
+            gone = await left_cases(db, case, ticket)
+            await _release_marks(db, _followers(case, ticket, others), gone, adapter)
+        kept, steps = await _render_group(
+            db, case, ticket, adapter, sync, others, base_url=base_url, now=now, gone=gone
+        )
         if kept:
             if not (same_cases and record.get("body_kept") == kept):
                 await _say_kept(adapter, key, kept, [member for member, _entry in group], steps, base_url=base_url)
@@ -1406,9 +1464,10 @@ async def leave_shared_ticket(
 ) -> list[str]:
     """After *case* left a ticket *others* still follow (#5937): say it on the ticket and re-render it for them.
 
-    One comment naming the case that left and the cases still following, then the rendering of the
-    remaining cases (:func:`render_shared` from the oldest of them). Answers the notes for the caller;
-    a failed comment is logged, never raised.
+    One comment naming the case that left and the cases still following, its marks taken off the ticket
+    (:func:`_release_marks`, #6692), then the rendering of the remaining cases (:func:`render_shared` from the
+    oldest of them). *adapter* is the reason nothing can be written when the ticket's tracker is not reached.
+    Answers the notes for the caller; a failed write is logged, never raised.
     """
     now = now or datetime.now(UTC)
     key = str(ticket.get("key") or "")
@@ -1425,13 +1484,117 @@ async def leave_shared_ticket(
             )
         except TicketingError as exc:
             logger.warning("CTEM shared ticket %s: the leave comment was not written: %s", key, exc)
-    if remaining:
-        first = remaining[0]
-        entry = _linked_ticket(first, integration, key)
-        if entry is not None:
-            await render_shared(db, first, entry, adapter, sync, base_url=base_url, now=now, others=remaining[1:])
     titles = ", ".join(f'"{" ".join(str(c.title or "").split())}"' for c in remaining[:SHARED_LIMIT])
-    return [f"the ticket {key} stays linked to {len(remaining)} other case(s): {titles}"]
+    notes = [f"the ticket {key} stays linked to {len(remaining)} other case(s): {titles}"]
+    if isinstance(adapter, str):
+        return [*notes, f"nothing was written on the ticket {key}: {adapter}"]
+    first = remaining[0] if remaining else None
+    entry = _linked_ticket(first, integration, key) if first is not None else None
+    if first is not None and entry is not None:
+        gone = [(case, ticket), *(pair for pair in await left_cases(db, first, entry) if pair[0].id != case.id)]
+        failed = await _release_marks(db, _followers(first, entry, remaining[1:]), gone, adapter)
+        if failed:
+            notes.append(f"the label or reference of this case may still be on the ticket {key}: {failed}")
+        entry = _linked_ticket(first, integration, key) or entry
+        await render_shared(
+            db, first, entry, adapter, sync, base_url=base_url, now=now, others=remaining[1:], gone=gone
+        )
+    return notes
+
+
+async def _leave_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    sync: Any,
+    others: Sequence[CtemCase],
+    *,
+    reason: str,
+    said: str = "",
+    base_url: str = "",
+    now: datetime,
+) -> list[str]:
+    """Take *case* off a ticket *others* still follow (#6692), whatever makes it leave. The caller commits.
+
+    Detached (:func:`detach_ticket`), so the sync never takes the ticket back by its label, then said and cleaned
+    on the ticket (:func:`leave_shared_ticket`). *said* is the reason the ticket's comment gives, else *reason*.
+    """
+    detach_ticket(db, case, ticket, now, reason=reason)
+    return await leave_shared_ticket(
+        db, case, ticket, adapter, sync, others, reason=said or reason, base_url=base_url, now=now
+    )
+
+
+async def _ticket_side(db: AsyncSession, behaviors: Any, ticket: dict[str, Any]) -> tuple[Any, Any]:
+    """The adapter (or why there is none) and the sync settings of the behaviour *ticket* belongs to (#6692)."""
+    behavior = behaviors.by_id(ticket_target(ticket))
+    if behavior is None or not behavior.configured:
+        return f"its ticket behavior {ticket_target(ticket)!r} no longer opens tickets", None
+    repository = parse_ticket_repository(str(ticket.get("key") or ""))
+    return await adapter_for(db, target=behavior, repository=repository), behavior.sync
+
+
+async def _shared_with(db: AsyncSession, case: CtemCase, ticket: dict[str, Any] | None) -> list[str]:
+    """The note naming the other open cases that follow the ticket *case* was just put on (#6692), else none."""
+    others = await linked_cases(db, case, ticket) if ticket is not None else []
+    if ticket is None or not others:
+        return []
+    titles = ", ".join(f'"{" ".join(str(c.title or "").split())}"' for c in others)
+    return [f"{ticket.get('key')} is shared: {len(others)} other open case(s) follow it: {titles}"]
+
+
+def own_references(case: CtemCase, ticket: Mapping[str, Any]) -> list[str]:
+    """The references *case* itself puts on *ticket* (#6692, pure): its own, and its own for the ticket's behaviour."""
+    from app.services.ctem_ticketing_targets import correlation_for
+
+    own = correlation_of(case)
+    return list(dict.fromkeys([own, correlation_for(own, ticket_target(ticket))]))
+
+
+async def _release_marks(
+    db: AsyncSession,
+    group: Sequence[tuple[CtemCase, dict[str, Any]]],
+    gone: Sequence[tuple[CtemCase, dict[str, Any]]],
+    adapter: Any,
+) -> str:
+    """Take the marks of the cases *gone* off a ticket the *group* still follows (#6692); why it failed, else ``""``.
+
+    The labels of those cases alone are removed, in both forms (:func:`own_references`). When the ticket's
+    reference is one of theirs, it moves to the oldest case of the *group*, on the ticket and on every record
+    together. A refusal moves nothing.
+    """
+    release = getattr(adapter, "release_marks", None)
+    if release is None or not group or not gone:
+        return ""
+    order = [member.id for member in ordered_cases([member for member, _entry in group])]
+    group = sorted(group, key=lambda pair: order.index(pair[0].id))
+    first, entry = group[0]
+    kept = {ref for member, own in group for ref in own_references(member, own)}
+    theirs = [ref for member, own in gone for ref in own_references(member, own) if ref not in kept]
+    if ownership.shared_origin(own for _member, own in gone) == ownership.CREATED:
+        # The record that said the sync wrote this ticket leaves with its case: the others keep it.
+        for member, own in group:
+            _stamp_sync(member, own, origin=ownership.CREATED)
+        group = [(m, _linked_ticket(m, str(own.get("integration") or ""), str(own["key"])) or own) for m, own in group]
+    held = [str((own.get("sync") or {}).get("correlation") or "") for _member, own in group]
+    linked = ownership.shared_origin(own for _member, own in group) == ownership.LINKED
+    was = [] if linked else [str((own.get("sync") or {}).get("correlation") or "") for _member, own in gone]
+    moves = any(ref in theirs for ref in [*held, *was])
+    reference = held[0] if held[0] and held[0] not in theirs else own_references(first, entry)[-1]
+    key = str(entry.get("key") or "")
+    try:
+        # Whose ticket it is, read before a label it may be told by goes.
+        await ticket_origin(first, group[0][1], adapter, others=[member for member, _own in group[1:]])
+        await release(key, theirs, reference if moves else "")
+    except TicketingError as exc:
+        logger.warning("CTEM shared ticket %s: the marks of the cases that left stay on it: %s", key, exc)
+        return str(exc)
+    if moves:
+        for member, own in group:
+            now_held = _linked_ticket(member, str(own.get("integration") or ""), key) or own
+            _stamp_sync(member, now_held, correlation=reference)
+    return ""
 
 
 async def _label_shared(adapter: Any, key: str, draft: TicketDraft) -> None:
@@ -1726,6 +1889,8 @@ def _record_failed_creation(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     target: str = "",
+    pinned: bool = False,
+    replaces: str = "",
 ) -> None:
     """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
 
@@ -1739,6 +1904,7 @@ def _record_failed_creation(
     """
     previous = pending_creation(case, target)
     attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
+    replaces = replaces or str(((previous or {}).get("sync") or {}).get("replaces") or "")
     entry = {
         "integration": (integration or "").strip()[:80],
         "key": "",
@@ -1760,6 +1926,8 @@ def _record_failed_creation(
             steps=clean_steps(steps),
             **({"steps_proposed": True} if isinstance(steps, ProposedSteps) else {}),
             **_target_extra(target),
+            **({"pinned": True} if pinned else {}),
+            **({"replaces": replaces} if replaces else {}),
         ),
     }
     kept = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
@@ -2238,6 +2406,8 @@ async def ensure_ticket(
     asset_lines: Sequence[str] = (),
     attachment: str = "",
     shown_priority: str = "",
+    pinned: bool = False,
+    replaces: str = "",
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -2256,9 +2426,14 @@ async def ensure_ticket(
     *shown_priority* (#5645) is the priority the case shows its reader: a case with no loop severity
     takes its severity (:func:`ticket_severity`). A ticket created with no priority sent says why in
     the outcome's notes (``priority: not sent, <reason>``), never a bare success.
+
+    *pinned* (#6692): the ticket takes the place of one a person gave to its behaviour (#5541), so routing never
+    moves it either; a pending creation keeps it for its retry. *replaces* is the key of the ticket whose place it
+    takes: a pending creation keeps it, so the retry stays with the same behaviour (:func:`pinned_targets`).
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
+    pinned = pinned or bool(((pending_creation(case, target) or {}).get("sync") or {}).get("pinned"))
     if target:
         if managed_ticket(case, target) is not None:
             outcome.notes.append("already linked")
@@ -2291,8 +2466,12 @@ async def ensure_ticket(
     try:
         remote = await adapter.find(draft.correlation)
         # #4935: a ticket detached from the case (closed by its owner, or by a person) is never taken back.
+        # #6692: nor is the one another behaviour holds: a shared ticket carries the case's own label.
         if remote is not None and any(
-            is_detached(t) and str(t.get("key") or "") == remote.key for t in case.tickets or []
+            str(t.get("key") or "") == remote.key
+            and (is_detached(t) or bool(target and t.get("sync") and not is_retired(t)))
+            for t in case.tickets or []
+            if isinstance(t, dict)
         ):
             remote = None
         if remote is None:
@@ -2311,6 +2490,8 @@ async def ensure_ticket(
             preconditions=preconditions,
             steps=steps,
             target=target,
+            pinned=pinned,
+            replaces=replaces,
         )
         return outcome
     _drop_pending_creation(case, target)
@@ -2345,6 +2526,7 @@ async def ensure_ticket(
             priority=remote.priority,
             **known,
             **_target_extra(target),
+            **({"pinned": True} if pinned else {}),
         ),
     )
     if outcome.created and attachment:
@@ -2513,24 +2695,19 @@ async def push_case_state(
     others = await linked_cases(db, case, ticket) if (wanted or reopen) else []
     if wanted and others:
         # A terminal state on one case takes that case off the ticket; the ticket and the other cases stay.
-        detach_ticket(
-            db,
-            case,
-            ticket,
-            now,
-            reason=f"the case is {humanize(case.state).lower()} while {len(others)} other open case(s) follow the ticket",
-        )
         outcome.updated = True
         outcome.code = DETACHED_SHARED
         outcome.notes.append("the ticket is shared: this case left it, its status was not changed")
-        outcome.notes += await leave_shared_ticket(
+        state = f"the case is {humanize(case.state).lower()}"
+        outcome.notes += await _leave_ticket(
             db,
             case,
             ticket,
             adapter,
             sync,
             others,
-            reason=f"the case is {humanize(case.state).lower()}",
+            reason=f"{state} while {len(others)} other open case(s) follow the ticket",
+            said=state,
             base_url=base_url,
             now=now,
         )
@@ -2888,8 +3065,9 @@ async def deliver_steps(
         if created and getattr(adapter, "rewrite_body", None) is None:
             return StepsDelivery(unchanged + "this ticketing system's description cannot be rewritten")
         if created and (others or record.get("shared_signature")):
+            gone = await left_cases(db, case, ticket)
             kept, _steps = await _render_group(
-                db, case, ticket, adapter, sync, others, base_url=base_url, now=now, plan=plan
+                db, case, ticket, adapter, sync, others, base_url=base_url, now=now, plan=plan, gone=gone
             )
             ticket = managed_ticket(case, target) or ticket
         elif created:
@@ -3871,6 +4049,18 @@ class JiraAdapter:
                 json={"update": {"labels": [{"add": label} for label in wanted]}},
             )
 
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
+        """#6692: take the labels *left* off the issue and give it *reference*, in one write; any other label stays."""
+        issue = await self._issue_call(
+            key, "get", f"issue/{key}", f"read the labels of {key}", params={"fields": "labels"}
+        )
+        labels = [str(label) for label in (issue.get("fields") or {}).get("labels") or []]
+        moves = [{"remove": label} for label in dict.fromkeys(left) if label in labels]
+        if reference and reference not in labels:
+            moves.append({"add": reference})
+        if moves:
+            await self._issue_call(key, "put", f"issue/{key}", f"label {key}", json={"update": {"labels": moves}})
+
     async def read_status(self, key: str) -> RemoteTicket:
         data = await self._issue_call(
             key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority,resolution"}
@@ -4052,6 +4242,27 @@ class ServiceNowAdapter:
             text=str(rows[0].get("description") or ""),
             stamped=str(rows[0].get("correlation_id") or "").startswith(ownership.CORRELATION_LABEL_PREFIX),
         )
+
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
+        """#6692: the record's one mark, ``correlation_id``, moved to *reference* when it is one of *left*."""
+        rows = await self._call(
+            "get",
+            self._url(),
+            f"read the reference of {key}",
+            params={
+                "sysparm_query": f"number={key}",
+                "sysparm_limit": 1,
+                "sysparm_fields": "sys_id,correlation_id",
+            },
+        )
+        row = rows[0] if isinstance(rows, list) and rows else {}
+        if reference and row.get("sys_id") and str(row.get("correlation_id") or "") in left:
+            await self._call(
+                "patch",
+                self._url(str(row["sys_id"])),
+                f"move the reference of {key}",
+                json={"correlation_id": reference},
+            )
 
     async def comment(self, key: str, text: str) -> None:
         await self._call(
@@ -4623,6 +4834,22 @@ async def sync_case(
     return outcome
 
 
+async def _assets_of_target(
+    db: AsyncSession, case: CtemCase, behaviors: Any, target: str, *, base_url: str
+) -> tuple[list[str], str]:
+    """The asset lines and attachment of a new ticket of *target* (#6692): the assets routed to it, or all of them
+    when a person chose that behaviour for the case (:func:`pinned_targets`) or routing gives it none."""
+    from app.services import ctem_ticketing_targets as tt
+
+    facts = list(await tt.case_asset_facts(db, case))
+    assets = facts
+    if not pinned_targets(case, behaviors):
+        routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
+        assets = next((part.assets for part in routed if part.target.id == target), facts) or facts
+    lines, attachment = tt.assets_block(assets, base_url=base_url)
+    return list(lines), attachment
+
+
 async def relink_ticket(
     db: AsyncSession,
     case: CtemCase,
@@ -4639,6 +4866,7 @@ async def relink_ticket(
     shown_priority: str = "",
     replace: bool = False,
     target: str = "",
+    behaviors: Any = None,
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
@@ -4658,6 +4886,10 @@ async def relink_ticket(
     #6564: *target* is the behaviour the key was read on when the key names one (a GitHub key): the ticket is
     recorded under it and pinned, as an adopted one (:func:`adopt_case_ticket`), so every later sync follows it
     there and routing never moves it. A live ticket of another behaviour is followed status-only too.
+    #6692: a ticket other open cases follow is left to them (:func:`_leave_ticket`), on its own behaviour's tracker
+    when *behaviors* is given, wherever this case would retire it. A link to such a ticket names those cases.
+    Without *key*, *target* is the behaviour of the ticket replaced: the new one is opened there, with the assets
+    routed to it, and stays pinned when the replaced one was.
     """
     from app.services.ctem_ticketing_targets import correlation_for
 
@@ -4686,7 +4918,9 @@ async def relink_ticket(
                 error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
             )
         # #6564: a ticket's correlation is its behaviour's own, reused from a ticket of that behaviour alone.
-        same = current is not None and ticket_target(current) == (target or PROFILE_TICKET_TARGET)
+        # #6692: never from a ticket other open cases follow, whose reference may be another case's.
+        others = await linked_cases(db, case, current) if current is not None else []
+        same = current is not None and not others and ticket_target(current) == (target or PROFILE_TICKET_TARGET)
         correlation = (((current or {}).get("sync") or {}).get("correlation") if same else "") or correlation_for(
             correlation_of(case), target or PROFILE_TICKET_TARGET
         )
@@ -4703,16 +4937,28 @@ async def relink_ticket(
                 logger.warning("CTEM ticket %s relinked, its description not read: %s", remote.key, exc)
         # #6225: a live ticket tracks its own remediation: it stays followed unless it is gone or replaced.
         retires = current is not None and (replace or ticket_is_gone(current))
+        left_notes: list[str] = []
         if retires and current is not None:
-            retire_ticket(case, current, now, reason=f"relinked to {remote.key}")
+            reason = f"{RELINK_RETIRED_PREFIX}{remote.key}"
+            if others:
+                # #6692: the other cases keep the ticket this one leaves.
+                side, side_sync = (
+                    await _ticket_side(db, behaviors, current) if behaviors is not None else (adapter, sync)
+                )
+                left_notes = await _leave_ticket(
+                    db, case, current, side, side_sync, others, reason=reason, base_url=base_url, now=now
+                )
+            else:
+                retire_ticket(case, current, now, reason=reason)
             _mark_relink_retired(case, str(current.get("key") or ""))
         elif current is not None:
             _follow(case, current)
         _drop_pending_creation(case)
+        linked_in = integration or str((current or {}).get("integration") or "")
         case_loop.record_ticket(
             db,
             case,
-            integration=integration or str((current or {}).get("integration") or ""),
+            integration=linked_in,
             key=remote.key,
             url=remote.url or None,
             status=remote.status,
@@ -4740,6 +4986,8 @@ async def relink_ticket(
                 if retires
                 else f"{current.get('key')} stays followed: its status still reaches the case"
             )
+        notes += left_notes
+        notes += await _shared_with(db, case, _linked_ticket(case, linked_in, remote.key))
         return SyncOutcome(updated=True, action="relinked", notes=notes, linked_key=remote.key)
     if current is None:
         # The first ticket is opened by sync_case with create: the Mobilize gate for an agent, the case page's
@@ -4754,7 +5002,22 @@ async def relink_ticket(
     refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
     if refused:
         return SyncOutcome(notes=[refused["reason"]], refused=refused)
-    retire_ticket(case, current, now, reason="a new ticket was asked")
+    asset_lines: list[str] = []
+    attachment = ""
+    if target and behaviors is not None:
+        asset_lines, attachment = await _assets_of_target(db, case, behaviors, target, base_url=base_url)
+    pinned = bool((current.get("sync") or {}).get("pinned"))
+    # #6692: a ticket other open cases follow is left to them, off this case for good, before the new one is opened:
+    # its label no longer leads back to it, and a creation that fails is retried as a new ticket.
+    left: list[str] = []
+    others = await linked_cases(db, case, current)
+    if others:
+        side, side_sync = await _ticket_side(db, behaviors, current) if behaviors is not None else (adapter, sync)
+        left = await _leave_ticket(
+            db, case, current, side, side_sync, others, reason="a new ticket was asked", base_url=base_url, now=now
+        )
+    else:
+        retire_ticket(case, current, now, reason="a new ticket was asked")
     outcome = await ensure_ticket(
         db,
         case,
@@ -4767,10 +5030,16 @@ async def relink_ticket(
         preconditions=preconditions,
         steps=steps,
         policy=None if by_person else sync,
+        target=target,
+        asset_lines=asset_lines,
+        attachment=attachment,
+        pinned=pinned,
+        replaces=str(current.get("key") or ""),
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
     outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
+    outcome.notes[:0] = left
     return outcome
 
 
@@ -4933,6 +5202,18 @@ async def sync_one(
         behavior, adapter = await _adopting_behavior(db, behaviors, relinked)
     else:
         adapter = await adapter_for(db, target=default) if default is not None else NOT_CONNECTED
+    target = behavior.id if repository and behavior is not None else ""
+    if recreate and not (relinked or detach) and (replaced := managed_ticket(case)) is not None:
+        # #6692: the new ticket is opened by the behaviour of the ticket it replaces, on the same tracker, never by
+        # another one: when that behaviour opens no ticket any more, the answer says so and nothing changes.
+        behavior = behaviors.by_id(ticket_target(replaced))
+        adapter = (await _ticket_side(db, behaviors, replaced))[0]
+        if uses_team_behaviors(behaviors) and behavior is not None:
+            target = behavior.id
+    if detach and isinstance(adapter, str) and (held_ticket := managed_ticket(case)) is not None:
+        # #6692: the ticket's own behaviour may be connected when the default one is not.
+        own_side = (await _ticket_side(db, behaviors, held_ticket))[0]
+        adapter = adapter if isinstance(own_side, str) else own_side
     if isinstance(adapter, str) and not routed:
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
     if repository and behavior is None:
@@ -4968,12 +5249,14 @@ async def sync_one(
         outcome = detach_managed_ticket(db, case, now=now, actor=actor, reason=detach_reason)
         if others and current is not None and outcome.action == "detached":
             # #5937: this case alone leaves the ticket; the others stay linked, told on the ticket, re-rendered.
+            # #6692: on the tracker of the ticket's own behaviour, which may not be the default one.
+            own_adapter, own_sync = await _ticket_side(db, behaviors, current)
             outcome.notes += await leave_shared_ticket(
                 db,
                 case,
                 current,
-                adapter,
-                default.sync if default is not None else None,
+                own_adapter,
+                own_sync,
                 others,
                 reason=f"detached by {actor}",
                 base_url=base_url,
@@ -4995,7 +5278,8 @@ async def sync_one(
             steps=steps,
             shown_priority=shown_priority,
             replace=replace,
-            target=behavior.id if repository and behavior is not None else "",
+            target=target,
+            behaviors=behaviors,
         )
         # #6564: by the key the tracker gave the linked ticket, which may be written otherwise than the one asked.
         held = next((t for t in managed_tickets(case) if str(t.get("key") or "") == outcome.linked_key), None)
@@ -5095,15 +5379,36 @@ async def _move_ticket(
     links: Sequence[str],
     now: datetime,
     why: str = "",
+    base_url: str = "",
 ) -> SyncOutcome:
     """Close *ticket* as moved (#5153): a comment naming the new ticket(s), status cancelled, retired from the sync.
 
     Its target no longer takes any asset of the case (an owner changed). A ticket already
     done is retired as it is. A failure keeps the ticket and is retried at the next pass.
+    #6692: a ticket other open cases follow is never closed for one of them: *case* leaves it, it stays open.
     """
     target_id = ticket_target(ticket)
     target = behaviors.by_id(target_id)
     reason = f"{MOVED_REASON} to {', '.join(to) or 'another target'}"
+    others = await linked_cases(db, case, ticket)
+    if others:
+        shared_adapter, shared_sync = await _ticket_side(db, behaviors, ticket)
+        if isinstance(shared_adapter, str) and target is not None:
+            return SyncOutcome(error=shared_adapter, notes=[f"{ticket.get('key')} not moved: {shared_adapter}"])
+        followed = f", followed on {', '.join(links)}" if links else ""
+        left = await _leave_ticket(
+            db,
+            case,
+            ticket,
+            shared_adapter,
+            shared_sync,
+            others,
+            reason=reason,
+            said=f"{reason}{followed}",
+            base_url=base_url,
+            now=now,
+        )
+        return SyncOutcome(updated=True, notes=[f"{ticket.get('key')} left open: this case {reason}", *left])
     owned = True
     if ticket.get("status") not in ("done", "cancelled") and target is not None:
         repo = parse_ticket_repository(str(ticket.get("key") or ""))
@@ -5325,7 +5630,14 @@ async def sync_case_routed(
             outcome.notes.append(f"{ticket.get('key')} kept: no ticket yet on {', '.join(uncovered)}")
             continue
         moved = await _move_ticket(
-            db, case, behaviors, ticket, to=sorted(wanted_targets), links=[x for x in new_links if x], now=now
+            db,
+            case,
+            behaviors,
+            ticket,
+            to=sorted(wanted_targets),
+            links=[x for x in new_links if x],
+            now=now,
+            base_url=base_url,
         )
         _merge_outcome(outcome, moved, ticket_target(ticket))
     outcome.notes.extend(_untaken_notes(case))
@@ -5392,8 +5704,11 @@ def pinned_targets(case: CtemCase, behaviors: Any) -> list[Any]:
     it is, so the scheduled pass never moves the ticket back to the team the assets route to.
     """
     tickets = managed_tickets(case)
-    if not any((t.get("sync") or {}).get("pinned") for t in tickets):
+    # #6692: a new ticket asked in the place of another and not opened yet is retried with the same team.
+    waiting = [t for t in case.tickets or [] if is_pending_creation(t) and (t.get("sync") or {}).get("replaces")]
+    if not waiting and not any((t.get("sync") or {}).get("pinned") for t in tickets):
         return []
+    tickets = [*tickets, *waiting]
     out: list[Any] = []
     for ticket in tickets:
         target = behaviors.by_id(ticket_target(ticket))
@@ -5522,6 +5837,7 @@ async def move_case_ticket(
             links=[link] if link else [],
             now=now,
             why=f"CTEM case {case.id} was moved to {target.name}",
+            base_url=base_url,
         )
         _merge_outcome(outcome, moved, ticket_target(ticket))
     outcome.action = "moved"
@@ -5622,7 +5938,16 @@ async def adopt_case_ticket(
         notes.append(f"{remote.key} adopted, its labels or comment not written: {exc}")
     previous = managed_ticket(case, target.id)
     if previous is not None:
-        retire_ticket(case, previous, now, reason=f"replaced by the adopted ticket {remote.key}")
+        reason = f"replaced by the adopted ticket {remote.key}"
+        others = await linked_cases(db, case, previous)
+        if others:
+            # #6692: the other cases keep the ticket this one leaves.
+            held_by, side_sync = await _ticket_side(db, behaviors, previous)
+            notes += await _leave_ticket(
+                db, case, previous, held_by, side_sync, others, reason=reason, base_url=base_url, now=now
+            )
+        else:
+            retire_ticket(case, previous, now, reason=reason)
     _drop_pending_creation(case, target.id)
     case_loop.record_ticket(
         db,
@@ -5646,6 +5971,7 @@ async def adopt_case_ticket(
         ),
     )
     notes.append(f"the case follows {remote.key} with {target.name}")
+    notes += await _shared_with(db, case, managed_ticket(case, target.id))
     outcome = SyncOutcome(updated=True, action="adopted", notes=notes)
     await _hand_steps(db, case, adapter, target.sync, outcome, hand_steps, base_url=base_url, now=now, target=target.id)
     return outcome
