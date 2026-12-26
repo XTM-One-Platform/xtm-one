@@ -169,6 +169,8 @@ def _fixed_comparison(running: Mapping[str, Any] | None, fixed_known: bool) -> s
         int(running.get("assets_on_fixed") or 0) + int(running.get("assets_not_affected") or 0) > 0
         and int(running.get("assets_not_comparable") or 0) == 0
         and not running.get("platform_unverified")
+        # #6705: the case reaches assets it does not list, and the product is not on the fix everywhere.
+        and running.get("product_on_fixed") is not False
     ):
         return "none_below"
     return None
