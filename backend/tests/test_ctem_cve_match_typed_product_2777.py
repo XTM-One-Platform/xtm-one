@@ -122,7 +122,7 @@ GIT_FIXES = ["2.43.7", "2.44.4", "2.45.4", "2.46.4", "2.47.3", "2.48.2", "2.49.1
     ],
 )
 def test_the_fix_of_the_installed_branch_decides(installed: str, affected: bool) -> None:
-    assert pa.below_branch_fix(installed, GIT_FIXES) is affected
+    assert pa.below_fix([installed], GIT_FIXES) is affected
     assert pa.version_in_reference("Git", {installed}, "Git", fixed_version=GIT_FIXES) is affected
 
 
