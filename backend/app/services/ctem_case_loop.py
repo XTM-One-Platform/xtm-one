@@ -1514,6 +1514,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
         compare_versions,
         macos_release_line,
         names_macos_alone,
+        names_net_framework,
         parse_version,
         release_lines,
         windows_build_line,
@@ -1571,6 +1572,9 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
         if product_key == "macos":
             # #6694: a macOS release line is its major number, as every comparison reads it (``macos_line_fix``).
             lines.update({v: line for v in versions if (line := macos_release_line(v)) is not None})
+        elif names_net_framework(entries[0]["product"]):
+            # #6750: a joined fix (``2.0.50727.9077 AND 4.7.4152.0``) is on two lines: every one is kept as given.
+            lines = {v: ("net", v) for v in versions}
         per_line: dict[tuple[Any, ...], dict[str, Any]] = {}
         for entry in entries:
             line = lines[entry["fixed_version"]]

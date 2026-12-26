@@ -39,10 +39,13 @@ from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STAT
 from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import (
     MACOS_FIXED,
+    NET_FIXED,
     compare_versions,
     fold_by_platform,
     macos_status,
     names_macos,
+    names_net_framework,
+    net_framework_status,
     smallest_fixing_every,
     windows_build_line,
 )
@@ -615,6 +618,8 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     if names_macos(issue.product):
         # #6694: macOS keeps two maintained lines: 27.1 is not fixed by the 26.7.3 of another line.
         return all(macos_status(version, fixes) == MACOS_FIXED for version in running)
+    if names_net_framework(issue.product):
+        return all(net_framework_status(version, fixes) == NET_FIXED for version in running)  # #6750
     for fixed in fixes:
         for version in running:
             if windows_build_line(fixed) is not None and windows_build_line(version) != windows_build_line(fixed):

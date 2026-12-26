@@ -3711,6 +3711,8 @@ async def recheck_lookup_failed(
     before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
     decided once more with the read, so the signals held before the fix need no purge.
     #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
+    #6750: and the signals an older rule discarded ``version_not_affected`` (:func:`old_rule_discards_due`), which
+    :func:`recheck_parked` reaches only once their profile is saved again.
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
@@ -3766,22 +3768,29 @@ async def recheck_lookup_failed(
     # process reached (:func:`lookup_retry_limit`): 500 rows with their decisions took 7-8 s of a 20 s run, and
     # the read window left after it reached one row.
     limit = lookup_retry_limit(batch)
+    held_open: Any = and_(
+        CtemSignal.state == "to_validate",
+        decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
+        failed,
+    )
+    discards = old_rule_discards_due()
+    if discards:
+        # The very text of ``ix_ctem_signals_parked``, so the other discards are not read; it leaves the rolled back out.
+        old_rule = and_(
+            CtemSignal.state == "discarded",
+            text(PARKED_WHERE),
+            decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            or_(rule.is_(None), rule < gate.VERSION_RULE),
+        )
+        held_open = or_(held_open, old_rule)
     selecting = time.monotonic()
     rows = list(
         (
-            await db.execute(
-                select(CtemSignal)
-                .where(
-                    CtemSignal.state == "to_validate",
-                    decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
-                    failed,
-                    due,
-                )
-                .order_by(CtemSignal.updated_at)
-                .limit(limit)
-            )
+            await db.execute(select(CtemSignal).where(held_open, due).order_by(CtemSignal.updated_at).limit(limit))
         ).scalars()
     )
+    if discards and len(rows) < limit and not any(version_not_affected(row) for row in rows):
+        _old_rule_discards_rest[0] = time.monotonic() + OLD_RULE_DISCARDS_REST_SECONDS
     counts: dict[str, int] = {}
     # #6010: the bulk read back-off is decided once per run, not per chunk.
     skips_bulk = _bulk_read_run()
@@ -3827,7 +3836,8 @@ async def recheck_lookup_failed(
             # raising the version rule selects the whole backlog, and such rows would head every run.
             slow = {id(row) for row, _previous in cut}
             for row in chunk:
-                if id(row) not in slow and row.state == "to_validate" and row.decision is held[id(row)]:
+                kept = row.state == "to_validate" or version_not_affected(row)
+                if id(row) not in slow and kept and row.decision is held[id(row)]:
                     mark_gate_attempt(row, at)
         # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
         if done.get("deferred", 0) > len(cut):
@@ -3835,6 +3845,18 @@ async def recheck_lookup_failed(
             break
     _note_lookup_reach(len(rows) - counts.get("deferred", 0))
     return counts
+
+
+#: #6750: the monotonic time before which this process does not look again for discards of an older version rule: the
+#: look reads the decision of every ``version_not_affected`` signal, and once none is left a rule change is the only
+#: thing that makes one.
+_old_rule_discards_rest: list[float] = [0.0]
+OLD_RULE_DISCARDS_REST_SECONDS = 3600.0
+
+
+def old_rule_discards_due() -> bool:
+    """#6750: whether :func:`recheck_lookup_failed` also selects the discards of an older version rule this run."""
+    return time.monotonic() >= _old_rule_discards_rest[0]
 
 
 #: #6010: the rows the last lookup retry run of this process reached (decided or cut; ``None``: no run yet).

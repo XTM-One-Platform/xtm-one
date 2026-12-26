@@ -112,7 +112,9 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: 6558: an installed row that does not carry the product no longer stops the version check of another row.
 #: 6609: macOS is compared on the device's OS version with the fix of its major number, and a decision taken with
 #: no fix read is never complete: the signals a re-sighting parked without their fix are decided again.
-VERSION_RULE = 6609
+#: 6750: a .NET Framework build is compared with the fix of its own release, and a release name (4.8.1.0) with none. The
+#: ``version_not_affected`` discards of an older rule are decided again too.
+VERSION_RULE = 6750
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).

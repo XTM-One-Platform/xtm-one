@@ -38,10 +38,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem_fixed_version import (
     MACOS_BELOW_FIX,
     MACOS_FIXED,
+    NET_BELOW_FIX,
+    NET_FIXED,
     macos_device_status,
     macos_status,
     macos_versions,
     names_macos,
+    names_net_framework,
+    net_framework_build,
+    net_framework_device_status,
 )
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -1707,6 +1712,8 @@ class PrimaryAssetIndex:
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
         named_assets = {id(self.reachers[i]) for i in self.named(keys)[0]}
         only_macos = all(names_macos(ref) for ref in software)
+        # #6750: a device the evidence names matches no reference: its finding is on the only product of the CVE.
+        only_net = software[0] if software and all(names_net_framework(ref) for ref in software) else ""
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
             macos = names_macos(matched)
@@ -1731,7 +1738,7 @@ class PrimaryAssetIndex:
             # #6609: a finding verifies an OS reference too, unless the device's own version says it is fixed. It names
             # no product, so for macOS only when the CVE names nothing else (Safari 26.5.2 is no macOS version).
             if not basis and versionable and not fixed_os and (only_macos or not macos):
-                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
+                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched or only_net)
             verified = bool(basis)
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
@@ -2131,9 +2138,13 @@ def finding_version_basis(
     the same CVE is compared with the CVE's fix as :func:`below_fix` does for an installed row. A version at or
     above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
     #6609: *ref* an operating system compares the OS version of the finding with the fix of its release line.
+    #6750: *ref* .NET Framework reads the build the finding recorded, never a release name.
     """
     if not reacher.cve_versions or not _fix_list(fixed_version):
         return ""
+    if net := _net_framework_fixes(ref, fixed_version):
+        found = [v for cve in cves for v in reacher.cve_versions.get(cve, ())]
+        return "below_fix" if net_framework_device_status(found, net) == NET_BELOW_FIX else ""
     macos, family = names_macos(ref), is_family_word(ref)
     for cve in cves:
         versions = reacher.cve_versions.get(cve)
@@ -2167,6 +2178,11 @@ def running_version_not_affected(
     ]
     if not labels:
         return False
+    if net := _net_framework_fixes(ref, fixed_version):
+        # #6750: one runtime, whatever rows report it: a row that only names the release is read with its build.
+        if not all(names_product(ref, label) and reacher.versions.get(label) for label in labels):
+            return False
+        return net_framework_device_status([v for label in labels for v in reacher.versions[label]], net) == NET_FIXED
     for label in labels:
         if not names_product(ref, label):
             # #5309: a label named by one shared word proves nothing about the product's version.
@@ -2179,6 +2195,18 @@ def running_version_not_affected(
         if not versions_not_affected(installed, ref, fixed_version=fixed_version):
             return False
     return True
+
+
+def _net_framework_fixes(ref: str, fixed_version: Any) -> list[str]:
+    """The fixes a reference to .NET Framework is compared with, ``[]`` for any other product (#6750).
+
+    The CVE's, else the build its range ends before (``.NET Framework < 4.8.4813.0``). When one is known, a release the
+    reference or a label names proves the release is there, never that its update is missing.
+    """
+    if not names_net_framework(ref):
+        return []
+    ends = [v for op, v in reference_versions(ref) or () if op == "<" and net_framework_build(v)]
+    return _fix_list(fixed_version) or ends
 
 
 def versions_not_affected(
@@ -2199,6 +2227,8 @@ def versions_not_affected(
     if names_macos(ref) and _fix_list(fixed_version):
         # #6609: at or above the fix of its own major number; a version on a line no fix names is unknown.
         return macos_device_status(versions, _fix_list(fixed_version)) == MACOS_FIXED
+    if net := _net_framework_fixes(ref, fixed_version):
+        return net_framework_device_status(versions, net) == NET_FIXED
     bounds = reference_versions(ref)
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
         for v in versions:
@@ -2303,7 +2333,12 @@ def version_basis(
     is compared, so nothing is verified (a KEV CVE never opens a P1 case on a version nobody placed).
     A label that names the reference's version itself (``Microsoft SharePoint Server 2019`` for
     ``SharePoint Server 2019``) is the release named. *installed* ``None``: no version read for the label.
+    #6750: with a fix known, .NET Framework is verified by its build alone (:func:`_net_framework_fixes`).
     """
+    if net := _net_framework_fixes(ref, fixed_version):
+        if installed is None:
+            return "unread"
+        return "below_fix" if net_framework_device_status(installed, net) == NET_BELOW_FIX else ""
     bounds = reference_versions(ref)
     from_fix = bounds is None
     # #5792: an OS reference compares an OS build only with the fix of its own release line.

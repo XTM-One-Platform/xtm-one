@@ -2062,6 +2062,24 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
+- Builds of .NET Framework (#6750, `names_net_framework`): a release name
+  (`4.8.1.0`, `3.5.0.0`) stays the same after the update, so it shows no patch
+  level: the device is unknown for the gate (`version_not_verified`) and
+  `not_comparable` on the case, never below the fix nor fixed. A build is compared
+  with the fix of its own release (`net_framework_build`). The ranges are those of
+  the fixed builds in Microsoft's Security Update Guide (MSRC): `4.7.x` is shared by
+  4.6.2 to 4.7.2, `4.8.4xxx` is 4.8, `4.8.9xxx` is 4.8.1 (also written
+  `4.8.1.9xxx`); a build in no known range is unknown. A joined fix
+  (`2.0.50727.9077 AND 4.7.4152.0`) is split before any comparison, a single one
+  included, and is stored as given. One release may have several fixes, one per
+  Windows release: a build between them is unknown. A device is judged on its builds:
+  a release name counts for nothing beside a build of the same runtime, and 3.5 runs
+  beside 4.x, so both must be at the fix. With a fix known, a reference or a label
+  that names the release proves the release, never the missing update. An endpoint
+  finding (#5700) proves with a build only. No other product follows this rule.
+  The lookup retry decides again the signals an older `VERSION_RULE` held
+  `version_not_verified` or discarded `version_not_affected`; a signal already in a
+  case keeps its decision.
 - An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
   from the row (`validated` null) once a newer inventory reading of the same
   product is placed: at or above the fix, below it, or on a Windows build line

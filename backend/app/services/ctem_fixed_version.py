@@ -465,6 +465,101 @@ def macos_device_status(versions: Iterable[str], fixes: Iterable[str]) -> str:
     return MACOS_FIXED if states == {MACOS_FIXED} else ""
 
 
+#: #6750: a name of .NET Framework itself, a release, an architecture or a closing range after it. Not its SDK nor its
+#: targeting packs, which are other products.
+_NET_FRAMEWORK = re.compile(
+    r"(?:microsoft )?\.net framework(?: (?:v(?:ersion )?)?\d(?!.*\b(?:sdk|targeting|developer|language)\b).*| ?[(\[<>=].*)?"
+)
+#: #6750: each dotted number a fix holds: ``2.0.50727.9077 AND 4.7.4152.0`` is two.
+_DOTTED = re.compile(r"\d+(?:\.\d+)+")
+#: #6750: a release name of .NET Framework, with or without trailing zeros: ``3.5.0.0``, ``4.7.2``, ``4.8.1.0``.
+_NET_RELEASE_NAME = re.compile(r"v?\d(?:\.\d)*")
+#: #6750: what :func:`net_framework_status` answers for a build below the fix of its release, or at or above it.
+NET_BELOW_FIX = "below_fix"
+NET_FIXED = "fixed"
+
+
+@lru_cache(maxsize=65536)
+def names_net_framework(product: str | None) -> bool:
+    """Whether *product* (a name or a CPE) is .NET Framework itself, whatever its release (pure, #6750)."""
+    text = " ".join(str(product or "").lower().replace("\\", "").replace("_", " ").split())
+    if text.startswith("cpe:"):
+        parts = text.removeprefix("cpe:2.3:").removeprefix("cpe:/").split(":")
+        return parts[:3] == ["a", "microsoft", ".net framework"]
+    return _NET_FRAMEWORK.fullmatch(text) is not None
+
+
+def net_framework_build(value: str | None) -> tuple[str, int] | None:
+    """``(release, build)`` of a .NET Framework *value* that shows its patch level, else ``None`` (pure, #6750).
+
+    A release name (``4.8.1.0``) stays the same after the update, so it is no build. The releases that share a fix are
+    one (4.7 to 4.7.2, with 4.6.2). 4.8 and 4.8.1 both start with ``4.8``: the MSRC security updates number the builds
+    of 4.8 ``4.8.4xxx`` and those of 4.8.1 ``4.8.9xxx``. Any other number is on no known release.
+    """
+    text = str(value or "").strip().lower().removeprefix("v")
+    if _DOTTED.fullmatch(text) is None:
+        return None
+    numbers = [int(p) for p in text.split(".")]
+    if numbers[0] == 4 and len(numbers) > 3 and numbers[2] in {1, 2} and numbers[3] >= 1000:
+        del numbers[2]  # ``4.8.1.9256.3`` and ``4.7.2.4101.3``: MSRC also writes the release before the build.
+    if len(numbers) > 3 and tuple(numbers[:3]) in {(2, 0, 50727), (3, 0, 6920), (3, 5, 30729)} and numbers[3]:
+        return f"{numbers[0]}.{numbers[1]}", numbers[3]
+    if len(numbers) < 3:
+        return None
+    build = numbers[2]
+    if numbers[:2] == [4, 7] and build >= 1000:
+        return "4.7", build
+    if numbers[:2] == [4, 8] and build // 1000 in {4, 9}:
+        return ("4.8" if build < 5000 else "4.8.1"), build
+    return None
+
+
+def net_framework_fix(version: str | None, fixes: Iterable[str]) -> str | None:
+    """The fix of *fixes* that decides for a .NET Framework *version*, ``None`` when none does (pure, #6750).
+
+    The highest fix of its release, each part of a joined fix read alone. One release may have several fixes, one per
+    Windows release it is part of: a build between them is on neither side for certain, so no fix decides.
+    """
+    own = net_framework_build(version)
+    if own is None:
+        return None
+    parts = [part for fix in fixes for part in _DOTTED.findall(str(fix))]
+    same = {known[1]: part for part in parts if (known := net_framework_build(part)) is not None and known[0] == own[0]}
+    return same[max(same)] if same and not min(same) <= own[1] < max(same) else None
+
+
+def net_framework_status(version: str | None, fixes: Iterable[str]) -> str:
+    """:data:`NET_BELOW_FIX`, :data:`NET_FIXED`, or ``""`` when *version* does not show it (pure, #6750)."""
+    own, fix = net_framework_build(version), net_framework_build(net_framework_fix(version, fixes))
+    if own is None or fix is None:
+        return ""
+    return NET_BELOW_FIX if own[1] < fix[1] else NET_FIXED
+
+
+def net_framework_versions(versions: Iterable[str]) -> list[str]:
+    """The *versions* one device reports, less the release names a build answers for (pure, #6750).
+
+    4.x is updated in place, so its build says which 4.x runs; 2.0, 3.0 and 3.5 run beside it. A name with no build
+    of its side is kept: it is unknown, and the device is then never read fixed.
+    """
+    given = [str(v) for v in versions]
+    built = {build[0][0] == "4" for v in given if (build := net_framework_build(v)) is not None}
+    names = {v for v in given if _NET_RELEASE_NAME.fullmatch(v.strip().lower())}
+    return [v for v in given if v not in names or v.strip().lower().startswith(("4", "v4")) not in built]
+
+
+def net_framework_device_status(versions: Iterable[str], fixes: Iterable[str]) -> str:
+    """:func:`net_framework_status` over every version one device reports (pure, #6750).
+
+    One build below its fix is below; fixed only when every version is at or above its fix; else ``""``.
+    """
+    known = list(fixes)
+    states = {net_framework_status(v, known) for v in net_framework_versions(versions)}
+    if NET_BELOW_FIX in states:
+        return NET_BELOW_FIX
+    return NET_FIXED if states == {NET_FIXED} else ""
+
+
 def fixes_of_product(value: Any) -> list[str]:
     """The fixed versions one product's entry of a case's ``fixed_versions`` holds (pure, #3954).
 

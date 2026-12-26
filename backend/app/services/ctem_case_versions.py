@@ -498,6 +498,8 @@ class FixResolver:
         # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
         # only, the rule the gate decides on, even when the case holds one fix.
         self.macos = fixed_versions.names_macos(product)
+        # #6750: .NET Framework: a build is compared with the fix of its own release, a release name with none.
+        self.net_framework = fixed_versions.names_net_framework(product)
         # #6721: a Windows build is the fix of its own build line only, even when the case holds one fix.
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
@@ -591,6 +593,8 @@ class FixResolver:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
         if self.macos:
             return fixed_versions.macos_line_fix(version, self._macos_fixes()) if self.lines else None
+        if self.net_framework:
+            return fixed_versions.net_framework_fix(version, self.lines) if self.lines else None
         return fixed_versions.fix_for_line(version, self.lines) if self.lines else None
 
     def _macos_fixes(self) -> list[str]:
@@ -607,6 +611,27 @@ class FixResolver:
             fixed_versions.macos_version(version) is not None and fixed_versions.macos_line_fix(version, fixes) is None
         )
         return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if no_line else None
+
+    def _net_framework_status(self, version: str, fixes: Iterable[str]) -> tuple[str, str | None]:
+        status = fixed_versions.net_framework_status(version, fixes)
+        if status:
+            return ("below_fixed" if status == fixed_versions.NET_BELOW_FIX else "fixed"), None
+        placed = fixed_versions.net_framework_build(version) is not None
+        return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if placed else None
+
+    def verdict(
+        self, seen: Iterable[tuple[str, str, str | None]], *, highest: bool
+    ) -> tuple[str | None, str | None, str | None]:
+        """:func:`asset_verdict` of one asset's readings.
+
+        #6750: .NET Framework 3.5 runs beside 4.x, so neither hides the other, and a release name a build answers for
+        is left out (``net_framework_versions``).
+        """
+        rows = list(seen)
+        if not self.net_framework or self.ranges:
+            return asset_verdict(rows, highest=highest)
+        kept = set(fixed_versions.net_framework_versions(r[0] for r in rows))
+        return asset_verdict([r for r in rows if r[0] in kept], highest=False)
 
     @staticmethod
     def build_fix(fixed: str | None) -> bool:
@@ -632,6 +657,8 @@ class FixResolver:
             return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
         if self.macos:
             return self._macos_status(version)
+        if self.net_framework and self.lines:
+            return self._net_framework_status(version, self.lines)
         if self.lines:
             line_fix = self.line_fix(version)
             if line_fix is None:
@@ -644,6 +671,8 @@ class FixResolver:
                 return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
         else:
             fixed = self.generic
+        if self.net_framework:
+            return self._net_framework_status(version, [fixed or ""])
         if self.build_fix(fixed) and fixed_versions.fix_for_line(version, [str(fixed)]) is None:
             return "not_comparable", self._no_line(version, [str(fixed)])
         cmp = fixed_versions.compare_versions(version, fixed or "")
@@ -667,6 +696,8 @@ def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) 
     status, reason = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product).status(
         version, None
     )
+    if fixed_versions.names_net_framework(product):
+        return status, reason, fixed_versions.net_framework_fix(version, known)
     own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
     return status, reason, own(version, known)
 
@@ -940,7 +971,7 @@ def running_versions(
     asset_reason: dict[str, str] = {}
     asset_runs: dict[str, str] = {}
     for asset, seen in asset_seen.items():
-        verdict, why, runs = asset_verdict(seen, highest=asset in single)
+        verdict, why, runs = resolver.verdict(seen, highest=asset in single)
         if verdict:
             asset_status[asset] = verdict
         if why:
@@ -2733,7 +2764,7 @@ def versions_on_assets(
             seen.setdefault(name, []).append((version, status, reason))
     for name, entry in out.items():
         if name in seen:
-            verdict, why, runs = asset_verdict(seen[name], highest=entry["asset_id"] in single)
+            verdict, why, runs = resolver.verdict(seen[name], highest=entry["asset_id"] in single)
             entry["status"] = verdict
             if why:
                 entry["status_reason"] = why

@@ -1002,10 +1002,12 @@ def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[
     from app.services.ctem_case_versions import status_on_own_line
 
     fixes, macos = _fixes(fix), fixed_versions.names_macos(product)
-    lined = macos or len(fixes) > 1 or any(fixed_versions.windows_build(f) for f in fixes)
+    net = fixed_versions.names_net_framework(product)
+    lined = macos or net or len(fixes) > 1 or any(fixed_versions.windows_build(f) for f in fixes)
     read = []
-    for given in versions:
-        version = _version_of(given, macos)
+    named = [_version_of(given, macos) for given in versions]
+    # #6750: a release name of .NET Framework says nothing beside the build of the same runtime.
+    for version in fixed_versions.net_framework_versions(named) if net else named:
         if fixes and (fixed_versions.macos_version(version) if macos else _is_version(version)):
             read.append(status_on_own_line(product, version, fixes))
     for wanted in ("below_fixed", "not_comparable", "fixed"):
@@ -1335,7 +1337,8 @@ def fold(
         status, _reason, line_fix = _status_of(product, [v for _label, v in readings], target)
         if by_source and row["version_status"] in {"not_read", "not_comparable"} and status:
             row["version_status"] = status
-        if isinstance(target, str) and not names_macos(product) and status != "not_comparable":
+        own_line = names_macos(product) or fixed_versions.names_net_framework(product)
+        if isinstance(target, str) and not own_line and status != "not_comparable":
             row["fixed_version"] = target
         else:
             retest = row["validated"]
