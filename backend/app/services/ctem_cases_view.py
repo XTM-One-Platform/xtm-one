@@ -52,7 +52,6 @@ from app.services import ctem_version_match as version_match
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
 from app.services.ctem_fixed_version import product_fixes
-from app.services.ctem_patch_case_title import title_version_gap
 
 logger = logging.getLogger(__name__)
 
@@ -1632,8 +1631,6 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # several release lines is one text of its fixes, and fixed_lines lists them (#3954).
         "fixed_versions": {p: ", ".join(v) for p, v in fixes_of.items()},
         "fixed_lines": {p: v for p, v in fixes_of.items() if len(v) > 1},
-        # {product, named, fixes} when the title names another version than the recorded fix (#6694), else null.
-        "title_version_gap": title_version_gap(case),
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,

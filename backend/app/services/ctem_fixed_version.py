@@ -264,8 +264,7 @@ _MACOS_RELEASE_LINES: dict[str, tuple[int, ...]] = {
     "yosemite": (10, 10),
     "mavericks": (10, 9),
 }
-MACOS_RELEASES: tuple[str, ...] = tuple(_MACOS_RELEASE_LINES)
-_MACOS_RELEASES = "|".join(MACOS_RELEASES)
+_MACOS_RELEASES = "|".join(_MACOS_RELEASE_LINES)
 _MACOS_WORDS = r"(?:apple\s+)?(?:mac\s?os(?:\s+x)?|os\s+x)"
 #: #6609: a reference naming macOS itself: a release name, a version or a closing range may follow, no other word
 #: (``macOS Server`` and ``Safari for macOS`` are other products).
