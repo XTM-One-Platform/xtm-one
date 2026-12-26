@@ -145,6 +145,8 @@ class SignalNames:
     asset_ids: Mapping[str, str] = field(default_factory=dict)
     #: The folded name of such a device -> its other names no other device of the case answers to.
     aliases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: The folded names of the devices whose id the inventory does not hold: never settled on an asset of that name.
+    unknown: frozenset[str] = frozenset()
 
     def of(self, signal: Any) -> tuple[str, ...]:
         """The names of *signal*."""
@@ -157,6 +159,11 @@ class SignalNames:
     def asset_of(self, signal: Any) -> str | None:
         """The inventory asset of the device of *signal*, ``None`` when no id decided it."""
         return next((self.asset_ids[n] for n in self.of(signal) if n in self.asset_ids), None)
+
+    def routing(self) -> dict[str, Any]:
+        """What ``ctem_case_owner.route_case`` takes beside the names: nothing when no signal carries a device id."""
+        known = {"pinned": self.asset_ids} if self.asset_ids else {}
+        return {**known, "unknown": self.unknown} if self.unknown else known
 
     def issues(self) -> list[dict[str, Any]]:
         """One open issue row per signal that names an asset, as ``ctem_case_versions.affected_assets`` reads them."""
@@ -200,6 +207,7 @@ def name_signals(given: Mapping[str, tuple[Sequence[str], str]], devices: Mappin
         {s: (labels[pins[s].id],) if s in pins else tuple(names) for s, (names, _device) in given.items()},
         {label: asset_id for asset_id, label in labels.items()},
         aliases,
+        frozenset(unknown),
     )
 
 

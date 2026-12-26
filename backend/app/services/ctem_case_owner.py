@@ -65,7 +65,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -367,14 +367,17 @@ class AffectedHosts:
         return len(self.hosts)
 
 
-def affected_hosts(names: Sequence[str], assets_of_name: Mapping[str, Iterable[Any]]) -> AffectedHosts:
+def affected_hosts(
+    names: Sequence[str], assets_of_name: Mapping[str, Iterable[Any]], unknown: Collection[str] = ()
+) -> AffectedHosts:
     """The distinct hosts of the affected *names* (pure, #5924, #6596).
 
     *assets_of_name* maps a name to the canonical inventory assets it matches. Names are one host only on
     a certain match: they match the same single asset (``host-a`` and ``host-a.corp.example``), or an
     ambiguous name has exactly one candidate the case names on its own
     (:func:`~app.services.ctem_case_assets.settle_ambiguous`, the rule of the case page's fold). Any other
-    ambiguous name is a host of its own: it never joins two assets, nor another ambiguous name.
+    ambiguous name is a host of its own: it never joins two assets, nor another ambiguous name. *unknown* are
+    the names of a device whose id the inventory does not hold: an ambiguous one stays a host of its own (#6688).
     """
     from app.services.ctem_case_assets import settle_ambiguous
 
@@ -382,7 +385,8 @@ def affected_hosts(names: Sequence[str], assets_of_name: Mapping[str, Iterable[A
     found = {n: tuple(dict.fromkeys(assets_of_name.get(n, ()))) for n in ordered}
     certain = {n: (a[0], "") for n, a in found.items() if len(a) == 1}
     several = {n: [(asset, "") for asset in a] for n, a in found.items() if len(a) > 1}
-    certain.update(settle_ambiguous(ordered, certain, several))
+    open_to = {n: hits for n, hits in several.items() if n not in unknown}
+    certain.update(settle_ambiguous(ordered, certain, open_to))
     members: dict[tuple[str, Any], list[str]] = {}
     for name in ordered:
         key = ("asset", certain[name][0]) if name in certain else ("name", _key(name))
@@ -634,6 +638,7 @@ async def route_case(
     default: str | None = None,
     reads: OwnerReads | None = None,
     pinned: Mapping[str, str] | None = None,
+    unknown: Collection[str] = (),
 ) -> Route:
     """The route of a case over its affected asset *names* (#5148): the majority owner, the default, the decider.
 
@@ -644,7 +649,8 @@ async def route_case(
     only. *decider* is the decider already read by the caller (one read per sweep), *default* the
     default case owner text the caller read (:func:`default_owner`); ``None`` reads the environment
     seed alone. *reads* are the organization's reads the cases of one pass share (#6596). *pinned* are the
-    names a device id decided, each with its one inventory asset (``ctem_case_signal_devices``, #6688).
+    names a device id decided, each with its one inventory asset, *unknown* those of a device the inventory
+    does not hold (``ctem_case_signal_devices.SignalNames.routing``, #6688).
     """
     from app.services.inventory.asset_owners import effective_owners
 
@@ -662,14 +668,13 @@ async def route_case(
                 also = [uuid.UUID(a) for a in dict.fromkeys(a for ids in found.values() for a in ids)]
                 shared: dict[str, Any] = {} if reads is None else {"reads": reads}
                 extra: dict[str, Any] = {**shared, "also": also} if also else shared
-                assets, rank, exclude, by_name = await _case_assets(db, organization_id, names, **extra)
-                by_name = {n: ids for n, ids in by_name.items() if n not in known}
+                # #6688: a name a device id decided is never looked up: another asset may carry it.
+                assets, rank, exclude, by_name = await _case_assets(db, organization_id, asked, **extra)
                 owners = (
                     await effective_owners(db, organization_id, assets, exclude=exclude, **shared) if assets else {}
                 )
-                hosts = affected_hosts(
-                    names, {n: found.get(n) or sorted(str(a) for a in by_name.get(n, ())) for n in names}
-                )
+                matches = {n: found.get(n) or sorted(str(a) for a in by_name.get(n, ())) for n in names}
+                hosts = affected_hosts(names, matches, unknown)
                 choice = pick_case_owner(owners, rank, host_assets(hosts, by_name, assets))
                 groups = {h.owner.group_id for h in ((choice.owner, *choice.contributors) if choice else ())}
                 teams = await teams_by_id(db, [g for g in groups if g is not None])
@@ -707,7 +712,7 @@ async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> R
 
     org = getattr(signal, "organization_id", None)
     named = await signal_names(db, org, [signal]) if signal is not None else None
-    extra: dict[str, Any] = {"pinned": named.asset_ids} if named is not None and named.asset_ids else {}
+    extra = named.routing() if named is not None else {}
     names = named.every() if named is not None and extra else await case_asset_names(db, signal, case)
     default = await default_owner(db, org)
     return await route_case(db, org, names, default=default, **extra)
@@ -1277,7 +1282,7 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
 
 
 async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) -> tuple[list[str], dict[str, Any]]:
-    """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114), and ``pinned``.
+    """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114), and what decides them.
 
     The names are those of the case page: a device its source names by id has a name of its own (#6688).
     """
@@ -1288,7 +1293,7 @@ async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) ->
     names = named.every()
     if not names:  # #5114: the signals' own assets first, the product's installs only without them
         names += await case_asset_names(db, None, case)
-    return names, {"pinned": named.asset_ids} if named.asset_ids else {}
+    return names, named.routing()
 
 
 async def newest_owner_event(db: AsyncSession, case_id: Any) -> Any:
