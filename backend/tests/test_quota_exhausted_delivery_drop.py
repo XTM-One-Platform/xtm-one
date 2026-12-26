@@ -47,7 +47,7 @@ def recorded(monkeypatch):
     monkeypatch.setattr(engine, "_log_quota_drop_once", _log_once)
     seen["notices"] = []
 
-    async def _notice(assignment, agent, error, *, where):
+    async def _notice(_db: object, assignment: SimpleNamespace, agent: object, error: Exception, *, where: str) -> None:
         assert isinstance(error, quota.QuotaExceededError)
         seen["notices"].append((assignment.id, where))
 

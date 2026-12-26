@@ -656,6 +656,9 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "put_departments",
     "import_directory_departments",
     "apply_departments_to_history",
+    # Who carries the quota and cost of an agent or a fleet (#6669): an
+    # administrator's accounting choice. Database only, no model call.
+    "put_carrier",
     # Settings > Brand assets (#11458): an administrator setting the GitHub
     # folder of brand packs and syncing it. Logos downloaded and seeded as
     # stored assets, no model call; editable with AI off.

@@ -162,7 +162,8 @@ async def test_every_path_names_the_same_owner_for_the_quota_and_the_department(
         for name, (acting, refs) in paths.items():
             trace = _trace(now, **{"source": "agent-chat", "agent_id": agent.id, **refs})
             row = (await _flush(tenant, trace))[trace.id]
-            assert str(quota_payer(agent, acting)) == str(tenant.owner.id), name
+            async with tenant.sessions() as session:
+                assert str(await quota_payer(session, agent, acting)) == str(tenant.owner.id), name
             assert _placed(row) == (tenant.departments["Office"], BASIS_OWNER), name
 
 

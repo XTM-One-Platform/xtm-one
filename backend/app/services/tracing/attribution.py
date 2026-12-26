@@ -34,7 +34,9 @@ person), ``anonymous_web`` (a conversation with no person behind it),
 The department is resolved when the trace is written, stored with it so a
 later move does not rewrite history, and only once a department exists: until
 then it is left unresolved for the backfill to resolve from the first mapping.
-It is the department of the agent's OWNER (#6650), whoever used the agent and
+It is the department of the person an administrator charges the agent to, its
+CARRIER (#6669, ``services/agent_carriers.py``), in force at the time of the
+trace; else of the agent's OWNER (#6650), whoever used the agent and
 however it was started: the owner is accountable for the whole cost, as they
 are for the quota (``services/agent_ownership.py``, one rule for both). A
 consulted agent or a sub-agent counts for its own owner; an owner with no
@@ -42,7 +44,7 @@ department reads Unassigned, never the user's department. A past trace counts
 for the owner at its time, so a transfer never moves past cost. The person it
 is attributed to does not change: the user dimension says who used it.
 
-The General Assistant and the built-in agents have no accountable owner. Their
+The General Assistant and the built-in agents with no carrier have no accountable owner. Their
 usage counts for the attributed person's department, except with no acting
 person behind it (#6349), when it counts for the one the agent SERVES:
 
@@ -52,7 +54,8 @@ person behind it (#6349), when it counts for the one the agent SERVES:
   a trace placed that way;
 * its department is the built-in agent's ``cost_department_id`` (the run's
   agent for a run), else its home fleet's, else the owner's. On any other
-  agent or fleet the stored cost department is not applied.
+  agent or fleet, and on one a carrier is charged for, the stored cost
+  department is not applied: the carrier always wins.
 
 ``department_basis`` records the rule (:data:`DEPARTMENT_BASES`), so a read
 can say which one placed each row.
@@ -76,6 +79,7 @@ from app.models.assignment import Assignment, AssignmentRun
 from app.models.chat import Conversation
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.llm_trace import LLMTrace
+from app.services import agent_carriers
 from app.services.agent_ownership import accountable_owner, accountable_owners
 from app.services.departments import DepartmentMap, load_department_map, resolve_user_departments
 
@@ -97,12 +101,14 @@ BASIS_PERSON = "person"
 BASIS_AGENT = "agent_department"
 BASIS_FLEET = "fleet_department"
 BASIS_OWNER = "owner"
-DEPARTMENT_BASES: tuple[str, ...] = (BASIS_PERSON, BASIS_AGENT, BASIS_FLEET, BASIS_OWNER)
+BASIS_CARRIER = "carrier"
+DEPARTMENT_BASES: tuple[str, ...] = (BASIS_PERSON, BASIS_AGENT, BASIS_FLEET, BASIS_OWNER, BASIS_CARRIER)
 DEPARTMENT_BASIS_NOTES: dict[str, str] = {
     BASIS_PERSON: "no agent with an accountable owner (General Assistant, built-in agent): the person who used it",
     BASIS_AGENT: "a built-in agent with no person acting: its cost department",
     BASIS_FLEET: "a built-in agent with no person acting: its home fleet's cost department",
     BASIS_OWNER: "the department of the agent's owner, whoever used the agent",
+    BASIS_CARRIER: "the department of the person an administrator charges the agent or its fleet to",
 }
 
 
@@ -272,8 +278,8 @@ async def place_departments(
 ) -> dict[Hashable, tuple[uuid.UUID | None, str | None]]:
     """``key -> (department, basis)`` of every trace of *refs*, whose person and attribution are *people*.
 
-    The department of the accountable owner of the trace's agent, at the time
-    of the trace; for a trace of no accountable owner, its person's or the one
+    The department of the carrier of the trace's agent, else of its accountable
+    owner, at the time of the trace; for a trace of neither, its person's or the one
     its agent serves (:func:`served_departments`). Shared by a new stamp and
     the backfill's re-resolution of a stamped trace, so both place a
     department by the same rule. ``(None, None)`` until a department exists,
@@ -282,14 +288,19 @@ async def place_departments(
     if not mapping.configured:
         return dict.fromkeys(refs, (None, None))
     agents = await trace_agents(db, refs)
-    owners = await accountable_owners(db, {key: (agent_id, refs[key].at) for key, agent_id in agents.items()})
-    ownerless = {key: r for key, r in refs.items() if owners.get(key) is None}
+    usage = {key: (agent_id, refs[key].at) for key, agent_id in agents.items()}
+    carried = await agent_carriers.carriers(db, usage)
+    owners = await accountable_owners(db, {key: used for key, used in usage.items() if key not in carried})
+    ownerless = {key: r for key, r in refs.items() if key not in carried and owners.get(key) is None}
     departments = await resolve_user_departments(
-        db, _ids([*owners.values(), *(people[key][0] for key in ownerless)]), mapping
+        db, _ids([*carried.values(), *owners.values(), *(people[key][0] for key in ownerless)]), mapping
     )
-    placed = await served_departments(db, ownerless, people) if ownerless else {}
+    placed = await served_departments(db, ownerless, people, mapping) if ownerless else {}
     answer: dict[Hashable, tuple[uuid.UUID | None, str | None]] = {}
     for key in refs:
+        if key in carried:
+            answer[key] = (departments.get(carried[key]), BASIS_CARRIER)
+            continue
         owner = owners.get(key)
         if owner is not None:
             answer[key] = (departments.get(owner), BASIS_OWNER)
@@ -298,7 +309,8 @@ async def place_departments(
         department_id, basis = placed.get(key, (None, BASIS_PERSON))
         if basis in (BASIS_PERSON, BASIS_OWNER):
             department_id = departments.get(person) if person is not None else None
-        answer[key] = (department_id, basis if person is not None or basis in (BASIS_AGENT, BASIS_FLEET) else None)
+        placed_without_person = basis in (BASIS_AGENT, BASIS_FLEET, BASIS_CARRIER)
+        answer[key] = (department_id, basis if person is not None or placed_without_person else None)
     return answer
 
 
@@ -359,12 +371,15 @@ async def served_departments(
     db: AsyncSession,
     refs: Mapping[Hashable, TraceRefs],
     people: Mapping[Hashable, tuple[uuid.UUID | None, str]],
+    mapping: DepartmentMap,
     *,
     depth: int = _PARENT_DEPTH,
 ) -> dict[Hashable, tuple[uuid.UUID | None, str]]:
     """``key -> (department, basis)`` of the traces of *refs* with no acting person behind them.
 
-    Asked only for the traces of no accountable owner (a built-in agent). A
+    Asked only for the traces of no carrier and no accountable owner (a
+    built-in agent); the run or the parent it serves may have a carrier, whose
+    department it then counts for. A
     trace absent from the answer counts for its person's department
     (:data:`BASIS_PERSON`). A trace present with :data:`BASIS_OWNER` and no
     department counts for its owner's: the caller resolves it.
@@ -413,19 +428,25 @@ async def served_departments(
                     LLMTrace.conversation_id,
                     LLMTrace.attributed_user_id,
                     LLMTrace.attribution,
+                    LLMTrace.started_at,
                 ).where(LLMTrace.id.in_(parent_ids), LLMTrace.attribution.is_not(None))
             )
         ).all()
         parent_refs: dict[Hashable, TraceRefs] = {
             row.id: TraceRefs(
-                row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id
+                row.user_id,
+                row.agent_id,
+                row.assignment_run_id,
+                row.parent_trace_id,
+                row.conversation_id,
+                row.started_at,
             )
             for row in rows
         }
         parent_people: dict[Hashable, tuple[uuid.UUID | None, str]] = {
             row.id: (row.attributed_user_id, row.attribution or "") for row in rows
         }
-        resolved = await served_departments(db, parent_refs, parent_people, depth=depth - 1)
+        resolved = await served_departments(db, parent_refs, parent_people, mapping, depth=depth - 1)
         parents = {row.id: (row.attributed_user_id, resolved[row.id]) for row in rows if row.id in resolved}
 
     serving: dict[Hashable, uuid.UUID] = {}
@@ -446,9 +467,14 @@ async def served_departments(
     if not serving:
         return placed
 
+    carried = await agent_carriers.carriers(db, {key: (agent_id, refs[key].at) for key, agent_id in serving.items()})
+    departments = await resolve_user_departments(db, carried.values(), mapping) if carried else {}
     cost = await cost_departments(db, _ids(serving.values()))
     for key, agent_id in serving.items():
-        placed[key] = cost.get(agent_id, (None, BASIS_OWNER))
+        if key in carried:
+            placed[key] = (departments.get(carried[key]), BASIS_CARRIER)
+        else:
+            placed[key] = cost.get(agent_id, (None, BASIS_OWNER))
     return placed
 
 
@@ -457,8 +483,9 @@ async def cost_departments(db: AsyncSession, agent_ids: Sequence[uuid.UUID]) -> 
 
     An agent's own, else its home fleet's. Only an agent with no accountable
     owner (a built-in one) has any: on every other agent the value stored is
-    not applied, the owner's department stands. Shared by the trace stamp and
-    the rollup's.
+    not applied, the owner's department stands. A carrier wins over it: the
+    caller asks ``agent_carriers.carriers`` first. Shared by the trace stamp
+    and the rollup's.
     """
     if not agent_ids:
         return {}

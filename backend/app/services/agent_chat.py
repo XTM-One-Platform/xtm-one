@@ -2422,12 +2422,12 @@ async def run_agent_chat(
     # for observability.  A refunded run returns from the skip_llm branch
     # before any trace is opened, so the two can never disagree.
     _quota_out: dict = quota_out if quota_out is not None else {}
-    # The owner of the agent pays for its turns, not the person who uses it
+    # The carrier or the owner of the agent pays for its turns, not the person who uses it
     # (``quota.quota_payer``); every charge and credit of this turn below names
     # the same payer.
     from app.services.quota import quota_payer
 
-    _quota_user_id = quota_payer(agent, user_id)
+    _quota_user_id = await quota_payer(db, agent, user_id)
     _quota_refusal, _quota_metered = await enforce_agentic_quota_ex(
         db,
         _quota_user_id,
