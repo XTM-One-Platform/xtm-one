@@ -7,6 +7,7 @@ executor dispatch smoke (early-return validation paths only — no network).
 import contextlib
 import json
 import re
+from typing import Any
 from unittest.mock import patch
 
 import jsonschema
@@ -2230,7 +2231,7 @@ DEDUPE = "dedupe_opencrq_supporting_assets"
 DEDUPE_PROCEDURE = "supportingAssets.dedupeAssets"
 
 
-def _group(key: str, duplicates: int = 1, *, name_only: bool = False, selected: bool | None = None) -> dict:
+def _group(key: str, duplicates: int = 1, *, name_only: bool = False, selected: bool | None = None) -> dict[str, Any]:
     return {
         "survivor": {"id": f"s-{key}", "name": f"host-{key}", "categoryId": "server"},
         "duplicates": [
@@ -2247,7 +2248,7 @@ def _group(key: str, duplicates: int = 1, *, name_only: bool = False, selected: 
     }
 
 
-def _marked_report(*groups: dict, dry_run: bool = True) -> dict:
+def _marked_report(*groups: dict[str, Any], dry_run: bool = True) -> dict[str, Any]:
     return {
         "dryRun": dry_run,
         "assetsRead": 10,
@@ -2257,7 +2258,7 @@ def _marked_report(*groups: dict, dry_run: bool = True) -> dict:
     }
 
 
-def _dedupe_manifest(*fields: str):
+def _dedupe_manifest(*fields: str) -> Any:
     from app.integrations.providers.opencrq.procedure_manifest import Manifest, load_tool_procedures
 
     procedures = {p: {"type": "mutation", "input": None} for sent in load_tool_procedures().values() for p in sent}
@@ -2265,7 +2266,7 @@ def _dedupe_manifest(*fields: str):
     return Manifest("f" * 64, {**procedures, DEDUPE_PROCEDURE: {"type": "mutation", "input": schema}})
 
 
-async def _dedupe(report: dict | None, manifest=None, **arguments):
+async def _dedupe(report: dict[str, Any], manifest: Any = None, **arguments: Any) -> tuple[Any, list[dict[str, Any]]]:
     """The tool's answer on *report* and the calls it sent, on an instance with *manifest*."""
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor, opencrq_manifest=manifest)
@@ -2276,13 +2277,13 @@ async def _dedupe(report: dict | None, manifest=None, **arguments):
     return result, calls
 
 
-async def _dedupe_text(report: dict, **arguments) -> str:
+async def _dedupe_text(report: dict[str, Any], **arguments: Any) -> str:
     result, _ = await _dedupe(report, _dedupe_manifest("dryRun", "survivorIds"), **arguments)
     assert not result.is_error, result.content
-    return result.content
+    return str(result.content)
 
 
-async def test_a_dedupe_plan_tells_the_proven_group_from_the_one_only_a_hostname_holds():
+async def test_a_dedupe_plan_tells_the_proven_group_from_the_one_only_a_hostname_holds() -> None:
     out = await _dedupe_text(_marked_report(_group("a"), _group("b", name_only=True)), dry_run=True)
     assert "would merge 1 duplicate(s) of 1 group(s) into 1 survivor(s)" in out
     assert "Left alone: 1 group(s) where only the hostname matches" in out
@@ -2294,7 +2295,7 @@ async def test_a_dedupe_plan_tells_the_proven_group_from_the_one_only_a_hostname
     assert "- server: 1 / 1" in out
 
 
-async def test_a_merge_does_not_say_the_group_left_alone_was_folded():
+async def test_a_merge_does_not_say_the_group_left_alone_was_folded() -> None:
     report = _marked_report(_group("a"), _group("b", name_only=True), dry_run=False)
     out = await _dedupe_text(report, dry_run=False)
     assert out.startswith("Merged 1 duplicate(s) of 1 group(s) into 1 survivor(s); 2 duplicate group(s) among 10")
@@ -2302,20 +2303,20 @@ async def test_a_merge_does_not_say_the_group_left_alone_was_folded():
     assert out.index("Left alone, only the hostname matches") < out.index("host-b")
 
 
-async def test_a_merge_of_nothing_says_so():
+async def test_a_merge_of_nothing_says_so() -> None:
     out = await _dedupe_text(_marked_report(_group("b", name_only=True), dry_run=False), dry_run=False)
     assert out.startswith("Nothing was merged; 1 duplicate group(s)")
     assert "rescored" not in out and "keeps" not in out
 
 
-async def test_a_name_only_group_is_never_hidden_behind_the_larger_proven_ones():
+async def test_a_name_only_group_is_never_hidden_behind_the_larger_proven_ones() -> None:
     groups = [_group(f"p{i}", 4) for i in range(18)]
     out = await _dedupe_text(_marked_report(*groups, _group("small", name_only=True)), dry_run=True)
     assert "sample, largest groups first (15 of 18)" in out
     assert "largest groups first (1 of 1)" in out and "s-small" in out
 
 
-async def test_a_name_only_group_is_shown_whole_up_to_its_bound():
+async def test_a_name_only_group_is_shown_whole_up_to_its_bound() -> None:
     out = await _dedupe_text(_marked_report(_group("b", 8, name_only=True)), dry_run=True)
     assert all(f"d-b-{i}," in out for i in range(8))
     assert "NOT SHOWN" not in out
@@ -2324,7 +2325,7 @@ async def test_a_name_only_group_is_shown_whole_up_to_its_bound():
     assert "; 3 more NOT SHOWN, do not select this group" in out
 
 
-async def test_a_merge_lists_every_duplicate_it_folded_on_a_name_alone():
+async def test_a_merge_lists_every_duplicate_it_folded_on_a_name_alone() -> None:
     groups = [_group(f"n{i}", 30, name_only=True, selected=True) for i in range(22)]
     out = await _dedupe_text(
         _marked_report(*groups, dry_run=False), dry_run=False, survivor_ids=[f"s-n{i}" for i in range(22)]
@@ -2334,7 +2335,7 @@ async def test_a_merge_lists_every_duplicate_it_folded_on_a_name_alone():
     assert "NOT SHOWN" not in out
 
 
-async def test_one_survivor_of_a_proven_and_a_name_only_group_reports_both():
+async def test_one_survivor_of_a_proven_and_a_name_only_group_reports_both() -> None:
     named = _group("b", name_only=True, selected=True)
     named["survivor"] = _group("a")["survivor"]
     report = _marked_report(_group("a"), named, dry_run=False)
@@ -2344,14 +2345,14 @@ async def test_one_survivor_of_a_proven_and_a_name_only_group_reports_both():
     assert "its id also selects a proven group" in out
 
 
-async def test_the_survivor_another_selected_group_folds_is_not_counted_as_one():
+async def test_the_survivor_another_selected_group_folds_is_not_counted_as_one() -> None:
     named = _group("b", name_only=True, selected=True)
     named["duplicates"][0]["id"] = "s-a"
     out = await _dedupe_text(_marked_report(_group("a"), named), dry_run=True, survivor_ids=["s-a", "s-b"])
     assert "2 duplicate(s) of 2 group(s) into 1 survivor(s)" in out
 
 
-async def test_every_survivor_id_that_selected_nothing_is_named():
+async def test_every_survivor_id_that_selected_nothing_is_named() -> None:
     report = _marked_report(_group("a"), _group("c", selected=False))
     out = await _dedupe_text(report, dry_run=True, survivor_ids=["s-a", "gone-1", "gone-2"])
     assert "2 of the survivor_ids given selected nothing" in out
@@ -2373,14 +2374,16 @@ async def test_every_survivor_id_that_selected_nothing_is_named():
         ({"survivor_ids": [" s-a ", "s-a"]}, {"survivorIds": ["s-a"]}),
     ],
 )
-async def test_survivor_ids_is_sent_only_when_given_and_an_empty_list_is_given(dry_run, arguments, sent):
+async def test_survivor_ids_is_sent_only_when_given_and_an_empty_list_is_given(
+    dry_run: bool, arguments: dict[str, Any], sent: dict[str, Any]
+) -> None:
     manifest = _dedupe_manifest("dryRun", "survivorIds")
     _, calls = await _dedupe(_marked_report(), manifest, dry_run=dry_run, **arguments)
     assert [c["input"] for c in calls] == [{"dryRun": dry_run, **sent}]
 
 
 @pytest.mark.parametrize("value", ["", "s-a", [1], ["s-a", None], [" "], {}, False, 0])
-async def test_a_malformed_survivor_ids_is_refused_never_read_as_absent(value):
+async def test_a_malformed_survivor_ids_is_refused_never_read_as_absent(value: Any) -> None:
     manifest = _dedupe_manifest("dryRun", "survivorIds")
     result, calls = await _dedupe(_marked_report(), manifest, dry_run=False, survivor_ids=value)
     assert "survivor_ids must be a list" in result.content
@@ -2390,7 +2393,9 @@ async def test_a_malformed_survivor_ids_is_refused_never_read_as_absent(value):
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize("survivor_ids", [[], ["s-a"]])
 @pytest.mark.parametrize(("fields", "why"), [(None, "could not be read"), (("dryRun",), "does not list `survivorIds`")])
-async def test_survivor_ids_is_refused_unless_the_instance_is_known_to_apply_it(dry_run, survivor_ids, fields, why):
+async def test_survivor_ids_is_refused_unless_the_instance_is_known_to_apply_it(
+    dry_run: bool, survivor_ids: list[str], fields: tuple[str, ...] | None, why: str
+) -> None:
     manifest = _dedupe_manifest(*fields) if fields else None
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor, opencrq_manifest=manifest)
@@ -2403,17 +2408,30 @@ async def test_survivor_ids_is_refused_unless_the_instance_is_known_to_apply_it(
     assert calls == []
 
 
-async def test_the_default_dedupe_still_runs_without_a_manifest():
+@pytest.mark.parametrize(
+    "schema",
+    [None, {}, {"type": "object", "additionalProperties": True}, {"$ref": "https://example.com/schema"}],
+)
+def test_a_field_the_schema_does_not_spell_out_is_not_listed(schema: Any) -> None:
+    from app.integrations.providers.opencrq.input_contract import InputContract
+    from app.integrations.providers.opencrq.procedure_manifest import Manifest
+
+    manifest = Manifest("f" * 64, {DEDUPE_PROCEDURE: {"type": "mutation", "input": schema}})
+    assert not InputContract(manifest).lists(DEDUPE_PROCEDURE, "survivorIds")
+    assert not InputContract(manifest).lists("supportingAssets.other", "survivorIds")
+
+
+async def test_the_default_dedupe_still_runs_without_a_manifest() -> None:
     _, calls = await _dedupe(_marked_report(), None, dry_run=True)
     assert [c["input"] for c in calls] == [{"dryRun": True}]
 
 
-async def test_an_answer_that_ignored_survivor_ids_says_so():
+async def test_an_answer_that_ignored_survivor_ids_says_so() -> None:
     out = await _dedupe_text(_dedupe_report(2), dry_run=True, survivor_ids=["s-0"])
     assert "survivor_ids was NOT applied" in out
     assert "call again with dry_run false" not in out
 
 
-def test_a_misspelled_survivor_ids_is_an_argument_error():
+def test_a_misspelled_survivor_ids_is_an_argument_error() -> None:
     assert _schema_errors(DEDUPE, {"dry_run": False, "survivor_ids": ["s-a"]}) == []
     assert _schema_errors(DEDUPE, {"dry_run": False, "survivorIds": ["s-a"]})
