@@ -507,7 +507,12 @@ def fold_sightings(
 
 
 async def _open_at_source(
-    db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = (), named: SignalNames | None = None
+    db: AsyncSession,
+    organization_id: Any,
+    signals: list[Any],
+    products: Any = (),
+    named: SignalNames | None = None,
+    flaw: Any = None,
 ) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]], dict[str, datetime]]:
     """#6302: per asset key, the source whose finding behind a case signal is still open there.
 
@@ -540,7 +545,7 @@ async def _open_at_source(
     unsettled: set[str] = set()
     fixed: dict[str, datetime] = {}
     labels = [product for product, _fix in products]
-    for row, now in zip(rows, await current_findings(db, organization_id, rows, products), strict=True):
+    for row, now in zip(rows, await current_findings(db, organization_id, rows, products, flaw), strict=True):
         provider = str(row.source_provider or "")
         named_as = {k: getattr(row, k, None) for k in ("software_vendor", "software_product", "installed_version")}
         closed_at = None
@@ -640,7 +645,7 @@ async def decide_case(
 ) -> list[Verdict]:
     """The verdict of every member of a patch case (one per affected-asset row)."""
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_versions import patch_products
+    from app.services.ctem_case_versions import flaw_of_case, patch_products
 
     named = await _names_of(db, case, signals)
     rows = await read_case_rows(db, case, signals, named)
@@ -651,7 +656,12 @@ async def decide_case(
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals, named))
     open_at, settled, source_fixed = await _open_at_source(
-        db, getattr(case, "organization_id", None), signals, patch_products(case), named
+        db,
+        getattr(case, "organization_id", None),
+        signals,
+        patch_products(case),
+        named,
+        await flaw_of_case(db, case),
     )
     rows = fold_open_at_source(rows, open_at)
     moved = await _moved_past(db, case, signals, rows, named)

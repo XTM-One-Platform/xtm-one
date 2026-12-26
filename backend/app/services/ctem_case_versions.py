@@ -4188,22 +4188,40 @@ def stated_ranges(signals: Iterable[Any]) -> tuple[tuple[str, str], ...]:
 
 async def flaw_of_case(db: AsyncSession, case: Any) -> CaseFlaw:
     """What the versions of *case* are compared on beside its fixes (#6750): one read, never an OpenCTI call."""
-    kind, case_id = getattr(case, "remediation_kind", None), getattr(case, "id", None)
-    if kind != "patch" or case_id is None:
-        return CaseFlaw(upgrade=kind == "upgrade")
+    return (await flaws_of_cases(db, [case])).get(getattr(case, "id", None), NO_FLAW)
+
+
+async def flaws_of_cases(db: AsyncSession, cases: Iterable[Any]) -> dict[Any, CaseFlaw]:
+    """Per case id, :func:`flaw_of_case`: one read for all of the *cases*."""
     from app.models.ctem_signal import CtemSignal as S
 
+    kinds = {getattr(c, "id", None): getattr(c, "remediation_kind", None) for c in cases}
+    out = {case_id: CaseFlaw(upgrade=kind == "upgrade") for case_id, kind in kinds.items()}
+    patches = [case_id for case_id, kind in kinds.items() if kind == "patch" and case_id is not None]
+    if not patches:
+        return out
+    signals: dict[Any, list[Any]] = {}
     try:
         async with db.begin_nested():
             read = await db.execute(
-                select(S.subject_kind, S.subject_ref, S.subject_label, S.evidence, S.decision).where(
-                    S.case_id == case_id
+                select(S.case_id, S.subject_kind, S.subject_ref, S.subject_label, S.evidence, S.decision).where(
+                    S.case_id.in_(patches)
                 )
             )
-            return CaseFlaw(stated_ranges(read.all()))
-    except Exception:  # the case then reads its fixes alone
+            for row in read.all():
+                signals.setdefault(row.case_id, []).append(row)
+    except Exception:  # the cases then read their fixes alone
         logger.info("CTEM case affected ranges unavailable", exc_info=True)
+        return out
+    return {**out, **{case_id: CaseFlaw(stated_ranges(rows)) for case_id, rows in signals.items()}}
+
+
+def same_flaw(flaws: Iterable[CaseFlaw]) -> CaseFlaw:
+    """What the sources state for a finding on several cases: their ranges, none when one of them has none (pure)."""
+    known = list(flaws)
+    if not known or not all(f.ranges for f in known):
         return NO_FLAW
+    return CaseFlaw(tuple(dict.fromkeys(pair for f in known for pair in f.ranges)))
 
 
 async def _signal_evidences(db: AsyncSession, case: Any) -> list[Mapping[str, Any]] | None:

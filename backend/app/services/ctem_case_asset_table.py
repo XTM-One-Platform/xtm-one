@@ -1736,8 +1736,9 @@ async def _findings_of(
     organization_id: uuid.UUID,
     signals: list[tuple[str, str]],
     products: Iterable[tuple[str, str | list[str]]] = (),
+    flaw: Any = None,
 ) -> list[dict[str, Any]]:
-    return [finding for _pairs, finding in await findings_by_signal(db, organization_id, signals, products)]
+    return [finding for _pairs, finding in await findings_by_signal(db, organization_id, signals, products, flaw)]
 
 
 async def findings_by_signal(
@@ -1745,6 +1746,7 @@ async def findings_by_signal(
     organization_id: uuid.UUID,
     signals: list[tuple[str, str]],
     products: Iterable[tuple[str, str | list[str]]] = (),
+    flaw: Any = None,
 ) -> list[tuple[list[tuple[str, str]], dict[str, Any]]]:
     """The findings of *signals* (``(provider, source external id)`` pairs), each with the pairs that name it.
 
@@ -1772,7 +1774,7 @@ async def findings_by_signal(
             .all()
         )
     # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
-    current = await replaced.current_findings(db, organization_id, rows, list(products))
+    current = await replaced.current_findings(db, organization_id, rows, list(products), flaw)
     unique = list({id(c.row): c for c in current}.values())
     named_by: dict[int, list[tuple[str, str]]] = {}
     for row, c in zip(rows, current, strict=True):
@@ -1924,10 +1926,11 @@ async def read(
     findings: list[dict[str, Any]] = []
     accepted: list[str] = []
     findings_unread = False
+    flaw = await flaw_of_case(db, case)
     try:
         async with db.begin_nested():
             signals = await _signals_of(db, case.organization_id, case.id)
-            findings = await _findings_of(db, case.organization_id, signals, patch_products(case))
+            findings = await _findings_of(db, case.organization_id, signals, patch_products(case), flaw)
             await ctem_exposure_hold.flag_listed(db, case.organization_id, findings)
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table: findings unread for case %s", getattr(case, "id", None), exc_info=True)
@@ -1972,7 +1975,7 @@ async def read(
         now=datetime.now(UTC),
         remediation_kind=getattr(case, "remediation_kind", None),
         contacts=contacts,
-        flaw=await flaw_of_case(db, case),
+        flaw=flaw,
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}
