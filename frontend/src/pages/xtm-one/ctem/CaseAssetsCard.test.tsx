@@ -146,6 +146,15 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("d", "exposed"))).toBeNull();
   });
 
+  it("says the inventory lists no software on a device, never that no source reports the product (#6772)", () => {
+    const never = row("e", "no_data", { in_inventory: true, state_at: null, unread_reason: "no_software_listed" });
+    expect(shortReason(never)).toBe("No software listed (no data reason)");
+    expect(stateReason(never, (p) => p).key).toBe("The inventory lists no software on this device, so it cannot say whether the product is on it");
+    // The date a device went silent says more, and a device outside the inventory is said so first.
+    expect(noDataShort({ ...never, state_at: "2026-11-01T00:00:00Z" })).toBe("silent");
+    expect(noDataShort({ ...never, in_inventory: false })).toBe("not_in_inventory");
+  });
+
   it("explains each state from the row's own data", () => {
     expect(stateReason(row("a", "exposed"), provider)).toEqual({ key: "{source} reports it open", values: { source: "Microsoft Defender XDR" } });
     const otherOpen = row("b", "exposed", {

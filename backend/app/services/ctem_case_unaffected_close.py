@@ -16,7 +16,8 @@ way its page reads it and decides, rules only:
   the case's products on it (``product_not_seen``), under the fix map's names nor under
   the names the scope gate verified (:mod:`app.services.ctem_case_gate_products`, #6661),
   while its own signal reports no running version (#6264), or reads it on or above the
-  fix (``status`` ``fixed``);
+  fix (``status`` ``fixed``). An asset the inventory lists no software on is not such a
+  member (#6772): nothing was read there, so it is ``stale`` or exposed;
 - a member is ``stale`` when the inventory holds its asset, no product reading
   dates it, and no source has seen it for more than the organization's
   ``attack_surface.stale_after_days``, with no live record of the same device id
@@ -94,6 +95,8 @@ class Verdict:
     #: Whether the inventory reads every product of the case on the fix, and since when at the latest.
     on_fix: bool = False
     read_at: datetime | None = None
+    #: Exposed only because the inventory lists no software on it (#6772): unknown, not proven.
+    never_read: bool = False
     #: The other names the case gives it (#6688).
     aliases: tuple[str, ...] = ()
 
@@ -163,8 +166,10 @@ def member_verdict(
     limit = now - timedelta(days=stale_days)
     if unread and last is not None and last[1] < limit and asset_id not in set(live):
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
-    read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
-    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
+    never_read = unread and row.get("unread_reason") == "no_software_listed"
+    unknown = "no software listed in the inventory" if never_read else "version not read"
+    read = status or (f"version {signal_version} read by its signal" if signal_version else unknown)
+    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", never_read=never_read)
 
 
 def windows_gap(row: Mapping[str, Any]) -> bool:
@@ -392,6 +397,8 @@ async def read_case_rows(
         device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
     )
     case_assets.mark_inventory_rows(rows)
+    # #6772: nor is one the inventory lists no software on.
+    await versions.mark_software_known(db, case, answer)
     # #6264: a member whose own signal reports a running version is never set apart.
     versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
     if int(answer.get("more_assets") or 0):
