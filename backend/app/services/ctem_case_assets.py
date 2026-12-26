@@ -938,6 +938,8 @@ def fold_found(
     #6688: *devices* maps the device ids of the signals (``SourceIssue.device_id``) to the ``(id, name)`` of their
     inventory asset. A signal about a device it holds is about that asset, whatever its names match; one whose id it
     does not hold keeps an ambiguous name as it is. ``None``: the ids were not read, names alone decide.
+
+    #6773: an asset found by a name it does not show any more keeps its id too, on every issue of its case that names it.
     """
     certain = {n: hits[0] for n, hits in found.items() if len(hits) == 1}
     ambiguous = {n: hits for n, hits in found.items() if len(hits) > 1}
@@ -954,21 +956,21 @@ def fold_found(
         return 0
     scopes = {m: ("",) if cases is None else tuple(cases.get(m) or (m,)) for m in issues}
     settled = _settled_by_case(issues, scopes, certain, ambiguous, pins, unknown) if ambiguous else {}
-    labels = _labels_by_case(issues, scopes, certain, ambiguous, settled, pins, unknown) if pins else {}
+    hits: dict[str, dict[str, tuple[str, str]]] = {}
+    for member_id, issue in issues.items():
+        first, *others = ({} if member_id in unknown else settled.get(s, {}) for s in scopes[member_id])
+        # A member of several cases folds one way: only a name every one of them settles alike.
+        own = {n: hit for n, hit in first.items() if all(o.get(n) == hit for o in others)} if first else {}
+        hits[member_id] = {n: hit for n in _names_of(issue) if (hit := own.get(n) or certain.get(n)) is not None}
+    labels = _labels_by_case(issues, scopes, hits, ambiguous, pins)
     changed = 0
     for member_id, issue in list(issues.items()):
         named = _named_in(labels, scopes[member_id])
         if member_id in pins:
             folded = _fold_pinned(issue, pins[member_id], found, named)
         else:
-            first, *others = ({} if member_id in unknown else settled.get(s, {}) for s in scopes[member_id])
-            # A member of several cases folds one way: only a name every one of them settles alike.
-            own = {n: hit for n, hit in first.items() if all(o.get(n) == hit for o in others)}
-            hits: Mapping[str, tuple[str, str]] = ChainMap(own, certain) if own else certain
-            again = {n: (hit[0], named[hit[0]]) for n in _names_of(issue) if (hit := hits.get(n)) and hit[0] in named}
-            if again:
-                hits = ChainMap(again, dict(hits))
-            folded = fold_issue(issue, hits, None if member_id in unknown else ambiguous)
+            again = {n: (hit[0], named[hit[0]]) for n, hit in hits[member_id].items() if hit[0] in named}
+            folded = fold_issue(issue, {**hits[member_id], **again}, None if member_id in unknown else ambiguous)
             if again:
                 folded = _with_asset_ids(folded, {label: asset_id for asset_id, label in again.values()})
         if folded is not issue:
@@ -1030,42 +1032,59 @@ def _named_in(labels: Mapping[str, Mapping[str, str]], scopes: Sequence[str]) ->
 def _labels_by_case(
     issues: Mapping[str, Any],
     scopes: Mapping[str, Sequence[str]],
-    certain: Mapping[str, tuple[str, str]],
+    hits: Mapping[str, Mapping[str, tuple[str, str]]],
     ambiguous: Mapping[str, list[tuple[str, str]]],
-    settled: Mapping[str, Mapping[str, tuple[str, str]]],
     pins: Mapping[str, tuple[str, str]],
-    unknown: Collection[str],
 ) -> dict[str, dict[str, str]]:
-    """Per case, the name of each asset a device id decided or that shares one's name (#6688, pure)."""
+    """Per case, the name of each asset it decided or that shares one's name (#6688, pure).
+
+    A device id (*pins*) decides an asset, and so does a name that leads to it alone and is not the one it shows (a
+    computer renamed since, #6773): looked up again by the name it shows, it could be another one's. *hits* are the
+    assets the names of each member lead to.
+    """
     from app.services.ctem_case_signal_devices import label_assets
 
     given: dict[str, dict[str, tuple[str, list[str]]]] = {}
     by_name: dict[str, dict[str, str]] = {}
     apart: dict[str, set[str]] = {}
-    pinned: dict[str, set[str]] = {}
+    decided: dict[str, set[str]] = {}
     for member_id, asset in pins.items():
         for scope in scopes[member_id]:
-            pinned.setdefault(scope, set()).add(asset[0])
+            decided.setdefault(scope, set()).add(asset[0])
             given.setdefault(scope, {}).setdefault(asset[0], (asset[1], []))[1].extend(_names_of(issues[member_id]))
     for member_id, issue in issues.items():
         if member_id in pins:
             continue
+        known = hits[member_id]
         for scope in scopes[member_id]:
-            if scope not in pinned:
-                continue
-            for name in (str(n or "").strip() for n in issue.assets):
-                hit = certain.get(name) or (None if member_id in unknown else settled.get(scope, {}).get(name))
-                if hit is not None:
+            for name in _names_of(issue):
+                if (hit := known.get(name)) is not None:
                     by_name.setdefault(scope, {})[hit[0]] = hit[1]
+                    if asset_key(name) != asset_key(hit[1]):
+                        decided.setdefault(scope, set()).add(hit[0])
                 elif name in ambiguous:
                     apart.setdefault(scope, set()).add(asset_key(name))
     out: dict[str, dict[str, str]] = {}
-    for scope, held in given.items():
-        assets: dict[str, tuple[str, Sequence[str]]] = dict(held)
+    for scope, ids in decided.items():
+        assets: dict[str, tuple[str, Sequence[str]]] = dict(given.get(scope, {}))
         assets.update({i: (name, ()) for i, name in by_name.get(scope, {}).items()})
-        labels = label_assets(assets, pinned=pinned[scope], apart=apart.get(scope, ()))
-        out[scope] = {i: label for i, label in labels.items() if i in held or label != assets[i][0]}
-    return out
+        labels = label_assets(assets, pinned=ids, apart=apart.get(scope, ()))
+        out[scope] = {i: label for i, label in labels.items() if i in ids or label != assets[i][0]}
+    return _one_label(out, {tuple(s) for s in scopes.values() if len(s) > 1})
+
+
+def _one_label(labels: dict[str, dict[str, str]], linked: Collection[tuple[str, ...]]) -> dict[str, dict[str, str]]:
+    """*labels* with one name per asset over the cases a member links: it folds one way in all of them (#6773, pure)."""
+    moved = bool(labels)
+    while moved:
+        moved = False
+        for scopes in linked:
+            longest = _named_in(labels, scopes)
+            for scope in scopes:
+                if longest and labels.get(scope, {}) != longest:
+                    labels[scope] = dict(longest)
+                    moved = True
+    return labels
 
 
 def _settled_by_case(
