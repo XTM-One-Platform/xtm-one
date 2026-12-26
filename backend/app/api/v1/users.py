@@ -2087,40 +2087,16 @@ async def update_user_quotas(
     after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
 ):
     """Set user-level quota overrides (admin only)."""
-    from app.services.quota import (
-        get_xtm_agentic_ceilings,
-        invalidate_quota_cache,
-        normalize_override_for_write,
-    )
+    from app.services.quota import apply_quota_override, invalidate_quota_cache
 
     target = await db.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # An emptied type inherits and is dropped; Unlimited is stored explicitly.
-    cfg = normalize_override_for_write(body.quota_config)
-    if cfg:
-        from app.core.config import settings as app_settings
-
-        if app_settings.is_xtm_one:
-            cfg.pop("llm_proxy", None)
-
-        agentic = cfg.get("agentic")
-        if agentic and isinstance(agentic, dict):
-            agentic_default = agentic.get("default")
-            agentic_period = agentic.get("period", "monthly")
-            if agentic_default is not None:
-                ceilings = await get_xtm_agentic_ceilings(db)
-                if ceilings:
-                    ceiling = ceilings.get(agentic_period)
-                    if ceiling is not None and agentic_default > ceiling:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"Agentic execution quota cannot exceed license limit ({ceiling}/{agentic_period})",
-                        )
-
-    target.quota_config = cfg if cfg else None
-    await db.flush()
+    try:
+        await apply_quota_override(db, target, body.quota_config)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     # Once the change has committed: dropped before, a quota check landing in
     # between re-caches the old override for the cache's whole TTL.
     after_commit.add(invalidate_quota_cache, user_id)

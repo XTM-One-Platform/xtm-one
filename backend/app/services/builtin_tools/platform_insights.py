@@ -654,14 +654,17 @@ def build_platform_insights_tools(
     # admin-gated at every call.
     from .platform_admin import build_platform_admin_tools
     from .platform_admin_credentials import build_platform_admin_credential_tools
+    from .platform_admin_people import build_platform_admin_people_tools
 
     admin_definitions, admin_handlers = build_platform_admin_tools(
         user_id, assignment_run_id=assignment_run_id, conversation_id=conversation_id
     )
     credential_definitions, credential_handlers = build_platform_admin_credential_tools(user_id)
+    people_definitions, people_handlers = build_platform_admin_people_tools(user_id)
     definitions.extend(admin_definitions)
     definitions.extend(credential_definitions)
-    admin_handlers = {**admin_handlers, **credential_handlers}
+    definitions.extend(people_definitions)
+    admin_handlers = {**admin_handlers, **credential_handlers, **people_handlers}
 
     executor = CallableToolExecutor()
     for admin_name, admin_handler in admin_handlers.items():

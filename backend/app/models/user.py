@@ -47,9 +47,12 @@ class User(Base):
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)  # e.g. "CEO", "CTO"
     # The department the identity source reports: the SSO attribute
     # named in ``PlatformSettings.department_settings``, refreshed at every
-    # sign-in, or an administrator import. The first link of the department
+    # sign-in, or an administrator import. A link of the department
     # resolution chain (``services/departments.py``).
     directory_department: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The department an administrator set on the person (#6669): it decides
+    # before the chain. No foreign key: a department deleted since is ignored.
+    main_department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, default=None)
     timezone: Mapped[str | None] = mapped_column(String(100), nullable=True)  # IANA tz, e.g. "America/New_York"
     theme: Mapped[str | None] = mapped_column(String(20), nullable=True)  # "dark" (default/NULL) or "light"
     # UI language override. "auto" (default) inherits the platform language
