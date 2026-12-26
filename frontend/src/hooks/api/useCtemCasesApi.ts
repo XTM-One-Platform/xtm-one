@@ -277,6 +277,8 @@ export interface CtemCaseVisibleIssue {
   cvss_source?: "opencti" | "advisory";
   epss?: number | null;
   kev?: boolean;
+  /** A signal: every CVE it names that is in the KEV catalog. Its `cve` is only the first it names. */
+  kev_cves?: string[];
   assets?: string[];
   /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
   assets_not_in_inventory?: string[];
@@ -878,7 +880,7 @@ export interface CtemCaseAssetRow {
   cvss_version: string | null;
   epss: number | null;
   kev: boolean;
-  /** false: no affected product runs on it (shown behind "Show assets not affected"). */
+  /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
   /** The caller cannot see the issue behind this row: its name only. */

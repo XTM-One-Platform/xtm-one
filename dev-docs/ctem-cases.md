@@ -1954,8 +1954,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `validation_only_count` (translated; `count_note` is for agents).
 - The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
   #6693) take the larger of `kev_count` and the distinct CVEs of the visible
-  open KEV issues, never the number of issues; a KEV issue with no CVE counts
-  for one.
+  open KEV issues (`kev_cves` when the issue has them, else its `cve`), never
+  the number of issues; a KEV issue with no CVE counts for one.
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,

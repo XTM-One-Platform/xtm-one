@@ -370,6 +370,12 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
       expect(caseWhyNowReasons(kase({ kev_count, primary_asset_count: 0, issues: twoCves }), NOW)).toContain("exploited");
     }
     expect(kev({ kev_count: 5, issues: twoCves })).toBe(5);
+    // A signal names its exploited CVEs in `kev_cves`; its `cve` is only the first it names.
+    const signals = [
+      { ...issue("s1", "CVE-2026-8"), kev_cves: ["CVE-2026-1", "CVE-2026-2"] },
+      { ...issue("s2", "CVE-2026-9"), kev_cves: ["CVE-2026-2"] },
+    ];
+    expect(kev({ kev_count: null, issues: signals })).toBe(2);
     expect(kev({ kev_count: null, issues: [issue("v1", null), issue("v2", null)] })).toBe(1);
     expect(kev({ kev_count: null, aggregates_restricted: true, issues: twoCves })).toBeUndefined();
   });

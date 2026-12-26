@@ -83,7 +83,8 @@ function visibleOpenIssues(kase: Pick<WhyCase, "issues">): CtemCaseVisibleIssue[
 function caseKevCount(kase: Pick<WhyCase, "kev_count" | "aggregates_restricted" | "issues">): number {
   if (kase.aggregates_restricted === true) return 0;
   const listed = visibleOpenIssues(kase).filter((issue) => issue.kev === true);
-  const cves = new Set(listed.map((issue) => (issue.cve ?? "").trim().toUpperCase()).filter(Boolean));
+  // A signal's `cve` is the first CVE it names, exploited or not: its `kev_cves` name the exploited ones.
+  const cves = new Set(listed.flatMap((issue) => (issue.kev_cves?.length ? issue.kev_cves : [issue.cve ?? ""])).map((cve) => cve.trim().toUpperCase()).filter(Boolean));
   return Math.max(kase.kev_count ?? 0, cves.size, listed.length > 0 ? 1 : 0);
 }
 
