@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import random
 import re
-from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
@@ -141,7 +140,7 @@ def _inventory(seed: int, products: int, stack: int) -> tuple[list[pa.Reacher], 
 def test_labels_match_a_full_scan_on_a_random_inventory() -> None:
     reachers, stack = _inventory(7, 40, 400)
     index = pa.PrimaryAssetIndex(loaded=True, reachers=reachers)
-    scope = funnel_scope(profile=SimpleNamespace(primary_assets=[]), index=index, stack=stack, today=date(2026, 11, 25))
+    scope = funnel_scope(profile=SimpleNamespace(primary_assets=[]), index=index, stack=stack)
     products = {p for r in reachers for p in r.products.values()}
     expected = [
         e["label"]
@@ -177,7 +176,7 @@ def test_funnel_scope_on_a_large_inventory_stays_within_budget(monkeypatch: pyte
         return real(*args, **kwargs)
 
     monkeypatch.setattr(pa, "product_matches", counted)
-    scope = funnel_scope(profile=SimpleNamespace(primary_assets=[]), index=index, stack=stack, today=date(2026, 11, 25))
+    scope = funnel_scope(profile=SimpleNamespace(primary_assets=[]), index=index, stack=stack)
     assert scope["business"]["configured"] is True
     labels = {p for r in reachers for p in r.products.values()}
     full_scan = len(labels) * len({e["product"] for e in stack})
