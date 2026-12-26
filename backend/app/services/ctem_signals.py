@@ -1579,6 +1579,21 @@ async def signal_case_state(db: AsyncSession, signal: CtemSignal) -> str | None:
     return CASE_STATE_OPEN if state in OPEN_STATES else CASE_STATE_CLOSED
 
 
+async def page_case_states(db: AsyncSession, page: list[CtemSignal]) -> dict[uuid.UUID, str]:
+    """``open`` or ``closed`` per case the signals of a page are in, by :func:`signal_case_state`'s rule (#6741).
+
+    One read for the whole page, none when no signal of it is in a case.
+    """
+    ids = {signal.case_id for signal in page if signal.case_id is not None}
+    if not ids:
+        return {}
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    found = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(ids), CtemCase.state.in_(OPEN_STATES)))
+    still_open = set(found.scalars())
+    return {case_id: CASE_STATE_OPEN if case_id in still_open else CASE_STATE_CLOSED for case_id in ids}
+
+
 #: The loop stage (``frontend/src/pages/xtm-one/ctem/loop/loop-stages.ts``) an open case status waits at (#4447).
 CASE_STATE_STAGE: dict[str, str] = {
     "new": "prioritize",
@@ -1883,7 +1898,7 @@ async def list_signals(
         ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
         # #4241 (UX r1 B1 on #4262): the row says whether its case is still open, so a closed case's
         # signal reads "Case closed", never "Case opened".
-        columns = _COMPACT_SUMMARY if bulk else {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        columns = {**(_COMPACT_SUMMARY if bulk else _ROW_SUMMARY), "case_state": _case_state_column()}
         shape = to_compact if bulk else to_row_dict
         summary = [expression.label(name) for name, expression in columns.items()]
         statement = (
@@ -2600,7 +2615,8 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     }
 
 
-#: #4225: the top-level keys of :func:`to_dict`, the ``fields`` a list may keep.
+#: #4225: the ``fields`` a full list may keep: the top-level keys of :func:`to_dict`, and the
+#: ``case_state`` the agent tool adds to each row (#6741).
 SIGNAL_KEYS: tuple[str, ...] = (
     "id",
     "trigger_path",
@@ -2620,6 +2636,7 @@ SIGNAL_KEYS: tuple[str, ...] = (
     "recorded_via",
     "recorded_by",
     "created_at",
+    "case_state",
 )
 #: #4225: the keys of :func:`to_compact`, one short row per signal for a bulk read.
 COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
@@ -2628,6 +2645,7 @@ COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
     "state",
     "decision",
     "case_id",
+    "case_state",
     "subject_label",
     "last_seen_at",
     "seen_count",
@@ -2721,7 +2739,8 @@ def _compact_software(summary: dict[str, Any]) -> dict[str, Any] | None:
 def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     """One short row of a signal (#4225): the short decision, the routing facts and the first software.
 
-    *summary* holds the values of :data:`_COMPACT_SUMMARY`; the evidence and the whole decision never
+    *summary* holds the values of :data:`_COMPACT_SUMMARY` and ``case_state`` (#6741: ``open`` or ``closed``
+    by the state of the signal's case, ``None`` in no case); the evidence and the whole decision never
     travel (``inputs``, the ``reconcile`` lists, ``scope``): they are read with ``signal_id``.
     """
     return {
@@ -2730,6 +2749,7 @@ def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "state": signal.state,
         "decision": _compact_decision(summary),
         "case_id": str(signal.case_id) if signal.case_id else None,
+        "case_state": summary.get("case_state"),
         "subject_label": signal.subject_label,
         "last_seen_at": _iso(signal.last_seen_at),
         "seen_count": signal.seen_count,

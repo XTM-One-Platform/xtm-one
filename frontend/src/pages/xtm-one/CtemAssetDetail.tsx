@@ -367,7 +367,7 @@ export default function CtemAssetDetail() {
 
       {data && <AssetOverviewCard asset={data} />}
 
-      {data && <ScopedOpenCasesSection scope={{ asset: data.name }} emptyLabel={t_i18n("No open case on this asset.")} />}
+      {data && <ScopedOpenCasesSection scope={{ assetId: data.id }} emptyLabel={t_i18n("No open case on this asset.")} />}
 
       <ScopedFindingsSection scope="assets" id={id} emptyLabel={t_i18n("No finding on this asset.")} />
 

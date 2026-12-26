@@ -1435,6 +1435,24 @@ async def test_fields_keep_only_the_named_keys_and_an_unknown_one_is_refused_wit
     assert compact_refused.endswith(f"valid fields: {', '.join(COMPACT_SIGNAL_KEYS)}.")
 
 
+@pytest.mark.parametrize("tool", ["list_ctem_signals", "count_ctem_signals"])
+def test_the_state_filter_of_a_signal_tool_takes_every_state_the_counts_name(tool: str) -> None:
+    """#6741: a state an agent reads in ``counts`` is a state it can ask for; an unknown one is refused."""
+    from app.services.builtin_tools.ctem_admin import build_ctem_admin_tools
+    from app.tools.agent_loop import validate_tool_arguments
+
+    defs = [*build_ctem_signal_tools(user_id=ALICE)[0], *build_ctem_admin_tools(user_id=ALICE)[0]]
+    (schema,) = [d.input_schema for d in defs if d.name == tool]
+    accepted = schema["properties"]["state"]["enum"]
+    # The counts' own keys, never the stage views of the page: count_signals refuses those.
+    assert set(accepted) == set(signals._empty_state_counts())
+    for state in accepted:
+        assert validate_tool_arguments(tool, {"state": state}, schema) is None
+    refused = validate_tool_arguments(tool, {"state": "nope"}, schema)
+    assert refused is not None and "'nope' is not one of" in refused
+    assert all(f"'{state}'" in refused for state in accepted)
+
+
 async def test_the_default_and_signal_id_reads_keep_the_full_shape(tools):
     """#4225: no new argument, no change; a signal_id read ignores compact and fields."""
     from app.services.ctem_signals import SIGNAL_KEYS
