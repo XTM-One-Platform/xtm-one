@@ -21221,6 +21221,7 @@
   "Version source: read by the analyst (see Exposure)": "Version source: read by the analyst (see Exposure)",
   "Not in the inventory": "Not in the inventory",
   "Several matches": "Several matches",
+  "Several matches (short reason)": "several matches",
   "Other name": "Other name",
   "{previous}, {next}": "{previous}, {next}",
   "Product not seen on this asset": "Product not seen on this asset",

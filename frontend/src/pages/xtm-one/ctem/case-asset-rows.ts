@@ -404,7 +404,7 @@ const TO_CHECK_SHORT = {
 
 /** The short reason a "No data" badge carries beside it (#6338: "No data" never stands alone), or a row whose name several assets carry (#6705). @i18n-keys */
 export const NO_DATA_SHORT = {
-  several_assets: "Several matches",
+  several_assets: "Several matches (short reason)",
   not_in_inventory: "Not in inventory (no data reason)",
   silent: "Silent (no data reason)",
   // #6772: the inventory holds the device without any software, so a product missing from it proves nothing.

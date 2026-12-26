@@ -150,7 +150,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     const several = { ambiguous: true, inventory_matches: 3, in_inventory: false, asset_id: null, sources: [] };
     const says = { key: expect.stringContaining("inventory assets carry this name"), values: { count: 3 } };
     for (const r of [row("e", "no_data", several), row("f", "exposed", { ...several, version_status: "below_fixed" })]) {
-      expect(shortReason(r)).toBe("Several matches");
+      expect(shortReason(r)).toBe("Several matches (short reason)");
       expect(stateReason(r, (p) => p)).toEqual(says);
     }
     expect(shortReason(row("g", "fixed", { ...several, version_status: "fixed" }))).toBeNull();
