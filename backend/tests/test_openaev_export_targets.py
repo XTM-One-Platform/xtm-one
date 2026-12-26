@@ -14,6 +14,7 @@ import zipfile
 
 import pytest
 
+from app.integrations.providers.openaev.export_archive import ExportArchiveError
 from app.integrations.providers.openaev.export_targets import (
     EXAMPLE_HOST,
     EXAMPLE_IPV4,
@@ -21,7 +22,6 @@ from app.integrations.providers.openaev.export_targets import (
     EXAMPLE_SENDER,
     TARGET_FIELDS,
     URL_FIELDS,
-    ExportNeutraliseError,
     host_is_allowed,
     neutralise_export,
     neutralise_scenario,
@@ -277,7 +277,7 @@ def test_a_step_without_a_target_keeps_its_exact_text():
     ],
 )
 def test_a_part_that_cannot_be_read_refuses_the_export(broken):
-    with pytest.raises(ExportNeutraliseError):
+    with pytest.raises(ExportArchiveError):
         neutralise_export(_archive(broken))
 
 
@@ -521,7 +521,7 @@ def test_archive_with_nothing_to_neutralise_is_returned_as_is():
     [b"PK\x03\x04-not-a-zip", b"{}"],
 )
 def test_unreadable_export_is_refused(data):
-    with pytest.raises(ExportNeutraliseError):
+    with pytest.raises(ExportArchiveError):
         neutralise_export(data)
 
 
@@ -530,5 +530,5 @@ def test_archive_without_a_scenario_member_is_refused():
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("a.json", "{}")
         archive.writestr("b.json", "{}")
-    with pytest.raises(ExportNeutraliseError):
+    with pytest.raises(ExportArchiveError):
         neutralise_export(out.getvalue())
