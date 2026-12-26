@@ -33,7 +33,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
@@ -50,6 +50,7 @@ from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
+from app.services.ctem_case_assets import asset_key
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
 from app.services.ctem_fixed_version import product_fixes
@@ -289,6 +290,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["scope_kinds"] = list(issue.scope_kinds)
     out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
     out["asset_aliases"] = [[name, list(aliases)] for name, aliases in issue.asset_aliases]
+    out["asset_ids"] = [list(pair) for pair in issue.asset_ids]
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -305,6 +307,11 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["asset_aliases"] = tuple(
         (str(pair[0]), tuple(str(a) for a in pair[1] or ()))
         for pair in data.get("asset_aliases") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
+    data["asset_ids"] = tuple(
+        (str(pair[0]), str(pair[1]))
+        for pair in data.get("asset_ids") or ()
         if isinstance(pair, list | tuple) and len(pair) == 2
     )
     seen = data.get("first_seen_at")
@@ -1417,6 +1424,8 @@ def _visible_issue(
             # #4295: the other names of each inventory asset, folded to its one row.
             if issue.asset_aliases:
                 out["asset_aliases"] = _aliases_json(issue)
+            if issue.asset_ids:
+                out["asset_ids"] = dict(issue.asset_ids)
             # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
             if issue.assets_not_in_inventory:
                 out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
@@ -1451,6 +1460,7 @@ def _visible_issue(
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
         **({"asset_aliases": _aliases_json(issue)} if issue.asset_aliases else {}),
+        **({"asset_ids": dict(issue.asset_ids)} if issue.asset_ids else {}),
         "primary_assets": list(issue.primary_assets),
         # #2396: each primary asset with its link basis, proven (manual or OpenCRQ link) or inferred.
         "primary_asset_links": primary_asset_links(issue),
@@ -3086,7 +3096,7 @@ def list_for_viewer(
     limit: int = 50,
     offset: int = 0,
     owner_group_ids: Iterable[str] = (),
-    asset_names: Iterable[str] | None = None,
+    assets: Iterable[tuple[str, str]] | None = None,
     open_only: bool = False,
     owner_group_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -3094,7 +3104,7 @@ def list_for_viewer(
 
     A case with no issue visible to the viewer is in neither: a count is data.
     *asset* keeps the cases one of whose issues the viewer sees names that asset
-    (case-insensitive), the counts included: the cases on one asset.
+    (case-insensitive), the counts included: the cases on every asset of that name.
     *primary_asset* keeps the cases one of whose visible issues reaches that
     primary asset (#1980 S2): the primary asset page's cases.
     *signal_type* keeps the cases one of whose visible signals has one of those
@@ -3103,16 +3113,18 @@ def list_for_viewer(
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
     *owner_group_id* keeps the cases that team owns (#5271).
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
-    *asset_names* (#5204) keeps the cases one of whose visible issues names one of those assets: the cases of
-    an asset group, each case once, the counts included. *open_only* keeps every case not resolved; like
+    *assets*, the ``(id, name)`` of inventory assets, keeps the cases one of whose visible issues is about one of
+    them (:func:`about_assets`): the cases of one asset (#6688) or of an asset group (#5204), each case once, the
+    counts included. *open_only* keeps every case not resolved; like
     *state* it narrows the page, not the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
         cases = [(c, members) for c, members in cases if names_asset(members, view, asset)]
-    if asset_names is not None:
-        wanted = {" ".join(str(n).split()).casefold() for n in asset_names if str(n).strip()}
-        cases = [(c, members) for c, members in cases if names_any_asset(members, view, wanted)]
+    if assets is not None:
+        wanted = dict(assets)
+        named = {asset_key(n) for n in wanted.values()} - {""}
+        cases = [(c, members) for c, members in cases if about_assets(members, view, wanted.keys(), named)]
     if primary_asset and primary_asset.strip():
         cases = [(c, members) for c, members in cases if reaches_primary_asset(members, view, primary_asset)]
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
@@ -3205,22 +3217,36 @@ def list_visibility(cases: list[tuple[CtemCase, list[CtemCaseIssue]]], view: Vie
 
 
 def names_asset(rows: list[CtemCaseIssue], view: ViewerView, asset: str) -> bool:
-    """Whether an issue of the case this viewer sees names *asset* (case-insensitive, spaces folded)."""
-    wanted = " ".join(asset.split()).casefold()
+    """Whether an issue of the case this viewer sees names *asset* (case-insensitive, spaces folded).
+
+    A name says no more than itself: it answers for every device that has it, whatever the case adds to tell
+    two of them apart (#6688).
+    """
+    from app.services.ctem_case_signal_devices import plain_name
+
+    wanted = asset_key(asset)
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
-        if issue is not None and any(" ".join(a.split()).casefold() == wanted for a in issue.assets):
+        if issue is None:
+            continue
+        held = dict(issue.asset_ids)
+        if any(wanted in (asset_key(n), asset_key(plain_name(n, held.get(n, "")))) for n in issue.assets):
             return True
     return False
 
 
-def names_any_asset(rows: list[CtemCaseIssue], view: ViewerView, wanted: set[str]) -> bool:
-    """Whether an issue of the case this viewer sees names one of *wanted* (folded names, #5204)."""
-    if not wanted:
-        return False
+def about_assets(rows: list[CtemCaseIssue], view: ViewerView, ids: Collection[str], names: Collection[str]) -> bool:
+    """Whether an issue of the case this viewer sees is about one of the inventory assets *ids* (#5204, #6688).
+
+    An asset the issue holds by id is compared by id alone, so a device never lists the case of another one of its
+    name. One it only names is compared with *names*, the folded names of those assets.
+    """
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
-        if issue is not None and any(" ".join(a.split()).casefold() in wanted for a in issue.assets):
+        if issue is None:
+            continue
+        held = dict(issue.asset_ids)
+        if any(held[n] in ids if n in held else asset_key(n) in names for n in issue.assets):
             return True
     return False
 

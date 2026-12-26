@@ -70,7 +70,12 @@ def asset_ids(asset: Mapping[str, Any]) -> list[str]:
 
 
 def _asset_names(asset: Mapping[str, Any]) -> list[str]:
-    return [str(n) for n in (asset.get("name"), *(asset.get("aliases") or ()), asset.get("matched")) if n]
+    """Every name a case asset row answers to, the one it shares with another device of the case included (#6688)."""
+    from app.services.ctem_case_signal_devices import plain_name
+
+    name = str(asset.get("name") or "")
+    shared = plain_name(name, str(asset.get("asset_id") or ""))
+    return [str(n) for n in (name, shared, *(asset.get("aliases") or ()), asset.get("matched")) if n]
 
 
 #: A target written as an id (a UUID, a hex machine id), never a host name.

@@ -119,13 +119,13 @@ describe("the case list hooks", () => {
     await waitFor(() => expect(result.current.data?.cases).toHaveLength(TOTAL));
   });
 
-  it("useCtemCasesForAsset reads one server page of the asset's open cases (#5204)", async () => {
+  it("useCtemCasesForAsset reads one server page of the asset's open cases, by its id (#5204, #6688)", async () => {
     get.mockImplementation(serve as never);
     const page = { offset: 25, limit: 25, sort: "priority", order: "desc" as const };
-    const { result } = renderHook(() => useCtemCasesForAsset({ asset: "web-01" }, page), { wrapper: withProviders(testQueryClient()) });
+    const { result } = renderHook(() => useCtemCasesForAsset({ assetId: "a-1" }, page), { wrapper: withProviders(testQueryClient()) });
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=25&open_only=true&asset=web-01&sort=priority&order=desc");
+    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=25&open_only=true&asset_id=a-1&sort=priority&order=desc");
   });
 
   it("useCtemCasesForAsset reads an asset group's open cases by id, searched (#5204)", async () => {

@@ -117,6 +117,8 @@ _STATE_RANK = {s: i for i, s in enumerate(STATES)}
 
 def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
     return {
+        #: What tells the row from every other one of the table (#6688), set by :func:`fold`.
+        "key": "",
         "name": name,
         "asset_id": asset_id,
         "in_inventory": asset_id is not None,
@@ -1073,7 +1075,8 @@ def fold(
     *affected* is the inventory read of the case (``ctem_case_versions.assets_for_case`` after its
     patch-case passes); *findings* are the case's findings as :func:`exposure_findings.with_asset`
     renders them. A finding joins the row of its inventory asset, else the row of the affected asset
-    of the same name (or alias), else a row of its own named by its asset key. A host known only by a
+    of the same name (or alias), else a row of its own named by its asset key. #6688: a finding on an inventory
+    asset never joins, by its name, the row of another asset nor one several assets may stand for. A host known only by a
     raw device id is never a row: it is counted in ``ids_only``.
 
     #6338: *products* (``(product, fix)``, :func:`case_products`) split each row per product: a finding of
@@ -1196,6 +1199,8 @@ def fold(
         asset_id = finding.get("asset_id")
         name = str(finding.get("asset_name") or finding.get("asset_key") or "").strip()
         found: str | None = f"id:{asset_id}" if asset_id and f"id:{asset_id}" in rows else by_name.get(_key(name))
+        if asset_id and found and found != f"id:{asset_id}" and (rows[found]["asset_id"] or rows[found]["ambiguous"]):
+            found = None
         if found is None and asset_id:
             found = f"id:{asset_id}"
         if found is None:
@@ -1257,6 +1262,7 @@ def fold(
                 source["state"] = "open" if source["state"] == "listed" else source["state"]
     case_total = sum(1 for r in rows.values() if not r["joined"]) + ids_count + not_listed
     for key, row in rows.items():
+        row["key"] = key
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
         # #6338: a member the inventory holds no reading of, but whose source names the version it runs
@@ -1578,15 +1584,17 @@ def known_fix(case: Any) -> str | None:
     return None
 
 
-async def _accepted_assets_of(db: AsyncSession, case: Any, names: Iterable[str]) -> list[str]:
+async def _accepted_assets_of(
+    db: AsyncSession, case: Any, names: Iterable[str], assets: Mapping[str, str] | None = None
+) -> list[str]:
     """The devices a person accepted as a risk for this case's CVE (#6338, #6703), by name.
 
     A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
-    named. *names* are the devices the table lists.
+    named. *names* are the devices the table lists, *assets* the inventory asset of those the case settled.
     """
     from app.services.ctem_accepted_device import accepted_names
 
-    return await accepted_names(db, case, names, now=datetime.now(UTC))
+    return await accepted_names(db, case, names, now=datetime.now(UTC), assets=assets)
 
 
 #: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
@@ -1679,9 +1687,10 @@ async def read(
         findings_unread = True
     try:
         async with db.begin_nested():
-            listed = [a.get("name") for a in (affected or {}).get("assets") or [] if isinstance(a, Mapping)]
-            listed += [f.get("asset_name") for f in findings]
-            accepted = await _accepted_assets_of(db, case, [n for n in listed if isinstance(n, str)])
+            members = [a for a in (affected or {}).get("assets") or [] if isinstance(a, Mapping)]
+            listed = [a.get("name") for a in members] + [f.get("asset_name") for f in findings]
+            settled = {str(a["name"]): str(a["asset_id"]) for a in members if a.get("name") and a.get("asset_id")}
+            accepted = await _accepted_assets_of(db, case, [n for n in listed if isinstance(n, str)], settled)
     except Exception:  # an unread acceptance never hides a row: it shows its own state
         logger.info("CTEM case asset table: accepted devices unread for case %s", getattr(case, "id", None))
     if _names_a_reference(findings, accepted):

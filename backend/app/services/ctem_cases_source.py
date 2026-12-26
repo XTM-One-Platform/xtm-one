@@ -3238,6 +3238,7 @@ async def _signal_members(
     )
     from app.services.ctem_case_devices import listed_assets
     from app.services.ctem_case_loop import signal_products
+    from app.services.ctem_case_signal_devices import device_of
     from app.services.ctem_primary_assets import (
         decision_primary_assets,
         decision_scope_kinds,
@@ -3269,6 +3270,8 @@ async def _signal_members(
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
             assets=listed_assets(s.subject_kind, s.subject_ref, s.decision, s.evidence),
+            # #6688: the device its source names by id, which decides over a name two devices may share.
+            device_id=device_of(s),
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
@@ -3280,7 +3283,6 @@ async def _signal_members(
             installed_version=signal_running_version(s.evidence),
             # #6705: what tells the version of its device from another product's or another device's.
             products=tuple(signal_products(s)),
-            device_id=_evidence_text(s.evidence, "device_id"),
             repository=_evidence_text(s.evidence, "repository"),
             # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
             # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
@@ -3302,6 +3304,7 @@ _SIGNAL_MEMBER_COLUMNS = (
     "id",
     "trigger_path",
     "source_provider",
+    "source_external_id",
     "subject_kind",
     "subject_ref",
     "subject_label",

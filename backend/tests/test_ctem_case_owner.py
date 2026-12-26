@@ -81,7 +81,7 @@ def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute(
     assert route.contributors == (("user", CLOUD, "asset group: OVHCloud Servers"),)
     assert route.fallback is False
     evidence = json.loads(route.evidence())
-    assert evidence["route"] == owner_of.ROUTE_VERSION == 10 and evidence["fallback"] is False
+    assert evidence["route"] == owner_of.ROUTE_VERSION == 11 and evidence["fallback"] is False
 
 
 def test_an_owner_set_on_the_asset_itself_is_its_own_basis() -> None:

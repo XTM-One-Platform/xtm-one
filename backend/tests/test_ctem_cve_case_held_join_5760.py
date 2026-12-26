@@ -187,6 +187,12 @@ def test_outside_targets_fold_names_and_accept_ids() -> None:
     assert out == ["srv-a"]
 
 
+def test_a_target_named_as_the_inventory_names_it_is_in_the_case_when_two_devices_share_the_name() -> None:
+    """#6688: the case tells the two apart with the start of their asset id, the target gives the name alone."""
+    held = [{"name": f"macbook-pro ({i[:8]})", "asset_id": i} for i in ("aaaa1111-1", "bbbb2222-2")]
+    assert targets.outside_targets(["Macbook-Pro", "macbook-pro (aaaa1111)", "macbook"], held) == ["macbook"]
+
+
 @pytest.mark.asyncio
 async def test_a_validation_gate_naming_a_non_case_host_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     case_id = uuid.uuid4()
