@@ -20223,6 +20223,8 @@
   "The signals of this case could not be read.": "No se pudieron leer las señales de este caso.",
   "See the loop trace": "Ver la traza del bucle",
   "A signal joined the case": "Una señal se unió al caso",
+  "Seen again, the case stays closed": "Vista de nuevo, el caso sigue cerrado",
+  "Seen again, the risk stays accepted": "Vista de nuevo, el riesgo sigue aceptado",
   "Recorded a validation": "Registró una validación",
   "Escalated: SLA breached": "Escalado: SLA incumplido",
   "Stalled: waiting on nobody": "Estancado: sin nadie a cargo",

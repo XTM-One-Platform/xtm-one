@@ -30,7 +30,13 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_case_assets, ctem_cases_source, ctem_cases_view
+from app.services import (
+    ctem_case_asset_table,
+    ctem_case_assets,
+    ctem_cases_source,
+    ctem_cases_view,
+    ctem_version_match,
+)
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -211,6 +217,29 @@ async def test_the_page_and_its_chat_share_one_scoped_view(monkeypatch: pytest.M
         first, second = await asyncio.gather(_open(db, world), _open(db, world))
         assert len(reads) == 1
         assert first["issues"] == second["issues"]
+
+
+async def test_the_running_versions_are_read_while_the_affected_assets_are(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each phase waits for the other to have started: read one after the other, the open never answers."""
+    started = {"versions": asyncio.Event(), "affected": asyncio.Event()}
+    affected_for_case = ctem_case_asset_table.affected_for_case
+
+    async def versions_read(_case: Any) -> None:
+        started["versions"].set()
+        await asyncio.wait_for(started["affected"].wait(), 10)
+
+    async def affected_read(*args: Any, **kw: Any) -> Any:
+        started["affected"].set()
+        await asyncio.wait_for(started["versions"].wait(), 10)
+        return await affected_for_case(*args, **kw)
+
+    monkeypatch.setattr(ctem_version_match, "shared_for_case", versions_read)
+    monkeypatch.setattr(ctem_case_asset_table, "affected_for_case", affected_read)
+    async with _database() as db:
+        async with db.sessions() as session:
+            world = await _world(session)
+        body = await _open(db, world)
+        assert len(body["affected_assets"]["assets"]) == 3
 
 
 async def test_the_held_index_answers_what_the_lookup_as_asked_answers() -> None:

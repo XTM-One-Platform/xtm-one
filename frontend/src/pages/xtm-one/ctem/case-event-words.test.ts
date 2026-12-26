@@ -53,6 +53,29 @@ describe("member events name their member (#4352)", () => {
   });
 });
 
+describe("a signal the case held never reads as joined (#6714)", () => {
+  const held = (to: string | null) => ev({ kind: "signal", to, issue: `signal:${ID}`, issue_label: "Polkit privilege escalation" });
+
+  it("tells a join, a hold on a closed case and a hold on an accepted risk apart", () => {
+    expect(caseEventLabel(held(null))).toBe("A signal joined the case");
+    expect(caseEventLabel(held("held_closed"))).toBe("Seen again, the case stays closed");
+    expect(caseEventLabel(held("held_accepted"))).toBe("Seen again, the risk stays accepted");
+  });
+
+  it("still names the signal", () => {
+    expect(caseEventSubject(held("held_closed"), t)).toBe("Polkit privilege escalation");
+  });
+
+  it("reads the value on a signal event only", () => {
+    expect(caseEventLabel(ev({ kind: "note", to: "held_closed" }))).toBe("Added a note");
+  });
+
+  it("has its words in every language", () => {
+    for (const key of ["Seen again, the case stays closed", "Seen again, the risk stays accepted"])
+      for (const catalog of [en, es, fr, ja]) expect((catalog as Record<string, string>)[key]).toBeTruthy();
+  });
+});
+
 describe("evidence request events read by their step (#4352)", () => {
   const asked = ev({ kind: "evidence_request", to: "open", reason: "confirm polkit version", evidence: "39 Linux servers" });
   const received = ev({ kind: "evidence_request", to: "answered", reason: "confirm polkit version", evidence: "polkit 0.105 on all" });

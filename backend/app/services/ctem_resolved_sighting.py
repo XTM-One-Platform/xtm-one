@@ -234,6 +234,7 @@ async def hold_on_resolved(
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+            to_value=rules.SIGNAL_HELD_CLOSED,
             reason="passive sighting, no new fact: case kept resolved (#5618)",
         )
     )
