@@ -701,6 +701,7 @@ async def inventory_names(
     *,
     index: Any = None,
     ambiguous: dict[str, list[tuple[str, str]]] | None = None,
+    strict: bool = False,
 ) -> dict[str, tuple[str, str]]:
     """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
 
@@ -714,6 +715,7 @@ async def inventory_names(
     own index (``assets_by_reference``) and answer first. ``{}`` when the store cannot be read.
     #6306: when *ambiguous* is given, each name the matcher answers ambiguous is written there with the
     ``(id, name)`` of its candidates, for :func:`settle_ambiguous`; it is still left out of the answer.
+    #6682: *strict* raises when the store cannot be read, instead of ``{}``.
     """
     from app.services.inventory import asset_store as store
 
@@ -744,6 +746,8 @@ async def inventory_names(
                         # #6596: every candidate, never a sample: a cut list could settle on a wrong one.
                         ambiguous[value] = [(str(a.id), a.name or value) for a in assets]
     except Exception:  # a read is served unfolded whatever the inventory answers
+        if strict:
+            raise
         logger.info("CTEM case asset identities unavailable", exc_info=True)
         return {}
     return out
@@ -868,7 +872,15 @@ async def fold_issues(
     if not assets and not recorded:
         return 0
     held = {} if index is None else {"index": index}
-    found = await name_candidates(db, organization_id, assets, recorded=recorded, **held)
+    return fold_found(issues, await name_candidates(db, organization_id, assets, recorded=recorded, **held), cases)
+
+
+def fold_found(
+    issues: dict[str, Any],
+    found: Mapping[str, list[tuple[str, str]]],
+    cases: Mapping[str, Sequence[str]] | None = None,
+) -> int:
+    """Fold *issues* in place on what :func:`name_candidates` *found*, as :func:`fold_issues` (pure); how many changed."""
     certain = {n: hits[0] for n, hits in found.items() if len(hits) == 1}
     ambiguous = {n: hits for n, hits in found.items() if len(hits) > 1}
     if not certain:
@@ -912,6 +924,7 @@ async def name_candidates(
     *,
     recorded: Iterable[str] = (),
     index: Any = None,
+    strict: bool = False,
 ) -> dict[str, list[tuple[str, str]]]:
     """Per name, the ``(id, name)`` of every inventory asset it matches: the one lookup of a case's hosts (#6596).
 
@@ -922,6 +935,7 @@ async def name_candidates(
     *recorded* are names read by the matcher alone: the hosts an evidence recorded as not in the inventory.
     Whatever the number of names, the answer is the same. A lookup that cannot be read answers nothing.
     *index*: the inventory's identifier index the caller already holds (#6303), else it is read once.
+    *strict* (#6682) raises on a lookup that cannot be read, so "not read" is never taken for "matches nothing".
     """
     from app.services.inventory import asset_store
 
@@ -933,14 +947,17 @@ async def name_candidates(
             async with db.begin_nested():
                 index = await asset_store.identifier_index(db, organization_id)
         except Exception:  # the inventory never breaks a read
+            if strict:
+                raise
             logger.info("CTEM case asset index unavailable", exc_info=True)
     ambiguous: dict[str, list[tuple[str, str]]] = {}
     held = {} if index is None else {"index": index}
-    resolved = await inventory_names(db, organization_id, [*listed, *recorded], ambiguous=ambiguous, **held)
+    asked = {"strict": True} if strict else {}
+    resolved = await inventory_names(db, organization_id, [*listed, *recorded], ambiguous=ambiguous, **held, **asked)
     out = {n: [hit] for n, hit in resolved.items()}
     out.update({n: hits for n, hits in ambiguous.items() if n not in out})
     if left := [n for n in listed if n not in out]:
-        out.update(await _record_candidates(db, organization_id, left))
+        out.update(await _record_candidates(db, organization_id, left, **asked))
     if index is not None and (left := [n for n in listed if n not in out]):
         out.update(_loose_candidates(left, index))
     return out
@@ -955,9 +972,9 @@ async def _record_names(
 
 
 async def _record_candidates(
-    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
+    db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str], *, strict: bool = False
 ) -> dict[str, list[tuple[str, str]]]:
-    """Per name, the assets whose source records carry exactly that name (#5924, #6596)."""
+    """Per name, the assets whose source records carry exactly that name (#5924, #6596); *strict* raises unread."""
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetRecord
 
@@ -979,6 +996,8 @@ async def _record_candidates(
                 for key, asset_id, name in rows.all():
                     found.setdefault(str(key), {})[str(asset_id)] = str(name or "")
     except Exception:  # the inventory never breaks a read
+        if strict:
+            raise
         logger.info("CTEM case asset records unavailable", exc_info=True)
         return {}
     return {n: sorted((i, label or n) for i, label in found[k].items()) for n, k in keys.items() if k in found}

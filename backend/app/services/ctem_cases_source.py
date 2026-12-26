@@ -3236,21 +3236,17 @@ async def _signal_members(
     rows = await _case_signal_rows(
         db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
     )
+    from app.services.ctem_case_devices import listed_assets
     from app.services.ctem_primary_assets import (
-        decision_assets,
         decision_primary_assets,
         decision_scope_kinds,
         decision_unmatched_assets,
         decision_unmatched_assets_more,
     )
     from app.services.ctem_scope_gate import COVERAGE_PATHS, case_cve_ids
-    from app.services.ctem_signals import finding_ref_id
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
     reached = {s.id: decision_primary_assets(s.decision or {}) for s in rows}
-    # #2635: the inventory assets the gate matched, read from the decision at each view build, so the
-    # cases opened before this change count them too (no backfill, no purge).
-    matched = {s.id: decision_assets(s.decision or {}) for s in rows}
     # The CVE ids each signal names, its advisory cve_id included (#4362): enriched from OpenCTI like
     # an OpenCTI issue (#2041).
     # #4815: a coverage gap member's cited CVEs are context: never enriched with KEV, CVSS or EPSS, so
@@ -3271,19 +3267,7 @@ async def _signal_members(
             source="signal",
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
-            assets=tuple(
-                dict.fromkeys(
-                    [
-                        # #4418: an OpenAEV finding id is never an affected asset.
-                        *(
-                            (s.subject_ref,)
-                            if s.subject_kind == "asset" and s.subject_ref and not finding_ref_id(s.subject_ref)
-                            else ()
-                        ),
-                        *matched[s.id],
-                    ]
-                )
-            ),
+            assets=listed_assets(s.subject_kind, s.subject_ref, s.decision),
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
