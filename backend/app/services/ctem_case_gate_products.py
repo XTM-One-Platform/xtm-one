@@ -33,6 +33,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.organization_asset import OrganizationAsset
 from app.services import ctem_case_plan_reads as plan_reads
 
 #: Why a distribution's own build is not compared with an upstream fix.
@@ -152,7 +153,7 @@ def member_states(label: str, fixed: str | list[str] | None, rows: Iterable[Mapp
     """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure)."""
     from app.services import ctem_case_versions as versions
 
-    matching = [r for r in rows if versions.row_matches(label, r)]
+    matching = [r for r in rows if versions.matches_case(label, r.get("vendor"), r.get("product"))]
     packaged = {
         _key(r.get("name"))
         for r in versions.newest_readings(matching)
@@ -212,6 +213,15 @@ async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: 
     return out
 
 
+async def _asset_names(db: AsyncSession, organization_id: uuid.UUID, asset_ids: Iterable[str]) -> dict[str, str]:
+    asset = OrganizationAsset
+    wanted = [uuid.UUID(a) for a in asset_ids]
+    found = await db.execute(
+        select(asset.id, asset.name).where(asset.organization_id == organization_id, asset.id.in_(wanted))
+    )
+    return {str(asset_id): str(name or "") for asset_id, name in found.all()}
+
+
 async def read_on_members(
     db: AsyncSession,
     case: Any,
@@ -221,11 +231,13 @@ async def read_on_members(
     products: Iterable[tuple[str, str | list[str]]],
     plan: Iterable[str],
     seen: Iterable[str],
+    pinned: Mapping[str, str] | None = None,
 ) -> list[tuple[str, str | list[str] | None, dict[str, State]]]:
     """``(label, fix, states)`` of each product of *gate* on the members *names* of *case*.
 
     *products* is the case's fix map, *plan* the labels it was read under and *seen* the ids of the member assets
-    that read found a product on. Raises when the inventory cannot be read.
+    that read found a product on. *pinned* are the members a device id decided, by name, each with its asset (#6688).
+    Raises when the inventory cannot be read.
     """
     from app.services import ctem_case_versions as versions
     from app.services.ctem_case_assets import lookup_names
@@ -238,7 +250,12 @@ async def read_on_members(
     if found is None:
         raise RuntimeError("the inventory names of the case's members could not be read")
     # A member is read under the name its asset has today; the answer keeps the name the case knows it by.
-    held = {name: hit for name in members if (hit := found[0].get(name[:300])) is not None}
+    held: dict[str, Mapping[str, Any]] = {
+        name: hit for name in members if (hit := found[0].get(name[:300])) is not None
+    }
+    if pinned:
+        named = await _asset_names(db, case.organization_id, pinned.values())
+        held.update({n: {"asset_id": a, "name": named[a]} for n, a in pinned.items() if n in members and a in named})
     if not held:
         return []
     # Two names of the case may be one asset: both get what is read on it.
@@ -257,12 +274,15 @@ async def read_on_members(
     for label in installed:
         rows = read[label]
         for row in rows:
-            if versions.row_matches(label, row):
+            if versions.matches_case(label, row.get("vendor"), row.get("product")):
                 found_on.setdefault(str(row.get("asset_id")), set()).add(label)
         kept = [
             {**row, "name": name}
             for row in rows
-            if not (str(row.get("asset_id")) in already and any(versions.row_matches(known, row) for known in covered))
+            if not (
+                str(row.get("asset_id")) in already
+                and any(versions.matches_case(known, row.get("vendor"), row.get("product")) for known in covered)
+            )
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
         fixed = fix_of(label, gate.labels[label], pairs)
