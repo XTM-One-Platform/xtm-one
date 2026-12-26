@@ -264,7 +264,8 @@ class CtemCaseEvent(Base):
     actor: Mapped[str] = mapped_column(String(64), nullable=False)
     #: created | state | owner | due | issue_added | issue_closed | issue_reopened | merge | split | note
     #: | retargeted (a folded upgrade target moved, CTEM-11)
-    #: | signal | validation | ticket | sla_breached (#857)
+    #: | signal (to ``held_closed`` or ``held_accepted`` when the case only held it, #6714, else it joined)
+    #: | validation | ticket | sla_breached (#857)
     #: | exploitation (the OpenCRQ reading written by triage, #936)
     #: | attack_path (the OpenCRQ attack-path reach written by triage, #1289)
     #: | gate (a loop gate passed automatically, waited or answered, CTEM-34 #916)
@@ -279,8 +280,6 @@ class CtemCaseEvent(Base):
     #:   end, issue ``openaev:<simulation id>``, evidence the window as JSON, #3620)
     #: | accepted_reason (an accepted case's reason edited in a person's words: reason the new words,
     #:   evidence the previous ones and the agent that relayed them, #6126)
-    #: | covered_devices (what a signal of a closed case said at the close, written before a later sighting changes
-    #:   the devices it names: evidence the record as JSON, never served, #6703)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

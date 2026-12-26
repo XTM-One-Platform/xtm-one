@@ -214,7 +214,7 @@ async def test_an_active_member_signal_with_the_same_facts_opens_no_case(opening
         "epss_step": 0.1,
     }
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
-    assert [(e.case_id, e.kind) for e in events] == [(opening["case"].id, "signal")]
+    assert [(e.case_id, e.kind, e.to_value) for e in events] == [(opening["case"].id, "signal", "held_closed")]
     assert events[0].issue == f"signal:{signal.id}"
     assert opening["case"].state == "resolved"
     assert opening["case"].resolution_kind == "closed_by_decision"
@@ -283,15 +283,12 @@ async def test_the_5618_passive_hold_still_answers_first(
 
 
 class _Rows:
-    """Answers *rows* to the first ``all()`` read, nothing to the next ones."""
-
-    def __init__(self, cases: list[CtemCase] | None = None, rows: list[Any] | None = None) -> None:
+    def __init__(self, cases: list[CtemCase] | None = None, rows: list[tuple[Any, ...]] | None = None) -> None:
         self.cases = cases or []
         self.rows = rows or []
 
     async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
-        rows, self.rows = self.rows, []
-        return SimpleNamespace(scalars=lambda: iter(self.cases), all=lambda: rows)
+        return SimpleNamespace(scalars=lambda: iter(self.cases), all=lambda: list(self.rows))
 
 
 @pytest.mark.asyncio
@@ -308,13 +305,18 @@ async def test_only_a_newest_closed_by_decision_resolution_decides_the_key() -> 
 
 @pytest.mark.asyncio
 async def test_the_members_read_names_subjects_facts_and_fixed_versions() -> None:
-    case = _resolved_case()
-    rows = [_signal(fixed="3.12.1"), _signal(device=OTHER_DEVICE, cvss=7.1, kev=True, fixed="")]
-    for row in rows:
-        row.case_id = case.id
+    rows: list[tuple[Any, ...]] = [
+        (
+            "asset",
+            DEVICE,
+            {"cve_id": CVE, "cvss": 6.8, "epss": 0.02, "fixed_version": "3.12.1"},
+            {},
+            "vulnerable_software",
+        ),
+        ("asset", OTHER_DEVICE, {"cve_id": CVE, "cvss": 7.1, "kev": True}, {}, "vulnerable_software"),
+    ]
     db = cast("AsyncSession", _Rows(rows=rows))
-    members = await decided.decided_members(db, case)
-    assert [m.devices.names for m in members["members"]] == [(DEVICE.lower(),), (OTHER_DEVICE,)]
+    members = await decided.decided_members(db, _resolved_case())
     assert members["subjects"] == {decided.subject_of("asset", DEVICE), decided.subject_of("asset", OTHER_DEVICE)}
     assert members["fixed_versions"] == {"3.12.1"}
     assert members["facts"]["kev"] is True

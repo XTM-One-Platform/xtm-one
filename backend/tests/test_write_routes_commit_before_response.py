@@ -164,17 +164,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
-    r"depth limit at _candidates in app\.services\.ctem_settled_devices\.devices_covered": (
-        "#6685, #6703: the inventory assets each device name of a signal matches, read inside begin_nested before a "
-        "closed or accepted case holds the signal; a read only, nothing written through the session"
-    ),
-    r"depth limit at (_valid_on|decided_members|_device_patch_case_reads) in "
-    r"app\.services\.ctem_accepted_device\.acceptances_on": (
-        "#6703: the selects of the valid acceptances of a flaw, of their signals and of the CVEs and fix each covers; "
-        "reads only"
-    ),
-    r"depth limit at _records in app\.services\.ctem_decision_devices\.case_members": (
-        "#6703: one select of the covered_devices events of the closed cases; a read only"
+    r"depth limit at name_candidates in app\.services\.ctem_settled_devices\._candidates": (
+        "#6685: the inventory assets each device name of a signal matches, read inside begin_nested before a case "
+        "closed as not relevant holds the signal; a read only, nothing written through the session"
     ),
     r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
         "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
@@ -190,6 +182,12 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
+    ),
+    r"depth limit at (_covered|_read_asset_rows|_read_rows|_read_os_assets|_read_platforms) in "
+    r"app\.services\.ctem_case_plan_reads\.(asset_rows|_systems)": (
+        "#6303: the inventory rows of a patch case's products, read together: SELECTs on the asset and asset "
+        "software tables (and the distinct stored product keys), inside begin_nested; a read only, nothing "
+        "written through the session"
     ),
     r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
         "#6328: the upgrade-case join check reads which assets run the case's product "
