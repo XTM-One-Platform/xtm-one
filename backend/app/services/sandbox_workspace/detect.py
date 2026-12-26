@@ -265,6 +265,15 @@ STACK_IMAGES: dict[str, tuple[str, ...]] = {
     # helm is a binary of every toolchain image (Dockerfile.sandbox.toolchain, toolchain-base), never of a -dev one.
     "helm": ("toolchain-python", "toolchain-node", "toolchain-jvm", "toolchain-rust", "toolchain-dbt"),
 }
+
+
+def other_images(image: str, known: Iterable[str]) -> tuple[str, ...]:
+    """The configured (*known*) images of :data:`STACK_IMAGES` but *image*, those of its own stacks first."""
+    stacks = sorted(STACK_IMAGES.values(), key=lambda keys: image not in keys)
+    configured = set(known) - {image}
+    return tuple(dict.fromkeys(key for keys in stacks for key in keys if key in configured))
+
+
 #: ``package.json`` script names per kind, preferred first.
 _NODE_SCRIPTS = (
     ("lint", ("lint", "eslint", "lint:check")),
