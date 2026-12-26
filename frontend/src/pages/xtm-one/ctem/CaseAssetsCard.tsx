@@ -163,9 +163,11 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
   const { t_i18n } = useFormatter();
+  // A retest no date orders is the first fact of its row's reason (#6749), so its provider leads.
+  const undated = row.state === "not_proven" && row.validated?.unsettled_by?.length ? row.validated.provider : null;
   const lead = row.by_check
     ? row.check?.provider
-    : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
+    : undated || (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
   const short = shortReason(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (

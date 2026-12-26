@@ -2062,14 +2062,26 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
-- An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
-  from the row (`validated` null) once a newer inventory reading of the same
-  product is placed: at or above the fix, below it, or on a Windows build line
-  with no fix. The retest holds when the reading has no date, when the device's
-  last contact is before the retest (the reading's date is then its sync's), or
-  when the products of the row were not all read since (`products_read_at`),
-  unless the Windows build read is higher than the retest's. The close pass dates
-  a reading no later than the device's last contact too, so both agree.
+- The newest reading decides (#6721, #6749, `_current_retest`): a retest and the
+  inventory's reading of the same product are compared by date, whether the retest
+  read the product below the fix or at it. A newer reading replaces the retest
+  (`validated` null): the row is `fixed`, `exposed` or, on a Windows build line
+  with no fix, `fix_unknown`. The retest holds when it is newer, when the reading
+  agrees with it, and when the device's last contact is before it (the reading's
+  date is then its sync's). A retest below the fix also gives way to a source
+  that reported the finding fixed later. A retest of one product never hides
+  another product of the case read below its own fix. Order comes from the date
+  every product of the row was read since (`products_read_at`), or from a Windows
+  build above the retest's; a lower build needs the date.
+- Two readings no date orders (#6749): when the retest and the inventory differ
+  and nothing says which is newer, the row is `not_proven`, its reason gives both
+  readings, `validated.unsettled_by` lists what the inventory reads and the close
+  is held. A source's open finding still speaks first.
+- The close pass compares the same dates: `Verdict.read_at` is never later than
+  the device's last contact, and a member a check read a version of is answered
+  only by a dated reading, a higher Windows build or a source's later fixed
+  finding. `ctem_case_consistency.rests_on_old_check` flags a row whose state
+  rests on a check that a newer reading of the same product contradicts.
 - Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
   product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
   Windows releases the organization's devices run (`builds_past_bound`) come

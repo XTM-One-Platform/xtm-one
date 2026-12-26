@@ -887,6 +887,8 @@ interface CtemCaseAssetValidated {
   version: string;
   at?: string | null;
   status: "fixed" | "below_fixed" | null;
+  /** #6749: what the inventory reads instead, when no date says which of the two is newer: the retest settles nothing. */
+  unsettled_by?: string[];
 }
 
 /** #6338: what closes the case, from its rows. */
