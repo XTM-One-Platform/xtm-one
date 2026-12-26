@@ -91,7 +91,7 @@ export function ActivityRow({
       <div className="min-w-0 flex-1">
         <p className="content-compact font-semibold truncate">{title}</p>
         <p className="mt-0.5 text-[11px] text-default-secondary truncate">
-          {detailExact && detailExact !== detail ? <TruncatedText text={detail} full={detailExact} /> : detail}
+          <TruncatedText text={detail} full={detailExact} />
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">{at ? <Tip content={formatShortDateTimeIntl(intl, at)}>{timeLabel}</Tip> : timeLabel}</div>
