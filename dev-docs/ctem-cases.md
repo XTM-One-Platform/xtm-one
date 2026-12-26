@@ -394,6 +394,17 @@ lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
 assets, and it closes on the inventory only when every asset running the product
 is on the fix (`product_on_fixed`, served for such a case alone).
 
+One function says which assets a name of a case is, for the page, the totals of an
+upgrade or patch case, the "version not read" marker and the closes
+(`ctem_case_assets.matches_of_names`, #6705): the name an asset shows, then that
+name without apostrophes, hyphens and spaces, then the names of its source records.
+A decision keeps the name a computer had that day, so a renamed computer is still
+counted, and a former name another computer shows today is that computer's. When
+several assets carry the name and the case settles it on none of them
+(`settle_ambiguous`), all are counted and the case never closes while the product is
+read on some of them only (`shared_name_unread`). An inventory that cannot be read
+closes nothing.
+
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
@@ -433,8 +444,9 @@ the list, the case page and the agents:
   One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
   (`ctem_case_asset_table.is_case_product`) only when both sides give one;
-- the inventory asset decides which device it is. A name several assets carry
-  proves nothing, unless both sides carry the same source device id;
+- the inventory asset decides which device it is. A name several assets carry is
+  the asset the case settles it on, by the source device id or by another name of
+  the device; settled on none, it is read once every asset of that name is;
 - a placeholder ("unknown", "Windows unknown", "N/A") is no version. The known
   version may be old or below the fix: the marker only says whether one was read;
 - an open evidence request that asks for a version names the machine to read. It

@@ -171,6 +171,8 @@ def _fixed_comparison(running: Mapping[str, Any] | None, fixed_known: bool) -> s
         and not running.get("platform_unverified")
         # #6705: the case reaches assets it does not list, and the product is not on the fix everywhere.
         and running.get("product_on_fixed") is not False
+        # #6705: nor while a name of the case is several assets and only some of them were read.
+        and not running.get("shared_name_unread")
     ):
         return "none_below"
     return None
