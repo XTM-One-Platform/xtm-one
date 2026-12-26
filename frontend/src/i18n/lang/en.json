@@ -25325,5 +25325,19 @@
   "No main department": "No main department",
   "Choose a department": "Choose a department",
   "Directory department": "Directory department",
-  "Group rule": "Group rule"
+  "Group rule": "Group rule",
+  "Becomes a case if OpenAEV finds a port open on it": "Becomes a case if OpenAEV finds a port open on it",
+  "Becomes a case once OpenAEV finds a port open on it": "Becomes a case once OpenAEV finds a port open on it",
+  "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet",
+  "Not exposed: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}, none open": "Not exposed: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}, none open",
+  "No conclusive answer: the host did not respond or was not scanned": "No conclusive answer: the host did not respond or was not scanned",
+  "No port open: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}": "No port open: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}",
+  "Port open": "Port open",
+  "Port scans read": "Port scans read",
+  "Waiting for a port scan": "Waiting for a port scan",
+  "Becomes a case at the next read of this scan, even if the port has no name by then": "Becomes a case at the next read of this scan, even if the port has no name by then",
+  "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet",
+  "No port open among the ports scanned": "No port open among the ports scanned",
+  "Port open, not named by OpenAEV yet": "Port open, not named by OpenAEV yet",
+  "Waiting for the port name": "Waiting for the port name"
 }
