@@ -306,6 +306,8 @@ export interface CtemCaseVisibleIssue {
   kev?: boolean;
   /** A signal: every CVE it names that is in the KEV catalog. Its `cve` is only the first it names. */
   kev_cves?: string[];
+  /** A signal: what changed on the attack surface, as it records it (#6700). Null when it does not say; absent on an older API. */
+  surface_change?: "internet_facing_asset" | "public_address_asset" | "unknown_asset" | "new_host" | "new_port" | "tls_change" | null;
   assets?: string[];
   /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
   assets_not_in_inventory?: string[];
