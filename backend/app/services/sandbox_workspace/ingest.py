@@ -591,6 +591,7 @@ class WorkspaceIngestor:
                 tool_call_id=result.tool_call_id,
                 content=f"{result.content}\n\n[to_workspace_path ignored: {self.session.unavailable_reason}.]",
                 files=result.files,
+                attachment_sentence=result.attachment_sentence,
             )
         rel = normalize(path)
         notes: list[str] = []
@@ -641,6 +642,7 @@ class WorkspaceIngestor:
                 tool_call_id=result.tool_call_id,
                 content=f"{result.content}\n\n[to_workspace_path ignored: {exc}.]",
                 files=result.files,
+                attachment_sentence=result.attachment_sentence,
             )
         except Exception as exc:
             logger.warning(

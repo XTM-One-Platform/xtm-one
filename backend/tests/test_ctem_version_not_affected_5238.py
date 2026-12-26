@@ -12,6 +12,7 @@ Three outcomes of a name-only reach on a ``new_vulnerability`` signal:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -78,8 +79,19 @@ def _decide(facts: gate.SignalFacts, *reachers: pa.Reacher) -> gate.Decision:
 # ── the pure proof ─────────────────────────────────────────────────────────
 
 
+#: The affected range a source states for the CVE: it says the later majors are not affected.
+STATED = pa.FlawVersions((FIX,), ranges=((f"Chrome {FIX}", f"<{FIX}"),))
+
+
 def test_versions_at_or_above_the_fix_are_not_affected() -> None:
-    assert pa.versions_not_affected({"158.0.8200.10", FIX}, LABEL, fixed_version=FIX)
+    assert pa.versions_not_affected({"157.0.8103.60", FIX}, LABEL, fixed_version=FIX)
+    assert pa.versions_not_affected({"158.0.8200.10", FIX}, LABEL, fixed_version=STATED)
+
+
+def test_a_later_major_is_unknown_beside_one_fix_and_no_range() -> None:
+    # #6750: one fix does not say whether the later major is its own release line.
+    assert not pa.versions_not_affected({"158.0.8200.10"}, LABEL, fixed_version=FIX)
+    assert pa.version_basis(LABEL, {"158.0.8200.10"}, LABEL, fixed_version=FIX) == ""
 
 
 def test_one_version_below_the_fix_is_affected() -> None:
@@ -113,8 +125,9 @@ def test_one_fix_per_branch_reads_each_version_on_its_branch() -> None:
 
 
 def test_a_hop_on_a_fixed_version_says_not_affected() -> None:
-    hops = _index(_device("WS-02", "158.0.8200.10")).reach([LABEL], fixed_version=FIX)
-    assert [(h["version_verified"], h["version_not_affected"]) for h in hops] == [(False, True)]
+    for version, fix in (("157.0.8103.60", FIX), ("158.0.8200.10", STATED)):
+        hops = _index(_device("WS-02", version)).reach([LABEL], fixed_version=fix)
+        assert [(h["version_verified"], h["version_not_affected"]) for h in hops] == [(False, True)]
 
 
 def test_a_hop_with_no_version_read_is_not_not_affected() -> None:
@@ -138,7 +151,7 @@ def test_a_vulnerable_version_goes_through_the_normal_gate() -> None:
 
 
 def test_a_fixed_version_closes_the_signal_not_affected() -> None:
-    decision = _decide(_cve(), _device("WS-02", "158.0.8200.10"))
+    decision = _decide(replace(_cve(), cve_ranges=STATED.ranges), _device("WS-02", "158.0.8200.10"))
     assert decision.outcome == "discarded"
     assert decision.record["reason_code"] == gate.VERSION_NOT_AFFECTED_CODE
     assert decision.record["reason_params"] == {"assets": 1}

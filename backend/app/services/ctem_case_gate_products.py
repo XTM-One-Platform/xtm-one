@@ -174,7 +174,12 @@ def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list
 
 
 def member_states(
-    label: str, fixed: str | list[str] | None, rows: Iterable[Mapping[str, Any]], *, affected: bool = False
+    label: str,
+    fixed: str | list[str] | None,
+    rows: Iterable[Mapping[str, Any]],
+    flaw: Any = None,
+    *,
+    affected: bool = False,
 ) -> dict[str, State]:
     """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure).
 
@@ -189,7 +194,7 @@ def member_states(
         for r in versions.newest_readings(matching)
         if is_distribution_build(r.get("vendor"), r.get("version"))
     }
-    states = versions.patch_product_states(label, fixed, matching)
+    states = versions.patch_product_states(label, fixed, matching, flaw or versions.NO_FLAW)
     for name, state in states.items():
         seen = state["seen"]
         if name in packaged:
@@ -283,11 +288,13 @@ async def read_on_members(
     plan: Iterable[str],
     seen: Iterable[str],
     pinned: Mapping[str, str] | None = None,
+    flaw: Any = None,
 ) -> list[tuple[str, str | list[str] | None, dict[str, State]]]:
     """``(label, fix, states)`` of each product of *gate* on the members *names* of *case*.
 
     *products* is the case's fix map, *plan* the labels it was read under and *seen* the ids of the member assets
     that read found a product on. *pinned* are the members a device id decided, by name, each with its asset (#6688).
+    *flaw* is what the sources state on the case (``ctem_case_versions.CaseFlaw``).
     Raises when the inventory cannot be read.
     """
     from app.services import ctem_case_versions as versions
@@ -334,7 +341,8 @@ async def read_on_members(
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
         fixed = fix_of(label, gate.labels[label], pairs)
-        if states := await asyncio.to_thread(member_states, label, fixed, kept, affected=label in gate.affected):
+        affected = label in gate.affected
+        if states := await asyncio.to_thread(member_states, label, fixed, kept, flaw, affected=affected):
             out.append((label, fixed, states))
     # #6757: the products that have a fix first, so one that only defers never dates nor decides before them.
     out.sort(key=lambda read_one: read_one[1] is None)
