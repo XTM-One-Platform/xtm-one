@@ -25325,5 +25325,10 @@
   "No main department": "主な部署なし",
   "Choose a department": "部署を選択",
   "Directory department": "ディレクトリの部署",
-  "Group rule": "グループルール"
+  "Group rule": "グループルール",
+  "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "別のデバイスでの報告、既知の悪用、PIR への一致、悪用可能の証明、CVSS の {cvss_step, number, ::.0} 以上の上昇、または EPSS の {epss_step, number, ::.0} 以上の上昇でケースになります",
+  "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "別のデバイスでの報告、PIR への一致、悪用可能の証明、CVSS の {cvss_step, number, ::.0} 以上の上昇、または EPSS の {epss_step, number, ::.0} 以上の上昇でケースになります",
+  "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device": "PIR への一致、悪用可能の証明、CVSS の {cvss_step, number, ::.0} 以上の上昇、EPSS の {epss_step, number, ::.0} 以上の上昇、または別のデバイスでの影響を受けるバージョンの確認でケースになります",
+  "Seen again on the same devices with nothing new since its case was closed as not relevant to your organization": "ケースが組織に関連なしとしてクローズされて以降、同じデバイスで新しい事実なしで再検出されました",
+  "Seen again with nothing new since its cases were closed as not relevant to your organization": "複数のケースが組織に関連なしとしてクローズされて以降、新しい事実なしで再検出されました"
 }
