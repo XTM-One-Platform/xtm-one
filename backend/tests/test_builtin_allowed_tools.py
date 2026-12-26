@@ -8,6 +8,7 @@ on the definition's ``source`` (``builtin:<group id>``), never removes a
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 import pytest
@@ -164,6 +165,66 @@ def test_known_functions_add_the_inventory_reads_the_mode_hides(monkeypatch):
     assert known[: len(_COPILOT_INVENTORY)] == _COPILOT_INVENTORY
     assert bat.builtin_group_known_functions("platform") == _PLATFORM
     assert bat.builtin_group_known_functions("nope") == ()
+
+
+# #6784: the code interpreter builds its workspace tools only for a turn or a run
+# that has a workspace, so the catalog, built without one, lists none of them.
+
+
+def _code_interpreter_group(monkeypatch):
+    """Every definition the group builds for a turn with a workspace, the command tools included."""
+    from app.core.config import settings
+    from app.services.builtin_tools.media import build_code_interpreter_tool
+
+    monkeypatch.setattr(settings, "code_interpreter_workspace_enabled", True)
+    monkeypatch.setattr(settings, "disable_code_interpreter", False)
+    monkeypatch.setattr(settings, "custom_tool_sandbox", "opensandbox")
+    definitions, _ = build_code_interpreter_tool(user_id=str(uuid.uuid4()), conversation_id=str(uuid.uuid4()))
+    return definitions
+
+
+def test_a_workspace_tool_is_accepted_in_an_allow_list():
+    from app.services.builtin_tools.sandbox_workspace import SANDBOX_TOOL_NAMES
+
+    scope = {"code_interpreter": ["sandbox_grep"]}
+    assert bat.normalize_builtin_allowed_tools(scope) == scope
+    every = {"code_interpreter": list(SANDBOX_TOOL_NAMES)}
+    assert bat.normalize_builtin_allowed_tools(every) == every
+
+
+def test_a_misspelt_workspace_tool_is_refused_with_the_workspace_tools_named():
+    with pytest.raises(bat.BuiltinAllowedToolsError) as exc:
+        bat.normalize_builtin_allowed_tools({"code_interpreter": ["sandbox_grpe"]})
+    refused, valid = str(exc.value).split("Valid functions: ")
+    assert "unknown function(s) sandbox_grpe" in refused
+    assert {"code_interpreter", "sandbox_grep", "materialize_repository"} <= set(valid.split(", "))
+
+
+def test_a_group_scoped_to_one_workspace_tool_offers_that_tool_alone(monkeypatch):
+    definitions = _code_interpreter_group(monkeypatch)
+    kept = filter_builtin_tools(definitions, {"code_interpreter": ["sandbox_grep"]})
+    assert _names(apply_tool_deny_list(kept, ["code_interpreter"])) == ["sandbox_grep"]
+
+
+def test_every_function_the_code_interpreter_builds_with_a_workspace_is_known(monkeypatch):
+    built = _names(_code_interpreter_group(monkeypatch))
+    # Everything is built here, so a name declared for a tool that is gone fails too.
+    assert sorted(built) == sorted(bat.builtin_group_known_functions("code_interpreter"))
+
+
+def test_the_workspace_tools_stay_out_of_what_the_catalog_grants(monkeypatch):
+    """The release notice, the approval lists and the pickers read the catalog: none gains a tool."""
+    from app.services.builtin_tool_groups import builtin_tool_groups_payload
+    from app.services.builtin_tool_release_notice import _catalog
+
+    assert bat.builtin_group_functions("code_interpreter") == ("code_interpreter",)
+    assert _catalog()["code_interpreter"] == ["code_interpreter"]
+    assert bat.builtin_functions_outside_allowlist({"code_interpreter": ["code_interpreter"]}) == {}
+    assert all("conditional_functions" not in entry for entry in builtin_tool_groups_payload({}))
+    # A list stored before keeps what it kept, a null group keeps everything.
+    definitions = _code_interpreter_group(monkeypatch)
+    assert _names(filter_builtin_tools(definitions, {"code_interpreter": ["code_interpreter"]})) == ["code_interpreter"]
+    assert filter_builtin_tools(definitions, {"code_interpreter": None}) == definitions
 
 
 def test_the_field_travels_with_copies_and_bundles():
