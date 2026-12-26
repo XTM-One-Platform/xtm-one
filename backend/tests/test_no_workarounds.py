@@ -9,12 +9,15 @@ declares what it needs (the integration catalog, the provider adapter, the
 ``ToolDefinition``), the model answers in a structure, or the platform uses a
 fact it holds.
 
-The checks, on the parsed source of every module of :data:`GENERIC_LAYER_PATTERNS`:
+The checks, on the parsed source of EVERY module of ``app/``, a new one
+included, except those ``no_workaround_scope.py`` declares an adapter, a catalog
+or seeded data with the reason:
 
 * no import of an integration provider or of a vendor's channel adapter
   (relative imports resolved), and no string literal naming an integration
-  provider (its catalog slug or display name, a name built on the slug such
-  as ``download_notion_file``, or the name inside prose) or a vendor channel;
+  provider (its catalog slug or display name, or a name built on the slug such
+  as ``download_notion_file``) or a vendor channel. In the core layers
+  (``CORE_LAYERS``) the name inside a sentence is refused too;
 * no module-level collection or regular expression of natural-language
   PHRASES (two or more multi-word entries such as ``"please continue"`` or
   ``would you like``): a phrase list reading what a model or a person wrote is
@@ -23,65 +26,46 @@ The checks, on the parsed source of every module of :data:`GENERIC_LAYER_PATTERN
   ``..._VERBS``, ``..._TOKENS``, ...) or a case-insensitive regex of plain
   words, the same thing one word at a time.
 
-What already breaks a rule is listed in :data:`KNOWN_VENDOR_IMPORTS`,
-:data:`KNOWN_VENDOR_LITERALS`, :data:`KNOWN_PHRASE_LISTS` and
-:data:`KNOWN_WORD_LISTS`: the open part. The lists only shrink - an
-entry that no longer matches fails the build until it is removed - and a new
-entry is never the fix.
+What already breaks a rule is in ``data/no_workaround_baseline.json``, per
+module, with the family it belongs to and what replaces it: the open part
+(#6761). It only shrinks - an entry that no longer matches fails the build until
+it is removed - and a new entry is never the fix.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
+import json
 import re
 from collections import Counter
-
-import pytest
+from fnmatch import fnmatchcase
+from pathlib import Path
 
 from tests import app_sources
+from tests.no_workaround_scope import (
+    CORE_LAYERS,
+    DECLARED,
+    NOT_A_VENDOR,
+    NOT_WORKAROUNDS,
+    REGISTRATION_POINTS,
+    declared_reason,
+    is_core,
+    not_workarounds,
+)
 
 APP = app_sources.APP_DIR
 
-#: The generic layers, as patterns relative to ``app/``: a new module of a
-#: layer is covered the day it is written.
-GENERIC_LAYER_PATTERNS: tuple[str, ...] = (
-    "llm/router.py",
-    "services/url_guard.py",
-    "tools/*.py",
-    "services/builtin_tools/*.py",
-    "services/agent_*.py",
-    "services/assignment_*.py",
-    "services/autonomous.py",
-    "services/channel_*.py",
-    "services/chat_*.py",
-    "services/content_safety.py",
-    "services/conversation_*.py",
-    "services/delegation.py",
-    "services/general_chat.py",
-    "services/mcp_tool_*.py",
-    "services/memory_*.py",
-    "services/parent_wake.py",
-    "services/persistent_memory.py",
-    "services/presentations.py",
-    "services/prompt_*.py",
-    "services/sub_agent*.py",
-    "services/tool_*.py",
-    "services/user_memory*.py",
+#: Every module of ``app/`` no declaration leaves out.
+CHECKED_MODULES: tuple[str, ...] = tuple(
+    relative for path in app_sources.python_files() if declared_reason(relative := app_sources.relative(path)) is None
 )
 
-GENERIC_MODULES: tuple[str, ...] = tuple(
-    sorted({app_sources.relative(path) for pattern in GENERIC_LAYER_PATTERNS for path in APP.glob(pattern)})
-)
-
-#: Literals naming a suite product that are not vendor logic, with the reason.
-#: The suite's own products (OpenCTI, OpenAEV, OpenCRQ) are integrations too,
-#: but the platform registration that speaks for them is not.
-PLATFORM_IDENTITY_LITERALS: dict[str, frozenset[str]] = {
-    # OpenCTI's own ``/dashboard/xtm-hub`` route section, in the table of
-    # OpenCTI routes a link may point at: a path segment of OpenCTI, not the
-    # XTM Hub integration.
-    "services/url_guard.py": frozenset({"xtm-hub"}),
-}
+#: The open part: ``families`` (what the workaround is and what replaces it) and
+#: ``modules`` (its family, and what it still holds of each kind).
+BASELINE_PATH = Path(__file__).parent / "data" / "no_workaround_baseline.json"
+BASELINE = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+OPEN: dict[str, dict] = BASELINE["modules"]
 
 #: Vendor channel adapters (the generic ones, ``channels.base`` and
 #: ``channels.router``, are the interface a generic layer goes through; the
@@ -98,291 +82,8 @@ VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glo
 #: still matched.
 COMMON_WORD_PROVIDERS = frozenset({"x", "flow"})
 
-#: Vendor imports of a generic module, still open.
-KNOWN_VENDOR_IMPORTS: dict[str, frozenset[str]] = {
-    # The scheduler renews Teams subscriptions by hand.
-    "services/autonomous.py": frozenset(
-        {
-            "app.channels.teams",
-        }
-    ),
-    # Cross-channel continuation branches on Slack / Teams.
-    "services/channel_continuation.py": frozenset(
-        {
-            "app.channels.slack",
-            "app.channels.teams",
-        }
-    ),
-    # A background task's result is delivered to Slack / Teams by hand.
-    "services/sub_agent.py": frozenset({"app.channels.slack", "app.channels.teams"}),
-}
 
-#: Per module, each literal naming a vendor (for prose, the vendor's name) and how many
-#: times it occurs, still open: one more occurrence fails, one fewer must be counted down.
-KNOWN_VENDOR_LITERALS: dict[str, dict[str, int]] = {
-    # Providers recognised by model-name prefixes (capabilities from model metadata).
-    "llm/router.py": {
-        "anthropic": 2,
-        "anthropic.": 1,
-        "anthropic/": 1,
-        "azure_openai": 4,
-        "custom_openai": 1,
-        "gemini": 7,
-        "gemini-": 1,
-        "google/": 1,
-        "mistral": 5,
-        "mistral-": 1,
-        "mistral-embed": 1,
-        "mistral.": 1,
-        "open-mistral-": 1,
-        "openai": 8,
-        "openai/": 1,
-        "openrouter": 2,
-    },
-    # The OpenCTI link route and the OpenAEV write restriction in the prompt, the messaging-provider set.
-    "services/agent_chat.py": {
-        "openaev": 1,
-    },
-    # Posts delivered per vendor (Microsoft mail, Slack, Teams).
-    "services/agent_posts.py": {
-        "microsoft_mail_draft": 2,
-        "microsoft_mail_sent": 1,
-        "slack": 4,
-        "teams": 2,
-    },
-    # Default ordering keys per mail provider.
-    "services/assignment_dispatch.py": {
-        "google": 1,
-        "microsoft": 1,
-    },
-    # Channel names in the run prompt.
-    "services/assignment_helpers.py": {
-        "slack": 1,
-        "teams": 1,
-    },
-    # Vendor steps in the scheduler tick (Teams subscriptions, GitHub, Nova).
-    "services/autonomous.py": {
-        "_teams_subscription_tick_counter": 1,
-        "github": 3,
-        "nova": 2,
-        "teams": 2,
-    },
-    # The OpenAEV attack-path orchestrator's tool restrictions.
-    "services/builtin_tools/__init__.py": {
-        "is_openaev_arsenal_advisory_agent": 1,
-        "is_openaev_orchestrator_agent": 1,
-        "is_openaev_write_tool": 1,
-        "reset_advisory_openaev_writes": 1,
-        "set_advisory_openaev_writes": 1,
-        "strip_openaev_run_scoped_tools": 1,
-        "strip_openaev_write_tools": 1,
-    },
-    # Vendors named in the platform builder's tool texts.
-    "services/builtin_tools/agent_builder.py": {
-        "anthropic": 1,
-        "filigran ai": 1,
-        "gemini": 1,
-        "github": 9,
-        "hubspot": 1,
-        "microsoft": 4,
-        "notion": 1,
-        "openaev": 1,
-        "openai": 1,
-        "opencti": 1,
-        "slack": 7,
-    },
-    # A vendor named in a built-in tool's text.
-    "services/builtin_tools/computer_use.py": {
-        "drata": 2,
-    },
-    # The OpenAEV orchestrator and advisory agents, by agent slug and tool name.
-    "services/builtin_tools/filtering.py": {
-        "advisory_openaev_writes": 1,
-        "author_openaev_attack_path_step": 1,
-        "consume_openaev_directives": 1,
-        "delete_openaev_attack_path_step": 1,
-        "ensure_openaev_target_team": 1,
-        "evaluate_openaev_attack_path": 1,
-        "get_openaev_run_scope": 1,
-        "manage_openaev_": 1,
-        "manage_openaev_threat_arsenal": 2,
-        "openaev": 3,
-        "openaev-attack-path-orchestrator": 2,
-        "openaev-payload-creator": 1,
-        "promote_openaev_finding_to_asset": 1,
-        "read_openaev_attack_path_state": 1,
-        "record_openaev_event": 1,
-        "set_openaev_run_scope": 1,
-        "update_openaev_attack_path_step": 1,
-        "update_openaev_run_status": 1,
-    },
-    # The memory-write screen bound to the Nova guard by name.
-    "services/builtin_tools/memory.py": {
-        "nova": 3,
-        "nova_guard": 2,
-    },
-    # A vendor named in a built-in tool's text.
-    "services/builtin_tools/template_authoring.py": {
-        "openaev": 1,
-    },
-    # A vendor named in a built-in tool's text.
-    "services/builtin_tools/workspaces.py": {
-        "opencti": 1,
-    },
-    # Cross-channel continuation branches per channel vendor.
-    "services/channel_continuation.py": {
-        "Discord": 1,
-        "Slack": 1,
-        "Telegram": 1,
-        "WhatsApp": 1,
-        "discord": 1,
-        "google": 1,
-        "google_chat": 1,
-        "microsoft": 1,
-        "slack": 5,
-        "teams": 5,
-        "teams_chat_unknown": 1,
-        "telegram": 1,
-        "whatsapp": 1,
-    },
-    # Channel notices keyed per vendor channel and suite product.
-    "services/channel_notices.py": {
-        "continuation_where_slack": 1,
-        "continuation_where_teams": 1,
-        "discord_processing": 1,
-        "google_chat_added": 1,
-        "google_chat_not_configured": 1,
-        "openaev": 4,
-        "opencrq": 4,
-        "opencti": 4,
-        "teams_monitoring_stopped": 1,
-    },
-    # Suite products special-cased in MCP tool metadata.
-    "services/mcp_tool_metadata.py": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1,
-    },
-    # The prompt guard bound to Nova by name.
-    "services/prompt_guards.py": {
-        "nova": 1,
-    },
-    # A background task's result delivered to Slack / Teams by hand.
-    "services/sub_agent.py": {
-        "slack": 4,
-        "slack_bot": 1,
-        "teams": 4,
-        "teams:service_url:*": 1,
-    },
-    # Read / write decided for named vendor tools.
-    "services/tool_classification.py": {
-        "github_graphql_query": 1,
-        "run_metabase_query": 1,
-        "run_metabase_question": 1,
-    },
-    # Suite products' route manifests applied by the answer pipeline.
-    "services/url_guard.py": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1,
-        "teams": 1,
-    },
-}
-
-#: ``(module, module-level name)`` pairs holding a phrase list, still open.
-KNOWN_PHRASE_LISTS: dict[str, frozenset[str]] = {
-    # Provider errors classified by their text instead of typed errors.
-    "llm/router.py": frozenset(
-        {
-            "REQUEST_TOO_LARGE_KEYWORDS",
-            "_PROVIDER_REFUSED_KEYWORDS",
-            "_PROVIDER_UNAVAILABLE_KEYWORDS",
-        }
-    ),
-    # Run errors classified by their text instead of ``failure_cause``.
-    "services/assignment_engine.py": frozenset({"_CREDENTIAL_FAILURE_RE", "_TRANSIENT_LLM_KEYWORDS"}),
-    # The user's "continue" read from a phrase list.
-    "services/chat_framing.py": frozenset({"_CONTINUE_PHRASES"}),
-    # The compaction answer read back by its headings.
-    "services/conversation_memory.py": frozenset({"_DIRECTIVES_HEADING_RE", "_SUMMARY_HEADING_RE"}),
-    # "No template" read from the request.
-    "services/presentations.py": frozenset({"_NO_TEMPLATE_PHRASES"}),
-    # The stall and resume-promise guards; the attachment claims the
-    # platform's own tools write.
-    "tools/agent_loop.py": frozenset(
-        {
-            "_ACTION_INTENT_RE",
-            "_ATTACHMENT_CLAIM_RE",
-            "_COMPLETION_AFTER_PROMISE_RE",
-            "_DEFERRED_PROMISE_RE",
-            "_HANDBACK_RE",
-            "_NEGATION_BEFORE_PROMISE_RE",
-            "_RESUME_PROMISE_RE",
-            "_WARNING_PREDICATE_RE",
-        }
-    ),
-    # Tool failures classified by their text instead of a typed error kind.
-    "tools/base.py": frozenset(
-        {
-            "_AUTH_FAILURE_KEYWORDS",
-            "_ERROR_PREFIXES",
-            "_PERMISSION_VALIDATION_KEYWORDS",
-            "_RATE_LIMIT_ERROR_PHRASES",
-            "_RATE_LIMIT_KEYWORDS",
-            "_RATE_LIMIT_PREFIXES",
-        }
-    ),
-}
-
-#: ``(module, module-level name)`` pairs holding a word list, still open.
-KNOWN_WORD_LISTS: dict[str, frozenset[str]] = {
-    # Providers and chat models recognised by model-name fragments.
-    "llm/router.py": frozenset(
-        {
-            "_MODEL_PROVIDER_PREFIXES",
-            "_NON_CHAT_MODEL_MARKERS",
-        }
-    ),
-    # MCP tools classified by the verbs of their names.
-    "services/mcp_tool_metadata.py": frozenset(
-        {
-            "_ADDITIVE_VERBS",
-            "_DESTRUCTIVE_TOKENS",
-            "_IDEMPOTENT_VERBS",
-            "_TITLE_WORDS",
-        }
-    ),
-    # Tools classified read / write by the verbs of their names.
-    "services/tool_classification.py": frozenset(
-        {
-            "READ_TOKENS",
-            "READ_VERBS",
-            "WRITE_TOKENS",
-        }
-    ),
-    # The waiting narration.
-    "tools/agent_loop.py": frozenset({"_WAITING_NARRATION_RE"}),
-}
-
-#: Phrase-shaped lists that are not workarounds, with the reason. An identifier
-#: pattern used as a security boundary matches identifiers, not language, and
-#: its labels are the refusal's wording.
-NOT_WORKAROUNDS: dict[str, frozenset[str]] = {
-    # The tradecraft target guard: IP / URL / email / UUID / hostname patterns
-    # a lesson may never carry across engagements, each with its label.
-    "services/persistent_memory.py": frozenset({"_TRADECRAFT_FORBIDDEN_PATTERNS"}),
-    # SVG attribute names (width / height / viewBox): a format's syntax.
-    "services/builtin_tools/image_assets.py": frozenset({"_SVG_ATTR_RE"}),
-    # The prompt-injection screen of user input: a security control matching
-    # known attack phrasings, defense in depth behind the Nova engine, never a
-    # decision about what the request asks for.
-    "services/prompt_guard.py": frozenset({"_PATTERNS"}),
-}
-
-
+@functools.cache
 def _catalog_names() -> tuple[dict[str, str], frozenset[str]]:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
@@ -413,41 +114,77 @@ def _docstrings(module: ast.Module) -> set[int]:
 _TOKEN_SPLIT = re.compile(r"[_\-.:/ ]+")
 
 
+@functools.cache
+def _checked(relative: str) -> ast.Module:
+    """The module without its registration points and the imports only they use."""
+    module = app_sources.tree(APP / relative)
+    names = REGISTRATION_POINTS.get(relative)
+    return _without(module, names) if names else module
+
+
+def _defined(statement: ast.stmt) -> str | None:
+    """The name a module-level statement defines, or the function a bare call calls."""
+    if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        return ast.unparse(statement.value.func)
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return statement.name
+    if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+        target: ast.expr = statement.targets[0]
+    elif isinstance(statement, ast.AnnAssign):
+        target = statement.target
+    else:
+        return None
+    return target.id if isinstance(target, ast.Name) else None
+
+
+def _without(module: ast.Module, names: frozenset[str]) -> ast.Module:
+    kept = [statement for statement in module.body if _defined(statement) not in names]
+    used = {node.id for statement in kept for node in ast.walk(statement) if isinstance(node, ast.Name)}
+    body = [
+        statement
+        for statement in kept
+        if not isinstance(statement, ast.ImportFrom)
+        or any((alias.asname or alias.name) in used for alias in statement.names)
+    ]
+    return ast.Module(body=body, type_ignores=[])
+
+
+@functools.cache
 def _vendor_literals(relative: str) -> Counter[str]:
-    found = _vendor_literals_in(app_sources.tree(APP / relative))
-    for literal in PLATFORM_IDENTITY_LITERALS.get(relative, frozenset()):
+    found = _vendor_literals_in(_checked(relative), prose=is_core(relative))
+    for literal in NOT_A_VENDOR.get(relative, frozenset()):
         found.pop(literal, None)
     return found
 
 
 def _vendor_imports(relative: str) -> set[str]:
-    return _vendor_imports_in(app_sources.tree(APP / relative), package=_package_of(relative))
+    return _vendor_imports_in(_checked(relative), package=_package_of(relative))
 
 
 def _phrase_lists(relative: str) -> set[str]:
-    return _phrase_lists_in(app_sources.tree(APP / relative)) - NOT_WORKAROUNDS.get(relative, frozenset())
+    return _phrase_lists_in(_checked(relative)) - not_workarounds(relative)
 
 
 def _word_lists(relative: str) -> set[str]:
-    found = _word_lists_in(app_sources.tree(APP / relative)) - _phrase_lists(relative)
-    return found - NOT_WORKAROUNDS.get(relative, frozenset())
+    return _word_lists_in(_checked(relative)) - _phrase_lists(relative) - not_workarounds(relative)
 
 
 def _package_of(relative: str) -> str:
     return ".".join(["app", *relative.split("/")[:-1]])
 
 
+@functools.cache
 def _vendor_in_prose() -> re.Pattern[str]:
     exact, tokens = _catalog_names()
     names = sorted({name for name in exact if len(name) >= 4} | tokens, key=len, reverse=True)
     return re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])", re.IGNORECASE)
 
 
-def _vendor_literals_in(module: ast.Module) -> Counter[str]:
-    """Literals naming a vendor (for prose, the vendor names it holds), counted by occurrence."""
+def _vendor_literals_in(module: ast.Module, *, prose: bool = True) -> Counter[str]:
+    """Literals naming a vendor (with *prose*, the vendor names a sentence holds too), counted by occurrence."""
     docstrings = _docstrings(module)
     exact, tokens = _catalog_names()
-    prose = _vendor_in_prose()
+    in_prose = _vendor_in_prose()
     found: Counter[str] = Counter()
     for node in app_sources.walk(module):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or id(node) in docstrings:
@@ -462,8 +199,8 @@ def _vendor_literals_in(module: ast.Module) -> Counter[str]:
         )
         if names_a_vendor or built_on_a_vendor:
             found[node.value] += 1
-        elif " " in value:
-            found.update(match.group(1).lower() for match in prose.finditer(node.value))
+        elif prose and " " in value:
+            found.update(match.group(1).lower() for match in in_prose.finditer(node.value))
     return found
 
 
@@ -599,45 +336,61 @@ def _word_lists_in(module: ast.Module) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("relative", GENERIC_MODULES)
-def test_a_generic_module_imports_no_integration_provider_or_vendor_channel(relative: str) -> None:
-    new = _vendor_imports(relative) - KNOWN_VENDOR_IMPORTS.get(relative, frozenset())
+def test_no_checked_module_imports_a_provider_or_a_vendor_channel() -> None:
+    new = {
+        relative: sorted(found)
+        for relative in CHECKED_MODULES
+        if (found := _vendor_imports(relative) - set(OPEN.get(relative, {}).get("imports", ())))
+    }
     assert not new, (
-        f"app/{relative} imports {sorted(new)}: a generic layer goes through the integration's or the "
-        "channel's generic interface (the catalog, ``channels.router``), never through one vendor's "
-        "module (invariant 18)."
+        f"{_listed(new)}\nA module that is no adapter goes through the integration's or the channel's generic "
+        "interface (the catalog, ``channels.router``), never through one vendor's module (invariant 18). Never add "
+        "the import to the baseline; a new adapter is declared in no_workaround_scope.py."
     )
 
 
-@pytest.mark.parametrize("relative", GENERIC_MODULES)
-def test_a_generic_module_names_no_vendor(relative: str) -> None:
-    new = sorted((_vendor_literals(relative) - Counter(KNOWN_VENDOR_LITERALS.get(relative, {}))).elements())
+def test_no_checked_module_names_a_vendor() -> None:
+    new = {
+        relative: sorted(found.elements())
+        for relative in CHECKED_MODULES
+        if (found := _vendor_literals(relative) - Counter(OPEN.get(relative, {}).get("literals", {})))
+    }
     assert not new, (
-        f"app/{relative} names {sorted(new)}: vendor logic in a generic layer (invariant 18). Declare "
-        "what the integration needs on the integration (catalog entry, provider adapter, ToolDefinition) "
-        "and read it generically; never add the literal to KNOWN_VENDOR_LITERALS."
+        f"{_listed(new)}\nVendor logic in a generic module (invariant 18). Declare what the integration needs on the "
+        "integration (catalog entry, provider adapter, ToolDefinition) and read it generically; never add the "
+        "literal to the baseline. A new adapter, catalog or seed is declared in no_workaround_scope.py."
     )
 
 
-@pytest.mark.parametrize("relative", GENERIC_MODULES)
-def test_a_generic_module_holds_no_phrase_list(relative: str) -> None:
-    new = _phrase_lists(relative) - KNOWN_PHRASE_LISTS.get(relative, frozenset())
+def test_no_checked_module_holds_a_phrase_list() -> None:
+    new = {
+        relative: sorted(found)
+        for relative in CHECKED_MODULES
+        if (found := _phrase_lists(relative) - set(OPEN.get(relative, {}).get("phrase_lists", ())))
+    }
     assert not new, (
-        f"app/{relative} defines {sorted(new)}: a list of natural-language phrases deciding behaviour "
-        "(invariant 18). Ask the model for a structured answer, use a fact the platform holds, or let "
-        "the model's decision stand; never add the name to KNOWN_PHRASE_LISTS."
+        f"{_listed(new)}\nA list of natural-language phrases deciding behaviour (invariant 18). Ask the model for a "
+        "structured answer, use a fact the platform holds, or let the model's decision stand; never add the name to "
+        "the baseline. A format's syntax or wording only written is declared in no_workaround_scope.py."
     )
 
 
-@pytest.mark.parametrize("relative", GENERIC_MODULES)
-def test_a_generic_module_holds_no_word_list(relative: str) -> None:
-    new = _word_lists(relative) - KNOWN_WORD_LISTS.get(relative, frozenset())
+def test_no_checked_module_holds_a_word_list() -> None:
+    new = {
+        relative: sorted(found)
+        for relative in CHECKED_MODULES
+        if (found := _word_lists(relative) - set(OPEN.get(relative, {}).get("word_lists", ())))
+    }
     assert not new, (
-        f"app/{relative} defines {sorted(new)}: a list of words (or a case-insensitive word regex) "
-        "deciding behaviour from what a model, a person or a tool's name says (invariant 18). Read a "
-        "declared property, a structured answer or a fact the platform holds; never add the name to "
-        "KNOWN_WORD_LISTS."
+        f"{_listed(new)}\nA list of words (or a case-insensitive word regex) deciding behaviour from what a model, a "
+        "person or a tool's name says (invariant 18). Read a declared property, a structured answer or a fact the "
+        "platform holds; never add the name to the baseline. A format's syntax or wording only written is declared "
+        "in no_workaround_scope.py."
     )
+
+
+def _listed(found: dict[str, list[str]]) -> str:
+    return "\n".join(f"app/{relative}: {names}" for relative, names in found.items())
 
 
 def test_the_checks_catch_what_they_describe() -> None:
@@ -695,30 +448,83 @@ def test_the_checks_catch_what_they_describe() -> None:
     assert _word_lists_in(nested) == {"PATTERNS"}
 
 
-def test_the_open_exceptions_still_exist() -> None:
-    """The exception lists only shrink: an entry fixed is an entry removed."""
+def test_a_registration_point_is_left_out_and_the_rest_of_its_module_is_not() -> None:
+    module = ast.parse(
+        "from app.integrations.providers.github import build_tools as github_tools\n"
+        "from app.integrations.providers.slack import post\n"
+        "TOOLS = {'github': github_tools}\n"
+        "def token(provider):\n"
+        "    if provider == 'jira':\n"
+        "        from app.integrations.providers.jira import compose\n"
+        "def deliver(provider):\n"
+        "    if provider == 'slack':\n"
+        "        post()\n"
+    )
+    left = _without(module, frozenset({"TOOLS", "token"}))
+    assert _vendor_literals_in(left) == Counter({"slack": 1})
+    assert _vendor_imports_in(left) == {"app.integrations.providers.slack"}
+
+
+def test_a_sentence_naming_a_product_is_refused_in_the_core_layers_only() -> None:
+    module = ast.parse("MESSAGE = 'Connect OpenCTI first.'\nPROVIDER = 'opencti'\n")
+    assert _vendor_literals_in(module) == Counter({"opencti": 2})
+    assert _vendor_literals_in(module, prose=False) == Counter({"opencti": 1})
+
+
+def test_a_new_module_is_checked_by_default() -> None:
+    for relative in ("services/a_new_service.py", "api/v1/a_new_route.py", "a_new_package/a_module.py"):
+        assert declared_reason(relative) is None, relative
+    assert declared_reason("integrations/providers/a_new_provider.py")
+    assert declared_reason("integrations/providers/a_new_provider/tools.py")
+
+
+def test_the_baseline_only_shrinks() -> None:
+    """An entry fixed is an entry removed."""
     stale: list[str] = []
-    for relative, imports in KNOWN_VENDOR_IMPORTS.items():
-        assert relative in GENERIC_MODULES, relative
-        stale += [f"{relative}: import {name}" for name in sorted(imports - _vendor_imports(relative))]
-    for relative, literals in KNOWN_VENDOR_LITERALS.items():
-        assert relative in GENERIC_MODULES, relative
-        found = _vendor_literals(relative)
+    for relative, still in OPEN.items():
+        assert relative in CHECKED_MODULES, f"{relative} is not a checked module: remove its entry"
+        assert still["family"] in BASELINE["families"], relative
+        literals = _vendor_literals(relative)
         stale += [
-            f"{relative}: {literal!r} x{count} (now {found[literal]})"
-            for literal, count in sorted(literals.items())
-            if found[literal] < count
+            f"{relative}: {literal!r} x{count} (now {literals[literal]})"
+            for literal, count in still.get("literals", {}).items()
+            if literals[literal] < count
         ]
-    for relative, names in KNOWN_PHRASE_LISTS.items():
-        assert relative in GENERIC_MODULES, relative
-        stale += [f"{relative}: {name}" for name in sorted(names - _phrase_lists(relative))]
-    for relative, names in KNOWN_WORD_LISTS.items():
-        assert relative in GENERIC_MODULES, relative
-        stale += [f"{relative}: {name}" for name in sorted(names - _word_lists(relative))]
-    assert not stale, f"Fixed (remove from the exception lists): {stale}"
+        for kind, found in (
+            ("imports", _vendor_imports(relative)),
+            ("phrase_lists", _phrase_lists(relative)),
+            ("word_lists", _word_lists(relative)),
+        ):
+            stale += [f"{relative}: {name}" for name in still.get(kind, ()) if name not in found]
+        if not any(still.get(kind) for kind in ("literals", "imports", "phrase_lists", "word_lists")):
+            stale.append(f"{relative}: nothing left")
+    unused = set(BASELINE["families"]) - {still["family"] for still in OPEN.values()}
+    stale += [f"family {name}: no module left" for name in sorted(unused)]
+    assert not stale, "Fixed (lower data/no_workaround_baseline.json):\n" + "\n".join(stale)
 
 
-def test_every_scope_pattern_still_names_a_module() -> None:
-    """A module renamed or moved out of a pattern would silently leave the guard."""
-    empty = [pattern for pattern in GENERIC_LAYER_PATTERNS if not any(APP.glob(pattern))]
-    assert not empty, empty
+def test_every_declaration_still_names_something() -> None:
+    """A module renamed or moved out of a pattern would silently leave the guard, or keep a door open."""
+    relatives = [app_sources.relative(path) for path in app_sources.python_files()]
+    empty = [pattern for pattern in CORE_LAYERS if not any(APP.glob(pattern))]
+    empty += [
+        pattern
+        for patterns in DECLARED.values()
+        for pattern in patterns
+        if not any(fnmatchcase(relative, pattern) for relative in relatives)
+    ]
+    both = [relative for relative in relatives if is_core(relative) and declared_reason(relative)]
+    assert not both, f"a core layer is never declared out: {both}"
+    for relative, names in REGISTRATION_POINTS.items():
+        defined = {_defined(statement) for statement in app_sources.tree(APP / relative).body}
+        empty += [f"{relative}: {name}" for name in sorted(names - defined)]
+    for relative, literals in NOT_A_VENDOR.items():
+        found = _vendor_literals_in(_checked(relative), prose=is_core(relative))
+        empty += [f"{relative}: {literal!r}" for literal in sorted(literals - set(found))]
+    for modules in NOT_WORKAROUNDS.values():
+        for relative, lists in modules.items():
+            module = _checked(relative)
+            empty += [
+                f"{relative}: {name}" for name in sorted(lists - _phrase_lists_in(module) - _word_lists_in(module))
+            ]
+    assert not empty, f"Declared in no_workaround_scope.py and gone: {empty}"

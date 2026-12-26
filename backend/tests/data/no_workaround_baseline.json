@@ -1,0 +1,2613 @@
+{
+  "families": {
+    "agent_loop_phrases": {
+      "what": "phrases read in the text a model or a person wrote decide what the agent loop or the chat does next",
+      "replaced_by": "a structured answer of the model, a fact the platform holds, or the model's own decision"
+    },
+    "error_wording": {
+      "what": "the wording of an error decides whether it is retried, blamed on a credential or shown",
+      "replaced_by": "the typed error, status or code its raiser holds"
+    },
+    "tool_name_words": {
+      "what": "the words of a tool or script name decide whether it reads, writes or destroys",
+      "replaced_by": "a property declared on the ToolDefinition, the MCP annotations or the check"
+    },
+    "free_text_words": {
+      "what": "words of a document, a work item, a mail or a report decide its meaning",
+      "replaced_by": "a structured field, a standard header or a structured answer of the model"
+    },
+    "model_providers": {
+      "what": "a model provider or a model family is named where any provider is served",
+      "replaced_by": "a capability the provider adapter or the model catalog declares"
+    },
+    "messaging_channels": {
+      "what": "a messaging vendor is named where any channel is served",
+      "replaced_by": "a capability or a method of the channel adapter, reached through channels.router"
+    },
+    "suite_products": {
+      "what": "OpenCTI, OpenAEV or OpenCRQ is named where any registered platform is served",
+      "replaced_by": "one registry of the suite modules, read generically"
+    },
+    "builtin_tool_names": {
+      "what": "tools, agents or providers are listed by name in the layer that builds or filters every tool",
+      "replaced_by": "a property of the ToolDefinition, the integration catalog or the agent"
+    },
+    "integration_events": {
+      "what": "the events, webhooks or polls of a vendor are read in the generic path",
+      "replaced_by": "an event adapter per provider, registered as register_event_enricher does"
+    },
+    "integration_connection": {
+      "what": "a vendor is named where any integration is connected, scoped or refreshed",
+      "replaced_by": "a field of its catalog entry or a hook its adapter registers"
+    },
+    "single_sign_on": {
+      "what": "one identity provider is named in the sign-in of any provider",
+      "replaced_by": "a field of the SSO configuration"
+    },
+    "inventory_sources": {
+      "what": "an inventory source or a product is named where any source is read or matched",
+      "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
+    },
+    "content_sources": {
+      "what": "a document or code source is named where any source is synchronised or imported",
+      "replaced_by": "a source adapter behind one interface"
+    }
+  },
+  "modules": {
+    "a2a/client/registration.py": {
+      "family": "integration_connection",
+      "literals": {
+        "entra_a2a": 1
+      }
+    },
+    "a2a/federation.py": {
+      "family": "integration_connection",
+      "literals": {
+        "https://graph.microsoft.com": 1
+      }
+    },
+    "a2a/providers.py": {
+      "family": "integration_connection",
+      "literals": {
+        "a2a-entra-": 1,
+        "a2a-google-": 1,
+        "entra_a2a": 1,
+        "google_a2a": 1,
+        "oauth_a2a": 1
+      }
+    },
+    "agents/fleet_opt_in.py": {
+      "family": "suite_products",
+      "literals": {
+        "jira_webhook": 1,
+        "openaev-scenario-creator": 1,
+        "openaev_provisioning": 1,
+        "opencti-detection-rule-converter": 1,
+        "opencti-threat-hunt-creator": 1,
+        "opencti_provisioning": 1
+      }
+    },
+    "agents/seed.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 1,
+        "openaev-assistant": 1,
+        "opencti-assistant": 1
+      }
+    },
+    "api/auth_sso.py": {
+      "family": "single_sign_on",
+      "literals": {
+        "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": 1,
+        "https://graph.microsoft.com/.default": 1,
+        "https://graph.microsoft.com/v1.0": 1,
+        "microsoft": 1
+      }
+    },
+    "api/oauth_callbacks.py": {
+      "family": "integration_connection",
+      "literals": {
+        "/integrations?error=no_github_credentials": 1,
+        "LinkedIn-Version": 1,
+        "defender": 1,
+        "facebook": 1,
+        "github": 5,
+        "github-app-install": 1,
+        "github-app-install-installation": 1,
+        "github_app_install": 1,
+        "https://api.linkedin.com/rest/organizationAcls": 1,
+        "https://github.com/login/oauth/access_token": 1,
+        "https://graph.facebook.com/v21.0/me/accounts": 1,
+        "jira": 1,
+        "linkedin": 2,
+        "purview": 1,
+        "sentinel": 1,
+        "slack": 2
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
+    },
+    "api/v1/activity.py": {
+      "family": "integration_events",
+      "literals": {
+        "github": 1,
+        "google": 1,
+        "microsoft": 1,
+        "notion": 1,
+        "opencti": 1,
+        "slack": 1,
+        "teams": 1,
+        "whatsapp": 1
+      }
+    },
+    "api/v1/assignments.py": {
+      "family": "integration_events",
+      "literals": {
+        "aikido": 1,
+        "airwallex": 1,
+        "github": 1,
+        "hubspot": 1,
+        "learnworlds": 1,
+        "openapi": 3,
+        "opencti": 1,
+        "perk": 1
+      }
+    },
+    "api/v1/channel_bots.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "/api/channels/discord/interactions": 1,
+        "/api/channels/slack/events": 1,
+        "/api/channels/teams/messages": 1,
+        "/api/channels/telegram/webhook": 1,
+        "/api/channels/whatsapp/webhook": 1,
+        "/teams": 1,
+        "/teams/": 1,
+        "Discord": 1,
+        "Slack": 1,
+        "Telegram": 1,
+        "WhatsApp": 1,
+        "discord_bot": 1,
+        "https://api.slack.com/apps": 1,
+        "https://console.cloud.google.com/apis/api/chat.googleapis.com": 1,
+        "https://core.telegram.org/bots#botfather": 1,
+        "https://developers.facebook.com/apps/": 1,
+        "https://discord.com/developers/applications": 1,
+        "https://graph.microsoft.com/.default": 1,
+        "https://slack.com/api/conversations.list": 1,
+        "slack_bot": 2,
+        "teams_bot": 3,
+        "telegram_bot": 1,
+        "whatsapp_bot": 2,
+        "whatsapp_business_management": 1,
+        "whatsapp_business_messaging": 1
+      },
+      "imports": [
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.teams_bot"
+      ]
+    },
+    "api/v1/chat_continuation.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "continuation_where_slack": 1,
+        "continuation_where_teams": 1,
+        "slack": 4,
+        "teams": 3
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
+    },
+    "api/v1/ctem_metrics.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "api/v1/ctem_signals.py": {
+      "family": "suite_products",
+      "literals": {
+        "/openaev/asset-created/redecide": 1,
+        "/openaev/finding-labels": 1,
+        "/sources/legacy-opencti-objects": 1,
+        "opencti": 1,
+        "opencti_wait": 1
+      }
+    },
+    "api/v1/custom_dashboards.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencti": 1,
+        "opencti-custom-view": 1
+      }
+    },
+    "api/v1/custom_tool_sources.py": {
+      "family": "content_sources",
+      "literals": {
+        "github": 1,
+        "gitlab": 1
+      }
+    },
+    "api/v1/dashboard_widget_packs.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "api/v1/datasets.py": {
+      "family": "content_sources",
+      "literals": {
+        "/github-file": 1,
+        "/github-import": 1,
+        "/github-preview": 1,
+        "/github-tree": 1
+      }
+    },
+    "api/v1/exposure_findings.py": {
+      "family": "suite_products",
+      "literals": {
+        "/destination-modules/opencti/markings": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "api/v1/integration_elements.py": {
+      "family": "integration_connection",
+      "literals": {
+        "/teams/": 1,
+        "github": 2,
+        "https://api.atlassian.com/ex/jira/": 1,
+        "https://slack.com/api/conversations.list": 1,
+        "hubspot": 1,
+        "jira": 3,
+        "jira_project": 1,
+        "microsoft": 1,
+        "slack": 1,
+        "slack_channel": 1,
+        "teams_channel": 1
+      },
+      "imports": [
+        "app.integrations.providers.github",
+        "app.integrations.providers.microsoft"
+      ]
+    },
+    "api/v1/integration_notifications.py": {
+      "family": "integration_events",
+      "literals": {
+        "/notifications/linkedin": 2,
+        "/notifications/microsoft": 1,
+        "/notifications/slack": 1,
+        "X-Slack-Request-Timestamp": 1,
+        "X-Slack-Signature": 1,
+        "linkedin": 6,
+        "linkedin-unverified": 1,
+        "linkedin_comment": 4,
+        "linkedin_like": 1,
+        "linkedin_mention": 1,
+        "linkedin_share": 1,
+        "linkedin_social_action": 3,
+        "microsoft": 3,
+        "new_teams_message": 1
+      }
+    },
+    "api/v1/integration_openapi.py": {
+      "family": "integration_connection",
+      "literals": {
+        "/openapi/oauth/implicit": 1,
+        "/openapi/preview": 1,
+        "/{integration_id}/openapi": 2,
+        "/{integration_id}/openapi/client-certificate": 2,
+        "/{integration_id}/openapi/device/poll": 1,
+        "/{integration_id}/openapi/device/{flow_id}": 1,
+        "/{integration_id}/openapi/operations": 1,
+        "/{integration_id}/openapi/refresh": 1,
+        "openapi": 1,
+        "openapi-spec-fetch": 1,
+        "openapi_operations_added": 1,
+        "openapi_operations_new": 1,
+        "openapi_operations_removed": 2,
+        "openapi_tools_renamed": 1,
+        "preview_openapi_spec": 2
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ]
+    },
+    "api/v1/integration_testing.py": {
+      "family": "integration_connection",
+      "imports": [
+        "app.integrations.providers.defender"
+      ]
+    },
+    "api/v1/integrations.py": {
+      "family": "integration_connection",
+      "literals": {
+        "/{integration_id}/notion-webhook": 1,
+        "defender": 1,
+        "linkedin": 2,
+        "oauth_a2a": 1,
+        "openapi": 1,
+        "purview": 1,
+        "sentinel": 1
+      },
+      "imports": [
+        "app.integrations.providers.entra_a2a",
+        "app.integrations.providers.google_a2a",
+        "app.integrations.providers.lmstudio",
+        "app.integrations.providers.nova",
+        "app.integrations.providers.oauth_a2a",
+        "app.integrations.providers.openapi"
+      ]
+    },
+    "api/v1/investigation_packs.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenCTI": 1,
+        "VirusTotal": 1,
+        "opencti": 1,
+        "virustotal": 1
+      }
+    },
+    "api/v1/knowledge_bases.py": {
+      "family": "content_sources",
+      "literals": {
+        "/{kb_id}/sync/github": 1,
+        "/{kb_id}/sync/google-drive": 1,
+        "/{kb_id}/sync/microsoft-drive": 1,
+        "/{kb_id}/sync/notion": 1,
+        "drata": 1,
+        "github": 3,
+        "github_public": 1,
+        "google": 1,
+        "google-drive": 2,
+        "microsoft": 1,
+        "microsoft-drive": 2,
+        "notion": 5
+      }
+    },
+    "api/v1/llm_proxy.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 5,
+        "anthropic-beta": 1,
+        "anthropic-messages-proxy": 1,
+        "anthropic-unknown": 1,
+        "anthropic-version": 1,
+        "https://api.anthropic.com": 1
+      }
+    },
+    "api/v1/mcp_platform.py": {
+      "family": "suite_products",
+      "literals": {
+        "/openaev": 2,
+        "/opencrq": 2,
+        "/opencti": 2,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "api/v1/organization_profile.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "/opencrq-sync": 1,
+        "OpenCTI": 1,
+        "crowdstrike": 3,
+        "defender": 3,
+        "entra": 3,
+        "github": 3,
+        "gitlab": 3,
+        "intune": 3,
+        "kubernetes": 3,
+        "okta": 3,
+        "openaev": 3,
+        "opencrq": 6,
+        "opencrq_tenant": 1,
+        "opencti": 3,
+        "prisma_cloud": 3,
+        "qualys": 3,
+        "rapid7": 3,
+        "runzero": 3,
+        "sentinelone": 3,
+        "servicenow": 3,
+        "snyk": 3,
+        "tanium": 3,
+        "tenable": 3,
+        "wiz": 3
+      }
+    },
+    "api/v1/organizations.py": {
+      "family": "suite_products",
+      "literals": {
+        "/opencti-identities": 1,
+        "/opencti-identities/{identity_id}": 1,
+        "/opencti-pirs": 1,
+        "/{organization_id}/opencti-identity": 1,
+        "opencti_organization_id": 1,
+        "x_opencti_aliases": 1,
+        "x_opencti_organization_type": 1
+      }
+    },
+    "api/v1/platform.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 7,
+        "openaev_run_id": 9,
+        "opencrq": 6,
+        "opencti": 6
+      },
+      "imports": [
+        "app.integrations.providers.opencrq"
+      ]
+    },
+    "api/v1/platform_health_findings.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "api/v1/schemas/custom_dashboard.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 3,
+        "opencrq": 2,
+        "opencti": 3,
+        "opencti-custom-view": 1
+      }
+    },
+    "api/v1/schemas/sso.py": {
+      "family": "single_sign_on",
+      "literals": {
+        "Microsoft": 2
+      }
+    },
+    "api/v1/secret_vaults.py": {
+      "family": "integration_connection",
+      "literals": {
+        "onepassword": 1
+      }
+    },
+    "api/v1/security_audit.py": {
+      "family": "integration_connection",
+      "literals": {
+        "/api/channels/teams/graph-notifications": 1,
+        "agents.nova_semantic_override_ignored": 1,
+        "agents.nova_semantics_calibrated": 1,
+        "agents.nova_semantics_uncalibrated": 1,
+        "agents.nova_semantics_uncalibrated_block_rules": 1,
+        "channels.teams_graph_notifications_unverified": 1,
+        "channels.teams_graph_notifications_verified": 1,
+        "discord_bot": 1,
+        "hubspot": 1,
+        "integrations.linkedin_notifications_dropped": 1,
+        "integrations.linkedin_notifications_unverified": 1,
+        "integrations.linkedin_notifications_verified": 1,
+        "integrations.slack_events_unverified": 1,
+        "integrations.slack_events_verified": 1,
+        "integrations.slack_integrations_polled": 1,
+        "integrations.slack_integrations_unverified": 1,
+        "integrations.slack_signing_secret_unusable": 1,
+        "linkedin": 4,
+        "new_slack_message": 2,
+        "sentinel": 1,
+        "slack": 2,
+        "slack_bot": 1,
+        "teams_bot": 2
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
+    },
+    "api/v1/settings.py": {
+      "family": "model_providers",
+      "literals": {
+        "custom_openai": 2
+      }
+    },
+    "api/v1/settings_sso.py": {
+      "family": "single_sign_on",
+      "literals": {
+        "Microsoft": 2
+      }
+    },
+    "api/v1/users.py": {
+      "family": "integration_connection",
+      "literals": {
+        "linkedin": 1
+      }
+    },
+    "api/v1/webhooks.py": {
+      "family": "integration_events",
+      "literals": {
+        "X-GitHub-Delivery": 1,
+        "X-GitHub-Event": 3,
+        "X-HubSpot-Request-Timestamp": 1,
+        "X-HubSpot-Signature": 2,
+        "X-HubSpot-Signature-v2": 2,
+        "X-HubSpot-Signature-v3": 2,
+        "X-OpenAEV-Token": 1,
+        "X-Slack-Request-Timestamp": 2,
+        "X-Slack-Signature": 2,
+        "_hubspot_event": 2,
+        "_openaev_event": 1,
+        "_opencti_event": 2,
+        "dealhub": 1,
+        "docusign": 1,
+        "drata": 1,
+        "github": 6,
+        "hubspot": 5,
+        "hubspot:": 1,
+        "jira": 1,
+        "learnworlds": 2,
+        "linkedin": 3,
+        "linkedin.": 1,
+        "linkedin.social_action": 2,
+        "notion": 1,
+        "openaev": 6,
+        "opencti": 8,
+        "opencti:": 1,
+        "rydoo": 1,
+        "slack:": 1,
+        "wordsmith": 1,
+        "workramp": 1,
+        "x-hubspot-signature": 1,
+        "x-hubspot-signature-v2": 1,
+        "x-hubspot-signature-v3": 1,
+        "x-opencti-token": 1,
+        "x-slack-signature": 1,
+        "x_opencti_score": 1
+      },
+      "imports": [
+        "app.integrations.providers.aikido",
+        "app.integrations.providers.airwallex",
+        "app.integrations.providers.learnworlds",
+        "app.integrations.providers.rydoo",
+        "app.integrations.providers.spendesk",
+        "app.integrations.providers.wiz_webhooks",
+        "app.integrations.providers.workramp"
+      ]
+    },
+    "channels/base.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "discord": 3,
+        "discord_bot": 1,
+        "google_chat": 3,
+        "slack": 3,
+        "slack_bot": 1,
+        "teams": 3,
+        "teams_bot": 1,
+        "telegram": 3,
+        "telegram_bot": 1,
+        "whatsapp": 3,
+        "whatsapp_bot": 1
+      },
+      "imports": [
+        "app.integrations.providers.social_media"
+      ]
+    },
+    "channels/router.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "https://graph.microsoft.com/": 1
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
+    },
+    "core/module_versions.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "core/platform_identity.py": {
+      "family": "suite_products",
+      "imports": [
+        "app.integrations.providers.opencrq"
+      ]
+    },
+    "core/sso_helpers.py": {
+      "family": "single_sign_on",
+      "literals": {
+        "Microsoft": 2
+      }
+    },
+    "core/utils.py": {
+      "family": "content_sources",
+      "literals": {
+        "github.com/": 1,
+        "http://github.com/": 1,
+        "https://github.com/": 1
+      }
+    },
+    "enterprise/platform_license_validator.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "evaluation_metrics/quality/families/stix_bundle/alignment.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_GENERIC_WORDS"
+      ]
+    },
+    "integrations/directory.py": {
+      "family": "integration_connection",
+      "literals": {
+        "hibob": 1
+      },
+      "imports": [
+        "app.integrations.providers.hibob"
+      ]
+    },
+    "integrations/oauth.py": {
+      "family": "integration_connection",
+      "literals": {
+        "docusign": 2,
+        "google": 1,
+        "jira": 1,
+        "openapi": 1,
+        "slack": 1
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ]
+    },
+    "llm/base.py": {
+      "family": "model_providers",
+      "literals": {
+        "openai": 1
+      }
+    },
+    "llm/decisions.py": {
+      "family": "model_providers",
+      "literals": {
+        "openai_decisions": 1
+      }
+    },
+    "llm/file_resolver.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 3,
+        "gemini": 3,
+        "openai": 4,
+        "openai_compat": 2
+      }
+    },
+    "llm/gateway_provider.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 3,
+        "gemini": 5,
+        "openai": 1
+      }
+    },
+    "llm/litellm_provider.py": {
+      "family": "model_providers",
+      "literals": {
+        "gemini-3.8-flash": 1
+      }
+    },
+    "llm/model_capabilities.py": {
+      "family": "model_providers",
+      "literals": {
+        "gemini-": 1,
+        "mistral-": 1,
+        "mistral-medium-2604": 1,
+        "mistral-medium-3-5": 1,
+        "mistral-medium-3.5": 1,
+        "mistral-medium-latest": 1,
+        "mistral-small-2603": 1,
+        "mistral-small-4": 1,
+        "mistral-small-latest": 1,
+        "open-mistral": 1
+      }
+    },
+    "llm/model_catalog.py": {
+      "family": "model_providers",
+      "literals": {
+        "github.com": 1,
+        "www.github.com": 1
+      }
+    },
+    "llm/openai_compat.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 3,
+        "gemini": 1,
+        "openai_compat": 3
+      }
+    },
+    "llm/router.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 2,
+        "anthropic.": 1,
+        "anthropic/": 1,
+        "azure_openai": 4,
+        "custom_openai": 1,
+        "gemini": 7,
+        "gemini-": 1,
+        "google/": 1,
+        "mistral": 5,
+        "mistral-": 1,
+        "mistral-embed": 1,
+        "mistral.": 1,
+        "open-mistral-": 1,
+        "openai": 8,
+        "openai/": 1,
+        "openrouter": 2
+      },
+      "phrase_lists": [
+        "REQUEST_TOO_LARGE_KEYWORDS",
+        "_PROVIDER_REFUSED_KEYWORDS",
+        "_PROVIDER_UNAVAILABLE_KEYWORDS"
+      ],
+      "word_lists": [
+        "_MODEL_PROVIDER_PREFIXES",
+        "_NON_CHAT_MODEL_MARKERS"
+      ]
+    },
+    "llm/transcription.py": {
+      "family": "model_providers",
+      "literals": {
+        "OpenAI": 2,
+        "openai": 1
+      }
+    },
+    "main.py": {
+      "family": "suite_products",
+      "literals": {
+        "custom_openai": 1,
+        "https://*.office.events.data.microsoft.com": 1,
+        "https://appsforoffice.microsoft.com": 1,
+        "https://browser.pipe.aria.microsoft.com": 1,
+        "microsoft-office": 1
+      },
+      "imports": [
+        "app.channels.discord",
+        "app.channels.teams_graph_worker"
+      ]
+    },
+    "models/agent_copy.py": {
+      "family": "suite_products",
+      "literals": {
+        "jira_webhook": 1,
+        "openaev_provisioning": 1,
+        "opencti_provisioning": 1
+      }
+    },
+    "models/ctem_case.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencti": 1
+      }
+    },
+    "models/custom_tool_source.py": {
+      "family": "content_sources",
+      "literals": {
+        "github": 1,
+        "gitlab": 1
+      }
+    },
+    "models/dashboard_widget_pack.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencti": 1
+      }
+    },
+    "models/health_check.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "models/investigation.py": {
+      "family": "suite_products",
+      "literals": {
+        "source.opencti_known": 2,
+        "source.opencti_none_known": 2,
+        "source.opencti_unavailable": 2
+      }
+    },
+    "models/organization_asset_record.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencrq": 1
+      }
+    },
+    "models/sso_config.py": {
+      "family": "single_sign_on",
+      "literals": {
+        "Microsoft": 1
+      }
+    },
+    "services/_sandbox_utils.py": {
+      "family": "model_providers",
+      "literals": {
+        "google": 1
+      }
+    },
+    "services/action_register.py": {
+      "family": "free_text_words",
+      "phrase_lists": [
+        "_TITLE_HEADERS"
+      ],
+      "word_lists": [
+        "_ACTION_REGISTER_RE"
+      ]
+    },
+    "services/agent_accounts/teams_mentions.py": {
+      "family": "messaging_channels",
+      "imports": [
+        "app.integrations.providers.microsoft"
+      ]
+    },
+    "services/agent_chat.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1
+      }
+    },
+    "services/agent_posts.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "microsoft_mail_draft": 2,
+        "microsoft_mail_sent": 1,
+        "slack": 4,
+        "teams": 2
+      }
+    },
+    "services/assignment_dispatch.py": {
+      "family": "integration_events",
+      "literals": {
+        "google": 1,
+        "microsoft": 1
+      }
+    },
+    "services/assignment_engine.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_CREDENTIAL_FAILURE_RE",
+        "_TRANSIENT_LLM_KEYWORDS"
+      ]
+    },
+    "services/assignment_helpers.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "slack": 1,
+        "teams": 1
+      }
+    },
+    "services/autonomous.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "_teams_subscription_tick_counter": 1,
+        "github": 3,
+        "nova": 2,
+        "teams": 2
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
+    },
+    "services/autonomous_pentest.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "TEAMS": 2,
+        "author_openaev_attack_path_step": 4,
+        "consume_openaev_directives": 4,
+        "create_openaev_payload": 1,
+        "delete_openaev_attack_path_step": 4,
+        "ensure_openaev_target_team": 2,
+        "evaluate_openaev_attack_path": 4,
+        "full_text_search_openaev": 1,
+        "get_openaev_asset": 1,
+        "get_openaev_asset_group": 3,
+        "get_openaev_attack_pattern": 1,
+        "get_openaev_injector_contract": 3,
+        "get_openaev_payload": 1,
+        "get_openaev_run_scope": 3,
+        "get_openaev_team": 1,
+        "get_openaev_vulnerability": 1,
+        "list_openaev_domains": 1,
+        "list_openaev_kill_chain_phases": 1,
+        "list_openaev_tags": 1,
+        "manage_openaev_asset": 1,
+        "manage_openaev_asset_group": 1,
+        "manage_openaev_finding": 1,
+        "manage_openaev_payload": 1,
+        "manage_openaev_player": 1,
+        "manage_openaev_security_platform": 1,
+        "manage_openaev_threat_arsenal": 3,
+        "manage_openaev_vulnerability": 1,
+        "openaev": 2,
+        "openaev-attack-path-orchestrator": 1,
+        "openaev_run_id": 8,
+        "promote_openaev_finding_to_asset": 4,
+        "query_openaev_attack_path": 2,
+        "read_openaev_attack_path_state": 3,
+        "record_openaev_event": 5,
+        "resolve_openaev_capabilities": 3,
+        "search_openaev_asset_groups": 3,
+        "search_openaev_assets": 3,
+        "search_openaev_attack_patterns": 1,
+        "search_openaev_findings": 3,
+        "search_openaev_injector_contracts": 3,
+        "search_openaev_payloads": 1,
+        "search_openaev_players": 3,
+        "search_openaev_teams": 3,
+        "set_openaev_run_scope": 4,
+        "update_openaev_attack_path_step": 4,
+        "update_openaev_run_status": 6
+      },
+      "phrase_lists": [
+        "_PROGRESS_ERROR_MARKERS"
+      ]
+    },
+    "services/brand_asset_source.py": {
+      "family": "content_sources",
+      "literals": {
+        "X-GitHub-Api-Version": 1,
+        "github.com": 1,
+        "www.github.com": 1
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
+    },
+    "services/builtin_tool_wiring.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "import_github_dataset": 2,
+        "inspect_github_repository": 2,
+        "preview_github_dataset_conversion": 2,
+        "read_github_file": 2
+      }
+    },
+    "services/builtin_tools/__init__.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "is_openaev_arsenal_advisory_agent": 1,
+        "is_openaev_orchestrator_agent": 1,
+        "is_openaev_write_tool": 1,
+        "reset_advisory_openaev_writes": 1,
+        "set_advisory_openaev_writes": 1,
+        "strip_openaev_run_scoped_tools": 1,
+        "strip_openaev_write_tools": 1
+      }
+    },
+    "services/builtin_tools/agent_builder.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "anthropic": 1,
+        "filigran ai": 1,
+        "gemini": 1,
+        "github": 9,
+        "hubspot": 1,
+        "microsoft": 4,
+        "notion": 1,
+        "openaev": 1,
+        "openai": 1,
+        "opencti": 1,
+        "slack": 7
+      }
+    },
+    "services/builtin_tools/computer_use.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "drata": 2
+      }
+    },
+    "services/builtin_tools/filtering.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "advisory_openaev_writes": 1,
+        "author_openaev_attack_path_step": 1,
+        "consume_openaev_directives": 1,
+        "delete_openaev_attack_path_step": 1,
+        "ensure_openaev_target_team": 1,
+        "evaluate_openaev_attack_path": 1,
+        "get_openaev_run_scope": 1,
+        "manage_openaev_": 1,
+        "manage_openaev_threat_arsenal": 2,
+        "openaev": 3,
+        "openaev-attack-path-orchestrator": 2,
+        "openaev-payload-creator": 1,
+        "promote_openaev_finding_to_asset": 1,
+        "read_openaev_attack_path_state": 1,
+        "record_openaev_event": 1,
+        "set_openaev_run_scope": 1,
+        "update_openaev_attack_path_step": 1,
+        "update_openaev_run_status": 1
+      }
+    },
+    "services/builtin_tools/memory.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "nova": 3,
+        "nova_guard": 2
+      }
+    },
+    "services/builtin_tools/template_authoring.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "openaev": 1
+      }
+    },
+    "services/builtin_tools/workspaces.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "opencti": 1
+      }
+    },
+    "services/channel_continuation.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "Discord": 1,
+        "Slack": 1,
+        "Telegram": 1,
+        "WhatsApp": 1,
+        "discord": 1,
+        "google": 1,
+        "google_chat": 1,
+        "microsoft": 1,
+        "slack": 5,
+        "teams": 5,
+        "teams_chat_unknown": 1,
+        "telegram": 1,
+        "whatsapp": 1
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
+    },
+    "services/channel_notices.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "continuation_where_slack": 1,
+        "continuation_where_teams": 1,
+        "discord_processing": 1,
+        "google_chat_added": 1,
+        "google_chat_not_configured": 1,
+        "openaev": 4,
+        "opencrq": 4,
+        "opencti": 4,
+        "teams_monitoring_stopped": 1
+      }
+    },
+    "services/chat_framing.py": {
+      "family": "agent_loop_phrases",
+      "phrase_lists": [
+        "_CONTINUE_PHRASES"
+      ]
+    },
+    "services/conversation_memory.py": {
+      "family": "agent_loop_phrases",
+      "phrase_lists": [
+        "_DIRECTIVES_HEADING_RE",
+        "_SUMMARY_HEADING_RE"
+      ]
+    },
+    "services/custom_dashboard_spec.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/custom_tool_sources.py": {
+      "family": "content_sources",
+      "literals": {
+        "GitHub": 1,
+        "GitLab": 1,
+        "X-GitHub-Api-Version": 1,
+        "application/vnd.github.raw": 1,
+        "github": 7,
+        "gitlab": 3,
+        "https://api.github.com": 1,
+        "https://github.com": 1,
+        "https://gitlab.com": 1
+      },
+      "imports": [
+        "app.integrations.providers.gitlab"
+      ]
+    },
+    "services/dashboard_definition.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "services/dashboard_grid.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencti": 2
+      }
+    },
+    "services/dashboard_live/__init__.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 1,
+        "opencti": 2
+      }
+    },
+    "services/dashboard_native.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 4,
+        "opencti": 10,
+        "opencti_variable": 1
+      }
+    },
+    "services/dashboard_platform/__init__.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 6,
+        "opencrq": 6,
+        "opencti": 6
+      }
+    },
+    "services/dashboard_platform/_filters.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencti": 6
+      }
+    },
+    "services/dashboard_platform/forms.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/dashboard_platform_schema.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 3,
+        "OpenCTI": 1,
+        "base_teams_side": 1,
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2,
+        "teams": 1,
+        "x_opencti_workflow_id": 2
+      }
+    },
+    "services/dashboard_publish.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 3,
+        "OpenCTI": 5,
+        "openCTI_version": 1,
+        "openaev": 8,
+        "opencti": 14,
+        "opencti-custom-view": 7,
+        "opencti_custom_dashboards": 1,
+        "xtm_hub": 2
+      },
+      "imports": [
+        "app.integrations.providers.xtm_hub"
+      ]
+    },
+    "services/dashboard_widget_packs.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "openaev-dashboard": 1,
+        "opencti": 3,
+        "opencti-custom-view": 1,
+        "opencti-dashboard": 1,
+        "opencti-widget": 1
+      }
+    },
+    "services/decision_answer_links.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "teams_channel": 1,
+        "teams_chat": 1
+      }
+    },
+    "services/decision_ask.py": {
+      "family": "free_text_words",
+      "literals": {
+        ".notion.site": 1,
+        ".notion.so": 1,
+        "Jira": 1,
+        "github.com": 1,
+        "https://github.com/": 1,
+        "notion.site": 1,
+        "notion.so": 1
+      },
+      "phrase_lists": [
+        "_TYPED_VALUE"
+      ],
+      "word_lists": [
+        "_UNREADABLE"
+      ]
+    },
+    "services/decision_card_delivery.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "teams:bot_conversation:{}": 1
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
+    },
+    "services/decision_cards.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "application/vnd.microsoft.card.adaptive": 1,
+        "teams_card": 1
+      }
+    },
+    "services/decision_router.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "google_chat_card": 1,
+        "slack_card": 1,
+        "teams_card": 1,
+        "teams_channel": 1,
+        "teams_chat": 1,
+        "whatsapp_card": 1
+      }
+    },
+    "services/element_scope.py": {
+      "family": "integration_connection",
+      "imports": [
+        "app.integrations.providers.github",
+        "app.integrations.providers.hubspot_scope",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.slack_scope"
+      ]
+    },
+    "services/evaluation/framing.py": {
+      "family": "agent_loop_phrases",
+      "phrase_lists": [
+        "_CHOICE_CUES",
+        "_TRANSIENT_EXECUTION_KEYWORDS"
+      ]
+    },
+    "services/event_coalescing.py": {
+      "family": "integration_events",
+      "literals": {
+        "openaev": 1,
+        "opencti": 2
+      }
+    },
+    "services/event_poller.py": {
+      "family": "integration_events",
+      "literals": {
+        "/teams/": 3,
+        "DocuSign": 2,
+        "Jira": 2,
+        "NetSuite": 2,
+        "Odoo": 2,
+        "OpenAEV": 1,
+        "OpenCRQ": 3,
+        "OpenCTI": 1,
+        "Pennylane": 2,
+        "Slack": 2,
+        "Teams": 2,
+        "docusign": 1,
+        "google": 2,
+        "https://slack.com/api/conversations.history": 1,
+        "https://slack.com/api/conversations.list": 1,
+        "jira_self_account:": 1,
+        "jira_self_account_id": 1,
+        "microsoft": 7,
+        "new_slack_message": 1,
+        "new_teams_chat_message": 1,
+        "new_teams_message": 1,
+        "new_teams_reply": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1,
+        "slack": 1
+      },
+      "imports": [
+        "app.integrations.providers",
+        "app.integrations.providers.docusign",
+        "app.integrations.providers.google",
+        "app.integrations.providers.jira",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.netsuite",
+        "app.integrations.providers.odoo",
+        "app.integrations.providers.quotapath"
+      ]
+    },
+    "services/event_run_dedup.py": {
+      "family": "integration_events",
+      "literals": {
+        "microsoft": 2
+      }
+    },
+    "services/failure_causes.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_HEURISTIC_KEYWORDS",
+        "_STATUS_IN_MESSAGE_RE"
+      ]
+    },
+    "services/fleet_about.py": {
+      "family": "free_text_words",
+      "literals": {
+        "grant_jira_create_permission": 1
+      },
+      "phrase_lists": [
+        "_GENERIC_NAMES"
+      ]
+    },
+    "services/fleet_datasheet.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/fleet_doc_findings.py": {
+      "family": "free_text_words",
+      "phrase_lists": [
+        "_NONE_CLAIM"
+      ]
+    },
+    "services/fleet_doc_generation.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_CONNECT_WORDS"
+      ]
+    },
+    "services/fleet_docs.py": {
+      "family": "suite_products",
+      "literals": {
+        "integration:openaev": 1,
+        "integration:opencrq": 1,
+        "integration:opencti": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/fleet_gate_proposals.py": {
+      "family": "tool_name_words",
+      "word_lists": [
+        "DESTRUCTIVE_TOKENS",
+        "LOW_TOKENS",
+        "SEND_TOKENS"
+      ]
+    },
+    "services/fleet_health_cards.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_NEW_DUE"
+      ]
+    },
+    "services/fleet_run_as.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "services/fleet_setup_status.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "services/flow_catalog.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "Discord": 1,
+        "Slack": 1,
+        "Telegram": 1,
+        "WhatsApp": 1,
+        "discord": 1,
+        "github": 1,
+        "google_chat": 1,
+        "jira": 1,
+        "opencti": 2,
+        "slack": 2,
+        "teams": 1,
+        "telegram": 1,
+        "whatsapp": 1
+      }
+    },
+    "services/flow_runner.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "slack": 1,
+        "teams": 1
+      }
+    },
+    "services/frictions.py": {
+      "family": "error_wording",
+      "word_lists": [
+        "SERVER_ERROR_STATUS"
+      ]
+    },
+    "services/health/alerts.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/health/check_reports.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/health/identity.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "openaev_checker": 2,
+        "opencrq": 1,
+        "opencrq_checker": 2,
+        "opencti": 1,
+        "opencti_checker": 2
+      }
+    },
+    "services/health/module_analyst.py": {
+      "family": "suite_products",
+      "literals": {
+        "get_openaev_data_health": 1,
+        "get_openaev_error_rate": 1,
+        "get_openaev_exercise": 1,
+        "get_openaev_platform_health": 1,
+        "get_opencrq_crq_run": 1,
+        "get_opencrq_crq_settings": 1,
+        "get_opencrq_data_health": 1,
+        "get_opencrq_financial_profile": 1,
+        "get_opencrq_job": 1,
+        "get_opencrq_platform_health": 1,
+        "get_opencrq_platform_version": 1,
+        "get_opencrq_tef_input": 1,
+        "get_opencti_data_completeness": 1,
+        "get_opencti_data_health": 1,
+        "get_opencti_entity_stats": 1,
+        "get_opencti_error_rate": 1,
+        "get_opencti_licence": 1,
+        "get_opencti_managers": 1,
+        "get_opencti_platform_queues": 1,
+        "get_opencti_platform_version": 1,
+        "list_openaev_expectations_due": 1,
+        "list_opencrq_crq_run_history": 1,
+        "list_opencrq_jobs": 1,
+        "list_opencrq_risk_scenarios": 1,
+        "list_opencti_background_tasks": 1,
+        "list_opencti_drafts": 1,
+        "list_opencti_playbook_states": 1,
+        "list_opencti_stream_consumers": 1,
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2,
+        "query_opencti_activity": 1,
+        "search_openaev_asset_groups": 1,
+        "search_openaev_assets": 1,
+        "search_openaev_exercises": 1,
+        "search_openaev_findings": 1,
+        "search_openaev_scenarios": 1
+      }
+    },
+    "services/health/run_as.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/integration_auth_guard.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_FORBIDDEN_RE"
+      ]
+    },
+    "services/integration_component_versions.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti": 2
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
+    },
+    "services/integration_event_filters.py": {
+      "family": "integration_events",
+      "literals": {
+        "dealhub": 1,
+        "defender": 1,
+        "jira": 1,
+        "jira_self_account_id": 1,
+        "netsuite": 1,
+        "new_teams_chat_message": 2,
+        "new_teams_message": 1,
+        "new_teams_reply": 1,
+        "odoo": 1,
+        "pennylane": 1,
+        "teams_channel": 1
+      },
+      "imports": [
+        "app.integrations.providers.odoo"
+      ]
+    },
+    "services/integration_live_writes.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti": 1
+      }
+    },
+    "services/integration_notification_auth.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "/api/v1/integrations/notifications/microsoft": 1,
+        "/api/v1/integrations/notifications/slack": 1,
+        "slack": 2,
+        "slack-refused": 1,
+        "slack-unreadable": 2,
+        "slack-unverified:": 1
+      }
+    },
+    "services/integration_tools.py": {
+      "family": "integration_connection",
+      "literals": {
+        "apply_opencti_draft": 1,
+        "defender": 2,
+        "github": 3,
+        "github_account_logins": 2,
+        "github_account_types": 2,
+        "github_installation_ids": 2,
+        "https://api.securitycenter.microsoft.com/.default": 1,
+        "https://graph.microsoft.com/.default": 1,
+        "https://purview.azure.net/.default": 1,
+        "hubspot": 1,
+        "microsoft": 5,
+        "notion": 1,
+        "openaev": 1,
+        "openapi": 1,
+        "openapi_runtime": 1,
+        "opencrq": 1,
+        "opencrq_manifest": 1,
+        "opencti": 5,
+        "platform_email": 1,
+        "purview": 2,
+        "sentinel": 2,
+        "slack": 1,
+        "teams": 1,
+        "teams_bot": 1,
+        "teams_channel_scope": 1,
+        "whatsapp": 2,
+        "whatsapp_bot": 1
+      },
+      "imports": [
+        "app.integrations.providers.github",
+        "app.integrations.providers.hubspot_scope",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.openapi",
+        "app.integrations.providers.opencrq",
+        "app.integrations.providers.slack_scope"
+      ]
+    },
+    "services/inventory/asset_identity.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "crowdstrike": 1,
+        "defender": 1,
+        "entra": 1,
+        "github": 1,
+        "github.com": 1,
+        "gitlab": 1,
+        "intune": 1,
+        "kubernetes": 1,
+        "okta": 1,
+        "openaev": 14,
+        "opencrq": 8,
+        "opencti": 6,
+        "prisma_cloud": 1,
+        "qualys": 1,
+        "rapid7": 1,
+        "runzero": 1,
+        "sentinelone": 1,
+        "servicenow": 1,
+        "snyk": 1,
+        "tanium": 1,
+        "tenable": 1,
+        "wiz": 1
+      }
+    },
+    "services/inventory/asset_links.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "defender": 1,
+        "https://security.microsoft.com/machines/v2/{id}": 1,
+        "intune": 1,
+        "openaev": 3,
+        "opencrq": 6,
+        "opencrq_tenant": 1,
+        "opencti": 3
+      },
+      "imports": [
+        "app.integrations.providers.opencrq"
+      ]
+    },
+    "services/inventory/asset_owners.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1
+      }
+    },
+    "services/inventory/asset_store.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "defender": 1,
+        "github": 1,
+        "gitlab": 1,
+        "intune": 1,
+        "kubernetes": 1,
+        "runzero": 1,
+        "sentinelone": 1,
+        "snyk": 1,
+        "tanium": 1,
+        "tenable": 1,
+        "wiz": 1
+      }
+    },
+    "services/inventory/connectors/endpoints.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "CrowdStrike Falcon": 1,
+        "ServiceNow": 1,
+        "Tanium": 1,
+        "crowdstrike": 1,
+        "servicenow": 1,
+        "tanium": 1
+      },
+      "imports": [
+        "app.integrations.providers.crowdstrike",
+        "app.integrations.providers.servicenow",
+        "app.integrations.providers.tanium"
+      ]
+    },
+    "services/inventory/connectors/groups.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "/members/microsoft.graph.device?$select=deviceId&$top=": 1,
+        "CrowdStrike Falcon": 1,
+        "Microsoft Intune": 1,
+        "ServiceNow": 1,
+        "Tanium": 1,
+        "crowdstrike": 1,
+        "entra:dynamic": 1,
+        "intune": 1,
+        "kubernetes": 1,
+        "prisma_cloud": 1,
+        "qualys": 1,
+        "rapid7": 1,
+        "runzero": 1,
+        "sentinelone": 1,
+        "servicenow": 1,
+        "servicenow:business_service": 1,
+        "tanium": 1,
+        "tanium:": 1,
+        "tenable": 1,
+        "wiz": 1
+      },
+      "imports": [
+        "app.integrations.providers.crowdstrike",
+        "app.integrations.providers.servicenow",
+        "app.integrations.providers.tanium"
+      ]
+    },
+    "services/inventory/connectors/scanners.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "Qualys": 2,
+        "Rapid7": 1,
+        "Tenable": 2,
+        "microsoft ": 2,
+        "qualys": 1,
+        "rapid7": 1,
+        "tenable": 1,
+        "tenable:": 1
+      },
+      "imports": [
+        "app.integrations.providers.qualys",
+        "app.integrations.providers.rapid7",
+        "app.integrations.providers.tenable"
+      ]
+    },
+    "services/inventory/import_jobs.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_UNREACHABLE_HINTS"
+      ]
+    },
+    "services/inventory/outbound.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "openaev": 16,
+        "opencrq": 9,
+        "opencti": 5
+      },
+      "imports": [
+        "app.integrations.providers.openaev",
+        "app.integrations.providers.opencrq"
+      ]
+    },
+    "services/inventory/platform_import.py": {
+      "family": "inventory_sources",
+      "literals": {
+        " x_opencti_owner": 1,
+        "OpenAEV: ": 1,
+        "OpenCRQ: ": 6,
+        "OpenCTI: ": 2,
+        "crowdstrike": 7,
+        "defender": 6,
+        "entra": 5,
+        "entra_type": 1,
+        "github": 6,
+        "gitlab": 5,
+        "intune": 8,
+        "kubernetes": 7,
+        "okta": 5,
+        "okta_type": 1,
+        "openaev": 18,
+        "opencrq": 9,
+        "opencti": 12,
+        "prisma_cloud": 7,
+        "qualys": 7,
+        "rapid7": 7,
+        "runzero": 7,
+        "sentinelone": 6,
+        "servicenow": 7,
+        "snyk": 5,
+        "tanium": 7,
+        "tenable": 7,
+        "wiz": 7,
+        "x_opencti_criticality": 2,
+        "x_opencti_environment": 2,
+        "x_opencti_internet_facing": 2,
+        "x_opencti_owner": 2,
+        "x_opencti_platform": 2,
+        "x_opencti_system_category": 3,
+        "x_opencti_system_subcategory": 3
+      },
+      "imports": [
+        "app.integrations.providers.openaev",
+        "app.integrations.providers.opencrq",
+        "app.integrations.providers.opencti"
+      ]
+    },
+    "services/inventory/query.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "crowdstrike": 2,
+        "defender": 2,
+        "entra": 1,
+        "github": 1,
+        "gitlab": 1,
+        "google": 2,
+        "intune": 2,
+        "kubernetes": 1,
+        "microsoft": 1,
+        "okta": 1,
+        "prisma_cloud": 4,
+        "qualys": 2,
+        "rapid7": 2,
+        "runzero": 4,
+        "sentinelone": 2,
+        "servicenow": 3,
+        "snyk": 2,
+        "tanium": 2,
+        "tenable": 3,
+        "wiz": 3
+      },
+      "phrase_lists": [
+        "_OS_FAMILIES"
+      ]
+    },
+    "services/inventory/rows.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "1Password": 2,
+        "1password": 1,
+        "Cortex XDR": 1,
+        "CrowdStrike": 1,
+        "CrowdStrike Falcon": 1,
+        "HarfangLab": 2,
+        "Microsoft": 2,
+        "Qualys": 1,
+        "Rapid7": 1,
+        "SentinelOne": 2,
+        "Tanium": 2,
+        "Tenable": 1,
+        "Zscaler": 1,
+        "cortex xdr": 1,
+        "crowdstrike": 1,
+        "harfanglab": 1,
+        "intune_detected_app": 2,
+        "intune_device": 2,
+        "qualys": 1,
+        "rapid7": 1,
+        "sentinelone": 1,
+        "tanium": 1,
+        "tenable": 1,
+        "zscaler": 1
+      },
+      "phrase_lists": [
+        "SECURITY_PRODUCTS"
+      ]
+    },
+    "services/inventory/sources.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "CrowdStrike": 1,
+        "GitHub": 1,
+        "GitLab": 1,
+        "Google Cloud": 1,
+        "Kubernetes": 1,
+        "Microsoft Azure": 1,
+        "Microsoft Entra ID": 1,
+        "Microsoft Intune": 1,
+        "Okta": 1,
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "Prisma Cloud": 1,
+        "Qualys": 1,
+        "SentinelOne": 1,
+        "ServiceNow": 1,
+        "Snyk": 1,
+        "Tanium": 1,
+        "Tenable": 1,
+        "Wiz": 1,
+        "crowdstrike": 1,
+        "defender": 1,
+        "entra": 1,
+        "github": 1,
+        "gitlab": 1,
+        "intune": 1,
+        "kubernetes": 1,
+        "okta": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1,
+        "prisma_cloud": 1,
+        "qualys": 1,
+        "rapid7": 1,
+        "runZero": 1,
+        "runzero": 1,
+        "sentinelone": 1,
+        "servicenow": 1,
+        "snyk": 1,
+        "tanium": 1,
+        "tenable": 1,
+        "wiz": 1
+      }
+    },
+    "services/inventory/sync.py": {
+      "family": "error_wording",
+      "literals": {
+        "github": 2,
+        "opencrq": 1
+      },
+      "phrase_lists": [
+        "_PAUSING_ERRORS",
+        "_TRANSIENT_ERRORS"
+      ],
+      "word_lists": [
+        "_INTERRUPTED_MARKERS"
+      ]
+    },
+    "services/investigation_pack_builder.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti": 8
+      }
+    },
+    "services/investigation_packs.py": {
+      "family": "suite_products",
+      "literals": {
+        " OpenCTI ": 1,
+        "check_opencti": 1,
+        "hop_opencti": 2,
+        "https://internetdb.shodan.io/{value}": 1,
+        "opencti": 11,
+        "virustotal": 1
+      }
+    },
+    "services/investigation_queriers.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenCTI ": 1,
+        "opencti": 1,
+        "source.opencti_known": 2,
+        "source.opencti_none_known": 2,
+        "source.opencti_unavailable": 1
+      },
+      "imports": [
+        "app.integrations.providers.opencti",
+        "app.integrations.providers.virustotal"
+      ]
+    },
+    "services/kb_document_errors.py": {
+      "family": "error_wording",
+      "literals": {
+        "anthropic": 1,
+        "google": 1,
+        "openai": 1
+      },
+      "word_lists": [
+        "_PROVIDER_MODULE_PREFIXES"
+      ]
+    },
+    "services/kb_sync.py": {
+      "family": "content_sources",
+      "literals": {
+        "Notion-Version": 1,
+        "application/vnd.github.v3+json": 2,
+        "application/vnd.github.v3.raw": 1,
+        "application/vnd.google-apps.document": 1,
+        "application/vnd.google-apps.folder": 1,
+        "application/vnd.google-apps.presentation": 1,
+        "application/vnd.google-apps.spreadsheet": 1,
+        "drata": 6,
+        "github": 4,
+        "google": 1,
+        "google_drive": 2,
+        "https://app.drata.com/policy-center/": 1,
+        "https://github.com/": 1,
+        "https://notion.so/": 1,
+        "microsoft": 1,
+        "microsoft-drive": 1,
+        "notion": 3
+      },
+      "imports": [
+        "app.integrations.providers.drata",
+        "app.integrations.providers.github",
+        "app.integrations.providers.google",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.notion"
+      ]
+    },
+    "services/kb_sync_scheduler.py": {
+      "family": "content_sources",
+      "literals": {
+        "drata": 3,
+        "github": 3,
+        "github_public": 2,
+        "google": 1,
+        "google-drive": 2,
+        "microsoft": 1,
+        "microsoft-drive": 2,
+        "notion": 7
+      }
+    },
+    "services/mail_send_guard.py": {
+      "family": "free_text_words",
+      "phrase_lists": [
+        "_AUTO_REPLY_SUBJECT_RE"
+      ]
+    },
+    "services/mcp_packages/__init__.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 4,
+        "openaev-tools": 1,
+        "opencrq": 4,
+        "opencrq-tools": 1,
+        "opencti": 4,
+        "opencti-tools": 1,
+        "xtm-one-openaev": 1,
+        "xtm-one-opencrq": 1,
+        "xtm-one-opencti": 1
+      }
+    },
+    "services/mcp_tool_metadata.py": {
+      "family": "tool_name_words",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      },
+      "word_lists": [
+        "_ADDITIVE_VERBS",
+        "_DESTRUCTIVE_TOKENS",
+        "_IDEMPOTENT_VERBS",
+        "_TITLE_WORDS"
+      ]
+    },
+    "services/mention_dispatch.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "slack": 1,
+        "telegram": 1,
+        "whatsapp": 1
+      }
+    },
+    "services/module_identity.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/module_run_as.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "openaev": 2,
+        "opencrq": 3,
+        "opencti": 2
+      }
+    },
+    "services/notification_feed.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "work_item_teams_not_sent": 1
+      }
+    },
+    "services/notify.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "https://slack.com/api/chat.postMessage": 1,
+        "https://slack.com/api/users.lookupByEmail": 1,
+        "slack": 1,
+        "slack_bot": 1,
+        "teams": 1,
+        "whatsapp": 1,
+        "whatsapp:": 1,
+        "whatsapp_bot": 1
+      },
+      "imports": [
+        "app.channels.google_chat",
+        "app.channels.teams",
+        "app.channels.whatsapp"
+      ]
+    },
+    "services/nova_guard.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "nova": 1,
+        "nova_guard": 1
+      }
+    },
+    "services/orchestration_adapters/autonomous.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev_run_id": 4
+      }
+    },
+    "services/organization/agent_tools.py": {
+      "family": "suite_products",
+      "literals": {
+        "link_tracked_organization_to_opencti": 1,
+        "opencti_organization_id": 1,
+        "reconcile_organization_with_opencrq": 1
+      }
+    },
+    "services/organization/categories.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti_organization_id": 2
+      }
+    },
+    "services/organization/pirs.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenCTI": 1,
+        "opencti": 2
+      }
+    },
+    "services/organization/profile.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "anthropic": 1,
+        "azure_openai": 1,
+        "crowdstrike": 1,
+        "defender": 1,
+        "github.com/": 1,
+        "google_vertex": 1,
+        "http://github.com/": 1,
+        "https://github.com/": 1,
+        "intune": 1,
+        "kubernetes": 1,
+        "kubernetes_cluster": 1,
+        "kubernetes_node": 1,
+        "kubernetes_pod": 1,
+        "openaev": 1,
+        "openai_compatible": 1,
+        "opencrq": 2,
+        "opencrq_asset_id": 1,
+        "opencti": 1,
+        "sentinelone": 1,
+        "tanium": 1,
+        "xdr": 1
+      }
+    },
+    "services/organization/profile_changes.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1
+      }
+    },
+    "services/organization/run_cap.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti_organization_id": 1
+      }
+    },
+    "services/organizations.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencrq_asset_id": 2
+      }
+    },
+    "services/output_format.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "discord": 1,
+        "google_chat": 1,
+        "slack": 2,
+        "slack_mrkdwn": 1,
+        "teams": 1,
+        "telegram": 1,
+        "whatsapp": 1
+      }
+    },
+    "services/pir_desk_case_fold.py": {
+      "family": "suite_products",
+      "literals": {
+        ":threat/opencti:": 1,
+        "opencti": 8,
+        "opencti:pir-desk:": 1,
+        "threat/opencti:": 1
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
+    },
+    "services/platform_access.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 2,
+        "xtm_hub": 1
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
+    },
+    "services/platform_events.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev.event": 1,
+        "openaev.resource_id": 1,
+        "openaev.resource_type": 1,
+        "openaev_simulation": 2
+      }
+    },
+    "services/presentation_guidance.py": {
+      "family": "suite_products",
+      "literals": {
+        "OpenAEV": 1,
+        "OpenCRQ": 1,
+        "OpenCTI": 1,
+        "XTM Hub": 1
+      }
+    },
+    "services/presentations.py": {
+      "family": "agent_loop_phrases",
+      "phrase_lists": [
+        "_NO_TEMPLATE_PHRASES"
+      ]
+    },
+    "services/prompt_guards.py": {
+      "family": "builtin_tool_names",
+      "literals": {
+        "nova": 1
+      }
+    },
+    "services/reaction_feedback.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "teams_agent_account": 1
+      }
+    },
+    "services/readable_ids.py": {
+      "family": "free_text_words",
+      "phrase_lists": [
+        "_NOUNS"
+      ],
+      "word_lists": [
+        "_PARENS_LEFT"
+      ]
+    },
+    "services/roi_suggest.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_STOP_WORDS"
+      ]
+    },
+    "services/run_outcome.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "INTERRUPTION_MARKERS"
+      ]
+    },
+    "services/sandbox_workspace/commands.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_LOSS_CAUSES"
+      ],
+      "word_lists": [
+        "_OOM"
+      ]
+    },
+    "services/sandbox_workspace/detect.py": {
+      "family": "tool_name_words",
+      "word_lists": [
+        "_NODE_SCRIPT_VERBS"
+      ]
+    },
+    "services/skill_source.py": {
+      "family": "content_sources",
+      "literals": {
+        "GITHUB_SKILL_PROVIDER": 1,
+        "X-GitHub-Api-Version": 1,
+        "api.github.com": 1,
+        "application/vnd.github.v3.raw": 1,
+        "classify_github_failure": 1,
+        "github": 1,
+        "github.com": 1,
+        "github_auth_headers": 1,
+        "parse_github_skill_url": 1,
+        "www.github.com": 1
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
+    },
+    "services/software_names.py": {
+      "family": "inventory_sources",
+      "literals": {
+        "microsoft.microsoftedge": 1
+      }
+    },
+    "services/stix_extraction/iocs.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_NOT_A_FILE_DIGEST",
+        "_VERSION"
+      ]
+    },
+    "services/stix_extraction/knowledge.py": {
+      "family": "free_text_words",
+      "literals": {
+        "mitre_attack": 1
+      },
+      "imports": [
+        "app.integrations.providers.mitre_attack"
+      ]
+    },
+    "services/stix_extraction/pipeline.py": {
+      "family": "free_text_words",
+      "literals": {
+        "misp_galaxy_aliases.json": 1,
+        "mitre-attack": 2,
+        "opencti_sectors.json": 1
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ],
+      "phrase_lists": [
+        "_PRODUCT_QUALIFIER"
+      ],
+      "word_lists": [
+        "_TABLE_WORDS"
+      ]
+    },
+    "services/structured_output.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 1,
+        "azure_openai": 1,
+        "gemini": 1,
+        "openai": 1
+      }
+    },
+    "services/sub_agent.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "slack": 4,
+        "slack_bot": 1,
+        "teams": 4,
+        "teams:service_url:*": 1
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
+    },
+    "services/time_after_write.py": {
+      "family": "agent_loop_phrases",
+      "word_lists": [
+        "_CLAUSE_END"
+      ]
+    },
+    "services/token_refresh.py": {
+      "family": "error_wording",
+      "literals": {
+        "openapi": 1
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ],
+      "phrase_lists": [
+        "_TERMINAL_REFRESH_TOKEN_MARKERS"
+      ]
+    },
+    "services/tool_classification.py": {
+      "family": "tool_name_words",
+      "literals": {
+        "github_graphql_query": 1,
+        "run_metabase_query": 1,
+        "run_metabase_question": 1
+      },
+      "word_lists": [
+        "READ_TOKENS",
+        "READ_VERBS",
+        "WRITE_TOKENS"
+      ]
+    },
+    "services/trigger_provisioning.py": {
+      "family": "integration_events",
+      "literals": {
+        "app.services.jira_webhooks": 1,
+        "app.services.openaev_trigger_provisioning": 1,
+        "app.services.opencti_trigger_provisioning": 1,
+        "app.services.wordsmith_webhooks": 1,
+        "jira": 1,
+        "openaev": 1,
+        "opencti": 1,
+        "wordsmith": 1
+      }
+    },
+    "services/url_guard.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1,
+        "teams": 1
+      }
+    },
+    "services/vault/config.py": {
+      "family": "integration_connection",
+      "literals": {
+        "onepassword": 4
+      }
+    },
+    "services/vault/destinations.py": {
+      "family": "integration_connection",
+      "literals": {
+        "onepassword": 1
+      }
+    },
+    "services/vault/resolver.py": {
+      "family": "integration_connection",
+      "literals": {
+        "onepassword": 1
+      }
+    },
+    "services/video_studio/take_repair.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_EXTRACTION_REASONS"
+      ]
+    },
+    "services/video_studio/templates.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1
+      }
+    },
+    "services/video_studio/voice.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_ENGLISH_WORDS"
+      ]
+    },
+    "services/web_search.py": {
+      "family": "model_providers",
+      "literals": {
+        "anthropic": 4,
+        "anthropic-version": 1,
+        "https://api.anthropic.com/v1": 1,
+        "https://api.openai.com/v1": 1,
+        "openai": 3
+      }
+    },
+    "services/webhook_refusals.py": {
+      "family": "integration_events",
+      "literals": {
+        "x-opencti-token": 1,
+        "x-slack-signature": 1
+      }
+    },
+    "services/work_item.py": {
+      "family": "free_text_words",
+      "word_lists": [
+        "_FILLER_WORDS"
+      ]
+    },
+    "services/work_item_case_decision_fold.py": {
+      "family": "free_text_words",
+      "literals": {
+        "openaev:detection-desk:execution-failure:": 1,
+        "openaev:detection-desk:execution-repair:": 1,
+        "openaev:detection-desk:launch:": 1
+      },
+      "phrase_lists": [
+        "_FOLDED_DRAFTS",
+        "_SLA_FRAMING"
+      ]
+    },
+    "services/work_item_ctem_case.py": {
+      "family": "suite_products",
+      "literals": {
+        "opencti": 1,
+        "opencti:pir-desk:approval:draft:": 1,
+        "opencti_draft": 1,
+        "threat/opencti:": 1,
+        "threat/opencti:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$": 1
+      }
+    },
+    "services/work_item_notify.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "Microsoft": 1,
+        "create_microsoft_chat": 1,
+        "google": 1,
+        "google_chat": 2,
+        "microsoft": 3,
+        "send_google_chat_message": 2,
+        "send_microsoft_channel_message": 1,
+        "send_microsoft_chat_message": 1,
+        "send_microsoft_email": 1,
+        "teams": 1,
+        "teams_channel": 9,
+        "teams_dm": 6,
+        "update_microsoft_channel_message": 1,
+        "update_microsoft_chat_message": 1,
+        "work_item_teams_not_sent": 1
+      },
+      "phrase_lists": [
+        "_PERMANENT"
+      ]
+    },
+    "services/xtm_license.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 2,
+        "opencrq": 2,
+        "opencti": 2
+      }
+    },
+    "services/xtm_one_authorship.py": {
+      "family": "suite_products",
+      "literals": {
+        "openaev": 1,
+        "opencrq": 1,
+        "opencti": 1,
+        "x_opencti_labels": 1
+      }
+    },
+    "tools/agent_loop.py": {
+      "family": "agent_loop_phrases",
+      "phrase_lists": [
+        "_ACTION_INTENT_RE",
+        "_ATTACHMENT_CLAIM_RE",
+        "_COMPLETION_AFTER_PROMISE_RE",
+        "_DEFERRED_PROMISE_RE",
+        "_HANDBACK_RE",
+        "_NEGATION_BEFORE_PROMISE_RE",
+        "_RESUME_PROMISE_RE",
+        "_WARNING_PREDICATE_RE"
+      ],
+      "word_lists": [
+        "_WAITING_NARRATION_RE"
+      ]
+    },
+    "tools/base.py": {
+      "family": "error_wording",
+      "phrase_lists": [
+        "_AUTH_FAILURE_KEYWORDS",
+        "_ERROR_PREFIXES",
+        "_PERMISSION_VALIDATION_KEYWORDS",
+        "_RATE_LIMIT_ERROR_PHRASES",
+        "_RATE_LIMIT_KEYWORDS",
+        "_RATE_LIMIT_PREFIXES"
+      ]
+    }
+  }
+}
