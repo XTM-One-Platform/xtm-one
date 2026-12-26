@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 import httpx
 import openai
 from openai import AsyncOpenAI
+from openai.types import CreateEmbeddingResponse
 
 from app.core.utils import format_exception_message
 from app.llm.base import (
@@ -443,7 +444,22 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     # embed
     # ------------------------------------------------------------------
 
+    #: The embeddings endpoint takes a list.
+    embed_batch_size = 32
+
     async def embed(self, text: str, model: str | None = None) -> list[float]:
+        response = await self._create_embeddings(self.client, text, model)
+        return list(response.data[0].embedding)
+
+    async def embed_batch(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        """:meth:`embed` for several texts in one request. The caller paces and
+        retries it, so the SDK's own retries are off."""
+        response = await self._create_embeddings(self.client.with_options(max_retries=0), texts, model)
+        return [item.embedding for item in sorted(response.data, key=lambda item: item.index or 0)]
+
+    async def _create_embeddings(
+        self, client: openai.AsyncOpenAI, value: str | list[str], model: str | None
+    ) -> CreateEmbeddingResponse:
         from app.llm.router import EMBEDDING_DEFAULTS
 
         model = model or EMBEDDING_DEFAULTS.get("openai", "text-embedding-3-large")
@@ -459,7 +475,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         dims = self.embedding_dimensions
         if dims and model.startswith("text-embedding-3"):
             try:
-                response = await self.client.embeddings.create(input=text, model=model, dimensions=dims)
+                return await client.embeddings.create(input=value, model=model, dimensions=dims)
             except Exception as exc:
                 # Some deployments / model snapshots reject the parameter.
                 # Fall back to the native size and let the document processor's
@@ -467,12 +483,9 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
                 # actionable error rather than silently corrupting the index.
                 msg = str(exc).lower()
                 if "dimension" in msg or "unexpected keyword" in msg or "unsupported" in msg:
-                    response = await self.client.embeddings.create(input=text, model=model)
-                else:
-                    raise
-        else:
-            response = await self.client.embeddings.create(input=text, model=model)
-        return response.data[0].embedding
+                    return await client.embeddings.create(input=value, model=model)
+                raise
+        return await client.embeddings.create(input=value, model=model)
 
     # ------------------------------------------------------------------
     # list_models

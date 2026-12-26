@@ -2683,6 +2683,14 @@ class BaseLLMProvider(ABC):
         """Generate an embedding vector for the given text."""
         raise NotImplementedError
 
+    #: The most texts one :meth:`embed_batch` call is handed.
+    embed_batch_size: int = 8
+
+    async def embed_batch(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        """One vector per text, in order. Here one :meth:`embed` call each, run
+        together; a provider whose endpoint takes a list sends one request."""
+        return list(await asyncio.gather(*(self.embed(text, model=model) for text in texts)))
+
     async def decide_choice(
         self,
         *,
