@@ -8117,11 +8117,40 @@ export interface DepartmentMappingResponse extends DepartmentMapping {
   };
 }
 
+/** What decided a person's department: the main department an administrator set, else a source of the mapping. */
+export type DepartmentDecider = "main" | DepartmentSource;
+
 interface DepartmentPreviewPerson {
   user_id: string;
   email: string;
   full_name: string | null;
   directory_department: string | null;
+  /** Null on an unassigned person. */
+  source?: DepartmentDecider | null;
+}
+
+export interface DepartmentPerson extends DepartmentPreviewPerson {
+  source: DepartmentDecider | null;
+  department_id: string | null;
+  department: string | null;
+}
+
+export interface DepartmentPeoplePage {
+  people: DepartmentPerson[];
+  total: number;
+  /** Every active person, whatever the search and the filters. */
+  total_all: number;
+}
+
+/** Who carries the quota and the cost of an agent or a fleet (#6669). */
+export interface CostCarrierView {
+  kind: "agent" | "fleet";
+  id: string;
+  name: string;
+  /** The person an administrator named here; `active: false` on a deactivated account, whose owner pays meanwhile. */
+  carrier: { user_id: string; email: string | null; full_name: string | null; since: string; active: boolean } | null;
+  /** Agents only: who pays now and through what; null on a built-in agent nobody carries. */
+  payer?: { via: "agent" | "fleet" | "owner"; user_id: string; email: string | null; full_name: string | null } | null;
 }
 
 export interface DepartmentPreview {

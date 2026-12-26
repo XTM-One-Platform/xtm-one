@@ -35,6 +35,7 @@ import { useNavigate } from "react-router-dom";
 import { ColorPicker, Textarea, Spinner } from "@filigran/design-system";
 
 import { BudgetLimitFields } from "@/components/budget/BudgetLimitFields";
+import { CostCarrierField } from "@/components/cost-carrier-field";
 import { CostDepartmentSelect } from "@/components/cost-department-select";
 import { OutcomesCard } from "@/components/roi/OutcomesCard";
 import { Button } from "@/components/ui/button";
@@ -383,9 +384,11 @@ export function FleetSettingsPanel({
               onCheckedChange={(checked) => update({ hide_activity_from_non_admins: checked })}
             />
           )}
+          {activityOnly && <CostCarrierField scope="fleet" entityId={fleet.id} entityName={fleet.name} />}
           {activityOnly && (
             <CostDepartmentSelect
               scope="fleet"
+              entityId={fleet.id}
               value={form.cost_department_id}
               onChange={(cost_department_id) => update({ cost_department_id })}
               notApplied={fleet.cost_department_not_applied}
@@ -568,10 +571,12 @@ export function FleetSettingsPanel({
               </div>
             </SettingsField>
 
-            {/* Administrators only (#6349): it moves spend between departments in LLM analytics. */}
+            {/* Administrators only (#6669, #6349): they move spend between people and departments. */}
+            {isAdmin && !activityOnly && <CostCarrierField scope="fleet" entityId={fleet.id} entityName={fleet.name} />}
             {isAdmin && !activityOnly && (
               <CostDepartmentSelect
                 scope="fleet"
+                entityId={fleet.id}
                 value={form.cost_department_id}
                 onChange={(cost_department_id) => update({ cost_department_id })}
                 notApplied={fleet.cost_department_not_applied}

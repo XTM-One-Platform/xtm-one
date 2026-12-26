@@ -131,12 +131,12 @@ def decision_assets(decision: Any) -> list[str]:
     # workstations) is a possible exposure in the record, never one of the case's assets. Read at
     # each view build, so the cases built before this change are cleaned with no backfill.
     names += [hop.get("asset") for hop in hops if proven_hop(hop)]
-    from app.services.ctem_signals import finding_ref_id
+    from app.services.ctem_object_references import object_reference
 
-    # #4418: an OpenAEV finding id (``openaev finding <id>``) an older decision matched as an inventory
+    # #4418, #6699: an OpenAEV reference (``openaev finding <id>``) an older decision matched as an inventory
     # row is never an asset of the case; read at each view build, so the stored decisions need no backfill.
     return list(
-        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not finding_ref_id(n))
+        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not object_reference(n))
     )
 
 
@@ -166,7 +166,10 @@ def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[s
     images = names("images_not_read")
     if signal is not None:
         from app.services import ctem_aikido_subject as aikido
+        from app.services.ctem_object_references import is_asset_reference
 
+        if is_asset_reference(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)):
+            return [], images  # #6699: every name of the evidence is the one asset the case already lists
         subject = aikido.subject_of(getattr(signal, "source_provider", None), getattr(signal, "evidence", None))
         if subject is not None:
             listed, unread = aikido.split_unmatched(subject, listed, looked_up=names("keys"), matched=names("assets"))
@@ -183,6 +186,7 @@ def decision_unmatched_assets(decision: Any, signal: Any = None) -> list[str]:
     left out at each view build, so the stored decisions need no backfill.
     #6672: with the *signal* the decision is about, the identifiers of one Aikido finding are left out the
     same way (:func:`ctem_aikido_subject.split_unmatched`, the rule the gate records new decisions with).
+    #6699: an OpenAEV asset the signal names by id is one device, already listed: its other names are left out.
     """
     return _unmatched_and_images(decision, signal)[0]
 
