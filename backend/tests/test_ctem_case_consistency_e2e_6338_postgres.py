@@ -33,6 +33,7 @@ from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import exposure_findings as ef
+from app.services.ctem_accepted_risk_fill import fill_cases
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -340,6 +341,7 @@ async def test_accepted_risk_on_one_device_is_apart_from_the_open_count() -> Non
             accepted_reason="kiosk retired next month",
             accepted_until=NOW + timedelta(days=30),
         )
+        assert (await fill_cases(session, now=NOW))["written"] == 1
         answer = await _table(session, case, ["ws-07", "ws-08"])
         rows = _rows(answer)
         assert rows["ws-07"]["state"] == "accepted" and rows["ws-07"]["affected"] is False

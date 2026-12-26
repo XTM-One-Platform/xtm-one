@@ -27,6 +27,7 @@ from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_devices as devices
 from app.services import ctem_settled_recheck as recheck
 from app.services import ctem_signals as signals
+from app.services.ctem_accepted_risk_fill import fill_cases
 from app.services.ctem_decision_devices import COMPARED, COVERED_KIND
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -194,6 +195,8 @@ async def test_the_own_signal_of_a_case_closed_later_keeps_its_devices_too(world
         assert first is not None
         opened.owner_user_id, opened.accepted_reason = first.owner_user_id, first.accepted_reason
         opened.state, opened.state_since, opened.accepted_until = "accepted_risk", NOW, decisions.UNTIL
+        await session.flush()
+        await fill_cases(session, now=NOW)
         await session.commit()
     third = await _sight(world, "lap-c")
     assert third.id not in (signal, own.id)

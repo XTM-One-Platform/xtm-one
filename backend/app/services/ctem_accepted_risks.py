@@ -399,11 +399,14 @@ async def decisions_on(db: AsyncSession, signal: Any, *, vertical: str, now: dat
     return out
 
 
-async def accepted_names(db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime) -> list[str]:
+async def accepted_names(
+    db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime, assets: Mapping[str, str] | None = None
+) -> list[str]:
     """The *names* an open case lists that are devices already accepted for every flaw of it (#5935, #6703).
 
     An entry that did not weigh a fact the signals of *case* bring covers none of them. The inventory folds the names;
-    when it cannot be read they are compared as written.
+    when it cannot be read they are compared as written. *assets* are the names the case already settled on one asset: the
+    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
@@ -419,12 +422,13 @@ async def accepted_names(db: AsyncSession, case: Any, names: Iterable[str], *, n
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
     entries = [e for e in entries if all(weighs(e, signal) for signal in signals)]
     listed = {folded: name for name in names if (folded := loop._fold(name))}
+    pinned = {folded: asset_id for name, asset_id in (assets or {}).items() if (folded := loop._fold(name))}
     left = set(listed)
     for cve in cves:
         held = [i.devices for e in entries for i in e.items if cve in i.cves and i.where in (DEVICES, PLACE)]
         if any(cve in i.cves and i.where == EVERYWHERE for e in entries for i in e.items):
             continue
-        found = await devices_covered(db, case.organization_id, Devices(tuple(listed)), [held])
+        found = await devices_covered(db, case.organization_id, Devices(tuple(listed)), [held], pinned=pinned)
         written = {fold(name) for devices in held for name in devices.names}
         left &= written if found is None else {folded for folded, by in found.items() if by}
     return [name for folded, name in listed.items() if folded in left]

@@ -13,8 +13,12 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_accepted_device as accepted
+from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
+from app.services import ctem_settled_devices as settled_devices
+from app.services.ctem_decision_devices import Member
+from app.services.ctem_settled_devices import Devices
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,6 +74,25 @@ def _accepted_case(until: datetime) -> CtemCase:
     )
 
 
+def _entry(case: CtemCase, members: list[tuple[Member, str]], **facts: Any) -> ledger.Entry:
+    """The ledger entry (#6744) *case* gets when it is accepted holding *members*."""
+    keys = [str(key) for key in case.keys]
+    known = {"kev": False, "pir": False, "cvss": 6.8, "epss": 0.02, **facts}
+    return ledger.Entry(
+        id=uuid.uuid4(),
+        origin="case",
+        case_id=case.id,
+        title=case.title,
+        keys=frozenset(keys),
+        items=tuple(ledger.case_items(keys, members, [])),
+        facts=known,
+        owner_user_id=case.owner_user_id,
+        owner_group_id=None,
+        owner_name="",
+        expires_at=case.accepted_until,
+    )
+
+
 def _open_case() -> CtemCase:
     fix_key = loop.device_fix_of(_signal(CVE_A))
     assert fix_key is not None
@@ -90,10 +113,9 @@ def _open_case() -> CtemCase:
 
 
 class _Session:
-    """Answers the accepted cases of the device for every select; records what is added."""
+    """No row for any read; records what is added."""
 
-    def __init__(self, rows: list[CtemCase]) -> None:
-        self.rows = rows
+    def __init__(self) -> None:
         self.added: list[object] = []
 
     def add(self, row: object) -> None:
@@ -103,14 +125,13 @@ class _Session:
         return None
 
     async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
-        rows = list(self.rows)
-        return SimpleNamespace(scalars=lambda: iter(rows), all=list, scalar=lambda: None)
+        return SimpleNamespace(scalars=lambda: iter([]), all=list, scalar=lambda: None)
 
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     open_case = _open_case()
-    state: dict[str, Any] = {"open": open_case, "cves": [CVE_A], "taken": 0, "retitled": 0}
+    state: dict[str, Any] = {"open": open_case, "cves": [CVE_A], "taken": 0, "retitled": 0, "accepted": []}
 
     async def is_on(_db: object, _vertical: str) -> bool:
         return True
@@ -132,6 +153,16 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         fix = loop.device_fix_of(_signal(CVE_A))
         return {c.id: list(state["cves"]) for c in cases}, {c.id: fix for c in cases}
 
+    async def in_force(_db: object, _org: object, _vertical: str, *, now: datetime) -> tuple[ledger.Entry, ...]:
+        held = [c for c in state["accepted"] if c.accepted_until > now]
+        return tuple(_entry(c, [(Member(("asset", DEVICE), frozenset({CVE_A}), Devices((DEVICE,)), {}), "")]) for c in held)
+
+    async def nothing_owed(*_a: object, **_k: object) -> bool:
+        return False
+
+    async def no_inventory_hit(*_a: object, **_k: object) -> dict[str, tuple[str, ...]]:
+        return {}
+
     async def owner(*_a: object, **_k: object) -> str:
         return "Owner"
 
@@ -152,7 +183,10 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(loop, "flag_decisions_on_join", no_flag)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     monkeypatch.setattr(title, "retitle_patch_case", retitle)
-    monkeypatch.setattr(accepted, "owner_name", owner)
+    monkeypatch.setattr(ledger, "entries_in_force", in_force)
+    monkeypatch.setattr(ledger, "fill_owed", nothing_owed)
+    monkeypatch.setattr(ledger, "owner_name", owner)
+    monkeypatch.setattr(settled_devices, "_candidates", no_inventory_hit)
     return state
 
 
@@ -169,8 +203,9 @@ def _held_on(session: _Session, signal: CtemSignal, case: CtemCase, world: dict[
     assert signal.case_id is None
     assert signal.state == "watchlist"
     decision = signal.decision or {}
-    assert decision["reason_code"] == accepted.ACCEPTED_RISK_CODE == "accepted_risk"
-    assert decision["reason_params"] == {"owner": "Owner", "until": "2027-03-15", "case_id": str(case.id)}
+    assert decision["reason_code"] == accepted.ACCEPTED_SAME_DEVICES_CODE
+    held = {"owner": "Owner", "until": "2027-03-15", "case_id": str(case.id)}
+    assert held.items() <= decision["reason_params"].items()
     assert _issues(session) == []
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.SIGHTING_NOTE)]
@@ -187,7 +222,8 @@ ACCEPTED_UNTIL = datetime(2027, 3, 15, tzinfo=UTC)
 @pytest.mark.asyncio
 async def test_a_signal_for_the_accepted_cve_joins_no_case(world: dict[str, Any]) -> None:
     case = _accepted_case(ACCEPTED_UNTIL)
-    session = _Session([case])
+    session = _Session()
+    world["accepted"] = [case]
     keys_before = list(world["open"].keys)
     signal = _signal(CVE_A)
     assert await loop.open_from_signal(_db(session), signal, now=NOW) is None
@@ -196,17 +232,19 @@ async def test_a_signal_for_the_accepted_cve_joins_no_case(world: dict[str, Any]
 
 
 @pytest.mark.asyncio
-async def test_a_signal_for_another_cve_of_the_accepted_fix_joins_no_case(world: dict[str, Any]) -> None:
-    case = _accepted_case(ACCEPTED_UNTIL)
-    session = _Session([case])
+async def test_another_cve_of_the_accepted_fix_is_decided_on_its_own(world: dict[str, Any]) -> None:
+    """#6744: a risk is accepted on the flaws the person was shown, a later flaw of the same fix is not one of them."""
+    session = _Session()
+    world["accepted"] = [_accepted_case(ACCEPTED_UNTIL)]
     signal = _signal(CVE_B)
-    assert await loop.open_from_signal(_db(session), signal, now=NOW) is None
-    _held_on(session, signal, case, world)
+    assert await loop.open_from_signal(_db(session), signal, now=NOW) is world["open"]
+    assert signal.case_id == world["open"].id
 
 
 @pytest.mark.asyncio
 async def test_an_expired_acceptance_joins_as_before(world: dict[str, Any]) -> None:
-    session = _Session([_accepted_case(NOW - timedelta(days=1))])
+    session = _Session()
+    world["accepted"] = [_accepted_case(NOW - timedelta(days=1))]
     signal = _signal(CVE_A)
     joined = await loop.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"]
@@ -216,7 +254,8 @@ async def test_an_expired_acceptance_joins_as_before(world: dict[str, Any]) -> N
 
 @pytest.mark.asyncio
 async def test_an_unrelated_cve_and_fix_joins_as_before(world: dict[str, Any]) -> None:
-    session = _Session([_accepted_case(ACCEPTED_UNTIL)])
+    session = _Session()
+    world["accepted"] = [_accepted_case(ACCEPTED_UNTIL)]
     signal = _signal(CVE_C, fix="KB5034439")
     joined = await loop.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"]
@@ -225,7 +264,7 @@ async def test_an_unrelated_cve_and_fix_joins_as_before(world: dict[str, Any]) -
 
 @pytest.mark.asyncio
 async def test_another_device_joins_as_before(world: dict[str, Any]) -> None:
-    session = _Session([])
+    session = _Session()
     signal = _signal(CVE_A, device="lapt-fili-0074")
     joined = await loop.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"] and signal.case_id == world["open"].id
@@ -254,7 +293,8 @@ def covering(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str
 @pytest.mark.asyncio
 async def test_a_held_signal_of_the_accepted_device_joins_no_covering_case(covering: dict[str, Any]) -> None:
     case = _accepted_case(ACCEPTED_UNTIL)
-    session = _Session([case])
+    session = _Session()
+    covering["accepted"] = [case]
     keys_before = list(covering["open"].keys)
     signal = _held_signal(CVE_A)
     assert await loop.join_held_signal(_db(session), signal, now=NOW) is None
@@ -264,32 +304,9 @@ async def test_a_held_signal_of_the_accepted_device_joins_no_covering_case(cover
 
 @pytest.mark.asyncio
 async def test_a_held_signal_joins_the_covering_case_once_the_acceptance_ended(covering: dict[str, Any]) -> None:
-    session = _Session([_accepted_case(NOW - timedelta(days=1))])
+    session = _Session()
+    covering["accepted"] = [_accepted_case(NOW - timedelta(days=1))]
     signal = _held_signal(CVE_A)
     joined = await loop.join_held_signal(_db(session), signal, now=NOW)
     assert joined is covering["open"]
     assert (signal.decision or {})["reason_code"] == loop.JOINED_OPEN_CASE_CODE
-
-
-# ── the rule, pure ──────────────────────────────────────────────────────
-
-
-def test_the_device_key_is_the_per_device_case_key() -> None:
-    assert accepted.device_key(_signal(CVE_A)) == f"patch:asset/{DEVICE}"
-    assert loop.fix_of(_signal(CVE_A)).key != accepted.device_key(_signal(CVE_A))
-    software = SimpleNamespace(subject_kind="software", subject_ref=".NET")
-    assert accepted.device_key(software) == ""
-
-
-def test_an_acceptance_holds_until_its_end_date_only() -> None:
-    assert accepted.is_valid_acceptance(_accepted_case(NOW + timedelta(minutes=1)), NOW)
-    assert not accepted.is_valid_acceptance(_accepted_case(NOW), NOW)
-    resolved = _accepted_case(NOW + timedelta(days=9))
-    resolved.state = "resolved"
-    assert not accepted.is_valid_acceptance(resolved, NOW)
-
-
-def test_the_overlap_is_the_cve_first_then_the_fix() -> None:
-    assert accepted.accepted_overlap({CVE_A}, set(), {CVE_A}, set()) == f"CVE {CVE_A}"
-    assert accepted.accepted_overlap({CVE_B}, {"patch:fix/-/x"}, {CVE_A}, {"patch:fix/-/x"}) == "fix patch:fix/-/x"
-    assert accepted.accepted_overlap({CVE_C}, {"patch:fix/-/y"}, {CVE_A}, {"patch:fix/-/x"}) == ""
