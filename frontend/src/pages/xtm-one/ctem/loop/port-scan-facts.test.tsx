@@ -6,9 +6,13 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+import en from "@/i18n/lang/en.json";
+import es from "@/i18n/lang/es.json";
+import fr from "@/i18n/lang/fr.json";
+import ja from "@/i18n/lang/ja.json";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { DecisionReason, decisionSentence, nextStepSentence, signalStateLabel } from "./DecisionReason";
+import { DecisionReason, decisionSentence, nextStepSentence, SIGNAL_STATE_LABEL, signalStateLabel } from "./DecisionReason";
 import { portScanFacts } from "./port-scan-facts";
 import { SignalTraceBody } from "./SignalLoopTrace";
 
@@ -74,6 +78,19 @@ describe("a listed asset with no conclusive port scan (#6698)", () => {
     expect(id({ open_port_unnamed: true })).toBe("Port open, not named by OpenAEV yet");
     expect(id({ open_port_unnamed: true, ports: ["443/tcp"] })).toBe("Port open");
     expect(id({ ports: ["443/tcp"] })).toBe("Port open");
+  });
+
+  // The state shares a 196 px cell with its reason: a longer label is cut by the column and leaves the reason no room.
+  it.each([
+    ["en", en, 25],
+    ["es", es, 25],
+    ["fr", fr, 25],
+    ["ja", ja, 12],
+  ] as const)("keeps every signal state short enough for its column in %s (UX r2 B5)", (_locale, catalog, most) => {
+    const words = catalog as Record<string, string>;
+    const waiting = [signalStateLabel("to_validate", held), signalStateLabel("to_validate", unnamed), "Waiting for OpenCTI", "Waiting for a case"];
+    const drawn = [...Object.values(SIGNAL_STATE_LABEL), ...waiting].map((label) => words[label] ?? `${label}: no translation in the catalog`);
+    expect(drawn.filter((label) => label.length > most)).toEqual([]);
   });
 
   it("draws the scans read, the newest first, and drops an unknown shape", () => {
