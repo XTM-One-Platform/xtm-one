@@ -1132,34 +1132,6 @@ explained. A single-platform answer draws the card as before.
   ambiguous name may stand for and the hosts its evidence names outside the
   inventory; nothing is refused when it lists no device or could not all be read.
   The answer of an accepted title says what the case holds (`case_devices`).
-- An acceptance covers flaws as well as devices (#6726). `update_case` records
-  the CVEs, member ids and subjects the case holds when it becomes
-  `accepted_risk`, in one `covered_devices` event whose `issue` is `flaws`; a
-  new end date or reason records nothing. `ctem_decision_devices.accepted_flaws`
-  is the only read of it. A case accepted before the record is read from its
-  history: a member whose first `issue_added` or `signal` event is after
-  `state_since`, and a key a later `merge` or `retargeted` event brought, are not
-  covered. A merge moves the events of the merged case with their own times, so
-  `keep_flaws` writes the record of such a case first. A merge made before #6726
-  cannot be told apart: a flaw it brought, added before the acceptance, reads as
-  covered.
-- `plan_recompute` routes each issue of a key an accepted case holds: covered
-  (its CVE, or its member id) to that case, the others to the open case of the
-  key, else to a new one through the scope gate, whatever the order of the cases.
-  A new flaw that moves the upgrade target does not retitle the accepted case.
-  An open member its acceptance does not cover leaves the case, a closed one
-  stays as history; the signals of both go back through the gate, one `note`
-  event says so, at most `LEAVE_MAX` (25) a recompute.
-- What cannot widen an acceptance: a `cve_record` event
-  (`update_ctem_case(cves=...)`), `join_case` (refused for a flaw not covered),
-  `join_held_signal` (joins open cases only), a `patch:vulnerability/<cve>` key
-  taken from a merge after the acceptance.
-- A merge into an accepted case is refused when a merged case holds an open flaw
-  the acceptance does not cover, or a device it does not cover for that flaw; the
-  refusal names them (`merge_refusal`, the page and `merge_ctem_cases` alike).
-  Closed flaws ask for nothing, a duplicate on the accepted devices merges, and
-  an inventory that cannot be read refuses for now. The automatic folds skip such
-  a merge and log it.
 - Manual merge: the surviving case lists the merged keys; recompute maps all
   of them to it. The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
@@ -2451,7 +2423,13 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
 - A decision about a flaw or its fix (`compares_devices`) covers devices, compared through the inventory asset each name resolves to (`ctem_settled_devices.devices_covered`), so a renamed or re-enrolled computer the inventory folds stays covered. For any other subject (a threat, a blind spot on a device) the subject is what was decided: a signal on the same subject is held, reason code `accepted_no_new_fact` or `decided_no_new_fact`.
 - A signal that names no device is held only when a member about the same subject named none either.
 - When the inventory cannot be read nothing is decided: the signal stays `confirmed` with no case, and the next sweep decides it. The devices are compared last, only when nothing else sends the signal on.
-- A signal keyed by its subject is updated in place by a later sighting, which replaces the devices it names. The first such change after the close writes a `covered_devices` event on the case with what the signal said at the decision (`note_covered`), and the hold reads that record. The event is served to no reader. A close whose members changed before #6703 covers what they name now.
+- A signal keyed by its subject is updated in place by a later sighting, which replaces the devices it names. On a member of a closed case about a flaw or its fix, the member keeps the devices the case closed with (`ctem_member_devices`, #6728):
+  - every device named is one the case held, whatever name it goes by (the comparison above): the member is updated, its devices kept, nothing is decided. A list that only shrinks takes no device from it;
+  - a device is new: the sighting is recorded under a key of its own (`<path>:member:<signal id>`), naming only the devices the case did not hold, and the gate decides that signal as any other. The member and its case are not touched. A source that names one device per sighting and alternates opens one case, once;
+  - the inventory cannot be read: nothing is decided. The member names the new devices beside its own until the settled recheck reads the sighting again.
+- The inventory is read only for a name not compared before. The `covered_devices` event of the case keeps what the signal said at the decision and what each later name was found to be (`same`, `apart`); its `to_value` is `compared` once nothing is left to compare. The event is served to no reader. `note_covered` still writes it when a signal leaves its case for a changed claim (#6416).
+- The settled recheck also reads the events not compared yet, those written before #6728 included (`ix_ctem_case_events_covered_waiting`, same bounds, each marked once): the member gets its devices back and a new device goes to the gate. A close whose members changed before #6703 covers what they name now: nothing recorded what they said.
+- A threat, a blind spot and a member of an open case are updated in place (an open case can lose a device this way: #6739).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
 
 **A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
