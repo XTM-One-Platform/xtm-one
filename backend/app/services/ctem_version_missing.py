@@ -162,7 +162,22 @@ def _validation_readings(validations: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _marks(open_members: Iterable[Any]) -> tuple[list[dict[str, Any]], list[str]]:
+def _devices_for(issue: Any, open_members: Iterable[Any]) -> list[tuple[str, bool]]:
+    """``(device, whether it is a repository)`` the other open members give for *issue*, which names none (pure).
+
+    An OpenCTI issue is about a product, not a device: it is read on the devices the case has for its CVE, else on
+    every device of the case.
+    """
+    named: list[tuple[str, bool, bool]] = []
+    own = set(_cves_of(issue))
+    for member in open_members:
+        shared = bool(own & set(_cves_of(member)))
+        named += [(n, _is_repository(n, member), shared) for n in _names(getattr(member, "assets", None))]
+    kept = [row for row in named if row[2]] or named
+    return list({_key(name): (name, repository) for name, repository, _shared in kept}.values())
+
+
+def _marks(open_members: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """``(the devices named without a version, the versions OpenCTI cannot place)`` of the open members (pure)."""
     marks: list[dict[str, Any]] = []
     not_known: set[str] = set()
@@ -177,17 +192,21 @@ def _marks(open_members: Iterable[Any]) -> tuple[list[dict[str, Any]], list[str]
                 continue
         elif source != SIGNAL or not _cves_of(issue) or is_reported(getattr(issue, "installed_version", None)):
             continue
-        names: list[str | None] = [*_names(getattr(issue, "assets", None))] or [None]
+        found: list[tuple[str | None, bool]] = [
+            (name, _is_repository(name, issue)) for name in _names(getattr(issue, "assets", None))
+        ]
+        if not found and source == OPENCTI:
+            found = [*_devices_for(issue, open_members)]
         marks += [
             {
                 "source": source,
                 "name": name,
                 "device": getattr(issue, "device_id", None),
-                "repository": _is_repository(name, issue),
+                "repository": repository,
                 "cves": _cves_of(issue),
                 "products": _products_of(issue),
             }
-            for name in names
+            for name, repository in found or [(None, False)]
         ]
     return marks, sorted(not_known)
 
@@ -207,7 +226,7 @@ def marks_of(
     *products* are the case's product names, one product under several names unless *several_products*.
     *restricted* is how many open members this viewer cannot see: they are counted, never named.
     """
-    marks, not_known = _marks(open_members)
+    marks, not_known = _marks(list(open_members))
     every = list(members) if marks else []
     out = {
         "marks": marks,

@@ -193,6 +193,21 @@ def test_a_device_known_elsewhere_never_clears_another_whatever_the_source() -> 
     assert [_devices(r) for r in (by_inventory, by_validation, by_opencti)] == [[A], [A], [A]]
 
 
+def test_an_opencti_issue_naming_no_device_is_read_on_the_devices_of_its_cve() -> None:
+    """Seen on a product case: the chip was there with nothing named, one of the two devices being read."""
+    exposed = rules.SourceIssue(
+        source="openaev", external_id="f1", name=CVE, cve=CVE, assets=(A, B), first_seen_at=NOW, cves=(CVE,)
+    )
+    elsewhere = _signal("s2", "laptop-c", version="1.0", cve="CVE-2026-2000")
+    issues = (_opencti("v1"), _signal("s1", A, version="2.0"), elsewhere, exposed)
+    assert _devices(_row(_case("upgrade"), *issues)) == [B]
+    read = _signal("s3", B, version="2.0")
+    assert _row(_case("upgrade"), *issues, read)["version_unverified"] is False
+    # No member shares its CVE: every device of the case.
+    other = _opencti("v2", cve="CVE-2026-3000")
+    assert _devices(_row(_case("upgrade"), other, _signal("s1", A), _signal("s2", B, version="2.0"))) == [A]
+
+
 def test_a_validation_naming_no_machine_answers_a_one_device_case_only() -> None:
     validations = [_validation(None)]
     assert _row(_case(validations=validations), _signal("s1", A))["version_unverified"] is False

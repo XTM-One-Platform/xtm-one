@@ -399,7 +399,9 @@ backfill).
 the list, the case page and the agents:
 
 - a device an open signal (one that names a CVE) or OpenCTI issue names with no
-  running version is a mark; a signal that names no device is one too;
+  running version is a mark; a signal that names no device is one too. An OpenCTI
+  issue that names none is read on the devices the case's other open members give
+  for its CVE, else on every device of the case;
 - a reading answers a mark on the same device for the same product: another
   member (a closed one included), an OpenCTI outcome, a conclusive validation, a
   source finding, or the inventory (#4827; a reading whose sources are only
