@@ -147,8 +147,11 @@ _READ_ONLY_TRACES = frozenset(
 # ``list_oauth_defaults`` reads which providers have an admin OAuth default
 # (booleans, never a value); its upsert and delete siblings stay gated.
 # ``get_platform_storage_report`` lists the object store and counts it (#3405).
+# ``get_cost_carriers`` reads who carries the quota and cost of agents and
+# fleets (#6669); ``set_cost_carrier`` stays gated.
 _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
     {
+        "get_cost_carriers",
         "get_platform_ai_settings",
         "get_platform_overview",
         "get_platform_release_history",

@@ -475,6 +475,24 @@ def _agents_in_no_fleet(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _agents_with_no_carrier(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody carries an agent's quota and cost in the unit suite (#6669).
+
+    Every charging path reads the carriers from the database; a unit test runs
+    on a fake session, where every agent is its owner's. Tests marked
+    ``integration`` read the real table.
+    """
+    if request.node.get_closest_marker("integration") is not None:
+        return
+    from app.services import agent_carriers
+
+    async def nobody(_db: object, _usage: object) -> dict[object, object]:
+        return {}
+
+    monkeypatch.setattr(agent_carriers, "carriers", nobody)
+
+
+@pytest.fixture(autouse=True)
 def _no_leaked_loop_watchdogs():
     """Guarantee no watchdog sampler thread outlives the test that started it."""
     yield

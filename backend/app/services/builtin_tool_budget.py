@@ -211,7 +211,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: newest 20 entries, by kind or by entry id; total 516,525 on 22 Dec 2026).
 #: Raised to 516_700 for the version fields of ``side_findings`` on ``update_ctem_case`` (#6622: a side finding
 #: with no running version is held, and nothing asked for it; on 25 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 516_700
+#: Raised to 518_000 for the carrier of the quota and cost of an agent or a fleet (#6669: get_cost_carriers
+#: and set_cost_carrier, platform_insights, admin only; on 26 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 518_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

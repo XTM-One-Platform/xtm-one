@@ -1045,7 +1045,7 @@ async def a2a_jsonrpc(
         existing = await task_svc.find_existing_task(db, client_id, message_id)
         if existing is None:
             try:
-                await check_agentic_quota(db, quota_payer(agent, exposure.run_as_user_id))
+                await check_agentic_quota(db, await quota_payer(db, agent, exposure.run_as_user_id))
             except QuotaExceededError:
                 a2a_metrics.record_refusal("quota_exhausted")
                 await log_audit(

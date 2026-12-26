@@ -18,7 +18,17 @@ rewrites history.
 import uuid
 from datetime import UTC, date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -59,6 +69,29 @@ class DepartmentGroupRule(Base):
     )
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class CostCarrier(Base):
+    """Who carries the quota and the cost of an agent, or of a fleet's home agents, from *effective_from* on (#6669).
+
+    One row per decision of an administrator, on an agent or on a fleet; no
+    ``user_id`` ends it from that instant. Read by
+    ``services/agent_carriers.py`` alone. No foreign key: the usage of an
+    agent, a fleet or a person deleted since keeps its history.
+    """
+
+    __tablename__ = "cost_carriers"
+    __table_args__ = (CheckConstraint("(agent_id IS NULL) <> (fleet_id IS NULL)", name="ck_cost_carriers_one_entity"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    fleet_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    set_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
 
 class TraceAttributionBackfill(Base):

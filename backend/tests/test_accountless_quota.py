@@ -980,7 +980,7 @@ def test_the_assignment_failure_handler_hands_a_run_with_no_user_to_the_same_hel
 
     src = inspect.getsource(assignment_engine.execute_assignment_run)
     assert '_charged = bool(_quota_trace_meta.get("quota_actions_consumed"))' in src
-    assert "quota_user_id = quota_payer(agent, effective_user_id)" in src
+    assert "quota_user_id = await quota_payer(db, agent, effective_user_id)" in src
     gate_at = src.index("if _owns_charge:")
     for helper in ("refund_agentic_usage_for_provider_outage", "refund_agentic_usage_for_failure"):
         call = re.compile(rf"await {helper}\(\s*quota_user_id,")

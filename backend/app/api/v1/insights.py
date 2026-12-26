@@ -8,6 +8,8 @@
   imported from an HR export; and "apply the mapping to history", which
   resolves the department of every stored usage again
   (``tracing/attribution_backfill.restart_walk``).
+* ``/carriers`` (admin): the person who carries the quota and the cost of an
+  agent or a fleet instead of its owner (``services/agent_carriers.py``, #6669);
 * ``/analytics/export`` (any user, scoped like ``query_platform_analytics``:
   an administrator reads the platform, a group manager their teams, anyone
   else their own usage): the CSV of a read, every metric as a column, for a
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -33,6 +35,7 @@ from app.models.department import Department, DepartmentGroupRule
 from app.models.group import Group
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
+from app.services import agent_carriers
 from app.services.audit import log_audit
 from app.services.departments import (
     DEPARTMENT_SOURCES,
@@ -93,6 +96,15 @@ class HistoryRewrite(BaseModel):
     rewrite: bool = True
     #: Only the usage from this day on (#6349: re-attribute the window since a
     #: cost department was set); None = every day.
+    since: date | None = None
+
+
+class CarrierChange(BaseModel):
+    kind: Literal["agent", "fleet"]
+    id: uuid.UUID
+    #: An account's id or email; None charges the agent or fleet to nobody (its owner pays again).
+    person: str | None = None
+    #: From this past day on, its stored usage included; None = from now.
     since: date | None = None
 
 
@@ -316,6 +328,42 @@ async def apply_departments_to_history(
     )
     await db.commit()
     return await _backfill_state(db)
+
+
+@router.get("/carriers")
+async def get_carriers(
+    kind: Literal["agent", "fleet"] | None = None,
+    entity_id: uuid.UUID | None = Query(None, alias="id"),
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Who carries the quota and cost of each agent and fleet charged to someone, or of the one asked for (admin-only)."""
+    if entity_id is not None and kind is None:
+        raise HTTPException(status_code=422, detail="id goes with kind.")
+    return {"carriers": await agent_carriers.describe_carriers(db, kind=kind, entity_id=entity_id)}
+
+
+@router.put("/carriers")
+async def put_carrier(
+    body: CarrierChange,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Charge the quota and cost of an agent or a fleet to a person, from now or a past day on (admin-only).
+
+    Ownership, access and the identity its runs act as do not change.
+    """
+    try:
+        person = (body.person or "").strip()
+        user_id = await agent_carriers.find_person(db, person) if person else None
+        view = await agent_carriers.set_carrier(
+            db, kind=body.kind, entity_id=body.id, user_id=user_id, admin=admin, since=body.since, request=request
+        )
+    except agent_carriers.CarrierError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.commit()
+    return view
 
 
 @router.get("/analytics/export")
