@@ -25404,5 +25404,6 @@
   "{added} added, {updated} updated, {removed} removed, {missing} no longer returned": "追加 {added}、更新 {updated}、削除 {removed}、返されなくなったもの {missing}",
   "{count, plural, one {# device was last read below the fix and needs a new reading} other {# devices were last read below the fix and need a new reading}}": "{count, plural, other {# 台のデバイスは最後の読み取りが修正版未満で、新しい読み取りが必要です}}",
   "{count, plural, one {{closes} # device last read below the fix does not hold the close: its source no longer returns it.} other {{closes} # devices last read below the fix do not hold the close: their source no longer returns them.}}": "{count, plural, other {{closes}最後の読み取りが修正版未満の # 台は、ソースが返さなくなったため、クローズを妨げません。}}",
+  "{when}: {missing} no longer returned, {added} added, {updated} updated, {removed} removed": "{when}: 返されなくなったもの {missing}、追加 {added}、更新 {updated}、削除 {removed}",
   "{when}: {added} added, {updated} updated, {removed} removed, {missing} no longer returned": "{when}: 追加 {added}、更新 {updated}、削除 {removed}、返されなくなったもの {missing}"
 }
