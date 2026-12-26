@@ -35,9 +35,10 @@ def _row(inject_id: str, title: str, *types: tuple[str, list[str]]) -> dict[str,
     }
 
 
-#: A carries a Detection no collector answers (XDR only), B is answered; C, D and E carry an unanswered Logging.
+#: A carries a Detection no collector answers (XDR only) beside an answered Prevention, B is answered; C, D and E
+#: carry an unanswered Logging. A step whose ONLY expectations name unregistered tools reads apart (#6665).
 _ROWS = [
-    _row("a", "Inject A", ("DETECTION", ["XDR"])),
+    _row("a", "Inject A", ("DETECTION", ["XDR"]), ("PREVENTION", ["EDR"])),
     _row("b", "Inject B", ("DETECTION", ["EDR"])),
     _row("c", "Inject C", ("LOGGING", [])),
     _row("d", "Inject D", ("LOGGING", [])),

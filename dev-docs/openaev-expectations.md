@@ -70,6 +70,40 @@ challenge(s)`). An inject update (`manage_openaev_inject` update) whose new
 `content` carries no `expectations` key keeps the stored expectations as they
 are, since OpenAEV's PUT replaces `inject_content` whole.
 
+## Who writes the predefined expectations (#6665)
+
+OpenAEV seeds a contract's defaults on a scenario or simulation inject only
+when its **whole** `inject_content` is null or empty (`InjectService`, 3.261221.0).
+With any other key present, an absent `expectations` key stores **none**, and an
+inject with none is left out of a case launch (`inject_decides`, #4584).
+`scoped_default_expectations` therefore returns the set to write, and the tool
+answer says what is stored:
+
+| Case (content not empty, no expectations named) | Stored | Said |
+|---|---|---|
+| every predefined expectation can be answered | the predefined set | the types |
+| some name only unregistered platform types | the set without them (#2378, #5163, #6171) | what is left out, and why |
+| all name only unregistered platform types | the whole set, so the step runs | they expire unscored: read the findings |
+| security platforms not readable | the whole set | the platforms were not read |
+| contract not readable | none | the launch leaves the inject out |
+| contract predefines none | none, nothing invented | the launch leaves the inject out |
+
+An **empty** content is left to OpenAEV unless the set is reduced: a written key
+would suppress the contract's other default fields.
+
+| Path that creates an inject | Status |
+|---|---|
+| `add_openaev_inject_to_scenario`, `manage_openaev_inject` `create` | the rule above |
+| `manage_openaev_inject` `replace` | carries the stored list, an emptied one included; an old inject with no key gets the new contract's set by the same rule |
+| atomic tests (`testing.py`) | not affected: OpenAEV's `AtomicTestingService` sets the predefined ones on every create |
+| autonomous attack paths (`autonomous.py`) | not affected: OpenAEV's `InjectExecutionStep` sets them when the step runs |
+
+An expectation whose platform types are all unregistered expires as `FAILED`
+whatever the defences do. `unmeasurable_results_line` names those injects on the
+results of a simulation (`results`, `simulation_results`, `by_attack_pattern`) and
+says to leave them out of the verdict, and `record_ctem_case_detection_gap` refuses
+to record one as a gap. OpenAEV's own scores still count them.
+
 ## Status derivation
 
 `InjectExpectationHelper.computeStatus(score, expectedScore)`:

@@ -3580,6 +3580,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "decision_key is the correlation key of the gap's decision item (your gap key)."
         if action == "answer" and not str(outcome or "").strip():
             return "outcome is the answer the person gave (done, declined, deferred)."
+        if action == "propose":
+            # #6665: a control no registered security platform can score expired unmeasured: never a gap.
+            from app.services.ctem_validation_window import measured_gap
+
+            controls, unmeasured = await measured_gap(user_id, validation_provider, inject, controls)
+            if unmeasured:
+                return unmeasured
         wanted: uuid.UUID | None = None
         filed: dict[str, Any] | None = None
         try:

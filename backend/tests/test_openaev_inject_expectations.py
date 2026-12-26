@@ -3,7 +3,10 @@
 ``add_openaev_inject_to_scenario`` is generic and also reached over
 ``/mcp/openaev``. When the ``expectations`` argument is passed it writes those
 types into ``inject_content.expectations`` (replacing the injector contract's
-predefined ones, which OpenAEV seeds only when the key is absent or empty).
+predefined ones, which OpenAEV seeds only when the WHOLE content is empty: with
+any other key in ``content`` the tool writes them itself, #6665, pinned in
+``test_openaev_inject_seeding_6665.py``; the tests here that send no content
+keep pinning that the key is left to OpenAEV).
 When it is omitted and the caller put no expectations in ``content``, the tool
 reads the injector contract's ``availableExpectations``:
 
@@ -317,7 +320,7 @@ async def test_omitting_keeps_what_the_contract_predefines(monkeypatch, availabl
 
     await _add(executor)
 
-    # No key written: OpenAEV seeds the contract's predefined expectations.
+    # No content sent, so no key written: OpenAEV seeds the contract's predefined expectations.
     assert "expectations" not in _content(recorder)
 
 
@@ -338,7 +341,7 @@ async def test_an_empty_expectations_list_in_content_counts_as_absent(monkeypatc
     recorder, executor = _install(monkeypatch)
     recorder.available_expectations = MANUAL_PREDEFINED_TECHNICAL_CONTRACT
 
-    # OpenAEV's setExpectations treats [] as absent, and so does the default.
+    # The default treats [] as absent.
     await _add(executor, content='{"url": "http://honey.scanme.sh", "expectations": []}')
 
     body = _content(recorder)
@@ -552,7 +555,7 @@ async def test_omitting_keeps_the_predefined_set_when_the_platforms_are_unreadab
 
 @pytest.mark.asyncio
 async def test_an_inject_with_nothing_measurable_keeps_its_set_and_says_why(monkeypatch):
-    # An empty list would make OpenAEV seed the predefined set again.
+    # No content sent: OpenAEV seeds the predefined set.
     recorder, executor = _install(monkeypatch)
     recorder.available_expectations = HTTP_REQUEST_CONTRACT
     recorder.security_platform_types = ["EDR"]
@@ -647,9 +650,8 @@ async def test_omitting_names_logging_and_writes_no_doubled_type(monkeypatch):
 
     out = await _add(executor)
 
-    # Nothing measurable is left: no list is written (an empty one would make
-    # OpenAEV seed the predefined set again) and the answer names every type,
-    # LOGGING included, once.
+    # Nothing measurable is left on an inject sent with no content: OpenAEV seeds
+    # the predefined set, and the answer names every type, LOGGING included, once.
     assert "expectations" not in _content(recorder)
     assert "cannot be met" in out
     assert out.count("LOGGING (expects NDR, SIEM, XDR)") == 1

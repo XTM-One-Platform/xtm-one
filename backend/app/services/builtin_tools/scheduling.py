@@ -241,6 +241,7 @@ def build_scheduling_tools(
                 action=action,
                 description=description or None,
                 conversation_id=source,
+                refuse_if_unusable=True,
             )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"

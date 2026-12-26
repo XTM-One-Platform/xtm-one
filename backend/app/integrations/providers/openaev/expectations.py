@@ -34,6 +34,7 @@ from ._common import (
     expectation_label,
     simulation_results_answer,
 )
+from .expectation_coverage import unmeasurable_results_line
 
 logger = logging.getLogger(__name__)
 
@@ -524,6 +525,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                             subject=row.get("inject_title") or row.get("inject_id") or "inject",
                         )
                     )
+            unmeasurable = await unmeasurable_results_line(_api, base_url, headers, exercise_id)
+            if unmeasurable:
+                blocks += ["", unmeasurable]
             return "\n".join(blocks)
 
         if action in ("target_results", "target_results_merged"):

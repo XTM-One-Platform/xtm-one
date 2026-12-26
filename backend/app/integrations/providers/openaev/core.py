@@ -193,9 +193,8 @@ _AUTO_SCORE_EXPECTATION_TYPES = ("PREVENTION", "DETECTION")
 
 #: Expectation types fulfilled by a security product rather than a person. A
 #: contract that PREDEFINES any of them already scores the inject against the
-#: security stack (OpenAEV seeds the predefined ones, with their platform scope,
-#: when ``inject_content`` carries no ``expectations``), so it is never
-#: defaulted. LOGGING is OpenAEV's newer payload expectation, not one this tool
+#: security stack (the predefined ones apply, with their platform scope), so it
+#: is never defaulted. LOGGING is OpenAEV's newer payload expectation, not one this tool
 #: writes, hence its absence from ``EXPECTATION_TYPES``.
 _SECURITY_CONTROL_EXPECTATION_TYPES = frozenset({"PREVENTION", "DETECTION", "VULNERABILITY", "LOGGING"})
 
@@ -207,14 +206,13 @@ def _contract_default_expectations(content_json: str | None) -> list[dict[str, A
     JSON, under the field ``key == "expectations"``, as an
     ``availableExpectations`` array: each object carries an ``expectation_type``,
     its ``expectation_is_predefined`` flag and, for a technical type, the
-    ``expectation_expected_security_platform_types`` it is scoped to. OpenAEV
-    seeds the inject with the predefined items when ``inject_content`` has no
-    ``expectations`` key. Legacy contracts list only predefined items, under
-    ``predefinedExpectations``.
+    ``expectation_expected_security_platform_types`` it is scoped to. Legacy
+    contracts list only predefined items, under ``predefinedExpectations``.
 
     * The contract predefines a security-control expectation (a payload
       contract's own types, the HTTP Request contract's DETECTION + PREVENTION):
-      return ``[]``, so OpenAEV seeds them with the scope their author chose.
+      return ``[]``: no default is made up, the predefined set applies with the
+      scope its author chose (``scoped_default_expectations``, #6665).
     * It only OFFERS PREVENTION / DETECTION (predefines none, or a lone MANUAL):
       return the contract's own PREVENTION / DETECTION objects, in that order,
       platform scope included, so the inject is scored instead of measuring
@@ -264,7 +262,10 @@ _PLATFORM_SCOPED_EXPECTATION_TYPES = frozenset({"PREVENTION", "DETECTION", "LOGG
 
 
 def _contract_predefined_expectations(content_json: str | None) -> list[dict[str, Any]]:
-    """The expectations OpenAEV seeds an inject of this contract with.
+    """The expectations this contract predefines.
+
+    OpenAEV seeds them only on an inject created with an empty content; on any
+    other content the create tools write them (#6665).
 
     The ``expectation_is_predefined`` items of ``availableExpectations`` (every
     item of a legacy ``predefinedExpectations`` list), in contract order, each
@@ -324,8 +325,8 @@ def _expectations_for_registered_platforms(
     DETECTION or LOGGING expectation scoped to security platform types none of which is
     in ``registered_types``; ``kept`` is the rest of the predefined set, in
     contract order. ``registered_types`` None (the platforms could not be read)
-    returns ``([], [])``: nothing is decided and the inject keeps OpenAEV's own
-    seeding.
+    returns ``([], [])``: nothing is decided and the caller keeps the whole
+    predefined set.
     """
     if registered_types is None:
         return [], []
@@ -341,7 +342,7 @@ def _left_out_line(left_out: list[dict[str, Any]], registered_types: set[str], *
     """The tool answer's line naming the expectations left out and why.
 
     ``kept`` False: nothing else is predefined, so they stay on the inject
-    (an empty list would make OpenAEV seed them again) and the line says so.
+    (with none, a case launch would leave it out, #6665) and the line says so.
     """
     parts = [
         f"{e['expectation_type']} (expects {', '.join(e.get('expectation_expected_security_platform_types') or [])})"
@@ -349,7 +350,11 @@ def _left_out_line(left_out: list[dict[str, Any]], registered_types: set[str], *
     ]
     registered = ", ".join(sorted(registered_types)) or "none"
     head = "Expectations left out" if kept else "Expectations that cannot be met (kept: nothing else is predefined)"
-    tail = "pass `expectations` explicitly to keep them." if kept else "expect them to expire as missed."
+    tail = (
+        "pass `expectations` explicitly to keep them."
+        if kept
+        else "expect them to expire as missed, which proves nothing: read this inject's findings instead."
+    )
     return (
         f"{head}: {'; '.join(parts)}. No security platform of those types is "
         f"registered in this OpenAEV (registered: {registered}), so they could never be met; {tail}"
@@ -1103,21 +1108,22 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         return content_json if isinstance(content_json, str) else None
 
     async def _contract_expectations_default(
-        contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
+        contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None, *, seeded: bool = False
     ) -> tuple[list[dict[str, Any]], str]:
-        """Expectations to default this contract's inject to, and a line for the
-        tool answer (empty when nothing was left out).
+        """Expectations to write on this contract's inject, and a line for the
+        tool answer saying what the inject stores.
 
-        ``_contract_default_expectations`` first; when it keeps the contract's
-        predefined set, the predefined PREVENTION / DETECTION / LOGGING expectations scoped
-        to security platform types the tenant has not registered are left out
-        (#2378): the inject then carries the predefined set minus those.
-        Best-effort: when the contract or the platforms cannot be read the inject
-        keeps its predefined expectations, and the failure is logged so an
-        unscored inject can be traced to it.
+        ``_contract_default_expectations`` first; else the contract's predefined
+        set, minus the PREVENTION / DETECTION / LOGGING expectations scoped to
+        security platform types the tenant has not registered (#2378). *seeded*:
+        the content sent is empty, so OpenAEV seeds the predefined set itself.
+        An unreadable contract leaves the inject with none, and the line says so
+        (#6665).
         """
         # One rule for every inject creation path (#6171): expectation_coverage.scoped_default_expectations.
-        return await scoped_default_expectations(base_url, hdrs, await _contract_content_json(contract_id, cache))
+        return await scoped_default_expectations(
+            base_url, hdrs, await _contract_content_json(contract_id, cache), seeded=seeded
+        )
 
     async def add_openaev_inject_to_scenario(
         scenario_id: str,
@@ -1179,12 +1185,11 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # Expectations decide what the inject MEASURES once executed.
         #
         # * Caller passed types -> they REPLACE the contract's predefined ones
-        #   (OpenAEV keeps the contract's only when inject_content has no
-        #   non-empty "expectations").
+        #   (OpenAEV seeds the contract's only when inject_content is empty).
         # * Caller already put expectations in content -> left exactly as given.
-        # * Neither -> ``_contract_default_expectations``: a contract that
-        #   predefines a security-control expectation keeps it (OpenAEV seeds it
-        #   with its platform scope); one that only offers prevention /
+        # * Neither -> ``scoped_default_expectations``: a contract that
+        #   predefines a security-control expectation keeps it, written here with
+        #   its platform scope (#6665); one that only offers prevention /
         #   detection is scored on them; a human-response contract (email,
         #   article, challenge) keeps its own. The tool is generic (also reached
         #   over /mcp/openaev), so nothing a contract predefines is overwritten.
@@ -1211,9 +1216,9 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             offered = _contract_offered_expectations(await _contract_content_json(injector_contract_id, contracts))
             inject_content["expectations"] = _build_inject_expectations(resolved_types, offered)
         elif not inject_content.get("expectations"):
-            # An empty list counts as absent, as OpenAEV's setExpectations does.
+            # An empty list counts as absent.
             default_expectations, expectations_note = await _contract_expectations_default(
-                injector_contract_id, contracts
+                injector_contract_id, contracts, seeded=not inject_content
             )
             if default_expectations:
                 inject_content["expectations"] = default_expectations

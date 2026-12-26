@@ -41,6 +41,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -139,6 +140,31 @@ async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tupl
         for item_id in ids:
             out.setdefault(item_id, []).append((inbox, item_id in accepted))
     return out
+
+
+async def with_requester(item: dict[str, Any] | None, *, acts_for: object) -> dict[str, Any] | None:
+    """*item*, as an inbox run receives it, naming the person behind it when the run acts for someone else (#6666).
+
+    A handed or self-filed item carries the person whose request it came from
+    (``user_id``) while its run acts for the owner agent's own person, with
+    that person's rights: ``requested_by`` (id, name, email) tells the run who
+    asked. Unchanged when the run acts for that person, or no person is behind
+    it. A failed read never costs the dispatch: the run is given the id alone.
+    """
+    from app.core.database import async_session
+
+    person_id = safe_uuid(item.get("user_id")) if item else None
+    if item is None or person_id is None or person_id == safe_uuid(str(acts_for or "")):
+        return item
+    requester: dict[str, Any] = {"user_id": str(person_id)}
+    try:
+        async with async_session() as db:
+            person = (await db.execute(select(User.full_name, User.email).where(User.id == person_id))).first()
+        if person is not None:
+            requester |= {"name": person.full_name, "email": person.email}
+    except Exception as exc:
+        logger.warning("work item %s: the person behind it could not be read: %s", item.get("id"), exc)
+    return {**item, "requested_by": requester}
 
 
 def claim_holder_ended(item: dict) -> bool:

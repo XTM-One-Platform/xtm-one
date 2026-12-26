@@ -72,6 +72,13 @@ repair cannot clear the check (:func:`repair_cannot_clear`: the collector ran re
 expectations name only security tool types the tenant never registered), the repair is not recommended as
 written: the recommendation moves to a run bounded to injects a collector answers, else to an option that runs
 nothing and is no cleanup, and an :data:`UNREPAIRABLE_LEAD` line says why.
+
+Two facts about the steps a launch plays (#6665), each its own line naming the steps. :data:`NOT_RUN_LEAD`: the
+steps with no expectation, which the launch leaves out, read from the scenario's injects even when the
+healthcheck is clean and judged by the launch's own rule (``inject_decides``). :data:`FINDINGS_LEAD`: the steps
+whose only expectations name security platform types the tenant never registered (a port scan on a tenant with
+endpoint tools only). Such a step fails OpenAEV's collector check, but it is no fault to repair and no reason
+to leave the step out: it never marks an option unscored and never moves a run recommendation by itself.
 """
 
 from __future__ import annotations
@@ -181,6 +188,14 @@ REPAIR_LEAD = "Repair before running:"
 #: The first words of the card line saying a repair-first option waits for a repair that cannot clear the check
 #: (#6185 fix 6, #6171): the failing expectations sit on injects no registered security tool answers.
 UNREPAIRABLE_LEAD = "Repair that cannot clear the check:"
+#: The first words of the card line naming the steps the launch leaves out for want of an expectation (#6665).
+NOT_RUN_LEAD = "Not run by this launch:"
+#: The first words of the card line naming the steps only their findings answer (#6665).
+FINDINGS_LEAD = "Findings only, no score:"
+#: The room of one step's title in those lines (#6665).
+_MAX_STEP_TITLE_CHARS = 80
+#: What naming the steps may cost over counting them on a card whose text is cut either way (#6665).
+_STEP_NAMES_ROOM = 120
 #: Who repairs each healthcheck type, in plain words (#6185 fix 6); any other type is the OpenAEV administrator's.
 _REPAIR_OWNERS = {
     "security_system_collector": "an OpenAEV administrator (the security tool connection)",
@@ -192,6 +207,8 @@ _LEADS = (
     HEALTHCHECK_LEAD,
     REPAIR_LEAD,
     UNREPAIRABLE_LEAD,
+    NOT_RUN_LEAD,
+    FINDINGS_LEAD,
     UNREAD_LEAD,
     PRECONDITION_LEAD,
     WARNING_LEAD,
@@ -285,16 +302,31 @@ class ScenarioCoverage:
     rows: list[Any]
     tenant: Any
 
-    def uncovered(self, inject_ids: Iterable[str] | None = None) -> list[Any]:
-        """The uncovered expectations of the enabled injects, of *inject_ids* only when given (pure)."""
+    def _played(self, inject_ids: Iterable[str] | None) -> list[Any]:
+        if inject_ids is None:
+            return [r for r in self.rows if r.get("inject_enabled") is not False]
+        wanted = {str(i) for i in inject_ids}
+        # A launch plays the injects it names, enabled or not: judge them as enabled.
+        return [{**r, "inject_enabled": True} for r in self.rows if str(r.get("inject_id")) in wanted]
+
+    def uncovered(self, inject_ids: Iterable[str] | None = None, *, findings_only: bool = False) -> list[Any]:
+        """The uncovered expectations of the enabled injects, of *inject_ids* only when given (pure).
+
+        A step only its findings answer (:meth:`findings_only`, #6665) is left out unless *findings_only*.
+        """
         from app.integrations.providers.openaev.expectation_coverage import uncovered_expectations
 
-        rows = self.rows
-        if inject_ids is not None:
-            wanted = {str(i) for i in inject_ids}
-            # A launch plays the injects it names, enabled or not: judge them as enabled.
-            rows = [{**r, "inject_enabled": True} for r in rows if str(r.get("inject_id")) in wanted]
+        rows = self._played(inject_ids)
+        if not findings_only:
+            apart = {str(r.get("inject_id")) for r in self.findings_only(inject_ids)}
+            rows = [r for r in rows if str(r.get("inject_id")) not in apart]
         return uncovered_expectations(rows, self.tenant)
+
+    def findings_only(self, inject_ids: Iterable[str] | None = None) -> list[Any]:
+        """The played injects whose only expectations nothing registered can score (pure, #6665)."""
+        from app.integrations.providers.openaev.expectation_coverage import reads_findings_only
+
+        return [r for r in self._played(inject_ids) if reads_findings_only(r, self.tenant.registered)]
 
     def knows(self, inject_ids: Iterable[str]) -> bool:
         """Whether every inject of *inject_ids* is among the scenario's injects read (pure)."""
@@ -342,6 +374,85 @@ def card_scope(options: object, payload: object = None) -> list[str] | None:
             return None
         scope.extend(i for i in ids if i not in scope)
     return scope if running else None
+
+
+def _runs_now(options: object) -> bool:
+    """Whether some option of *options* runs the scenario, now or once a repair is done (pure, #6665)."""
+    from app.services.ctem_validation_scenario import _runs
+
+    return any(
+        isinstance(o, Mapping) and (_runs(o) or runs_after_repair(o))
+        for o in (options if isinstance(options, list) else [])
+    )
+
+
+def steps_left_out(rows: object, options: object, payload: object = None) -> list[str]:
+    """The titles of the steps the card's launch plays that carry no expectation, so it leaves them out (pure, #6665).
+
+    The launch's own rule (``inject_decides``, #4584) on the injects of :func:`card_scope`: the approved ones,
+    enabled or not, else every enabled inject of the scenario. *rows* that were not read, a row that carries
+    neither its content nor its expectations and a retired step (another reason not to run) say nothing.
+    """
+    from app.integrations.providers.openaev.injects import superseded_by
+    from app.integrations.providers.openaev.simulations import inject_decides
+
+    if not isinstance(rows, list) or not _runs_now(options):
+        return []
+    scope = card_scope(options, payload)
+    out: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping) or not ("inject_content" in row or "inject_expectations" in row):
+            continue
+        played = row.get("inject_enabled") is not False if scope is None else str(row.get("inject_id")) in scope
+        if played and superseded_by(dict(row)) is None and not inject_decides(dict(row)):
+            out.append(str(row.get("inject_title") or ""))
+    return out
+
+
+def _step_title(title: object) -> str:
+    """One step's title as a card may show it: no code mark, no id, at most 80 characters (pure, #6665)."""
+    from app.services.decision_ask import fit, unreadable_reasons
+
+    text = " ".join(str(title or "").replace("`", "").replace("_", " ").split())
+    if not text or unreadable_reasons(text):
+        # A line holding an id is left off the card whole: the step is counted, never lost.
+        return "a step with no readable name"
+    return fit(text, _MAX_STEP_TITLE_CHARS)
+
+
+def _step_names(titles: list[str]) -> str:
+    """The steps in words, each title once with its count (pure, #6665)."""
+    counts: dict[str, int] = {}
+    for title in map(_step_title, titles):
+        counts[title] = counts.get(title, 0) + 1
+    return ", ".join(t if n == 1 else f"{t} ({n} steps)" for t, n in counts.items())
+
+
+def step_lines(left_out: list[str], findings_only: list[str], *, short: bool = False) -> str:
+    """The lines saying which steps do not run and which give findings only, or ``""`` (pure, #6665).
+
+    *short* counts the steps instead of naming them, for a card whose text leaves no room for the names.
+    """
+    lines: list[str] = []
+    if left_out:
+        one = len(left_out) == 1
+        lines.append(
+            f"{NOT_RUN_LEAD} {len(left_out)} {'step has' if one else 'steps have'} no expectation "
+            "(named under Full context)."
+            if short
+            else f"{NOT_RUN_LEAD} {_step_names(left_out)}. {'It carries' if one else 'They carry'} no expectation, "
+            f"so the launch leaves {'it' if one else 'them'} out."
+        )
+    if findings_only:
+        one = len(findings_only) == 1
+        lines.append(
+            f"{FINDINGS_LEAD} {len(findings_only)} {'step' if one else 'steps'} (named under Full context)."
+            if short
+            else f"{FINDINGS_LEAD} {_step_names(findings_only)}. No registered security tool can score "
+            f"{'its' if one else 'their'} detection and prevention; what {'it reads' if one else 'they read'} "
+            "(the findings) is still usable."
+        )
+    return "\n".join(lines)
 
 
 def _outside_words(coverage: ScenarioCoverage, scope: list[str] | None) -> str:
@@ -661,9 +772,17 @@ def claims_verdict_elsewhere(text: object) -> bool:
 
 
 def _covered_bounded(option: Mapping[str, Any], coverage: ScenarioCoverage | None, payload: object = None) -> bool:
-    """Whether *option* plays named injects (:func:`option_scope`) a collector all answers (pure, #6171, #6280)."""
+    """Whether *option* plays named injects (:func:`option_scope`) a collector all answers (pure, #6171, #6280).
+
+    A step only its findings answer does not count against it (#6665). An option that names no injects is
+    covered only when such steps are all the scenario's error comes from.
+    """
+    if coverage is None:
+        return False
     ids = option_scope(option, payload)
-    return coverage is not None and ids is not None and coverage.knows(ids) and not coverage.uncovered(ids)
+    if ids is None:
+        return bool(coverage.findings_only()) and not coverage.uncovered()
+    return coverage.knows(ids) and not coverage.uncovered(ids)
 
 
 def _mark_unscored(
@@ -810,7 +929,8 @@ def repair_cannot_clear(
     """
     if list(types or []) != [COLLECTOR_CHECK] or coverage is None:
         return False
-    uncovered = coverage.uncovered(scope)
+    # #6665: a step only its findings answer fails the check too, and no repair changes that.
+    uncovered = coverage.uncovered(scope, findings_only=True)
     if not uncovered:
         return False
     registered = {str(t).upper() for t in coverage.tenant.registered}
@@ -832,6 +952,12 @@ def repair_line(
             if coverage is not None and coverage.tenant.ran_recently()
             else "the failing expectations match no registered security tool"
         )
+        if coverage is not None and not coverage.uncovered(scope):
+            # #6665: only findings-only steps fail the check: running them is right, waiting is not.
+            return (
+                f"{UNREPAIRABLE_LEAD} option {key} waits for a collector repair, but the failing expectations match "
+                "no registered security tool, so no repair changes what a run gives."
+            )
         return (
             f"{UNREPAIRABLE_LEAD} option {key} waits for a collector repair, but {why}, so only a launch that "
             "leaves those injects out is scored."
@@ -870,6 +996,7 @@ def apply_errors(
     warnings: list[str] | None = None,
     move: bool = True,
     coverage: ScenarioCoverage | None = None,
+    left_out: list[str] | None = None,
 ) -> dict[str, Any]:
     """*ask* with the healthcheck line first and its recommendation off the whole scope (pure, idempotent).
 
@@ -893,6 +1020,10 @@ def apply_errors(
 
     *coverage* (#6171) judges a security system collector error per inject: when it is the only failing
     check and every running option is bounded to injects a collector answers, the card reads as healthy.
+
+    *left_out* (#6665, :func:`steps_left_out`) are the titles of the steps the launch does not run; they and the
+    steps of *coverage* only their findings answer get their own lines (:func:`step_lines`) whatever the
+    healthcheck says, counted instead of named when the names would push the agent's text off the card.
     """
     from app.services.ctem_validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence, _runs
     from app.services.decision_ask import full_context, lead_full_context
@@ -902,6 +1033,13 @@ def apply_errors(
     rest = _without_healthcheck_line(whole)
     # #6280: the injects the launch plays; the line, the repair judgement and the move read only those.
     scope = card_scope(out.get("options"), payload)
+    collector_failed = COLLECTOR_CHECK in (types or []) and coverage is not None and _runs_now(out.get("options"))
+    findings = coverage.findings_only(scope) if collector_failed and coverage is not None else []
+    # #6665: the collector error of this launch comes from steps only their findings answer: no fault to repair.
+    explained = bool(findings) and coverage is not None and not coverage.uncovered(scope)
+    if explained and types != [COLLECTOR_CHECK]:
+        types = [t for t in types or [] if t != COLLECTOR_CHECK]
+    read_only = [str(r.get("inject_title") or "") for r in findings]
     if types == [COLLECTOR_CHECK] and coverage is not None:
         running = [
             o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
@@ -913,9 +1051,25 @@ def apply_errors(
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
             # #6185 fix 6: kept while an option waits for a repair that cannot clear it, so the card says so.
             types = []
+
+    def with_steps(head: str) -> tuple[str, str]:
+        """*head* and the step lines, and the named lines kept under Full context when only counted (#6665)."""
+        named = step_lines(left_out or [], read_only)
+        full = "\n".join(part for part in (head, named) if part)
+        room = _MAX_CONTEXT_CHARS - 1 - len(rest)
+        if not named or len(full) <= room:
+            return full, ""
+        counted = step_lines(left_out or [], read_only, short=True)
+        brief = "\n".join(part for part in (head, counted) if part)
+        if len(brief) > room and len(full) - len(brief) <= _STEP_NAMES_ROOM:
+            # The agent's text is cut whatever the form: a short list of names is worth its few characters.
+            return full, ""
+        return brief, named
+
     if types is not None and not types:
-        if warnings:
-            return _subject_first(out, warning_line(warnings), rest, _MAX_CONTEXT_CHARS, _keeps_sentence)
+        head, named = with_steps(warning_line(warnings) if warnings else "")
+        if head:
+            return _subject_first(out, head, rest, _MAX_CONTEXT_CHARS, _keeps_sentence, named)
         if rest == whole:
             return out
         head, _, tail = rest.partition("\n")
@@ -935,6 +1089,7 @@ def apply_errors(
         and source == OPENAEV_SCORE
         and chosen is not None
         and runs_whole_scope(chosen)
+        and not (explained and types == [COLLECTOR_CHECK])
         and not _option_source(chosen, declared)
         and not runs_after_repair(chosen)
     ):
@@ -994,7 +1149,12 @@ def apply_errors(
         out["options"] = _mark_unscored(
             out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared, payload=payload
         )
-    head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage, scope)
+    if types is None:
+        head = unread_lines(payload, reason)
+    elif explained and types == [COLLECTOR_CHECK]:
+        head = ""  # #6665: kept for the repair line below; the steps' own line says the rest.
+    else:
+        head = healthcheck_line(types, coverage, scope)
     if types:
         # #6185 fix 6: a recommendation that waits for a repair says what it is and who owns it; a repair-first
         # option the platform moved off says why.
@@ -1009,7 +1169,7 @@ def apply_errors(
     else:
         for key, option_source in per_option:
             head = f"{head}\n{option_verdict_line(key, option_source)}"
-    under = ""
+    head, under = with_steps(head.strip())
     if moved is not None:
         # #6185: the move bookkeeping is under Full context, after the agent's own text.
         origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
@@ -1018,8 +1178,9 @@ def apply_errors(
             if origin is not None and runs_after_repair(origin)
             else "nothing says a run on the whole scope would be scored"
         )
-        under = f"{MOVED_LEAD} from {moved[0]} to {moved[1]}, because {because}."
-        under = f"{under}\n{agent_line(origin, moved[0], payload)}"
+        moves = f"{MOVED_LEAD} from {moved[0]} to {moved[1]}, because {because}."
+        moves = f"{moves}\n{agent_line(origin, moved[0], payload)}"
+        under = f"{under}\n{moves}" if under else moves
     return _subject_first(out, head, rest, _MAX_CONTEXT_CHARS, _keeps_sentence, under)
 
 
@@ -1081,16 +1242,11 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
         return None
 
 
-async def scenario_coverage(db: AsyncSession, user_id: object, scenario_id: object) -> ScenarioCoverage | None:
-    """The scenario's injects and the tenant's collector coverage, read as *user_id* (#6171).
-
-    ``None`` when either cannot be read: the card then judges the scenario-wide healthcheck as before.
-    Never raises.
-    """
+async def scenario_injects(db: AsyncSession, user_id: object, scenario_id: object) -> list[Any] | None:
+    """The injects of OpenAEV scenario *scenario_id*, read as *user_id*; ``None`` when not read (#6665). Never raises."""
     if not user_id or not scenario_id:
         return None
     from app.integrations.providers.openaev._common import _api
-    from app.integrations.providers.openaev.expectation_coverage import read_tenant_coverage
     from app.services.ctem_metrics_collector import _user_creds
 
     try:
@@ -1104,14 +1260,33 @@ async def scenario_coverage(db: AsyncSession, user_id: object, scenario_id: obje
             return None
         data = resp.json()
         items = data.get("content") if isinstance(data, Mapping) else data
-        if not isinstance(items, list):
-            return None
-        tenant = await read_tenant_coverage(base_url, headers)
-        if tenant is None:
-            return None
-        return ScenarioCoverage(rows=[r for r in items if isinstance(r, Mapping)], tenant=tenant)
+        return [r for r in items if isinstance(r, Mapping)] if isinstance(items, list) else None
     except Exception:  # the card is written whatever OpenAEV answers
-        logger.info("CTEM validation: coverage of scenario %s not read", scenario_id, exc_info=True)
+        logger.info("CTEM validation: injects of scenario %s not read", scenario_id, exc_info=True)
+        return None
+
+
+async def scenario_coverage(db: AsyncSession, user_id: object, rows: list[Any] | None) -> ScenarioCoverage | None:
+    """The scenario's injects *rows* (:func:`scenario_injects`) and the tenant's collector coverage (#6171).
+
+    ``None`` when either cannot be read: the card then judges the scenario-wide healthcheck as before.
+    Never raises.
+    """
+    if not user_id or rows is None:
+        return None
+    from app.integrations.providers.openaev.expectation_coverage import read_tenant_coverage
+    from app.services.ctem_metrics_collector import _user_creds
+
+    try:
+        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        if cred is None:
+            return None
+        base_url, headers = cred
+        await _scope_like_the_tools(db, str(user_id), base_url, headers)
+        tenant = await read_tenant_coverage(base_url, headers)
+        return ScenarioCoverage(rows=rows, tenant=tenant) if tenant is not None else None
+    except Exception:  # the card is written whatever OpenAEV answers
+        logger.info("CTEM validation: collector coverage not read", exc_info=True)
         return None
 
 
