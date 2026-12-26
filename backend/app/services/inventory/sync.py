@@ -871,14 +871,19 @@ SIGNAL_RECHECK_NAME = "inventory_signal_recheck"
 
 
 def _left_out_due(sync: OrganizationContextSync, plan: Any) -> bool:
-    """#5083: a GitHub assets read that left repositories out: their waiting signals are discarded."""
-    return bool(
-        not plan.error and sync.section == "assets" and sync.source == "github" and getattr(plan, "left_out", None)
-    )
+    """#5083: an assets read that left repositories out: their waiting signals are discarded."""
+    return _records_left_out(sync, plan) and bool(getattr(plan, "left_out", None))
 
 
-async def _discard_left_out(db: AsyncSession, left_out: dict[str, str]) -> dict[str, Any]:
-    """#5083: the waiting signals of the repositories the GitHub read left out, discarded in a savepoint."""
+def _records_left_out(sync: OrganizationContextSync, plan: Any) -> bool:
+    """#6760: whether the repositories this read left out are kept for the CTEM gate, as the source declares."""
+    from app.services.inventory.connectors import code
+
+    return not plan.error and sync.section == "assets" and sync.source in code.LEFT_OUT_DISCARDS_SIGNALS
+
+
+async def _discard_left_out(db: AsyncSession, source: str, left_out: dict[str, str]) -> dict[str, Any]:
+    """#5083: the waiting signals of the repositories the read of *source* left out, discarded in a savepoint."""
     from app.services import ctem_scope_gate_store
     from app.services.organizations import get_primary
 
@@ -888,7 +893,7 @@ async def _discard_left_out(db: AsyncSession, left_out: dict[str, str]) -> dict[
             if primary is None:
                 return {}
             count = await ctem_scope_gate_store.discard_left_out_repositories(
-                db, organization_id=primary.id, left_out=left_out
+                db, organization_id=primary.id, source=source, left_out=left_out
             )
     except Exception as exc:
         if _cut(exc):
@@ -957,7 +962,7 @@ async def _signal_recheck(
     async def _work() -> dict[str, Any]:
         outcome: dict[str, Any] = {"sync": f"{sync.section} from {sync.source}"}
         if _left_out_due(sync, plan):
-            discarded = await _discard_left_out(db, dict(getattr(plan, "left_out", None) or {}))
+            discarded = await _discard_left_out(db, sync.source, dict(getattr(plan, "left_out", None) or {}))
             if discarded.get("discarded"):
                 outcome["left_out_discarded"] = discarded["discarded"]
             if discarded.get("error"):
@@ -1340,7 +1345,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
             # #5219: never its findings: each findings source has its own reader and schedule.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
-        if not plan.error and sync.section == "assets" and sync.source == "github":
+        if _records_left_out(sync, plan):
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
             from app.services.ctem_scope_gate_store import LEFT_OUT_REPOSITORIES_KEY
 

@@ -88,11 +88,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   recheck (source and held) is the signal side of the run: it is tracked as the
   pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
   `signal_recheck` on the result, never as the inventory's `warning`: a recheck
-  backlog or failure never turns an inventory sync row orange. A GitHub assets
-  run records the repositories its filters leave out (`left_out_repositories`,
+  backlog or failure never turns an inventory sync row orange. An assets run of a
+  source that declares it (`LEFT_OUT_DISCARDS_SIGNALS` of
+  `inventory/connectors/code.py`, GitHub today; #6760) records the repositories
+  its filters leave out (`left_out_repositories`,
   `owner/name` to `fork` or `archived`, read from `repo.fork` and `archived`);
-  the gate flags a GitHub signal of such a repository even when its delivery
-  carries no `repository_fork` flag, so it is discarded `repository_not_imported`
+  the gate flags a signal of that source on such a repository even when its
+  delivery carries no `repository_fork` flag, so it is discarded `repository_not_imported`
   at ingestion, and the run discards the waiting ones in bulk
   (`signal_recheck.left_out_discarded`). A run that owes the recheck and
   cannot complete it (a provider error, a failed recheck, an exception) records
@@ -887,7 +889,7 @@ repository advisory, secret scanning, code scanning) write `repository_fork` /
 `repository_archived` true in the evidence when the delivery's repository is a
 fork or archived. An unresolved GitHub signal so flagged, whose kind every
 enabled GitHub assets sync leaves out (`include_forks` / `include_archived` off,
-the sync defaults when there is none; `organization_context_code.left_out_kinds`),
+the sync defaults when there is none; `inventory/connectors/code.py`, `left_out_kinds`),
 is discarded `repository_not_imported` with `{reason: fork | archived}`, never
 `to_validate`: the sync never imports it. With the switch on, the repository is
 imported and the signal resolves to it as any other; a non-flagged repository

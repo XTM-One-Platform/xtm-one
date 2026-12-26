@@ -104,7 +104,12 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     monkeypatch.setattr(case_assets, "resolve_named_rows", resolve)
     monkeypatch.setattr(case_assets, "mark_inventory_rows", lambda rows: rows)
     monkeypatch.setattr(close, "_last_seen", last_seen)
+
+    async def software_known(_db: Any, _case: Any, asset_ids: Any) -> set[str]:
+        return set(asset_ids)
+
     monkeypatch.setattr(close, "_live_assets", live)
+    monkeypatch.setattr(versions, "assets_with_known_software", software_known)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
     verdicts = await close.decide_case(None, case, [_signal()], now=NOW, stale_days=STALE_DAYS)  # type: ignore[arg-type]
     assert [v.verdict for v in verdicts] == [close.EXPOSED]

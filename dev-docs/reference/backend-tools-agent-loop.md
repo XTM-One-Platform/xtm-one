@@ -205,7 +205,9 @@ mcp_manager = await load_mcp_tools(
 # (load_mcp_tools) at load time; builtin_allowed_tools
 # (filter_builtin_tools: built-in group id -> function names, keyed on the
 # definition's source "builtin:<id>", agent and assignment lists intersected
-# with merge_tool_allow_lists, a core tool never removed); then
+# with merge_tool_allow_lists, a core tool never removed; a function a group
+# builds only in some conditions, such as the workspace tools, is declared in
+# BuiltinToolGroup.conditional_functions, else a list naming it is refused); then
 # apply_tool_deny_list, which wins over every allow list. tool_deny_list is
 # written by POST/PUT /agents and the agent builder through one rule,
 # normalize_tool_deny_list: names trimmed, blanks and repeats dropped, at most

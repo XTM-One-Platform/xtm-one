@@ -146,9 +146,9 @@ class _Db:
 
 @pytest.mark.asyncio
 async def test_the_kinds_left_out_are_those_every_enabled_github_sync_leaves_out() -> None:
-    assert await store.repositories_left_out(cast(AsyncSession, _Db([]))) == ("archived", "fork")
+    assert await store.repositories_left_out(cast(AsyncSession, _Db([])), "github") == ("archived", "fork")
     both = cast(AsyncSession, _Db([{}, {"include_forks": "true"}]))
-    assert await store.repositories_left_out(both) == ("archived",)
+    assert await store.repositories_left_out(both, "github") == ("archived",)
 
 
 def _row(repository: str) -> SimpleNamespace:
@@ -170,7 +170,7 @@ async def test_the_repair_dry_run_counts_and_the_real_run_flags_and_decides_agai
     async def waiting(_db: Any, _org: Any) -> list[Any]:
         return rows
 
-    async def left_out(_db: Any) -> tuple[str, ...]:
+    async def left_out(_db: Any, _source: str) -> tuple[str, ...]:
         return ("archived", "fork")
 
     async def again(_db: Any, batch: list[Any], **_kw: Any) -> dict[str, int]:
@@ -206,7 +206,7 @@ async def test_the_repair_counts_a_repository_github_did_not_answer(monkeypatch:
     async def waiting(_db: Any, _org: Any) -> list[Any]:
         return [_row(FORK)]
 
-    async def left_out(_db: Any) -> tuple[str, ...]:
+    async def left_out(_db: Any, _source: str) -> tuple[str, ...]:
         return ("fork",)
 
     async def read(_name: str) -> dict[str, Any] | None:
@@ -234,7 +234,7 @@ async def _recheck_sql(monkeypatch: pytest.MonkeyPatch, source: str, left_out: t
 
     from sqlalchemy.dialects import postgresql
 
-    async def kinds(_db: Any) -> tuple[str, ...]:
+    async def kinds(_db: Any, _source: str) -> tuple[str, ...]:
         return left_out
 
     monkeypatch.setattr(store, "repositories_left_out", kinds)

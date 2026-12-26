@@ -14,6 +14,7 @@ from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 
 from app.integrations.file_content import (
+    attached_image_sentence,
     cut_inline,
     keep_file,
     kept_file_line,
@@ -1178,10 +1179,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ]
         if web_link:
             parts.append(f"Web link ({owner}): {web_link}")
+        attached = ""
         if text is not None:
             parts.append("Content:\n" + cut_inline(text, limit, rest_of_file_hint(file_ref)))
-        elif mime.startswith("image/"):
-            parts.append("It is an image: its pixels are attached to this result.")
+        elif attached := attached_image_sentence(mime):
+            parts.append(attached)
         else:
             parts.append(f"Its content is not shown here: it is {reason}. {rest_of_file_hint(file_ref)}")
         return ToolResult(
@@ -1189,6 +1191,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             content="\n".join(parts),
             # An image reaches the model as pixels; readable text is inline above.
             files=[file_ref] if mime.startswith("image/") else [],
+            attachment_sentence=attached,
         )
 
     async def export_microsoft_email_mime(
