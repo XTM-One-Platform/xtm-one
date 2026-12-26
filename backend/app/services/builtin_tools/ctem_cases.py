@@ -3321,7 +3321,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         survivor keeps its state, owner and scoping verdict and takes the keys,
         members, history and signals of the others, so a reconcile maps them to
         it. It takes the most urgent priority and its earliest SLA, except from a
-        case scoped proven not affected (#5690, #6450).
+        case scoped proven not affected (#5690, #6450). A survivor accepted as a risk
+        refuses an open flaw or a device its acceptance does not cover (#6726).
         """
         from app.core.database import async_session
         from app.models.user import User

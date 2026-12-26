@@ -1152,6 +1152,34 @@ explained. A single-platform answer draws the card as before.
   ambiguous name may stand for and the hosts its evidence names outside the
   inventory; nothing is refused when it lists no device or could not all be read.
   The answer of an accepted title says what the case holds (`case_devices`).
+- An acceptance covers flaws as well as devices (#6726). `update_case` records
+  the CVEs, member ids and subjects the case holds when it becomes
+  `accepted_risk`, in one `covered_devices` event whose `issue` is `flaws`; a
+  new end date or reason records nothing. `ctem_decision_devices.accepted_flaws`
+  is the only read of it. A case accepted before the record is read from its
+  history: a member whose first `issue_added` or `signal` event is after
+  `state_since`, and a key a later `merge` or `retargeted` event brought, are not
+  covered. A merge moves the events of the merged case with their own times, so
+  `keep_flaws` writes the record of such a case first. A merge made before #6726
+  cannot be told apart: a flaw it brought, added before the acceptance, reads as
+  covered.
+- `plan_recompute` routes each issue of a key an accepted case holds: covered
+  (its CVE, or its member id) to that case, the others to the open case of the
+  key, else to a new one through the scope gate, whatever the order of the cases.
+  A new flaw that moves the upgrade target does not retitle the accepted case.
+  An open member its acceptance does not cover leaves the case, a closed one
+  stays as history; the signals of both go back through the gate, one `note`
+  event says so, at most `LEAVE_MAX` (25) a recompute.
+- What cannot widen an acceptance: a `cve_record` event
+  (`update_ctem_case(cves=...)`), `join_case` (refused for a flaw not covered),
+  `join_held_signal` (joins open cases only), a `patch:vulnerability/<cve>` key
+  taken from a merge after the acceptance.
+- A merge into an accepted case is refused when a merged case holds an open flaw
+  the acceptance does not cover, or a device it does not cover for that flaw; the
+  refusal names them (`merge_refusal`, the page and `merge_ctem_cases` alike).
+  Closed flaws ask for nothing, a duplicate on the accepted devices merges, and
+  an inventory that cannot be read refuses for now. The automatic folds skip such
+  a merge and log it.
 - Manual merge: the surviving case lists the merged keys; recompute maps all
   of them to it. The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its

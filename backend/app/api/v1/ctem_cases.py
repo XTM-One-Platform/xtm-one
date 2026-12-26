@@ -973,7 +973,8 @@ async def merge_ctem_cases(
     """Merge cases the caller sees into the surviving one; answers the survivor.
 
     Every case named must be visible to the caller (404 otherwise, as for an
-    unknown one): a person cannot fold a case they see nothing of.
+    unknown one): a person cannot fold a case they see nothing of. A case accepted as a
+    risk takes no open flaw or device its acceptance does not cover (#6726).
     """
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))

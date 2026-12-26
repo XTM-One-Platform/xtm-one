@@ -163,6 +163,7 @@ def test_recompute_adds_members_and_never_sets_owner_or_state():
         "evidence",
         "add_keys",
         "settled",
+        "leave",
     }
 
 
