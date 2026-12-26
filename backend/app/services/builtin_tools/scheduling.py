@@ -214,13 +214,10 @@ def build_scheduling_tools(
             )
             if pinned_integrations:
                 action["pinned_integrations"] = dict(pinned_integrations)
-            from app.core.database import async_session
-
-            async with async_session() as db:
-                await swi.refuse_unusable_agent(db, user_id, agent_id)
             if action["mode"] == "exact":
                 from sqlalchemy import select
 
+                from app.core.database import async_session
                 from app.models.agent import Agent
                 from app.services.scheduled_work_item_runner import check_exact_action
 
@@ -244,6 +241,7 @@ def build_scheduling_tools(
                 action=action,
                 description=description or None,
                 conversation_id=source,
+                refuse_if_unusable=True,
             )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"

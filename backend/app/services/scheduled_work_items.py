@@ -862,8 +862,13 @@ async def create_scheduled_work_item(
     description: str | None = None,
     conversation_id: str | None = None,
     priority: str = "medium",
+    refuse_if_unusable: bool = False,
 ) -> dict:
-    """Create a scheduled item owned by *agent_id*, acting for *user_id*."""
+    """Create a scheduled item owned by *agent_id*, acting for *user_id*.
+
+    *refuse_if_unusable* (the scheduling tool) refuses at once what the runner
+    would refuse at its time (:func:`refuse_unusable_agent`), nothing written.
+    """
     from app.core.database import async_session
     from app.models.work_item import WORK_ITEM_PRIORITIES
 
@@ -879,6 +884,8 @@ async def create_scheduled_work_item(
         raise ScheduledWorkItemError("A scheduled work item needs a short title.")
     now = datetime.now(UTC)
     async with async_session() as db:
+        if refuse_if_unusable:
+            await refuse_unusable_agent(db, user_uuid, agent_uuid)
         waiting = (
             await db.execute(
                 select(WorkItem.id)

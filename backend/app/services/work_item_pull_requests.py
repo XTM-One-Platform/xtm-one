@@ -1316,7 +1316,7 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
     try:
         async with async_session() as db:
             acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
-            handed = await with_requester(db, serialized, acts_for=acts_for)
+            handed = await with_requester(serialized, acts_for=acts_for)
             run_id = await trigger_assignment(
                 assignment=assignment,
                 agent=agent,

@@ -197,7 +197,7 @@ async def test_the_dispatched_run_is_told_who_asked(monkeypatch: pytest.MonkeyPa
             "email": "person@example.com",
         }
         # A run that acts for that person is told nothing it does not know.
-        assert await with_requester(session, item, acts_for=w.person.id) == item
+        assert await with_requester(item, acts_for=w.person.id) == item
 
 
 def test_the_read_never_sends_the_owner_agent_to_itself() -> None:
