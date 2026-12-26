@@ -2493,7 +2493,25 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
   - the inventory cannot be read: nothing is decided. The member names the new devices beside its own until the settled recheck reads the sighting again.
 - The inventory is read only for a name not compared before. The `covered_devices` event of the case keeps what the signal said at the decision and what each later name was found to be (`same`, `apart`); its `to_value` is `compared` once nothing is left to compare. The event is served to no reader. `note_covered` still writes it when a signal leaves its case for a changed claim (#6416).
 - The settled recheck also reads the events not compared yet, those written before #6728 included (`ix_ctem_case_events_covered_waiting`, same bounds, each marked once): the member gets its devices back and a new device goes to the gate. A close whose members changed before #6703 covers what they name now: nothing recorded what they said.
-- A threat, a blind spot and a member of an open case are updated in place (an open case can lose a device this way: #6739).
+- A threat and a blind spot are updated in place.
+- A member of an open case about a flaw or its fix (`ctem_open_devices`, #6739) loses a device only when its source sends its whole list without it, or when the device is checked:
+  - `SignalInput.whole_device_list` says the sighting names every device the source has for this finding. The reader of a finding the source keeps under an id of its own sets it. The list replaces the stored one. A device it leaves out, whatever name it went by, leaves the evidence and the gate decision, and the case history says so (a `note`). When the inventory cannot be read both lists are kept until a later one can be compared;
+  - any other sighting speaks for the devices it names. A device the signal does not hold gets a signal of its own (the same `<path>:member:<signal id>` chain), which the gate decides and which joins the case. A sighting of some of the devices never changes the running version read for the others: the version and the date of a signal hold for every device it names, and the unaffected close reads them;
+  - who sends what, for a signal whose subject is a flaw or a software:
+
+    | Caller of `record_signal` | List |
+    | --- | --- |
+    | the OpenAEV and OpenCTI case readers (`ctem_source_signals`) | whole (an OpenCTI vulnerability names no device) |
+    | the findings of an asset sync (`ctem_code_findings`: Defender, scanners, Snyk) | whole: one finding, one device |
+    | the Wiz findings (`ctem_wiz_findings`), the dependency matches (`ctem_dependency_matches`) | whole: one finding, one resource or repository |
+    | a webhook delivery under the id of its finding (`ctem_signal_listeners`: Dependabot, Wiz, Aikido issue) | whole |
+    | a delivery keyed on a CVE (OpenCTI `has`) or on an issue group (Aikido) | one part per sighting |
+    | an agent's tool, the API, a side finding of a case | one part per sighting |
+    | a refused signal replayed | as it was sent |
+    | the custom webhook sources | names no device |
+
+  - every other caller records a signal whose subject is the asset, the identity, the supplier or the threat: it never changes device.
+- A signal joining a case folds into an open member only when both name the same devices, those the inventory lacks included (`ctem_case_issue_fold.unmatched_devices`, #6739).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
   - A row the case settled on an inventory asset is compared by that asset, never by the name the case gives it (`devices_covered(pinned=)`, #6688): `macbook-pro (aaaa1111)` is no inventory name, and the name of a renamed device may be another asset's.
 

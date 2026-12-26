@@ -511,6 +511,9 @@ class SignalInput:
     #: #6416: the key this sighting had before the finding discriminator (``None`` when the same): a signal
     #: recorded under it for the same finding is met there, never doubled.
     legacy_dedupe_key: str | None = None
+    #: #6739: the evidence names every device the source has for this finding, so one it leaves out is gone. Only the
+    #: reader of a finding the source keeps under an id of its own sets it; any other sighting takes no device away.
+    whole_device_list: bool = False
 
 
 def _clean(value: object, limit: int) -> str:
@@ -790,6 +793,7 @@ def normalize(inp: SignalInput, *, claimed: bool = False) -> SignalInput:
         evidence=evidence,
         dedupe_key=key,
         legacy_dedupe_key=legacy if legacy != key else None,
+        whole_device_list=inp.whole_device_list,
     )
 
 
@@ -1188,7 +1192,8 @@ async def record_signal(
     ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
 
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
-    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`).
+    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
+    member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -1312,18 +1317,22 @@ async def record_signal(
         merged = merge_evidence(
             stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
         )
-        if stored[3] is not None and claim is None:
-            from app.services import ctem_member_devices
+        if stored[3] is not None:
+            from app.services import ctem_member_devices, ctem_open_devices
 
-            # #6728: the member of a closed case keeps its devices; one its case did not hold has its own signal.
-            placed = await ctem_member_devices.place(db, stored[2], stored[3], stored[0], clean, at=at)
+            # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.
+            placed = await ctem_member_devices.place(
+                db, stored[2], stored[3], stored[0], clean, at=at, claims=claim is not None
+            )
             if placed is not None and placed.own is not None:
-                clean, attempts = placed.own, 2
+                clean, attempts, claim = placed.own, 2, None
                 insert = pg_insert(CtemSignal).values(
                     **{**values, "evidence": clean.evidence, "dedupe_key": clean.dedupe_key}
                 )
                 continue
             if placed is not None:
+                if placed.some:
+                    merged = ctem_open_devices.keep_running_versions(stored[0] or {}, merged)
                 merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = gate_fields_changed(stored[0], merged)
