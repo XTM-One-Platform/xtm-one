@@ -25187,7 +25187,7 @@
   "Read those devices (an inventory sync or a retest), or set them apart.": "Lea esos dispositivos (una sincronización del inventario o una nueva prueba), o apártelos.",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "Haga que esos dispositivos vuelvan a comunicarse o vuelva a probarlos; si no, apártelos o acepte el riesgo.",
   "What closes this case: {text}": "Qué cierra este caso: {text}",
-  "The title names {named}; the fix recorded on this case is {fixes}.": "El título indica {named}; la versión corregida registrada en este caso es {fixes}.",
+  "The title names {named}; the {product} fix recorded on this case is {fixes}.": "El título indica {named}; la versión corregida de {product} registrada en este caso es {fixes}.",
   "Decision needed: {decision}": "Decisión necesaria: {decision}",
   "{source} could not be read: its findings are missing from the rows": "No se ha podido leer {source}: sus hallazgos faltan en las filas",
   "Open in {source}": "Abrir en {source}",
