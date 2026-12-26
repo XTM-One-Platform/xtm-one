@@ -102,7 +102,8 @@ FROM_KEPT = "fallback: kept, no owner found"
 # 9: names are one host only on a certain match, an ambiguous name never joins two devices and counts for an owner
 #    only when its candidates share that owner; every signal of the case is read (#6596)
 # 10: an OpenAEV reference is the host it stands for, never a second host of the ratio (#6699)
-ROUTE_VERSION = 10
+# 11: the inventory asset of the device id a signal carries is its host, whatever its name matches (#6688)
+ROUTE_VERSION = 11
 #: An asset criticality, ranked: the tie between owners holding as many assets goes to the most critical one.
 CRITICALITY_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 #: The routing mark of a case routed to an asset or asset group owner: never routed again by this version.

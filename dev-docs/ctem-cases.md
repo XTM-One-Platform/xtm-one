@@ -145,6 +145,20 @@ stored duplicates into the oldest member once, removes their member history rows
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.
 
+**A signal's device id wins over its name (#6688).** `ctem_case_signal_devices` is the one rule: the device id of a
+signal is the head of an EDR finding's `source_external_id` when `evidence.assets` lists it, else
+`evidence.device_id`, and its device is the one inventory asset whose source record carries that id, even when the
+name matches exactly one other asset. `member_identity` compares that asset, never the raw id: two records of one
+computer are one issue, two computers of one name are two. An id the inventory does not hold is compared as it is
+and its ambiguous name is never settled. When the inventory cannot be read, the page falls back to the names and the
+close pass closes nothing. The assets of a case that share a name are listed as `name (first 8 of the asset id)`;
+an issue carries `asset_ids` (name to asset) and each row of the asset table a unique `key`. In the table, a finding
+that has an asset never joins, by its name, the row of another asset nor an ambiguous one.
+
+`split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
+cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
+open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
+
 ### 4.2 Remediation key
 
 The key is computed per issue, first rule that answers wins:
@@ -1459,7 +1473,9 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
-  row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
+  row, so they count as one. A device its signal names by id is its inventory asset (#6688, section 4.1), so two
+  devices of one name count as two. A new routing version (11 with #6688) re-routes and re-titles the open cases
+  once.
 - **An OpenAEV reference is never a device (#6699)**: the signal of an OpenAEV object keeps `openaev <kind> <id>` as its
   subject, its dedupe key and its case key. `ctem_object_references` is the one rule that tells such a reference from a
   name (`object_reference`) and what it adds to the assets of a case (`subject_assets`): nothing when the gate decision

@@ -47,9 +47,7 @@ class World:
         self.session, self.org, self.admin, self.case = session, org, admin, case
         self.case_id = case.id
 
-    async def asset(
-        self, name: str, *devices: str, source: str = "defender", owner: uuid.UUID | None = None
-    ) -> str:
+    async def asset(self, name: str, *devices: str, source: str = "defender", owner: uuid.UUID | None = None) -> str:
         """An inventory asset of *owner* (the administrator) holding the source records *devices*."""
         asset = OrganizationAsset(
             organization_id=self.org, canonical_key=uuid.uuid4().hex, name=name, name_key=name.casefold(), fields={}
@@ -322,10 +320,20 @@ async def test_a_stored_fold_of_two_devices_is_undone_once(world: World) -> None
     assert await world.session.scalar(events) == 1
 
 
+async def test_a_case_an_older_build_routed_is_counted_again(world: World) -> None:
+    """Its title and its owner ratio said one device: the next sweep says two, as its table does."""
+    await _stored_fold(world)
+    world.case.owner_routed, world.case.title = "v10", f"Patch {CVE} on {HOST}"
+    await _split(world)
+    page = await world.page()
+    assert page["title"] == f"Patch {CVE} on 2 devices"
+    assert page["asset_count"] == page["owner_basis"]["affected"] == page["asset_table"]["total"] == 2
+
+
 async def test_a_fold_of_one_computer_stays(world: World) -> None:
     await world.asset(HOST, "d1", "d2")
     old, new = await world.join("d1"), await world.join("d2")
-    old_id, folded = str(old.id), new.decision
+    old_id, folded = str(old.id), dict(new.decision or {})
     assert (await _split(world))["signals_moved"] == 0
     assert await world.issues() == {old_id: True} and folded[fold.FOLDED_INTO] == f"signal:{old_id}"
 
