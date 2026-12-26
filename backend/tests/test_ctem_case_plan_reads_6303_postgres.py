@@ -235,7 +235,7 @@ async def test_a_failed_read_of_every_product_leaves_each_its_own(monkeypatch: p
     async with _database() as db, db.sessions() as session:
         org_id = await _world(session)
         case = await _case(session, org_id, WINDOWS | PRODUCTS)
-        expected = await versions.patch_versions(session, case, with_devices=True)
+        expected = await _read(session, case)
         real = versions._read_asset_rows
 
         async def refused(*args: Any, **kw: Any) -> Any:
@@ -244,4 +244,4 @@ async def test_a_failed_read_of_every_product_leaves_each_its_own(monkeypatch: p
             return await real(*args, **kw)
 
         monkeypatch.setattr(versions, "_read_asset_rows", refused)
-        assert await versions.patch_versions(session, case, with_devices=True) == expected
+        assert await _read(session, case) == expected

@@ -1892,7 +1892,7 @@ async def read_running_versions(
         try:
             # A savepoint, so a failed read never leaves the caller's transaction aborted.
             async with db.begin_nested():
-                by_ecosystem = {"ecosystems": ecosystems} if ecosystems else {}
+                by_ecosystem: dict[str, Any] = {"ecosystems": ecosystems} if ecosystems else {}
                 read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
                 os_assets = await _read_os_assets(db, organization_id, family) if family else []
                 platforms = await _read_platforms(db, organization_id, keys) if read[0] else {}
@@ -2837,17 +2837,20 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
         read: dict[str, list[dict[str, Any]]] = {}
         # #6303: the products of one family (or of none) are one statement, never one per product.
         for group_family, group in plan_reads.by_family(label for label, _fixed in plan).items():
-            async with db.begin_nested():
-                read |= await plan_reads.asset_rows(
-                    db, case.organization_id, group, family=group_family, case_id=case_id, readings=2
-                )
+            try:
+                async with db.begin_nested():
+                    read |= await plan_reads.asset_rows(
+                        db, case.organization_id, group, family=group_family, case_id=case_id, readings=2
+                    )
+            except Exception:  # each product then reads its own rows
+                logger.info("CTEM patch case products not read together", exc_info=True)
         for product, fixed in plan:
             keys = product_keys(product)
             if not keys:
                 continue
             if product in read:
                 found = read[product]
-            else:  # the read of every product reached the cap each product has for itself
+            else:  # the read of every product failed, or reached the cap each product has for itself
                 async with db.begin_nested():
                     found = await _read_asset_rows(
                         db, case.organization_id, keys, None, os_family_of(product), case_id, readings=2
