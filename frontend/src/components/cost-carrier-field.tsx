@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Who carries the quota and the cost of an agent or a fleet (#6669): the
+ * person who pays now, what decides it, and the dialog that charges someone
+ * else, from now or from a past day. Saved by the dialog, apart from the form
+ * around it. Administrators only: the caller renders it for them.
+ */
+import { useId, useMemo, useState } from "react";
+import { Spinner } from "@filigran/design-system";
+
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { DateFilterInput } from "@/components/ui/date-filter-input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { userSelectOption } from "@/components/ui/entity-select-options";
+import { Input } from "@/components/ui/input";
+import { RefusalAlert } from "@/components/ui/refusal-alert";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { useToast } from "@/components/ui/toast";
+import { useUserDirectory } from "@/hooks/api/useAuthApi";
+import { useCostCarrier, useSetCostCarrier } from "@/hooks/api/useInsightsApi";
+import { useFormatter } from "@/i18n";
+import type { CostCarrierView, UserDirectoryItem } from "@/types";
+
+type Scope = "agent" | "fleet";
+
+const nameOf = (person: { full_name: string | null; email: string | null }) => person.full_name || person.email;
+
+/** The last day the API takes: today, as its calendar (UTC) reads it. */
+const today = () => new Date().toISOString().slice(0, 10);
+
+export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope; entityId: string; entityName: string }) {
+  const { t_i18n, intl } = useFormatter();
+  const id = useId();
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [ConfirmEl, confirm] = useConfirm();
+  const { data: view, isError, isLoading } = useCostCarrier(scope, entityId);
+  const save = useSetCostCarrier();
+  const carrier = view?.carrier ?? null;
+
+  const { value, helper } = describe(view ?? null);
+
+  function describe(current: CostCarrierView | null): { value: string; helper: React.ReactNode } {
+    if (!current) return { value: "", helper: undefined };
+    if (current.carrier && !current.carrier.active) {
+      return {
+        value: nameOf(current.carrier) ?? t_i18n("A deleted account"),
+        helper: (
+          <span className="text-feedback-warning-tertiary">
+            {t_i18n("This account is deactivated: the owner pays until you choose someone else.")}
+          </span>
+        ),
+      };
+    }
+    if (current.carrier) {
+      return {
+        value: nameOf(current.carrier) ?? "",
+        helper: t_i18n("Since {date}. Their quota and their department carry every use.", {
+          date: intl.formatDate(new Date(current.carrier.since), { dateStyle: "medium" }),
+        }),
+      };
+    }
+    if (scope === "fleet") {
+      return { value: t_i18n("Each agent's owner"), helper: t_i18n("Nobody chosen for this fleet: each home agent counts for its owner.") };
+    }
+    if (current.payer?.via === "fleet") return { value: nameOf(current.payer) ?? "", helper: t_i18n("Chosen on its fleet. A choice here wins over it.") };
+    if (current.payer) return { value: nameOf(current.payer) ?? "", helper: t_i18n("The owner, as nobody else is chosen.") };
+    return { value: t_i18n("Whoever uses it"), helper: t_i18n("A built-in agent has no owner: each use counts for the person behind it.") };
+  }
+
+  const clear = async () => {
+    const confirmed = await confirm({
+      title: t_i18n("Stop charging this person?"),
+      description:
+        scope === "agent"
+          ? t_i18n("From now on, the quota and cost of {name} go back to the person chosen on its fleet, else to its owner. Past usage does not change.", { name: entityName })
+          : t_i18n("From now on, the quota and cost of each home agent of {name} go back to its owner. Past usage does not change.", { name: entityName }),
+      confirmLabel: t_i18n("Stop charging"),
+    });
+    if (!confirmed) return;
+    save.mutate(
+      { kind: scope, id: entityId, person: null, since: null },
+      {
+        onSuccess: () => toast({ title: t_i18n("The owner pays again"), variant: "success" }),
+        onError: (error) => toast({ title: t_i18n("Nothing was changed"), description: error.message, variant: "error" }),
+      },
+    );
+  };
+
+  return (
+    <SettingsField
+      id={id}
+      label={t_i18n("Quota and cost charged to")}
+      info={t_i18n(
+        "The person whose agentic quota and department pay for every use: chats, automations, agent accounts and calls from other agents. Example: a fleet you own for oversight, charged to the head of Finance. An agent's own choice wins over its fleet's, then the owner pays. Ownership, access and the account its runs act as do not change. Saved at once, apart from this form.",
+      )}
+      helper={helper}
+      error={isError ? t_i18n("Who pays could not be read. Try again later.") : undefined}
+    >
+      <div className="flex min-w-0 items-center gap-2" data-testid={`cost-carrier.${scope}`}>
+        <Input
+          id={id}
+          readOnly
+          className="min-w-0 flex-1"
+          aria-labelledby={settingsFieldLabelId(id)}
+          aria-describedby={settingsFieldHintId(id)}
+          aria-invalid={isError || undefined}
+          value={isLoading ? t_i18n("Loading...") : value}
+        />
+        <Button type="button" variant="secondary" className="shrink-0" disabled={!view || save.isPending} onClick={() => setOpen(true)}>
+          {t_i18n("Change")}
+        </Button>
+        {carrier && (
+          <Button type="button" variant="ghost" className="shrink-0" disabled={save.isPending} onClick={() => void clear()}>
+            {t_i18n("Clear")}
+          </Button>
+        )}
+      </div>
+      {ConfirmEl}
+      {open && <CostCarrierDialog scope={scope} entityId={entityId} entityName={entityName} onClose={() => setOpen(false)} />}
+    </SettingsField>
+  );
+}
+
+function CostCarrierDialog({
+  scope,
+  entityId,
+  entityName,
+  onClose,
+}: {
+  scope: Scope;
+  entityId: string;
+  entityName: string;
+  onClose: () => void;
+}) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const id = useId();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<UserDirectoryItem | null>(null);
+  const [start, setStart] = useState<"now" | "past">("now");
+  const [day, setDay] = useState("");
+  const { data: people, isError } = useUserDirectory(query);
+  const save = useSetCostCarrier();
+
+  const options = useMemo(() => {
+    const list = [...(people ?? [])];
+    if (picked && !list.some((person) => person.id === picked.id)) list.unshift(picked);
+    return list.map((person) => userSelectOption(person));
+  }, [people, picked]);
+
+  const ready = picked !== null && (start === "now" || day !== "");
+  const submit = () => {
+    if (!ready || !picked) return;
+    save.mutate(
+      { kind: scope, id: entityId, person: picked.id, since: start === "past" ? day : null },
+      {
+        onSuccess: () => {
+          toast({ title: t_i18n("{name} is now charged to {person}", { name: entityName, person: nameOf(picked) ?? "" }), variant: "success" });
+          onClose();
+        },
+      },
+    );
+  };
+  const personId = `${id}-person`;
+  const startId = `${id}-start`;
+  const dayId = `${id}-day`;
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t_i18n("Charge the quota and cost")}</DialogTitle>
+          <DialogDescription>
+            {scope === "agent"
+              ? t_i18n("Every use of {name} counts for this person's quota and department.", { name: entityName })
+              : t_i18n("Every use of the home agents of {name} counts for this person's quota and department, except an agent with its own choice.", { name: entityName })}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            // The dialog is drawn in the settings form's React tree: its submit is its own.
+            event.preventDefault();
+            event.stopPropagation();
+            submit();
+          }}
+        >
+          <SettingsField
+            id={personId}
+            required
+            label={t_i18n("Person")}
+            helper={t_i18n("Search by name or email, two letters at least.")}
+            info={t_i18n("Who pays from now on. Example: the head of the department that uses it. Check that their agentic quota covers it: once it is spent, the agent answers nobody until it resets. Only active accounts are listed.")}
+            error={isError ? t_i18n("The search failed. Try again.") : undefined}
+          >
+            <SearchableSelect
+              id={personId}
+              aria-label={t_i18n("Person")}
+              aria-describedby={settingsFieldHintId(personId)}
+              options={options}
+              value={picked?.id ?? ""}
+              onValueChange={(next) => {
+                save.reset();
+                setPicked((people ?? []).find((person) => person.id === next) ?? (picked?.id === next ? picked : null));
+              }}
+              onSearchChange={setQuery}
+              placeholder={t_i18n("Search by name or email")}
+              emptyMessage={query.trim().length < 2 ? t_i18n("Type at least 2 characters") : t_i18n("No one found")}
+            />
+          </SettingsField>
+          <SettingsField
+            id={startId}
+            label={t_i18n("Starts")}
+            helper={
+              start === "now"
+                ? t_i18n("Past usage does not change.")
+                : t_i18n("The cost of that day and after moves to this person. Quota already spent does not move.")
+            }
+            info={t_i18n("From now: only new usage counts for this person. From a past day: LLM analytics also moves the cost stored since that day, which can take a few hours; earlier days do not change.")}
+          >
+            <Select
+              value={start}
+              onValueChange={(next) => {
+                save.reset();
+                setStart(next as "now" | "past");
+              }}
+            >
+              <SelectTrigger id={startId} className="w-full" aria-labelledby={settingsFieldLabelId(startId)} aria-describedby={settingsFieldHintId(startId)}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="now">{t_i18n("From now")}</SelectItem>
+                <SelectItem value="past">{t_i18n("From a past day")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingsField>
+          {start === "past" && (
+            <SettingsField
+              id={dayId}
+              required
+              label={t_i18n("First day")}
+              helper={t_i18n("Today or earlier, that day included.")}
+              info={t_i18n("The first day whose cost counts for this person, in UTC. Example: the first of the month. A choice made after that day is replaced by this one.")}
+            >
+              <DateFilterInput
+                id={dayId}
+                aria-labelledby={settingsFieldLabelId(dayId)}
+                aria-describedby={settingsFieldHintId(dayId)}
+                className="w-full"
+                value={day}
+                max={today()}
+                onChange={(next) => {
+                  save.reset();
+                  setDay(next);
+                }}
+              />
+            </SettingsField>
+          )}
+          {save.isError && <RefusalAlert message={t_i18n("Nothing was changed")} detail={save.error.message} detailOpen />}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={onClose}>
+              {t_i18n("Cancel")}
+            </Button>
+            <Button type="submit" className="gap-1.5" disabled={!ready || save.isPending} aria-busy={save.isPending || undefined}>
+              {save.isPending && <Spinner size="sm" tone="inherit" />}
+              {t_i18n("Charge this person")}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
