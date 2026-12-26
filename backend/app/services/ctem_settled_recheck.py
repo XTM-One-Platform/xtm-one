@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#6685: the signals held ``settled_not_relevant`` before the devices were compared, read again once.
+"""#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read again once.
+
+They were held ``settled_not_relevant``, ``decided_no_new_fact``, or ``accepted_risk`` on a case (an acceptance of the
+organization policy names no case and is not read).
 
 No other pass takes these holds: only a new sighting decided them again, and a watchlist signal not seen for the
 retention window is deleted. :func:`recheck_settled_holds` reads each one again with
-:func:`app.services.ctem_settled_relevance.read_hold`:
+:func:`app.services.ctem_settled_relevance.read_hold`, or for a person's decision with
+:func:`app.services.ctem_accepted_device.read_accepted` then :func:`app.services.ctem_decided_hold.read_decided`:
 
-- held for a device no close covered: it goes back through the scope gate, and the case sweep opens or joins its
+- held for a device no close or acceptance covered: it goes back through the scope gate, and the case sweep opens or joins its
   case. At most :data:`OPEN_MAX` signals a run, so a run leads to that many new cases at most; several devices of one
   key give one case. The per-minute opening budget still applies;
 - still held: its reason is written again, true for each case that holds it, the decision names the rule, and the
@@ -24,9 +28,9 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import HOLD_RULE_KEY, SETTLED_HOLD_WHERE, CtemSignal
+from app.models.ctem_signal import CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services import ctem_scope_gate_store as store
-from app.services.ctem_settled_relevance import HOLD_RULE, HoldReading, read_hold, write_hold
+from app.services.ctem_settled_relevance import HOLD_RULE, read_hold, write_hold
 
 logger = logging.getLogger(__name__)
 
@@ -48,20 +52,41 @@ def settled_recheck_due() -> bool:
 
 
 def settled_holds_select(at: datetime, size: int) -> Any:
-    """The selection: the settled holds that name no rule, oldest attempt first."""
+    """The selection: the holds on a case that name no rule, oldest attempt first."""
     return (
         select(CtemSignal)
-        .where(text(SETTLED_HOLD_WHERE), store.recheck_clock() < at - timedelta(seconds=RETRY_SECONDS))
+        .where(text(CASE_HOLD_WHERE), store.recheck_clock() < at - timedelta(seconds=RETRY_SECONDS))
         .order_by(store.recheck_clock())
         .limit(size)
     )
 
 
-async def _read(db: AsyncSession, row: CtemSignal) -> HoldReading:
+async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
+    """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
+    from app.services import ctem_accepted_device as accepted
     from app.services import ctem_case_loop as loop
+    from app.services import ctem_decided_hold as decided
 
     fix = loop.fix_of(row)
-    return await read_hold(db, row, vertical="cyber", keys=(fix.key, loop.canonical_key(fix.key), *fix.aliases))
+    keys = (fix.key, loop.canonical_key(fix.key), *fix.aliases)
+    if (row.decision or {}).get("reason_code") == loop.SETTLED_NOT_RELEVANT_CODE:
+        settled = await read_hold(db, row, vertical="cyber", keys=keys)
+        if settled.new_device or settled.unread:
+            return "new device" if settled.new_device else "unread"
+        if settled.held:
+            write_hold(row, settled, at)
+        return "held"
+    acceptance = await accepted.read_accepted(db, row, fix, vertical="cyber", now=at)
+    if acceptance.held and not acceptance.unread:
+        await accepted.write_accepted(db, row, acceptance, at)
+        return "held"
+    decision = await decided.read_decided(db, row, vertical="cyber", keys=keys, now=at)
+    if acceptance.unread or decision.unread:
+        return "unread"
+    if decision.held:
+        decided.write_decided(row, decision, at)
+        return "held"
+    return "new device" if acceptance.new_device or decision.new_device else "held"
 
 
 async def recheck_settled_holds(
@@ -90,7 +115,7 @@ async def recheck_settled_holds(
         row_id = row.id
         try:
             async with db.begin_nested():
-                reading = await _read(db, row)
+                reading = await _read_again(db, row, at)
         except Exception as exc:
             if store.session_unusable(exc):
                 raise
@@ -98,14 +123,12 @@ async def recheck_settled_holds(
             store.mark_gate_attempt(row, at)
             counts["failed"] = counts.get("failed", 0) + 1
             continue
-        if reading.new_device:
+        if reading == "new device":
             moved.append(row)
-        elif reading.unread:
+        elif reading == "unread":
             store.mark_gate_attempt(row, at)
             counts["deferred"] = counts.get("deferred", 0) + 1
         else:
-            if reading.held:
-                write_hold(row, reading, at)
             row.decision = {**(row.decision or {}), HOLD_RULE_KEY: HOLD_RULE}
             counts["still_held"] = counts.get("still_held", 0) + 1
     progress.phases["read"] = round(time.monotonic() - started, 3)

@@ -592,7 +592,7 @@ async def _parked_recheck(deadline: float) -> None:
 
 
 async def _settled_recheck(deadline: float) -> None:
-    """#6685: the signals held on a settled case before the devices were compared, read again once."""
+    """#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read once."""
     from app.services import ctem_scope_gate_store, ctem_settled_recheck
 
     if not ctem_settled_recheck.settled_recheck_due() or await _paused():

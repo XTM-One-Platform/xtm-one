@@ -220,9 +220,12 @@ async def settled_case_for_key(
 
 
 async def closes_for_key(
-    db: AsyncSession, organization_id: uuid.UUID, vertical: str, keys: tuple[str, ...]
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, keys: tuple[str, ...], *, kind: str = ""
 ) -> list[Any]:
-    """Every ``not_relevant`` close of *keys*, newest first, back to the last case resolved another way (#6685)."""
+    """Every close of *keys* resolved *kind*, newest first, back to the last case resolved another way (#6685).
+
+    *kind* is ``not_relevant`` when none is given.
+    """
     from app.services import ctem_cases as rules
     from app.services.ctem_case_loop import join_keys
 
@@ -231,7 +234,7 @@ async def closes_for_key(
     for case in (await db.execute(_resolved_on(organization_id, vertical, wanted))).scalars() if wanted else ():
         if not any(k in wanted for k in join_keys(case)):
             continue
-        if case.resolution_kind != rules.NOT_RELEVANT:
+        if case.resolution_kind != (kind or rules.NOT_RELEVANT):
             break
         out.append(case)
     return out
@@ -408,24 +411,12 @@ async def _uncovered(db: AsyncSession, signal: Any, closes: Sequence[Any], cve: 
     A signal that names no device is covered only by a member about the same subject that named none either; its
     subject is answered otherwise.
     """
-    from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_loop import signal_cves
     from app.services.ctem_decided_hold import subject_of
+    from app.services.ctem_decision_devices import case_members
     from app.services.ctem_settled_devices import devices_outside, named_devices
 
-    columns = (
-        CtemSignal.subject_kind,
-        CtemSignal.subject_ref,
-        CtemSignal.subject_label,
-        CtemSignal.evidence,
-        CtemSignal.decision,
-    )
-    rows = [row for c in closes for row in (await db.execute(select(*columns).where(CtemSignal.case_id == c.id))).all()]
-    members = [
-        (subject_of(row.subject_kind, row.subject_ref), named_devices(*(row[i] for i in (0, 1, 3, 4))))
-        for row in rows
-        if not cve or cve in signal_cves(row)
-    ]
+    by_case = await case_members(db, closes)
+    members = [(m.about, m.devices) for held in by_case.values() for m in held if not cve or cve in m.cves]
     devices = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision)
     if devices.names:
         return await devices_outside(db, signal.organization_id, devices, [named for _, named in members])
