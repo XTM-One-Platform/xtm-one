@@ -2057,7 +2057,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   With no fix for the line, a finding its source closed settles the device only
   when the device runs a higher build of the same line than the one the finding
   names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
+  (`ctem_case_unaffected_close`); devices that share a name are each read on their
+  own findings there too (#6688). Else the row stays `fix_unknown`, its
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.

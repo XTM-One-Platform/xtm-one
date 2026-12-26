@@ -511,15 +511,17 @@ async def _open_at_source(
     return out, {name: why for name, why in settled.items() if name not in unsettled}
 
 
-async def _moved_past(db: AsyncSession, case: Any, signals: list[Any], rows: list[dict[str, Any]]) -> set[str]:
+async def _moved_past(
+    db: AsyncSession, case: Any, signals: list[Any], rows: list[dict[str, Any]], named: SignalNames | None = None
+) -> set[str]:
     """#6721: the asset keys of the members on a Windows build line without a fix whose device left the closed build.
 
     The findings behind the member's own signals are read, only when a member is in that case
-    (``ctem_fixed_version.moved_past``): the rule of the case's table, so the page and this pass agree.
+    (``ctem_fixed_version.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
+    names of the signals: a device that shares its name is read on its own findings (#6688).
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
     from app.services.ctem_case_versions import windows_reading
     from app.services.ctem_fixed_version import moved_past
     from app.services.exposure_findings import of_signals
@@ -536,7 +538,7 @@ async def _moved_past(db: AsyncSession, case: Any, signals: list[Any], rows: lis
     for signal in signals:
         provider, external = str(signal.source_provider or "").lower(), str(signal.source_external_id or "")
         if provider and external:
-            by_pair.setdefault((provider, external), set()).update(map(asset_key, case_signal_asset_names(signal)))
+            by_pair.setdefault((provider, external), set()).update(map(asset_key, _given(signal, named)))
     if not by_pair:
         return set()
     found = await db.execute(
@@ -596,7 +598,7 @@ async def decide_case(
         db, getattr(case, "organization_id", None), signals, patch_products(case), named
     )
     rows = fold_open_at_source(rows, open_at)
-    moved = await _moved_past(db, case, signals, rows)
+    moved = await _moved_past(db, case, signals, rows, named)
     rows = [
         {**r, "settled_by_current": settled.get(key), "moved_past": key in moved}
         for r in rows

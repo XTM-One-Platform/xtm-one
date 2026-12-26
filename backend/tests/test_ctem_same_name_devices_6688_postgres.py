@@ -128,7 +128,15 @@ class World:
         await self.session.commit()
         return signal
 
-    async def finding(self, device: str, host: str = HOST, *, listed: bool = True, version: str = "26.5.1") -> None:
+    async def finding(
+        self,
+        device: str,
+        host: str = HOST,
+        *,
+        listed: bool = True,
+        version: str = "26.5.1",
+        software: tuple[str, str] = ("apple", "macos"),
+    ) -> None:
         """The finding of *device*: listed by the source, or fixed (a later complete read lists it no more)."""
         row = ef.FindingRow(
             asset_key=device,
@@ -137,8 +145,8 @@ class World:
             external_id=f"{device}:{CVE}:apple/macos",
             severity="high",
             installed_version=version,
-            software_vendor="apple",
-            software_product="macos",
+            software_vendor=software[0],
+            software_product=software[1],
             title=f"{CVE} on {host}",
             identity_keys=(device, host),
         )
@@ -261,6 +269,26 @@ async def test_two_devices_of_one_name_are_two_issues_and_two_rows(world: World)
     assert page["asset_count"] == page["asset_table"]["member_count"] == page["asset_table"]["total"] == 2
     assert page["open_asset_count"] == 1 and page["owner_basis"]["affected"] == 2
     assert await close.close_unaffected_patch_cases(world.session) == 0, "the exposed one keeps the case open"
+
+
+async def test_two_windows_devices_of_one_name_are_each_judged_on_their_own_build(world: World) -> None:
+    """No fix of the case is on their build line (#6721): only the one that left its closed build is not affected."""
+    world.case.product_label, world.case.fixed_versions = "Windows 11", {"Windows 11": "10.0.26200.10251"}
+    verdicts, states = {}, {}
+    for device, closed_on in ((DEVICE, "10.0.26300.9000"), (OTHER_DEVICE, "10.0.26300.9974")):
+        asset = await world.asset(HOST, device)
+        held = await world.session.get(OrganizationAsset, uuid.UUID(asset))
+        held.fields = {"os_family": {"value": "Windows"}, "os_version": {"value": "10.0.26300.9974"}}
+        await world.finding(device, listed=False, version=closed_on, software=("microsoft", "windows_11"))
+        await world.join(device)
+        left = closed_on != "10.0.26300.9974"
+        verdicts[f"{HOST} ({asset[:8]})"] = close.NOT_AFFECTED if left else close.EXPOSED
+        states[asset] = "fixed" if left else "fix_unknown"
+    assert {a: r["state"] for a, r in _rows(await world.page()).items()} == states
+    signals = list((await world.session.scalars(select(CtemSignal))).all())
+    case = await world.session.get(CtemCase, world.case_id)
+    found = await close.decide_case(world.session, case, signals, now=NOW + timedelta(hours=2), stale_days=30)
+    assert {v.name: v.verdict for v in found} == verdicts, [v.line for v in found]
 
 
 async def test_two_records_of_one_computer_are_one_issue_and_one_row(world: World) -> None:
