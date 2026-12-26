@@ -750,9 +750,9 @@ def build_computer_use_tools(
                     f"source_file_id {sidecar_ref.file_id} — file it "
                     "alongside the image as supporting evidence."
                 )
+            attached = "The PNG is attached as a native vision block on this tool result - you can see the pixels."
             lines.append(
-                "The PNG is attached as a native vision block on this tool "
-                "result - you can see the pixels. Read the URL bar, labels, "
+                f"{attached} Read the URL bar, labels, "
                 "errors, and OS clock yourself. Never ask the user to describe "
                 "or verify the screenshot, and never say it is for the user "
                 "rather than for you. Also include this EXACT Markdown in your "
@@ -764,6 +764,7 @@ def build_computer_use_tools(
                 tool_call_id="",
                 content="\n".join(lines),
                 files=files,
+                attachment_sentence=attached,
             )
         meta = result.get("result") or {}
         cut = _read_cut_notice(runner, meta, request) if kind == "read_file" else ""

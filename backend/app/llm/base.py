@@ -1651,6 +1651,11 @@ class ChatMessage:
     # "notes": whether its text says more than that}``. Kept when the text is
     # stubbed and by every serializer: what ``llm.tool_references`` reads.
     tool_reveal: dict[str, Any] | None = None
+    # On a TOOL result with ``files``: the sentence of ``content`` saying a file
+    # is attached (``ToolResult.attachment_sentence``), cut from it when the loop
+    # drops the files. Never sent apart from ``content``, never stored: neither
+    # are a stored result's files.
+    attachment_sentence: str = ""
 
 
 @dataclass

@@ -224,6 +224,15 @@ def kept_file_line(file_ref: FileRef) -> str:
     )
 
 
+def attached_image_sentence(content_type: str) -> str:
+    """The sentence saying an image rides on the result, ``""`` for any other type.
+
+    Also the result's ``ToolResult.attachment_sentence``: the loop cuts it when
+    it drops the pixels.
+    """
+    return "It is an image: its pixels are attached to this result." if content_type.startswith("image/") else ""
+
+
 def rest_of_file_hint(file_ref: FileRef) -> str:
     return (
         f"The whole file is in the conversation (file_id={file_ref.file_id}): read the "

@@ -384,9 +384,9 @@ def test_the_turn_protection_is_bounded_newest_first():
 def test_a_replay_is_the_full_payload_under_one_header_and_never_reads_as_a_stub():
     """The replay carries the cached content whole (already cut by the
     per-result cap when it was first appended, so it is bounded) under ONE
-    header - which no rule that recognises a stub, a files note or an
-    attachment claim may mistake for one: a replay read as a stub would be
-    forgiven by the breaker, re-stubbed as "already cleared", or stripped."""
+    header - which no rule that recognises a stub or a files note may mistake
+    for one: a replay read as a stub would be forgiven by the breaker or
+    re-stubbed as "already cleared"."""
     replay = al._format_cached_result("page 1 " + "x" * 500)
     assert replay.startswith(_DEDUP_CACHE_MARKER + " ")
     assert replay.endswith("\n\npage 1 " + "x" * 500)
@@ -394,7 +394,6 @@ def test_a_replay_is_the_full_payload_under_one_header_and_never_reads_as_a_stub
     assert not al._is_curation_stub(replay)
     assert not al._is_refetchable_stub(replay)
     assert not al._FILES_REMOVED_NOTE_RE.search(replay)
-    assert not al._ATTACHMENT_CLAIM_RE.search(replay)
     assert "Use the previous result" not in replay
 
 

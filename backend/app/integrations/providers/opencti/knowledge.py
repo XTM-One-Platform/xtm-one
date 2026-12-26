@@ -6329,10 +6329,12 @@ def register_knowledge(
             content_type=content_type or "application/octet-stream",
             file_id=file_id,
         )
+        attached = "The file has been attached for analysis."
         return ToolResult(
             tool_call_id="",  # will be set by the executor
-            content=f"{header}\nThe file has been attached for analysis.",
+            content=f"{header}\n{attached}",
             files=[file_ref],
+            attachment_sentence=attached,
         )
 
     # ── 25c. Delete a file attached to an entity (#4570) ─────────────

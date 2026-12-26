@@ -1719,6 +1719,10 @@ class ToolResult:
             (``integration_auth_failures`` and the coverage notice), as
             ``"<integration> <status>"``. The loop records its friction
             already disposed of (#2204). Empty: not such a result.
+        attachment_sentence: The sentence of *content*, exactly as written
+            there, that says a file of *files* is attached to the result.
+            True only while the model is sent the file: the loop cuts it when
+            it drops the pixels. Empty: the text makes no such claim.
     """
 
     tool_call_id: str
@@ -1741,6 +1745,7 @@ class ToolResult:
     # its tool surface when that agent is the one the run serves.
     agent_tool_scope: str | None = None
     auth_failure_recorded: str = ""
+    attachment_sentence: str = ""
 
 
 # ---------------------------------------------------------------------------
