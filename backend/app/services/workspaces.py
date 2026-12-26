@@ -395,7 +395,12 @@ async def purge_workspace_worksets(db: AsyncSession, workspace: Workspace) -> in
     from app.models.workset import Workset
     from app.services.workset import purge_workset
 
-    worksets = (await db.execute(select(Workset).where(Workset.workspace_id == workspace.id))).scalars().all()
+    # Id order, the order every transaction locks several worksets in.
+    worksets = (
+        (await db.execute(select(Workset).where(Workset.workspace_id == workspace.id).order_by(Workset.id)))
+        .scalars()
+        .all()
+    )
     for workset in worksets:
         await purge_workset(db, workset)
     return len(worksets)

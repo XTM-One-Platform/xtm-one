@@ -134,16 +134,26 @@ async def bound_lock_wait(db: AsyncSession) -> None:
         await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WORKSET_LOCK_TIMEOUT})
 
 
-def is_lock_wait_timeout(exc: BaseException) -> bool:
-    """Whether *exc* is a lock wait that ran out (``lock_timeout``, SQLSTATE 55P03).
+# A lock wait that ran out (``lock_timeout``) and a deadlock PostgreSQL ended by
+# rolling this transaction back.
+_LOCK_CONFLICT_SQLSTATES = frozenset({"55P03", "40P01"})
+_LOCK_CONFLICT_ERRORS = frozenset({"LockNotAvailableError", "DeadlockDetectedError"})
 
-    A statement timeout is not one: a slow statement is not retried as busy.
+
+def is_lock_conflict(exc: BaseException) -> bool:
+    """Whether *exc* is a transaction lost to another writer's lock.
+
+    It rolled back whole, so running it again adds nothing twice. A statement
+    timeout is not one: a slow statement is not retried as busy.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if type(current).__name__ == "LockNotAvailableError" or getattr(current, "sqlstate", None) == "55P03":
+        if (
+            type(current).__name__ in _LOCK_CONFLICT_ERRORS
+            or getattr(current, "sqlstate", None) in _LOCK_CONFLICT_SQLSTATES
+        ):
             return True
         orig = getattr(current, "orig", None)
         current = (
@@ -641,10 +651,14 @@ async def _lock_for_write(db: AsyncSession, workset: Workset) -> None:
     lock first: the plan, the evictions, the insert and the counter moves of
     one write are serialised per workset, and the values they start from are
     the committed ones (``populate_existing``), never what the caller loaded
-    before another writer committed. Workset first, then its items: the order
-    the processing worker locks in, so the two cannot deadlock. The session
-    autoflushes before the SELECT, so nothing this transaction already changed
-    is lost by the reload.
+    before another writer committed. The session autoflushes before the
+    SELECT, so nothing this transaction already changed is lost by the reload.
+
+    The lock order is the workset, then a document, then its items, for the
+    automatic pass (``workset_processing._lock_worksets``) and a purge as
+    well. It cannot be the document first: one ingest adds all its items in
+    one transaction, so from its second item on it already holds this lock,
+    and which documents it evicts is only known under it (#6664).
     """
     await db.execute(
         select(Workset).where(Workset.id == workset.id).with_for_update().execution_options(populate_existing=True)
@@ -899,6 +913,8 @@ async def _delete_document(db: AsyncSession, workset: Workset, document_id: uuid
     from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
     from app.services.kb_helpers import bump_kb_revision
 
+    # The document before its chunks: the order the embedding job locks in.
+    result = await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id == document_id))
     if workset.knowledge_base_id is not None:
         # `source_id` is a plain string column, not an FK — no cascade exists,
         # so the chunks are deleted explicitly (the same idiom the KB
@@ -909,7 +925,6 @@ async def _delete_document(db: AsyncSession, workset: Workset, document_id: uuid
                 Embedding.source_id == str(document_id),
             )
         )
-    result = await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id == document_id))
     if result.rowcount and workset.knowledge_base_id is not None:
         kb = await db.get(KnowledgeBase, workset.knowledge_base_id)
         if kb is not None:
@@ -940,7 +955,11 @@ async def _write_document(
     kb_id = await ensure_corpus(db, workset, user)
 
     if replace_document_id is not None:
-        existing = await db.get(KnowledgeDocument, replace_document_id)
+        # Locked before its chunks are deleted: the order the embedding job
+        # finalises in, so a re-embed under way cannot deadlock with it.
+        existing = await db.get(
+            KnowledgeDocument, replace_document_id, with_for_update={"key_share": True}, populate_existing=True
+        )
         if existing is not None:
             # UPDATED in place, not deleted and re-inserted with the same id.
             # `workset_items.knowledge_document_id` is ON DELETE SET NULL, so a
@@ -1856,6 +1875,8 @@ async def purge_workset(db: AsyncSession, workset: Workset) -> None:
     from app.models.embedding import Embedding
     from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 
+    # Before its documents, like every other writer (see `_lock_for_write`).
+    await _lock_for_write(db, workset)
     owned = (
         (
             await db.execute(
@@ -1870,10 +1891,11 @@ async def purge_workset(db: AsyncSession, workset: Workset) -> None:
         .all()
     )
     kb_id = workset.knowledge_base_id
-    if kb_id is not None:
-        await db.execute(delete(Embedding).where(Embedding.knowledge_base_id == kb_id))
+    # A document before its chunks: the order the embedding job locks in.
     if owned:
         await db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id.in_(owned)))
+    if kb_id is not None:
+        await db.execute(delete(Embedding).where(Embedding.knowledge_base_id == kb_id))
     # `workset_items` cascades with the workset row.
     await db.execute(delete(Workset).where(Workset.id == workset.id))
     if kb_id is not None:
@@ -1936,7 +1958,8 @@ async def sweep_worksets(*, resolved_after: timedelta | None, limit: int = 200) 
             .scalars()
             .all()
         )
-        for workset in rows:
+        # Id order, the order the automatic pass locks several worksets in.
+        for workset in sorted(rows, key=lambda row: row.id):
             expired = workset.expires_at is not None and workset.expires_at < now
             await purge_workset(db, workset)
             purged["expired" if expired else "resolved"] += 1

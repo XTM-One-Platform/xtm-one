@@ -39,6 +39,7 @@ pooled connection for the duration of an embedding round-trip.
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -54,10 +55,23 @@ if TYPE_CHECKING:
 _SOURCE = "builtin:coordination"
 
 # A ``to_workset`` ingest that waits on another writer's lock past
-# ``WORKSET_LOCK_TIMEOUT`` is retried, its transaction rolled back whole: up to
-# this many attempts, the pause growing by this many seconds each time (#4203).
+# ``WORKSET_LOCK_TIMEOUT`` (#4203), or that PostgreSQL ended over a deadlock
+# (#6664), is retried, its transaction rolled back whole: up to this many
+# attempts, the pause growing by this many seconds each time. No attempt starts
+# past the budget, which leaves the last one room under the loop's own limit
+# for a tool call (``TOOL_EXECUTION_TIMEOUT_SECONDS``, 300 s).
 _INGEST_LOCK_ATTEMPTS = 8
 _INGEST_LOCK_BACKOFF_SECONDS = 0.5
+_INGEST_RETRY_BUDGET_SECONDS = 120.0
+
+# What to do after a ``to_workset`` that stored nothing. Only an argument that
+# is wrong is said to be: a storage failure is not the caller's to correct.
+_CORRECT_THE_SPEC = "The tool did run; call it again with a corrected to_workset, or without it."
+_SEND_AGAIN = "The tool did run and to_workset is not at fault. The same call can be sent again."
+_GO_WITHOUT = (
+    "The tool did run and to_workset is not at fault. The same call is likely to fail again: "
+    "call the tool without to_workset."
+)
 
 
 def list_item_line(item: Any) -> str:
@@ -392,12 +406,12 @@ def build_workset_tools(
                 try:
                     return await fn(*args, **kwargs)
                 except Exception as exc:
-                    from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_wait_timeout
+                    from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_conflict
 
                     if isinstance(exc, WorksetSourceError):
                         logger.info("%s refused: %s", name, exc)
                         return f"Refused: {exc}"
-                    if is_lock_wait_timeout(exc):
+                    if is_lock_conflict(exc):
                         logger.info("%s: workset busy", name)
                         return f"Error: {name}: {WORKSET_BUSY_MESSAGE} The workset is unchanged."
                     logger.error(
@@ -781,13 +795,10 @@ def build_workset_tools(
         from app.services.workset_read import progress_of
         from app.services.workset_split import SplitError, SplitSpec, split_result
 
-        def _refused(reason: str) -> Any:
+        def _refused(reason: str, next_step: str = _CORRECT_THE_SPEC) -> Any:
             return replace(
                 result,
-                content=(
-                    f"Error: nothing from {call.name} was put into your workset: {reason} "
-                    f"The tool did run; call it again with a corrected to_workset, or without it."
-                ),
+                content=f"Error: nothing from {call.name} was put into your workset: {reason} {next_step}",
                 is_error=True,
             )
 
@@ -829,8 +840,11 @@ def build_workset_tools(
             await session.flush()
             return outcomes, (await progress_of(session, workset)).describe()
 
-        from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_wait_timeout
+        from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_conflict
 
+        from .kb import is_transient_db_error
+
+        started = time.monotonic()
         attempt = 0
         while True:
             try:
@@ -840,23 +854,27 @@ def build_workset_tools(
                 # A refusal written for the agent (a corpus of another tier, a
                 # workspace it may not write to), as the other workset tools say it.
                 logger.info("to_workset for %s refused: %s", call.name, exc)
-                return _refused(f"{exc}")
+                return _refused(f"{exc}", _GO_WITHOUT)
             except Exception as exc:
-                if is_lock_wait_timeout(exc):
-                    # Another ingest holds the workset (parallel calls of one
-                    # round, #4203): the transaction rolled back whole, so a
-                    # retry adds nothing twice. Past the budget, say why.
+                if is_lock_conflict(exc):
+                    # Another writer holds the workset (parallel calls of one
+                    # round, #4203) or deadlocked with this one (#6664): the
+                    # transaction rolled back whole, so a retry adds nothing
+                    # twice. Past the budget, say why.
                     attempt += 1
-                    if attempt < _INGEST_LOCK_ATTEMPTS:
+                    if attempt < _INGEST_LOCK_ATTEMPTS and time.monotonic() - started < _INGEST_RETRY_BUDGET_SECONDS:
                         logger.info("to_workset for %s waits for the workset (attempt %d)", call.name, attempt)
                         await asyncio.sleep(_INGEST_LOCK_BACKOFF_SECONDS * attempt)
                         continue
                     logger.warning("to_workset for %s: workset busy after %d attempts", call.name, attempt)
-                    return _refused(WORKSET_BUSY_MESSAGE)
+                    return _refused(WORKSET_BUSY_MESSAGE, _SEND_AGAIN)
                 logger.error("to_workset for %s failed: %s", call.name, format_exception_message(exc), exc_info=True)
-                return _refused("the workset could not store it; it is unchanged.")
+                return _refused(
+                    "the workset could not store it; it is unchanged.",
+                    _SEND_AGAIN if is_transient_db_error(exc) else _GO_WITHOUT,
+                )
         if isinstance(ran, str):  # a guard message from _with_workset
-            return _refused(ran.removeprefix("Error: "))
+            return _refused(ran.removeprefix("Error: "), _GO_WITHOUT)
         outcomes, coverage = ran
         # After the commit, all at once: each is fire-and-forget.
         for failure in await asyncio.gather(
