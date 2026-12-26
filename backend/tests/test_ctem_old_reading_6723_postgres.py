@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_asset_table as asset_table
@@ -179,6 +180,16 @@ async def test_the_page_and_the_close_pass_judge_an_old_reading_alike() -> None:
         table = await _table(session, case, "ws-1")
         assert table["closing"]["closable"] is True and table["closing"]["old_reading"] == {"holding": 0, "released": 1}
         assert await _settle(session, case, NOW) is True and case.resolution_kind == close.RESOLUTION
+
+
+async def test_a_windows_build_dates_the_reading_of_its_product() -> None:
+    """``products_read_at`` is what tells a newer reading from an older retest: a dated build sets it."""
+    async with _organization() as (sessions, org), sessions() as session:
+        case = await _scene(session, org)
+        signals = list((await session.execute(select(CtemSignal).filter_by(case_id=case.id))).scalars())
+        rows = {r["name"]: r for r in await close.read_case_rows(session, case, signals)}
+        for name, days in {"lap-gone": 45, "lap-quiet": 45}.items():
+            assert str(rows[name]["products_read_at"])[:10] == _at(days).date().isoformat()
 
 
 async def test_a_marked_device_an_issue_names_waits_for_a_person() -> None:
