@@ -20,6 +20,8 @@ manual recheck.
   each time) raises ``ctem_case.validation_finished`` on the case; the loop fleet reads the
   result and writes it with ``record_ctem_case_validation`` (not exposed resolves, still
   open keeps or reopens, host unreachable is inconclusive).
+- #6699: a case opened from an OpenAEV asset holds its id in the key (``openaev asset <id>``), never a host
+  name: the scans of that asset are read by the id (:func:`case_asset_id`), with no search on a name.
 - #4623: the protocol of the exposed port (``111/udp`` vs ``443/tcp``, read from the case's
   signal evidence by :func:`case_ports`) is carried: a recurring scan covers a case only when
   it reads every protocol the case's ports carry (:func:`scan_protocols`, a TCP-only scan never
@@ -66,6 +68,8 @@ _PORT = re.compile(r"\b(\d{1,5})\s*/\s*(tcp|udp)\b", re.IGNORECASE)
 #: What names a UDP scan in an inject (Nmap ``-sU``, a UDP probe) and a TCP one (#4623).
 _UDP_SCAN = re.compile(r"(?<![a-z0-9])-su(?![a-z])|\budp\b")
 _TCP_SCAN = re.compile(r"(?<![a-z0-9])-s[st](?![a-z])|\btcp\b|\bsyn\b|\bconnect\b")
+#: An OpenAEV object id, as it may enter a request path.
+_OBJECT_ID = re.compile(r"[0-9A-Za-z_-]+")
 #: The evidence keys of a surface signal that name its ports (``ctem_attack_surface``).
 _PORT_KEYS: tuple[str, ...] = ("new_port", "port", "ports")
 #: The history reason of the plan's note event.
@@ -100,12 +104,27 @@ def scenario_refs(validations: Iterable[Any] | None) -> set[str]:
 
 
 def case_host(case: CtemCase) -> str | None:
-    """The host or IP an exposure case is about, read from its ``close_exposure:asset/<host>`` key."""
-    for key in getattr(case, "keys", None) or []:
-        head, sep, subject = str(key).partition(":asset/")
-        if sep and head == CLOSE_EXPOSURE and subject.strip():
-            return subject.strip().split("/", 1)[0].split(":", 1)[0] or None
-    return None
+    """The host or IP an exposure case is about, read from its ``close_exposure:asset/<host>`` key.
+
+    ``None`` when the key holds an OpenAEV reference (#6699): :func:`case_asset_id` reads it.
+    """
+    from app.services.ctem_object_references import object_reference
+
+    named = (s for s in _exposure_subjects(case) if object_reference(s) is None)
+    return next((s.split("/", 1)[0].split(":", 1)[0] or None for s in named), None)
+
+
+def case_asset_id(case: CtemCase) -> str | None:
+    """The OpenAEV asset an exposure case was opened from (``close_exposure:asset/openaev asset <id>``, #6699)."""
+    from app.services.ctem_object_references import ASSET, object_reference
+
+    found = (object_reference(s) for s in _exposure_subjects(case))
+    return next((r[1] for r in found if r and r[0] == ASSET and _OBJECT_ID.fullmatch(r[1])), None)
+
+
+def _exposure_subjects(case: CtemCase) -> list[str]:
+    parts = (str(key).partition(":asset/") for key in getattr(case, "keys", None) or [])
+    return [subject.strip() for head, _sep, subject in parts if head == CLOSE_EXPOSURE and subject.strip()]
 
 
 def _text(value: Any) -> str:
@@ -257,44 +276,55 @@ def plan_case(case: CtemCase, scenario_ids: Iterable[str], now: datetime) -> lis
     return added
 
 
+async def _assets_of_host(reader: Reader, integration_id: str, host: str) -> list[str]:
+    """The OpenAEV assets whose hostname, name or address is *host*."""
+    from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
+
+    body = _search_body(
+        size=10, filter_group=_multi_contains_filter(["asset_name", "asset_hostname", "asset_ips"], host)
+    )
+    found = await reader(integration_id, "post", "/api/endpoints/search", body)
+    content = found.get("content", []) if isinstance(found, Mapping) else found
+    wanted = host.lower()
+    return [
+        str(a.get("asset_id"))
+        for a in (content if isinstance(content, list) else [])
+        if isinstance(a, Mapping)
+        and a.get("asset_id")
+        and (
+            str(a.get("asset_hostname") or "").lower() == wanted
+            or str(a.get("asset_name") or "").lower() == wanted
+            or wanted in [str(ip).lower() for ip in a.get("asset_ips") or []]
+        )
+    ]
+
+
 async def covering_scenarios(
-    reader: Reader, integration_id: str, host: str, protocols: set[str] | None = None
+    reader: Reader,
+    integration_id: str,
+    host: str | None,
+    protocols: set[str] | None = None,
+    *,
+    asset_id: str | None = None,
 ) -> list[str]:
     """The recurring OpenAEV scenarios whose port or service scan plays on *host*. Never raises.
+
+    *asset_id* (#6699): the OpenAEV asset the case was opened from, read as it is; two assets may share a
+    host name, so no name is searched then.
 
     *protocols* (#4623): the protocols the case's ports carry; a scan counts only when it reads
     every one of them (a TCP-only scan never covers a UDP port). ``None``: any port scan.
     """
-    from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
+    from app.integrations.providers.openaev._common import _search_body
 
     try:
-        found = await reader(
-            integration_id,
-            "post",
-            "/api/endpoints/search",
-            _search_body(
-                size=10, filter_group=_multi_contains_filter(["asset_name", "asset_hostname", "asset_ips"], host)
-            ),
-        )
-        content = found.get("content", []) if isinstance(found, Mapping) else found
-        wanted = host.lower()
-        assets = [
-            str(a.get("asset_id"))
-            for a in (content if isinstance(content, list) else [])
-            if isinstance(a, Mapping)
-            and a.get("asset_id")
-            and (
-                str(a.get("asset_hostname") or "").lower() == wanted
-                or str(a.get("asset_name") or "").lower() == wanted
-                or wanted in [str(ip).lower() for ip in a.get("asset_ips") or []]
-            )
-        ]
+        assets = [asset_id] if asset_id else await _assets_of_host(reader, integration_id, host or "")
         exercise_ids: list[str] = []
-        for asset_id in assets[:3]:
+        for held in assets[:3]:
             page = await reader(
                 integration_id,
                 "post",
-                f"/api/assets/{asset_id}/injects/search",
+                f"/api/assets/{held}/injects/search",
                 _search_body(page=0, size=INJECT_PAGE),
             )
             rows = page.get("content", []) if isinstance(page, Mapping) else page
@@ -315,7 +345,7 @@ async def covering_scenarios(
             *(reader(integration_id, "get", f"/api/scenarios/{s}", None) for s in scenario_ids)
         )
     except Exception:
-        logger.warning("OpenAEV coverage of %s not read for its exposure case", host, exc_info=True)
+        logger.warning("OpenAEV coverage of %s not read for its exposure case", asset_id or host, exc_info=True)
         return []
     return [
         sid
@@ -425,13 +455,14 @@ async def _plan_one(
     case_id = str(case.id)
     if scenario_refs(case.validations) or case_id in _checked_without_scan:
         return None
-    host = case_host(case)
-    if not host:
+    asset_id = case_asset_id(case)
+    host = None if asset_id else case_host(case)
+    if not asset_id and not host:
         return None
     protocols = protocols_of(await case_ports(db, case)) or None
     found: list[str] = []
     for integration_id in integrations:
-        found += await covering_scenarios(reader, integration_id, host, protocols)
+        found += await covering_scenarios(reader, integration_id, host, protocols, asset_id=asset_id)
     added = plan_case(case, found, now)
     if not added:
         _checked_without_scan[case_id] = time.monotonic()

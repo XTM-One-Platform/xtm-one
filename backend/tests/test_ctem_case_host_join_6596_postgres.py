@@ -179,7 +179,7 @@ async def test_every_surface_gives_one_count(
             await session.commit()
         async with db.sessions() as session:
             swept = await session.get(CtemCase, case_id)
-            assert swept is not None and swept.owner_routed == "v9"
+            assert swept is not None and swept.owner_routed == "v10"
             where = "host" if expected == 1 else f"{expected} devices"
             assert swept.title == f"Patch {CVE} on {where}"
             event = await owner_of.newest_owner_event(session, case_id)

@@ -1241,6 +1241,70 @@ async def _accepted_assets_of(db: AsyncSession, case: Any) -> list[str]:
     return out
 
 
+#: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
+ReferenceSubject = tuple[str, str, tuple[str, ...]]
+
+
+def _names_a_reference(findings: Iterable[Mapping[str, Any]], accepted: Iterable[str]) -> bool:
+    """Whether a finding or an accepted device may name an OpenAEV object by another name than the case (pure)."""
+    from app.services.ctem_object_references import object_reference
+
+    return any(object_reference(name) for name in accepted) or any(
+        not f.get("asset_id") and str(f.get("source_provider") or "").strip().lower() == "openaev" for f in findings
+    )
+
+
+async def _reference_subjects(
+    db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID
+) -> list[ReferenceSubject]:
+    """The signals of the case whose subject is an OpenAEV reference (#6699): one statement."""
+    from app.models.ctem_signal import CtemSignal as S
+    from app.services.ctem_case_devices import listed_assets
+    from app.services.ctem_object_references import FINDING, object_reference
+
+    found = await db.execute(
+        select(S.subject_kind, S.subject_ref, S.decision, S.evidence).where(
+            S.organization_id == organization_id, S.case_id == case_id, func.lower(S.subject_ref).like("openaev %")
+        )
+    )
+    return [
+        (*reference, listed_assets(kind, ref, decision, evidence))
+        for kind, ref, decision, evidence in found.all()
+        if (reference := object_reference(ref)) and reference[0] != FINDING
+    ]
+
+
+def with_subject_names(
+    findings: list[dict[str, Any]], accepted: list[str], subjects: Iterable[ReferenceSubject]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The *findings* and *accepted* devices under the names the case lists for their OpenAEV object (#6699, pure).
+
+    The finding of an OpenAEV signal keeps the name its source gave (the asset's name, else the reference),
+    the case lists the hostname: read as they are, one server made two rows. A finding of a scenario or a
+    simulation that is none of the hosts listed names no device, and makes no row. A finding on an inventory
+    asset, or of another signal, is left as it is.
+    """
+    from app.services.ctem_object_references import ASSET, object_reference
+
+    by_id = {_key(external_id): (kind, names) for kind, external_id, names in subjects}
+    out: list[dict[str, Any]] = []
+    for finding in findings:
+        held = by_id.get(_key(finding.get("external_id")))
+        if held is None or finding.get("asset_id") or _key(finding.get("source_provider")) != "openaev":
+            out.append(finding)
+            continue
+        kind, names = held
+        if _key(finding.get("asset_name") or finding.get("asset_key")) in {_key(n) for n in names}:
+            out.append(finding)
+        elif names and (kind == ASSET or len(names) == 1):
+            out.append({**finding, "asset_name": names[0]})
+    devices: list[str] = []
+    for name in accepted:
+        reference = object_reference(name)
+        devices += by_id.get(_key(reference[1]), ("", (name,)))[1] if reference else (name,)
+    return out, devices
+
+
 async def read(
     db: AsyncSession, case: Any, affected: Mapping[str, Any] | None, *, sources_unread: Iterable[str] = ()
 ) -> dict[str, Any]:
@@ -1266,6 +1330,15 @@ async def read(
             accepted = await _accepted_assets_of(db, case)
     except Exception:  # an unread acceptance never hides a row: it shows its own state
         logger.info("CTEM case asset table: accepted devices unread for case %s", getattr(case, "id", None))
+    if _names_a_reference(findings, accepted):
+        try:
+            async with db.begin_nested():
+                subjects = await _reference_subjects(db, case.organization_id, case.id)
+            findings, accepted = with_subject_names(findings, accepted, subjects)
+        except Exception:  # the rows then keep the names their source gave
+            logger.warning(
+                "CTEM case asset table: references unread for case %s", getattr(case, "id", None), exc_info=True
+            )
     state = getattr(case, "state", None)
     table = fold(
         affected=affected,
@@ -1350,8 +1423,8 @@ def gate_assets(decision: Any) -> list[str]:
     reached a primary asset (``reconcile.primary_assets`` and each scope source's ``chain``). A name match is
     kept: the table flags it inferred and its state stays ``no_data`` until a source reads the device.
     """
+    from app.services.ctem_object_references import object_reference
     from app.services.ctem_primary_assets import is_opaque_identifier
-    from app.services.ctem_signals import finding_ref_id
 
     if not isinstance(decision, Mapping):
         return []
@@ -1371,7 +1444,7 @@ def gate_assets(decision: Any) -> list[str]:
         dict.fromkeys(
             str(n).strip()
             for n in names
-            if isinstance(n, str) and n.strip() and not finding_ref_id(n) and not is_opaque_identifier(n)
+            if isinstance(n, str) and n.strip() and not object_reference(n) and not is_opaque_identifier(n)
         )
     )
 
