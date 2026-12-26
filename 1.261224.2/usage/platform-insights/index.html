@@ -4210,7 +4210,7 @@
 <ul>
 <li><strong>Administrators</strong> read the whole platform: every user, group, agent and object.</li>
 <li><strong>Group managers</strong> read their team's LLM analytics as well: the usage of the current members of the groups they <a href="../../deployment/monitoring/#group-managers">manage</a>, administrators excepted, and those groups. Ask, for example, "List the agents my team used in the last 30 days with their cost". Everything else stays their own slice, traces and sessions included.</li>
-<li><strong>Anyone else</strong> reads their own slice only: the objects they own, the usage they generated, the groups they belong to, the audit entries of their own actions. Naming another person, or a group they are neither a member nor a manager of, is refused.</li>
+<li><strong>Anyone else</strong> reads their own slice only: the objects they own, the usage they generated and the whole LLM usage of the agents they own (whoever used them), the groups they belong to, the audit entries of their own actions. Naming another person, or a group they are neither a member nor a manager of, is refused.</li>
 </ul>
 <p>Every result says which of the three it served. When strict admin access for agent tools (<code>access.agent_tools_strict_admin_access</code>, see <a href="../../administration/settings/">Settings</a>) is on, an administrator's agent reads their own slice as well.</p>
 <p>The General Assistant carries the suite by default for administrators (Settings &gt; General Assistant lists it, and an administrator can remove it there). It is offered to group managers' General Assistant too, serving them their team's analytics, and not to other users'; an agent that carries it serves them their own slice.</p>
@@ -4226,7 +4226,7 @@
 <tbody>
 <tr>
 <td><code>query_platform_analytics</code></td>
-<td>LLM usage - cost, tokens (input, output, cached), traces, errors, error rate, active users, duration, latency, feedback and cost per active user, per trace or per 1,000 tokens - as a total or per department, group, user, agent (with each agent's owner and status), model, source, day, week, month or release, split by a second dimension; with a projection, a comparison with the previous period, or as a CSV file</td>
+<td>LLM usage - cost, tokens (input, output, cached), traces, errors, error rate, active users, duration, latency, feedback and cost per active user, per trace or per 1,000 tokens - as a total or per department, group, user, agent (with each agent's owner and status), agent owner, model, source, day, week, month or release, split by a second dimension; with a projection, a comparison with the previous period, or as a CSV file</td>
 </tr>
 <tr>
 <td><code>query_platform_objects</code></td>
@@ -4313,7 +4313,7 @@
 <p>What none of them names is reported apart, by reason: the platform's own calls, a conversation with nobody behind it, or an agent or run deleted since. Ask for the traces' own users instead ("raw attribution") to read usage the way the Traces page does.</p>
 <h2 id="departments">Departments</h2>
 <p>Departments are the org units an administrator sets in Settings &gt; Observability &gt; Departments (see <a href="../../deployment/monitoring/#departments">Monitoring</a>). A person's department is the one their identity provider sends as their directory department, else the first group rule they match, else <code>Unassigned</code>. It is recorded with the usage when it happens: a person who changes team brings no past usage with them.</p>
-<p>The usage of an agent counts for the department of its <strong>owner</strong>, whoever uses it, so the whole cost of an agent is in one department; the General Assistant and the built-in agents count for the person who uses them. The user breakdown still says who used what.</p>
+<p>The usage of an agent counts for the department of its <strong>owner</strong>, whoever uses it, so the whole cost of an agent is in one department; the General Assistant and the built-in agents count for the person who uses them. The user breakdown still says who used what, and the owner breakdown says who answers for it: the owner the agent had as the day of the usage began, so a transfer moves later usage only.</p>
 <p>A read can name departments, groups and people together, leave some out, or ask for everyone outside the ones named - "everyone but the seven named departments" is the <code>Others</code> bucket.</p>
 <h2 id="budgeting">Budgeting</h2>
 <ul>
@@ -4363,7 +4363,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 19:02:41 UTC"><span class="timeago" datetime="2026-12-25T19:02:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 19:02:41 UTC">2026-12-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 01:24:53 UTC"><span class="timeago" datetime="2026-12-26T01:24:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 01:24:53 UTC">2026-12-26</span>
   </span>
 
     
