@@ -25276,10 +25276,15 @@
   "Becomes a case if OpenAEV finds a port open on it": "Se convierte en caso si OpenAEV encuentra un puerto abierto en él",
   "Becomes a case once OpenAEV finds a port open on it": "Se convierte en caso en cuanto OpenAEV encuentre un puerto abierto en él",
   "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposición no confirmada: OpenAEV registró este activo, aún no se ha leído ningún escaneo de puertos concluyente",
-  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "No expuesto: {count, plural, one {# puerto escaneado} other {# puertos escaneados}} por {protocols}, ninguno abierto",
+  "Not exposed: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}, none open": "No expuesto: {count, plural, one {{shown} puerto escaneado} other {{shown} puertos escaneados}} por {protocols}, ninguno abierto",
   "No conclusive answer: the host did not respond or was not scanned": "Sin respuesta concluyente: el host no respondió o no fue escaneado",
-  "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}": "Ningún puerto abierto: {count, plural, one {# puerto escaneado} other {# puertos escaneados}} por {protocols}",
+  "No port open: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}": "Ningún puerto abierto: {count, plural, one {{shown} puerto escaneado} other {{shown} puertos escaneados}} por {protocols}",
   "Port open": "Puerto abierto",
   "Port scans read": "Escaneos de puertos leídos",
-  "Waiting for a port scan": "En espera de un escaneo de puertos"
+  "Waiting for a port scan": "En espera de un escaneo de puertos",
+  "Becomes a case at the next read of this scan, even if the port has no name by then": "Se convierte en caso en la próxima lectura de este escaneo, aunque el puerto siga sin nombre",
+  "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "Exposición no confirmada: un escaneo de puertos encontró un puerto abierto, OpenAEV aún no lo ha nombrado",
+  "No port open among the ports scanned": "Ningún puerto abierto entre los puertos escaneados",
+  "Port open, not named by OpenAEV yet": "Puerto abierto, OpenAEV aún no lo ha nombrado",
+  "Waiting for the port name": "En espera del nombre del puerto"
 }
