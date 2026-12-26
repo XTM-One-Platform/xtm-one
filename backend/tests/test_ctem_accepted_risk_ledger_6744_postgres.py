@@ -459,6 +459,41 @@ async def test_narrowing_judges_again_only_what_is_removed(world: Any, monkeypat
     assert await _sent_back(world, monkeypatch) == 1
 
 
+@pytest.mark.parametrize(
+    "date",
+    [
+        pytest.param({"expires_at": NOW + timedelta(days=30)}, id="sooner"),
+        pytest.param({"expires_at": NOW + timedelta(days=900)}, id="later"),
+        pytest.param({"no_end_date": True}, id="none"),
+    ],
+)
+async def test_narrowing_and_moving_the_date_at_once_judges_again_what_is_removed(
+    world: Any, date: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = await _direct(world, ledger.named_item(A, ["srv-a", "lap-b"]))
+    await _two_held(world)
+    read = await _change(world, entry, items=(ledger.named_item(A, ["srv-a"]),), **date)
+    assert (read.held, read.judged_again) == (2, 1)
+    assert await _sent_back(world, monkeypatch) == 1
+
+
+async def test_an_entry_read_again_is_due_next_on_its_end_date(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_settled_recheck as recheck
+
+    entry = await _direct(world, ledger.named_item(A, ["srv-a", "lap-b"]))
+    await _two_held(world)
+    until = NOW + timedelta(days=30)
+    await _change(world, entry, items=(ledger.named_item(A, []),), expires_at=until)
+    assert await _sent_back(world, monkeypatch) == 0
+    async with world.sessions() as session:
+        assert await recheck.accepted_due(session, NOW + timedelta(minutes=2), 10) == []
+        await session.commit()
+    [row] = await _entries(world)
+    assert row.recheck_at == until
+    async with world.sessions() as session:
+        assert len(await recheck.accepted_due(session, until, 10)) == 2
+
+
 async def test_a_date_a_reason_or_an_owner_moves_no_signal(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     case_id = await devices._accept(world, "srv-a", "lap-b")
     await _two_held(world)

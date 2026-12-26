@@ -33,7 +33,7 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 
 ## Changing an entry
 
-`ctem_accepted_risk_edit`: `impact` says what a change will do and writes nothing (signals held, signals judged again, current signals reached, case reopened); `apply` does it. Ending, narrowing or reaching the date sets `recheck_at`, and `ctem_settled_recheck.accepted_due` sends the held signals back through the gate. Moving a date, a reason or an owner moves no signal. Widening closes no open case. No delete: an ended entry stays readable.
+`ctem_accepted_risk_edit`: `impact` says what a change will do and writes nothing (signals held, signals judged again, current signals reached, case reopened); `apply` does it. Ending, narrowing or reaching the date sets `recheck_at`, and `ctem_settled_recheck.accepted_due` sends the held signals back through the gate. A change of date keeps a re-read already due; once it is done, `recheck_at` is the end date again. Moving a date, a reason or an owner moves no signal. Widening closes no open case. No delete: an ended entry stays readable.
 
 API `/api/v1/ctem-accepted-risks`: list (filters, search, sort, counts and facets on the server), read, add, `PATCH` (409 when the entry changed since it was read), `POST /{id}/impact`. Reading follows CTEM read access, and an entry of a case the reader does not see is counted in `hidden`. An entry of a case is changed by whoever may change that case; one of no case, or covering everywhere, by an administrator.
 

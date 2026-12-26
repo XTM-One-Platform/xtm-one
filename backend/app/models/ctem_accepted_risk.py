@@ -100,7 +100,7 @@ class CtemAcceptedRisk(Base):
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     #: From when the signals this entry held go back to the scope gate: its end date, or now once it is ended or
-    #: narrowed. ``None`` when none is left (``ctem_settled_recheck``).
+    #: narrowed, then its end date again. ``None`` when nothing is left to read (``ctem_settled_recheck``).
     recheck_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")

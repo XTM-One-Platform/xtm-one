@@ -104,7 +104,7 @@ async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
 async def accepted_due(db: AsyncSession, at: datetime, size: int) -> list[CtemSignal]:
     """The signals held by an accepted risk, to read again since an entry ended or was narrowed (#6744).
 
-    Oldest attempt first, those tried before the change. An entry none is left for is due no more.
+    Oldest attempt first, those tried before the change. An entry none is left for is due next on its end date.
     """
     risk, clock = CtemAcceptedRisk, store.recheck_clock()
     query = select(risk).where(risk.recheck_at <= at).order_by(risk.recheck_at)
@@ -118,7 +118,8 @@ async def accepted_due(db: AsyncSession, at: datetime, size: int) -> list[CtemSi
         found = list((await db.execute(held.order_by(clock).limit(max(size - len(out), 0)))).scalars())
         out += found
         if not found and len(out) < size and not any(r.organization_id == entry.organization_id for r in out):
-            entry.recheck_at = None
+            ahead = entry.ended_at is None and entry.expires_at is not None and entry.expires_at > at
+            entry.recheck_at = entry.expires_at if ahead else None
     return out
 
 
