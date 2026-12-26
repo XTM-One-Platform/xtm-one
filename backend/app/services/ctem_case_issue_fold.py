@@ -555,7 +555,8 @@ async def _split_case(
         is_open = await _open_on_its_own(db, signal, rows[str(into.id)])
         db.add(CtemCaseIssue(case_id=case_id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=is_open))
         event = {"case_id": case_id, "actor": "system", "at": now, "issue": f"{SIGNAL_SOURCE}:{signal.id}"}
-        db.add(CtemCaseEvent(**event, kind="signal", reason=SPLIT_REASON))
+        # Never ``signal``: this one joined the case long ago (#6714), only its issue is new.
+        db.add(CtemCaseEvent(**event, kind="issue_added", reason=SPLIT_REASON))
     if not dry_run and moved:
         await db.flush()
     return added, moved

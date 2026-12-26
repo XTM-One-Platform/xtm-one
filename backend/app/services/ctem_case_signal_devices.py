@@ -81,7 +81,11 @@ async def assets_by_device(
         rows = await db.execute(
             select(source.external_id, asset.id, asset.name)
             .join(asset, asset.id == source.asset_id)
-            .where(asset.organization_id == organization_id, source.external_id.in_(wanted[start : start + BATCH]))
+            .where(
+                source.organization_id == organization_id,
+                asset.organization_id == organization_id,
+                source.external_id.in_(wanted[start : start + BATCH]),
+            )
         )
         for external_id, asset_id, name in rows.all():
             found.setdefault(str(external_id), {})[str(asset_id)] = str(name or "")

@@ -313,7 +313,9 @@ async def test_a_stored_fold_of_two_devices_is_undone_once(world: World) -> None
     assert await world.issues() == {member_id: True, folded_id: True}
     stored = await world.session.get(CtemSignal, uuid.UUID(folded_id))
     assert fold.FOLDED_INTO not in stored.decision and stored.case_id == world.case_id
-    events = select(func.count(CtemCaseEvent.id)).where(CtemCaseEvent.reason == fold.SPLIT_REASON)
+    events = select(func.count(CtemCaseEvent.id)).where(
+        CtemCaseEvent.reason == fold.SPLIT_REASON, CtemCaseEvent.kind == "issue_added"
+    )
     assert await world.session.scalar(events) == 1
     again = await _split(world)
     assert (again["cases_split"], again["issues_added"], again["signals_moved"]) == (0, 0, 0)
