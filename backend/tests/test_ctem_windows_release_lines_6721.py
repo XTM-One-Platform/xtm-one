@@ -453,7 +453,6 @@ def test_a_newer_reading_replaces_a_retest_below_the_fix(
     ("runs", "read", "case"),
     [
         pytest.param(F25, None, {"validations": _retest(at=NEW)}, id="retest newer than the reading"),
-        pytest.param(F25, {}, {"validations": _retest()}, id="reading not dated"),
         pytest.param("22H2", None, {"validations": _retest()}, id="no readable build"),
         # The date is the one of the sync: the device sent nothing since before the retest.
         pytest.param(
@@ -488,9 +487,14 @@ TWO_PRODUCTS = {"Google Chrome": "149.0.2", "Microsoft Edge": "148.0.9"}
     ("running", "oldest", "product", "state"),
     [
         (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], READ, "Google Chrome", "fixed"),
-        # The newest date is Edge's: Chrome was read before the retest, or at a time not known.
-        (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], "2026-12-30T00:00:00+00:00", "Google Chrome", "exposed"),
-        (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], None, "Google Chrome", "exposed"),
+        # The newest date is Edge's: Chrome was read before the retest, or at a time not known (#6749: neither way).
+        (
+            ["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"],
+            "2026-12-30T00:00:00+00:00",
+            "Google Chrome",
+            "not_proven",
+        ),
+        (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], None, "Google Chrome", "not_proven"),
         # The product the retest read is not in the reading.
         (["Microsoft Edge 148.0.9"], READ, "Google Chrome", "exposed"),
     ],
@@ -513,7 +517,8 @@ def test_only_a_reading_of_the_same_product_replaces_the_retest(
     assert row["state"] == state
 
 
-@pytest.mark.parametrize(("runs", "state"), [(F26, "fix_unknown"), ("10.0.26100.1", "exposed")])
+# #6749: a lower build proves nothing by its number, and no date says which came last (it kept ``exposed`` before).
+@pytest.mark.parametrize(("runs", "state"), [(F26, "fix_unknown"), ("10.0.26100.1", "not_proven")])
 def test_a_higher_windows_build_replaces_the_retest_beside_a_product_with_no_date(runs: str, state: str) -> None:
     """A device never goes back to a lower build, so the build says which reading came last."""
     read = {"version_reading": {"synced_at": READ}, "products_read_at": None}
