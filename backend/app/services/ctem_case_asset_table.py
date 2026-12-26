@@ -1466,6 +1466,19 @@ async def _findings_of(
     signals: list[tuple[str, str]],
     products: Iterable[tuple[str, str | list[str]]] = (),
 ) -> list[dict[str, Any]]:
+    return [finding for _pairs, finding in await findings_by_signal(db, organization_id, signals, products)]
+
+
+async def findings_by_signal(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    signals: list[tuple[str, str]],
+    products: Iterable[tuple[str, str | list[str]]] = (),
+) -> list[tuple[list[tuple[str, str]], dict[str, Any]]]:
+    """The findings of *signals* (``(provider, source external id)`` pairs), each with the pairs that name it.
+
+    #6705: the pairs tell the cases of a whole list page apart after one read of their findings.
+    """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services import exposure_findings as ef
     from app.services import exposure_replaced_records as replaced
@@ -1490,9 +1503,15 @@ async def _findings_of(
     # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
     current = await replaced.current_findings(db, organization_id, rows, list(products))
     unique = list({id(c.row): c for c in current}.values())
+    named_by: dict[int, list[tuple[str, str]]] = {}
+    for row, c in zip(rows, current, strict=True):
+        named_by.setdefault(id(c.row), []).append((str(row.source_provider or "").lower(), str(row.external_id or "")))
     names = await ef.asset_names(db, organization_id, [c.row for c in unique])
     return [
-        as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names)
+        (
+            named_by[id(c.row)],
+            as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names),
+        )
         for c in unique
     ]
 

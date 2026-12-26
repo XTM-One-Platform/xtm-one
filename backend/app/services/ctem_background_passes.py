@@ -719,12 +719,18 @@ async def _evidence_health(deadline: float) -> None:
 
 
 async def _exposure_rescan_plans(deadline: float) -> None:
-    """#4301: an open close_exposure case is linked to the recurring OpenAEV scan covering its host."""
+    """#4301: an open close_exposure case is linked to the recurring OpenAEV scan covering its host.
+
+    #6698: first, the listed assets with no case yet are settled on the scans that read them.
+    """
     from app.core.database import async_session
-    from app.services import ctem_exposure_rescan
+    from app.services import ctem_exposure_hold, ctem_exposure_rescan
 
     if await _paused():
         return
+    counts = await ctem_exposure_hold.settle_held(deadline=deadline)
+    if counts:
+        logger.info("CTEM listed assets read on their port scans: %s", counts)
     async with async_session() as db:
         planned = await ctem_exposure_rescan.attach_rescan_plans(db, deadline=deadline)
         await db.commit()

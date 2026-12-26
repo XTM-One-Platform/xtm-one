@@ -42,6 +42,7 @@ from typing import Any
 
 from app.integrations.providers.opencti.cvss import opencti_cvss
 from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
+from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
 
 logger = logging.getLogger(__name__)
 
@@ -811,6 +812,10 @@ FINDING_CLASS_KEYS: tuple[str, ...] = (
     "finding_unlinked",
     "finding_source",
 )
+#: #6698: the evidence of a port finding: the OpenAEV ids of its assets, and the protocol its scan read when known.
+FINDING_ASSET_IDS = "finding_asset_ids"
+FINDING_ASSET_IDS_KEPT = 20
+FINDING_PROTOCOL = "finding_protocol"
 #: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
 _RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
@@ -849,6 +854,10 @@ def finding_meta(finding: Any) -> dict[str, Any]:
         meta["finding_unlinked"] = True
     if finding.asset_labels:
         meta["finding_assets"] = list(finding.asset_labels)
+    # #6698: a port finding is matched to a listed asset on OpenAEV's asset id, never on a name or an address.
+    ids = [i for i, _n in getattr(finding, "assets", ()) if i]
+    if ids and str(finding.type or "").strip().lower() in PORT_FINDING_TYPES:
+        meta[FINDING_ASSET_IDS] = list(dict.fromkeys(ids))[:FINDING_ASSET_IDS_KEPT]
     # #4418: the assets of its location OpenAEV named (a GET answers their ids alone).
     named = [n for _i, n in getattr(finding, "assets", ()) if n]
     if named:
@@ -932,7 +941,12 @@ def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     kind = _text(meta.get("finding_type")).lower()
     value = _text(meta.get("finding_value"))
-    if value and kind in _HOST_FINDING_TYPES:
+    # #6698: ``203.0.113.7:443 (http)`` names its host, whatever follows the port.
+    port = parse_port_value(value) if kind in PORT_FINDING_TYPES else None
+    if port is not None:
+        if port["host"]:
+            out[host_key(port["host"])] = [port["host"]]
+    elif value and kind in _HOST_FINDING_TYPES:
         for part in value.split("|"):
             found = _host_part(part)
             if found:
@@ -1203,6 +1217,12 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if _text(meta.get("finding_name")):
             evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
+        if finding_type.lower() in PORT_FINDING_TYPES:
+            ids = meta.get(FINDING_ASSET_IDS)
+            if isinstance(ids, list) and ids:
+                evidence[FINDING_ASSET_IDS] = [_text(i)[:300] for i in ids if _text(i)][:FINDING_ASSET_IDS_KEPT]
+            if _text(meta.get(FINDING_PROTOCOL)):
+                evidence[FINDING_PROTOCOL] = _text(meta.get(FINDING_PROTOCOL))
         # #5242: the finding's own id keys its exposure finding row: the subject below is its asset, and two
         # ports of one host would otherwise fold into one row keyed on the host.
         evidence["source_finding_id"] = external_id[:280]
@@ -2020,9 +2040,16 @@ async def note_event(
                 subject_kind=row.subject_kind,
             )
             lap = record_step("finding", lap)
+            from app.services import ctem_exposure_hold
+
+            # #6698: a port read open decides the listed asset it is on again, whatever the finding's own routing.
+            woken = await ctem_exposure_hold.note_port_finding(
+                db, primary.id, provider, fields["evidence"], integration_id=integration_id
+            )
             if not routed:
-                if kept:
+                if kept or woken:
                     await db.commit()
+                await ctem_exposure_hold.publish(db, woken)
                 return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
                 from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
@@ -2071,6 +2098,7 @@ async def note_event(
             lap = record_step("commit", lap)
             await ctem_case_loop.publish_pending(pending)
             await publish_signal_update(db, signal)
+            await ctem_exposure_hold.publish(db, woken)
             record_step("publish", lap)
             return True
     except Exception:

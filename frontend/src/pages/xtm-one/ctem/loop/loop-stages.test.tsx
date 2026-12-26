@@ -438,6 +438,21 @@ describe("signal rows in Live activity", () => {
     expect(status).not.toHaveTextContent("Partial");
   });
 
+  it("names the wait of a listed asset, and its port count compact with the exact one kept (#6698)", () => {
+    const row = (over: Parameters<typeof signal>[0]) => {
+      const view = renderWithProviders(<ActivityFeed events={signalActivity([signal(over)])} onOpenSignal={vi.fn()} />);
+      return view;
+    };
+    const waiting = { outcome: "to_validate", reason_code: "exposure_not_confirmed", reason_params: { open_port: "unnamed" } };
+    const { unmount } = row({ state: "to_validate", decision: waiting } as Parameters<typeof signal>[0]);
+    expect(screen.getByTestId("activity-row-status")).toHaveTextContent("Waiting for port name");
+    unmount();
+    const settled = { outcome: "discarded", reason_code: "no_open_port", reason_params: { count: 65535, protocols: "TCP" } };
+    row({ state: "discarded", decision: settled } as Parameters<typeof signal>[0]);
+    const detail = screen.getByText(/65\.5K ports scanned over TCP/);
+    expect(detail).toHaveAttribute("data-full-text", expect.stringContaining("65,535 ports scanned over TCP"));
+  });
+
   it("keeps the other rows read-only", () => {
     const older: ActivityEvent = { kind: "posture_synced", id: "posture", at: "2026-11-21T07:00:00Z", covered: 4, total: 5 };
     renderWithProviders(<ActivityFeed events={[older]} onOpenSignal={vi.fn()} />);

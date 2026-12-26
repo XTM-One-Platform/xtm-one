@@ -204,7 +204,7 @@ function SignalDetail({ signal }: { signal: CtemSignal }) {
         <TruncatedText text={signalSubject(signal)} className="text-default-secondary" />
         <LoopTraceButton signalId={signal.id} subject={signalSubject(signal)} className="ml-auto" />
       </span>
-      <span className="text-default-secondary">{decisionSentence(signal.decision, t_i18n, (iso) => formatDayIntl(intl, iso))}</span>
+      <span className="text-default-secondary">{decisionSentence(signal.decision, t_i18n, (iso) => formatDayIntl(intl, iso), { locale: intl.locale })}</span>
       <GateReasoning signal={signal} />
     </li>
   );
@@ -266,7 +266,7 @@ function SignalGroup({ group }: { group: OpenedByGroup }) {
         <LoopTraceButton signalId={newest.id} subject={signalSubject(newest)} className="ml-auto" />
       </span>
       <span className="text-default-secondary" data-testid="ctem-case-opened-by-group-decision">
-        {decisionSentence(newest.decision, t_i18n, (iso) => formatDayIntl(intl, iso))}
+        {decisionSentence(newest.decision, t_i18n, (iso) => formatDayIntl(intl, iso), { locale: intl.locale })}
       </span>
       <GateReasoning signal={newest} />
       {(group.firstSeen || group.lastSeen) && (

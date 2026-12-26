@@ -38,6 +38,7 @@ import dataclasses
 import difflib
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -56,6 +57,7 @@ RECORD_NAME = ".xtm-checkout"
 CHECKOUT_FILES = (RECORD_NAME, ".xtm-history.bundle")
 #: The record's format version: a reader refuses a version it does not know.
 RECORD_VERSION = 1
+_FULL_COMMIT_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: Directory names an install or a tool writes: a file under one, outside the scope, is never named (#10144).
 GENERATED_DIRS = frozenset(
     {"node_modules", ".venv", "site-packages", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
@@ -127,7 +129,8 @@ class CheckoutRecord:
     provider: str
     repository: str
     ref: str
-    #: The commit the ref resolved to when the provider named it, else "".
+    #: The commit the ref resolved to when the provider named it, else "": its full id, or the short one an
+    #: archive's top directory names when the provider could not resolve the ref (or before #6733).
     commit: str
     #: The checkout's directory in the workspace (normalized).
     path: str
@@ -600,6 +603,35 @@ def advance(
         files[path] = RecordedFile(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
     moved = record.carried(ref=ref or record.ref, commit=commit or record.commit, files=files)
     return dataclasses.replace(moved, base_commit=record.baseline, branch=branch, pending=None)
+
+
+def is_full_commit(commit: str) -> bool:
+    """Whether *commit* is a full commit id (40 hex characters, 64 for sha256), not an abbreviated one."""
+    return _FULL_COMMIT_RE.fullmatch(commit) is not None
+
+
+def at_full_commit(record: CheckoutRecord, commit: str) -> CheckoutRecord:
+    """*record* naming its commit by the full id *commit* when it held an abbreviation of it, else unchanged.
+
+    A provider may refuse an abbreviated id of a commit that exists (#6733).
+    """
+    if not record.commit or is_full_commit(record.commit) or not is_full_commit(commit):
+        return record
+    if not commit.startswith(record.commit):
+        return record
+    same_base = record.base_commit and commit.startswith(record.base_commit)
+    return dataclasses.replace(record, commit=commit, base_commit=commit if same_base else record.base_commit)
+
+
+def holds_tree(record: CheckoutRecord, files: Iterable[tuple[str, bytes]]) -> bool:
+    """Whether *files*, the tree of a commit, hold every file of *record* with its recorded hash.
+
+    The paths a commit made from the checkout wrote (``record.branch``) are left out: the record
+    holds the version of that commit for them, not the one checked out.
+    """
+    tree = {path: hashlib.sha256(data).hexdigest() for path, data in files}
+    checked = {path: meta.sha256 for path, meta in record.files.items() if path not in record.branch}
+    return bool(checked) and all(tree.get(path) == sha for path, sha in checked.items())
 
 
 def git_blob_sha(data: bytes) -> str:

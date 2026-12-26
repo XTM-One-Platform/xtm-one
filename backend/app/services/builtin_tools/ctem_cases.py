@@ -1198,10 +1198,8 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
-    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
-    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
-    matching.reconcile_unverified(unverified, running)
-    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
+    # #4827, #6705: the inventory's and the findings' versions clear their devices, as the case page reads it.
+    await matching.reconcile_rows_unverified(db, [rendered], budget=matching.CASE_READ_BUDGET_SECONDS)
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
@@ -1600,7 +1598,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # The case page on the XTM One host (#3063), as get_ctem_case serves it.
                     row["url"] = case_page_url(row["id"])
                 from app.services import ctem_version_match as version_match
+                from app.services import ctem_version_missing as version_missing
 
+                # #6705: the machines the open evidence requests ask the version of, as the case read says them.
+                version_missing.with_requests(rows, history)
                 # #5903: the inventory's running versions clear "no running version reported", as get_ctem_case reads it.
                 # #6247: a row whose inventory read failed or is still running says so (version_inventory_unread).
                 versions_unread = await version_match.reconcile_rows_unverified(db, rows)

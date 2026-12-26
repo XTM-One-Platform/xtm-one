@@ -49,10 +49,12 @@ from app.models.user import User
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
+from app.services import ctem_version_missing as version_missing
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
 from app.services.ctem_fixed_version import product_fixes
 from app.services.ctem_patch_case_title import title_version_gap
+from app.services.ctem_remediation_decision import checks_versions
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +313,8 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["version_outcomes"] = rules.version_facts(data.get("version_outcomes"))
     data["kev_cves"] = tuple(data.get("kev_cves") or ())
     data["unknown_cves"] = tuple(data.get("unknown_cves") or ())
+    data["products"] = tuple(data.get("products") or ())
+    data["cves"] = tuple(data.get("cves") or ())
     # #4152: the ``(platform, version)`` pairs come back as JSON lists: typed as read.
     data["fixed_versions"] = tuple(
         (str(pair[0]), str(pair[1]))
@@ -1619,11 +1623,24 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     if unread:
         agg = {**agg, **{key: None for key in unread_fact_aggregates(details)}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
-    # Kept and marked, never discarded (#2004): the running version is to validate first.
-    # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
-    unverified = version_match.unverified_reason(details, case.validations)
     # #6694: a map stored under two names of macOS is served as the one product it is.
     fixes_of = product_fixes(getattr(case, "fixed_versions", None))
+    # Kept and marked, never discarded (#2004): the running version is to validate first. Per device (#6705): a
+    # version another member or a conclusive check (#2980) gives clears its own device; the reads of the case and
+    # of the list add the inventory and the findings (``ctem_version_match.reconcile_rows_unverified``).
+    marks = (
+        version_missing.marks_of(
+            details,
+            members,
+            case.validations,
+            products=[str(p) for p in (*fixes_of, case.product_label) if p],
+            several_products=len(fixes_of) > 1,
+            restricted=sum(1 for r in rows if r.open and not view.sees(_member_id(r))),
+        )
+        if checks_versions(case.remediation_kind)
+        else None
+    )
+    unverified = version_match.verdict(marks)
     return {
         "id": str(case.id),
         "title": case.title,
@@ -1712,9 +1729,15 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
         "resolution_kind": case.resolution_kind,
-        # A running version OpenCTI cannot place (#2004): to validate; priority and SLA unchanged.
-        "version_unverified": unverified is not None,
-        "version_unverified_reason": unverified,
+        # A running version not read, or that OpenCTI cannot place (#2004): priority and SLA unchanged. What is
+        # missing is said by device (#6705): ``version_unverified_code`` and ``version_missing``.
+        **unverified,
+        # Taken off by the reads that serve the row (``reconcile_rows_unverified``), never served.
+        **(
+            {version_missing.MARKS: marks}
+            if unverified["version_unverified_code"] == version_missing.NOT_REPORTED
+            else {}
+        ),
     }
 
 
@@ -2878,6 +2901,8 @@ def hydrate(
     head = summary(case, rows, view)
     if head is None:
         return None
+    # #6705: the machine an open evidence request asks the version of, from the whole history.
+    version_missing.with_requests([head], {case.id: events})
     visible = [r for r in sorted(rows, key=lambda r: _rank(r, view)) if view.sees(_member_id(r))]
     restricted = len(rows) - len(visible)
     issues = [

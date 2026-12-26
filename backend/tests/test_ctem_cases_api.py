@@ -340,7 +340,7 @@ async def test_the_detail_reads_of_a_case_run_concurrently(
     async def _ticketing_target(_db: object) -> Any:
         return await _waits("ticketing", {"connected": False})
 
-    async def _for_case(_db: object, _case: object) -> Any:
+    async def _for_case(_db: object, _case: object, **_kw: Any) -> Any:
         return await _waits("versions", None)
 
     from app.services import ctem_case_versions
