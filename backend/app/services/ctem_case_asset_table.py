@@ -133,8 +133,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_builds": [],
         "_windows": False,
         "_closed_on": [],
-        # #6721: the Windows build line of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
-        "missing_fix_line": None,
+        # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
+        "missing_fix_lines": [],
         "fixed_version": None,
         "version_status": "not_read",
         "sources": [],
@@ -624,8 +624,8 @@ def row_state(
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
         return "to_check", TO_CHECK_REASON, None
-    if row.get("missing_fix_line"):
-        return "fix_unknown", no_line_reason(row["missing_fix_line"]), row.get("reading_at")
+    if row.get("missing_fix_lines"):
+        return "fix_unknown", no_line_reason(row["missing_fix_lines"]), row.get("reading_at")
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
     if row.get("ambiguous") and not row.get("asset_id"):
@@ -643,9 +643,9 @@ def row_state(
     return "no_data", "no source reports this product on the device", None
 
 
-def no_line_reason(line: str) -> str:
-    """The missing fact of a "Fix unknown" row on a Windows build line without a fix (#6721, pure)."""
-    return f"no fix recorded for Windows build line {line}"
+def no_line_reason(lines: list[str]) -> str:
+    """The missing fact of a "Fix unknown" row on Windows build *lines* without a fix (#6721, pure)."""
+    return f"no fix recorded for Windows build line{'s' if len(lines) != 1 else ''} {', '.join(lines)}"
 
 
 #: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
@@ -799,9 +799,12 @@ def closing(
         parts += _check_parts(checks)
     blockers: list[str] = []
     # #6721: the Windows build lines the case holds no fix for, the missing fact a person or a source must give.
-    missing = sorted({line for r in rows for line in str(r.get("missing_fix_line") or "").split(", ") if line})
+    missing = sorted({line for r in rows for line in r.get("missing_fix_lines") or ()})
+    # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them.
+    no_line = sum(1 for r in rows if r["state"] == "fix_unknown" and not r.get("missing_fix_lines")) if missing else 0
     if counts["fix_unknown"]:
-        what = f" ({no_line_reason(', '.join(missing))})" if missing else ""
+        others = f"; {no_line} other device{'s' if no_line != 1 else ''} not covered" if no_line else ""
+        what = f" ({no_line_reason(missing)}{others})" if missing else ""
         blockers.append(
             f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
         )
@@ -862,6 +865,7 @@ def closing(
         "text": text,
         "blockers": blockers,
         "missing_fix_lines": missing,
+        "fix_unknown_without_line": no_line,
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
@@ -1296,7 +1300,7 @@ def fold(
         if windows and row["version_status"] not in {"below_fixed", "fixed"}:
             unproven = by_source or _windows_gap(row, builds)
             lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
-            row["missing_fix_line"] = ", ".join(".".join(map(str, line)) for line in lines) or None
+            row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
         row.pop("_closed_on")
         checked = None
         if led_by_checks:
@@ -1315,7 +1319,7 @@ def fold(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
         if row["state"] != "fix_unknown":
-            row["missing_fix_line"] = None
+            row["missing_fix_lines"] = []
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
         # conclusive retest at the fix): the row is not counted affected while its state says fixed.
         if row["state"] in SETTLED_STATES:

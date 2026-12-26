@@ -321,11 +321,24 @@ def test_a_finding_on_windows_is_the_cases_by_release(product: str, labels: list
 def test_a_line_without_a_fix_is_named_on_the_row_and_in_the_closing_line() -> None:
     result = _table(FIXES, F26)
     row = _row(result)
-    assert (row["state"], row["missing_fix_line"]) == ("fix_unknown", "10.0.26300")
+    assert (row["state"], row["missing_fix_lines"]) == ("fix_unknown", ["10.0.26300"])
     assert row["state_reason"] == "no fix recorded for Windows build line 10.0.26300"
     assert result["closing"]["missing_fix_lines"] == ["10.0.26300"]
     assert "no fix recorded for Windows build line 10.0.26300" in result["closing"]["text"]
     assert result["closing"]["closable"] is False
+    assert result["closing"]["fix_unknown_without_line"] == 0
+
+
+def test_the_closing_line_counts_the_devices_the_named_fix_does_not_settle() -> None:
+    def unknown(*lines: str) -> dict[str, Any]:
+        return {"state": "fix_unknown", "missing_fix_lines": list(lines)}
+
+    mixed = table.closing([unknown("10.0.26300"), unknown(), unknown("10.0.26100", "10.0.26300")])
+    assert mixed["missing_fix_lines"] == ["10.0.26100", "10.0.26300"]
+    assert mixed["fix_unknown_without_line"] == 1
+    assert "build lines 10.0.26100, 10.0.26300; 1 other device not covered)" in mixed["text"]
+    # No line to name: the generic decision covers every device, so none is counted apart.
+    assert table.closing([unknown(), unknown()])["fix_unknown_without_line"] == 0
 
 
 @pytest.mark.parametrize(
@@ -359,7 +372,7 @@ def test_with_a_fix_the_build_decides_before_an_older_word_of_the_source(
     runs: str, state: str, fixes: dict[str, Any]
 ) -> None:
     row = _row(_table(fixes, runs, _finding("10.0.26300.9974")))
-    assert (row["state"], row["fixed_version"], row["missing_fix_line"]) == (state, F26, None)
+    assert (row["state"], row["fixed_version"], row["missing_fix_lines"]) == (state, F26, [])
 
 
 def test_a_device_only_a_source_reads_is_compared_with_the_fix_of_its_line() -> None:
@@ -371,7 +384,7 @@ def test_a_device_only_a_source_reads_is_compared_with_the_fix_of_its_line() -> 
     known = fold(F25, "fixed")
     assert (known["state"], known["fixed_version"]) == ("fixed", F25)
     unknown = fold("10.0.26300.9974", "fixed")
-    assert (unknown["state"], unknown["missing_fix_line"]) == ("fix_unknown", "10.0.26300")
+    assert (unknown["state"], unknown["missing_fix_lines"]) == ("fix_unknown", ["10.0.26300"])
     assert fold("10.0.26300.9974", "open")["state"] == "exposed"
 
 

@@ -93,7 +93,7 @@ function TipFact({ label, value }: { label: string; value: string | null | undef
 function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
   const { t_i18n, intl } = useFormatter();
   const date = (at: string | null | undefined) => (at ? intl.formatDate(at, { dateStyle: "medium" }) : null);
-  const reason = stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => date(at) ?? at);
+  const reason = stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => date(at) ?? at, (items) => formatList(items, intl.locale));
   const values = reason.values;
   const sources = sourcesByState(row.sources);
   const source = (s: CtemCaseAssetSource) => (
@@ -251,7 +251,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
-  const decision =
+  // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
+  const withoutLine = missingLines.length > 0 ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
+  let decision =
     fixUnknown > 0
       ? missingLines.length > 0
         ? t_i18n(
@@ -264,6 +266,11 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         : notProven > 0
           ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
           : null;
+  if (decision && withoutLine > 0)
+    decision = t_i18n(
+      "{count, plural, one {{decision} # other device stays without a known fix.} other {{decision} # other devices stay without a known fix.}}",
+      { count: withoutLine, decision },
+    );
   return (
     <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={blockers.length === 0 ? "true" : "false"}>
       <p>{t_i18n("What closes this case: {text}", { text })}</p>
@@ -334,7 +341,7 @@ export function CaseAssetsCard({
       ),
     });
   const reasonText = (r: CtemCaseAssetRow): string => {
-    const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
+    const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }), (items) => formatList(items, intl.locale));
     return t_i18n(reason.key, reason.values);
   };
   const line = (r: CtemCaseAssetRow) => assetLine(r, t_i18n("Another product"));

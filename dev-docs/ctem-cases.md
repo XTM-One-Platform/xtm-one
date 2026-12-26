@@ -1986,7 +1986,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   when the device runs a higher build of the same line than the one the finding
   names (`moved_past`), on the table and in the close pass
   (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
-  `missing_fix_line` names the line, and `closing.missing_fix_lines` lists them.
+  `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
+  all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
+  fixes of those lines do not settle.
 - Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
   product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
   Windows releases the organization's devices run (`builds_past_bound`) come
