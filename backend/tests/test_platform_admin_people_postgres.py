@@ -208,6 +208,16 @@ async def test_the_route_sets_a_main_department_and_the_preview_names_it() -> No
         assert (await client.put("/api/v1/insights/departments", json=mapping)).status_code == 200
         again = (await client.get("/api/v1/insights/departments/preview")).json()
         assert again["unassigned_count"] == len(UNASSIGNED) - 1
+        url = "/api/v1/insights/departments/people"
+        first = (await client.get(url, params={"limit": 5, "sort": "department", "direction": "desc"})).json()
+        assert first["total"] == first["total_all"] == again["user_count"]
+        assert [person["department"] for person in first["people"]] == ["Sales"] * 5
+        [moved] = (await client.get(url, params={"source": "main"})).json()["people"]
+        assert (moved["email"], moved["department"], moved["source"]) == ("u34@example.test", "Finance", "main")
+        found = (await client.get(url, params={"search": "U33@", "department": "unassigned"})).json()
+        assert (found["total"], found["people"][0]["department_id"]) == (1, None)
+        last = (await client.get(url, params={"sort": "department", "limit": 1, "offset": first["total"] - 1})).json()
+        assert last["people"][0]["department"] is None
         ghost = {"people": ["ghost@example.test"], "department": "Finance"}
         assert (await client.put("/api/v1/insights/departments/people", json=ghost)).status_code == 422
 

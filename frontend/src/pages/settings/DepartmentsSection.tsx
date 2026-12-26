@@ -44,6 +44,7 @@ import {
   useSaveDepartmentMapping,
 } from "@/hooks/api/useInsightsApi";
 import { useFormatter } from "@/i18n";
+import { DepartmentPeopleCard } from "@/pages/settings/DepartmentPeopleCard";
 import { GROUP_KIND_LABELS } from "@/lib/group-kinds";
 import { cn } from "@/lib/utils";
 import type { DepartmentMapping, DepartmentSource } from "@/types";
@@ -626,19 +627,6 @@ export function DepartmentsSection() {
                   unassigned: preview.data.unassigned_count,
                 })}
               </p>
-              {[...preview.data.departments, { department_id: "unassigned", name: t_i18n("Unassigned"), user_count: preview.data.unassigned_count, users: preview.data.unassigned }]
-                .filter((item) => item.user_count > 0)
-                .map((item) => (
-                  <details key={item.department_id}>
-                    <DisclosureSummary size="block" className="w-fit">
-                      {item.name} ({item.user_count})
-                    </DisclosureSummary>
-                    <p className="mt-1 pl-4 text-default-secondary">
-                      {item.users.map((person) => person.email).join(", ")}
-                      {item.user_count > item.users.length && " ..."}
-                    </p>
-                  </details>
-                ))}
             </div>
           )}
         </div>
@@ -708,6 +696,11 @@ export function DepartmentsSection() {
           </Tip>
         </div>
       </div>
+      {!editing && !!mapping?.departments.length && (
+        <DepartmentPeopleCard
+          departments={mapping.departments.flatMap((department) => (department.id ? [{ id: department.id, name: department.name }] : []))}
+        />
+      )}
     </div>
   );
 }
