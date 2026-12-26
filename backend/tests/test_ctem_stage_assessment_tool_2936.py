@@ -30,6 +30,7 @@ from app.services.builtin_tools.ctem_stage_assessment import (
     STAGE_ASSESSMENT_TOOL,
     build_ctem_stage_assessment_tools,
 )
+from app.services.ctem_scoring import STAGE_KEYS
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
@@ -189,6 +190,20 @@ def test_the_definition_is_a_bounded_read() -> None:
     assert definition.name == STAGE_ASSESSMENT_TOOL and definition.source == "builtin:ctem"
     assert definition.input_schema["properties"]["history"]["maximum"] == tool_mod.MAX_HISTORY
     assert definition.input_schema["required"] == ["stage"]
+
+
+def test_the_definition_names_the_stage_keys_it_accepts() -> None:
+    """#6667: the caller reads the keys before the call, and whose stage remediation is."""
+    (definition,), _ = build_ctem_stage_assessment_tools(user_id="")
+    assert definition.input_schema["properties"]["stage"]["enum"] == list(STAGE_KEYS)
+    assert "remediation is the Mobilization Analyst's stage" in definition.description
+
+
+async def test_an_unknown_stage_is_refused_with_the_keys(world: SimpleNamespace) -> None:
+    """#6667: a model can ignore the enum, and the analyst's name is not an alias of its stage."""
+    answer = await _call(str(world.user.id), stage="mobilization")
+    assert answer == f"stage must be one of: {', '.join(STAGE_KEYS)}."
+    assert world.asked == []
 
 
 def _persona_text(agent: dict[str, Any]) -> str:

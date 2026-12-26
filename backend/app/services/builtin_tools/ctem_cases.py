@@ -5232,7 +5232,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-                    "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
                     "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
@@ -5240,7 +5240,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
                         "description": "Signal paths (OR); none: no signal.",
                     },
-                    "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
+                    "limit": {"type": "integer", "description": "Default 20, max 50."},
                     "offset": {"type": "integer"},
                 },
             },
@@ -5257,11 +5257,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string", "description": "Id or its 8+ char prefix."},
-                    "issues_offset": {
-                        "type": "integer",
-                        "description": "First issue (issues_next_offset).",
-                    },
-                    "issues_limit": {"type": "integer", "description": "Issues a page, 1 to 100 (default 100)."},
+                    "issues_offset": {"type": "integer", "description": "From issues_next_offset."},
+                    "issues_limit": {"type": "integer", "description": "1 to 100 (default 100)."},
                     "issue_fields": {
                         "type": "string",
                         "enum": list(_ISSUE_FIELDS),
@@ -5271,9 +5268,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "integer",
                         "description": "History alone, from this entry (history_next_offset).",
                     },
-                    "history_limit": {"type": "integer", "description": "Entries a page, 1 to 100 (default 20)."},
-                    "history_kind": {"type": "string", "description": "One kind of entry, e.g. applied_change."},
-                    "history_id": {"type": "string", "description": "One entry by its id."},
+                    "history_limit": {"type": "integer", "description": "1 to 100 (default 20)."},
+                    "history_kind": {"type": "string", "description": "E.g. applied_change."},
+                    "history_id": {"type": "string"},
                 },
                 "required": ["case_id"],
             },
