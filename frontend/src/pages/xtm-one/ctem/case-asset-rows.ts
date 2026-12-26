@@ -103,18 +103,6 @@ export function otherProductsByState(row: CtemCaseAssetRow): CtemCaseAssetOtherP
   return [...(row.other_products ?? [])].sort((a, b) => rank(a) - rank(b));
 }
 
-/** What a finding's last date is called. @i18n-keys */
-const LAST_DATE_LABEL = { listed: "Last listed", seen: "Last seen" } as const;
-
-/**
- * The label of a finding's last date (#6632). Once its source stopped listing a finding of the device with no proof of
- * a fix, that date is only when the source last listed it, never when the device was last seen.
- */
-export function lastDateLabel(row: CtemCaseAssetRow, source: CtemCaseAssetSource): string {
-  const all = [...row.sources, ...(row.other_products ?? []).flatMap((o) => o.sources)];
-  return all.some((s) => s.provider === source.provider && s.state === "not_proven") ? LAST_DATE_LABEL.listed : LAST_DATE_LABEL.seen;
-}
-
 /** The finding a "Fix not proven" row rests on (#6632), the case product's first, and the other product it is about. */
 export function unprovenFinding(row: CtemCaseAssetRow): { source: CtemCaseAssetSource; product: string | null } | null {
   if (row.state !== "not_proven") return null;
@@ -224,6 +212,8 @@ export const STATE_REASON = {
   notProvenSilent: "{source} no longer lists it and the device has been silent since {date}: not proven fixed",
   notProvenBack: "{source} no longer lists it, but has not assessed the device since it came back on {date}: not proven fixed",
   notProven: "{source} no longer lists it, but the device sent no newer data: not proven fixed",
+  notAssessed: "{source} has a new record for this device and has not assessed it yet: not proven fixed",
+  notAssessedOther: "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed",
   notProvenOtherSilent: "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed",
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
@@ -299,7 +289,8 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
     case "not_proven": {
       const held = unprovenFinding(row);
       const by = { source: source(held?.source.provider ?? ""), ...(held?.product ? { product: held.product } : {}) };
-      const { returned_at: back, silent_since: silent } = held?.source ?? {};
+      const { returned_at: back, silent_since: silent, not_assessed: replaced } = held?.source ?? {};
+      if (replaced) return { key: held?.product ? STATE_REASON.notAssessedOther : STATE_REASON.notAssessed, values: by };
       if (back) return { key: held?.product ? STATE_REASON.notProvenOtherBack : STATE_REASON.notProvenBack, values: { ...by, date: date(back) } };
       if (silent) return { key: held?.product ? STATE_REASON.notProvenOtherSilent : STATE_REASON.notProvenSilent, values: { ...by, date: date(silent) } };
       return { key: held?.product ? STATE_REASON.notProvenOther : STATE_REASON.notProven, values: by };

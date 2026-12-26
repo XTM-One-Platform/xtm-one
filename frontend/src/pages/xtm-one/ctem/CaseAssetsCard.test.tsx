@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, closingCounts, exposingProduct, lastDateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
@@ -197,9 +197,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
     expect(within(panel).getByText("Last listed")).toBeTruthy();
     expect(within(panel).queryByText("Last seen")).toBeNull();
-    const fixed = row("mac-01", "fixed").sources[0];
-    expect(lastDateLabel({ ...mac, sources: [fixed], other_products: [safari(held)] }, fixed)).toBe("Last listed");
-    expect(lastDateLabel(row("ok-01", "fixed"), fixed)).toBe("Last seen");
+  });
+
+  it("says the source has not assessed the new record of a device it enrolled again", () => {
+    const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
+    const mac = row("mac-01", "not_proven", { sources: [old] });
+    const by = { source: "Microsoft Defender XDR" };
+    expect(stateReason(mac, provider)).toEqual({ key: "{source} has a new record for this device and has not assessed it yet: not proven fixed", values: by });
+    const other = { product: "Safari", sources: [old], installed_version: null, fixed_version: null, state: "not_proven" as const };
+    expect(stateReason({ ...mac, sources: [], other_products: [other] }, provider)).toEqual({
+      key: "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed",
+      values: { ...by, product: "Safari" },
+    });
+  });
+
+  it("shows a last listing under its own label, only while no last contact is known", () => {
+    draw(table([row("mac-01", "exposed"), row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    const listed = screen.getAllByTestId("ctem-case-asset-last-listed");
+    expect(listed).toHaveLength(1);
+    expect(listed[0].textContent).toContain("Last listed");
   });
 
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {

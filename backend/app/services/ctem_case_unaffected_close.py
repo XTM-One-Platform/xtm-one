@@ -139,6 +139,11 @@ def member_verdict(
     if status == "fixed":
         line = f"{name}: not affected, on the fix; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(row.get("products_read_at")))
+    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it.
+    settled = row.get("settled_by_current")
+    if settled and status != "below_fixed":
+        line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
+        return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
@@ -352,7 +357,13 @@ async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> lis
         return []
     answer = await versions.assets_for_case(db, case, [{"assets": names, "open": True}])
     rows = answer.get("assets") or []
-    await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rows)
+    await case_assets.resolve_named_rows(
+        db,
+        getattr(case, "organization_id", None),
+        rows,
+        # #6688: resolved as the case page resolves them (#5987), so both judge the same device.
+        device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
+    )
     case_assets.mark_inventory_rows(rows)
     # #6264: a member whose own signal reports a running version is never set apart.
     versions.set_apart_unaffected(answer, versions.signal_versions_of(signals))
@@ -417,16 +428,23 @@ def fold_sightings(
     return out
 
 
-async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[Any]) -> dict[str, str]:
+async def _open_at_source(
+    db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = ()
+) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]]]:
     """#6302: per asset key, the source whose finding behind a case signal is still open there.
 
     The finding a signal came from (``source_provider``, ``source_external_id``) is read in the exposure
     findings store; an open one means the source reports the vulnerability on that device today.
+
+    #6688: one on a replaced EDR record says what the current record makes of it, the rule of the case's table
+    (``exposure_replaced_records``). The second answer is the assets whose every finding it settles, with the source
+    and the date of its evidence.
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
     from app.services.exposure_findings import of_signals
+    from app.services.exposure_replaced_records import current_findings
 
     by_pair: dict[tuple[str, str], list[Any]] = {}
     for signal in signals:
@@ -435,22 +453,25 @@ async def _open_at_source(db: AsyncSession, organization_id: Any, signals: list[
         if provider and external:
             by_pair.setdefault((provider, external), []).append(signal)
     if not by_pair or organization_id is None:
-        return {}
-    rows = (
-        await db.execute(
-            select(func.lower(F.source_provider), F.external_id, F.source_provider).where(
-                F.organization_id == organization_id,
-                F.state == "open",
-                *of_signals(by_pair),
-            )
-        )
-    ).all()
+        return {}, {}
+    found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
+    rows = list(found.scalars().all())
     out: dict[str, str] = {}
-    for provider, external, shown in rows:
-        for signal in by_pair.get((str(provider), str(external)), ()):
-            for name in case_signal_asset_names(signal):
-                out.setdefault(asset_key(name), str(shown or provider))
-    return out
+    settled: dict[str, tuple[str, datetime | None]] = {}
+    unsettled: set[str] = set()
+    for row, now in zip(rows, await current_findings(db, organization_id, rows, products), strict=True):
+        provider = str(row.source_provider or "")
+        for signal in by_pair.get((provider.lower(), str(row.external_id)), ()):
+            for name in map(asset_key, case_signal_asset_names(signal)):
+                if now.open:
+                    out.setdefault(name, provider)
+                if now.judgement is None or not now.judgement.settled:
+                    unsettled.add(name)
+                    continue
+                at = now.judgement.at
+                known = settled.get(name, (provider, at))[1]
+                settled[name] = (provider, min(known, at) if known and at else None)
+    return out, {name: why for name, why in settled.items() if name not in unsettled}
 
 
 def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -479,6 +500,7 @@ async def decide_case(
 ) -> list[Verdict]:
     """The verdict of every member of a patch case (one per affected-asset row)."""
     from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_versions import patch_products
 
     rows = await read_case_rows(db, case, signals)
     ids = [str(r["asset_id"]) for r in rows if r.get("asset_id")]
@@ -486,7 +508,9 @@ async def decide_case(
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals))
-    rows = fold_open_at_source(rows, await _open_at_source(db, getattr(case, "organization_id", None), signals))
+    open_at, settled = await _open_at_source(db, getattr(case, "organization_id", None), signals, patch_products(case))
+    rows = fold_open_at_source(rows, open_at)
+    rows = [{**r, "settled_by_current": settled.get(asset_key(r.get("name")))} for r in rows]
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()
