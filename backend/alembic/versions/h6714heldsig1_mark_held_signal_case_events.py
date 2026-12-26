@@ -14,7 +14,7 @@ Downgrade: nothing to write back, the previous release does not read the ``to``
 of a ``signal`` event.
 
 Revision ID: h6714heldsig1
-Revises: c6669maindept1
+Revises: s6685settled1
 Create Date: 2026-12-26 12:00:00.000000
 """
 
@@ -28,7 +28,7 @@ from app.core.migration_ddl import set_lock_timeout
 revision: str = "h6714heldsig1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "c6669maindept1"
+down_revision: str | Sequence[str] | None = "s6685settled1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

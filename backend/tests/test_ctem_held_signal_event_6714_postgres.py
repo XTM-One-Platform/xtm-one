@@ -34,6 +34,7 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 HELD = {
     "passive sighting, no new fact: case kept resolved (#5618)": rules.SIGNAL_HELD_CLOSED,
     "settled below the relevance bar, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
+    "closed as not relevant on the same devices, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
     decided.SIGHTING_NOTE: rules.SIGNAL_HELD_CLOSED,
     accepted.SIGHTING_NOTE: rules.SIGNAL_HELD_ACCEPTED,
     accepted.MEMBER_SIGHTING_NOTE: rules.SIGNAL_HELD_ACCEPTED,
