@@ -69,7 +69,8 @@ class _Faults:
 
     ``plan[method]`` is consumed one entry per request of that method: an HTTP
     status, ``"drop"`` (the connection is cut with no answer), ``"break"`` (cut
-    after the response started), ``"hang"`` (never answered) or ``None``.
+    after the response started), ``"page"`` (a web page, not an MCP answer),
+    ``"hang"`` (never answered) or ``None``.
     """
 
     def __init__(self, app: Any) -> None:
@@ -100,6 +101,10 @@ class _Faults:
             await send({"type": "http.response.start", "status": 200, "headers": headers})
             await send({"type": "http.response.body", "body": b": working\n\n", "more_body": True})
             send.__self__.transport.abort()
+        elif fault == "page":
+            headers = [(b"content-type", b"text/html")]
+            await send({"type": "http.response.start", "status": 200, "headers": headers})
+            await send({"type": "http.response.body", "body": b"<html>Sign in</html>"})
         elif fault == "hang":
             self.waiting.set()
             await receive()  # until the client hangs up
@@ -245,6 +250,15 @@ async def test_a_response_that_breaks_off_ends_the_call_at_once():
     async with _serve("streamable_http") as server, _run(transport="streamable_http", url=server.url) as manager:
         server.faults.plan["tools/call"] = ["break"]
         _assert_lost(await _call(manager), "the server ended its response without answering")
+        assert (await _call(manager)).content == "echo: hi"
+        assert server.faults.count("tools/call") == 2
+
+
+async def test_an_answer_that_is_not_mcp_ends_the_call_at_once():
+    """A proxy's sign-in page, for example: the call used to wait for its whole timeout."""
+    async with _serve("streamable_http") as server, _run(transport="streamable_http", url=server.url) as manager:
+        server.faults.plan["tools/call"] = ["page"]
+        _assert_lost(await _call(manager), "content type 'text/html', which is not an MCP answer")
         assert (await _call(manager)).content == "echo: hi"
         assert server.faults.count("tools/call") == 2
 
