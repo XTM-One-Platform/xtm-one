@@ -21,6 +21,7 @@ import pytest
 
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_version_match as match
+from app.services import ctem_version_missing as version_missing
 
 CASE_ID = uuid.UUID("00000000-0000-4000-8000-000000005903")
 
@@ -34,10 +35,19 @@ UNKNOWN_MEMBER = SimpleNamespace(
     version_outcomes=[{"version": "9.9", "outcome": "unknown"}],
 )
 
-INVENTORY = {"versions": [{"version": "17.1.2", "asset_count": 3, "sources": ["intune"]}]}
-UNKNOWN_INVENTORY = {"versions": [{"version": "unknown", "asset_count": 3, "sources": ["intune"]}]}
-VALIDATION_ONLY = {"versions": [{"version": "17.1.2", "asset_count": 1, "sources": [match.VALIDATION_SOURCE]}]}
-SIGNAL_ONLY = {"versions": [{"version": "17.1.2", "asset_count": 1, "sources": ["signal"]}]}
+
+def _answer(version: str, source: str) -> dict[str, Any]:
+    """An inventory answer read with its devices (#6705)."""
+    return {
+        "versions": [{"version": version, "asset_count": 1, "sources": [source]}],
+        "devices": {"asset-1": {"versions": [version], "sources": [source]}},
+    }
+
+
+INVENTORY = _answer("17.1.2", "intune")
+UNKNOWN_INVENTORY = _answer("unknown", "intune")
+VALIDATION_ONLY = _answer("17.1.2", match.VALIDATION_SOURCE)
+SIGNAL_ONLY = _answer("17.1.2", "signal")
 
 
 @pytest.fixture(autouse=True)
@@ -79,19 +89,22 @@ class _Db:
 
 def _row(members: list[Any], *, kind: str = "upgrade", case_id: uuid.UUID = CASE_ID) -> dict[str, Any]:
     """The list row's two fields, computed as ``ctem_cases_view.summary`` computes them."""
-    unverified = match.unverified_reason(members, None)
+    marks = version_missing.marks_of(members, members)
     return {
         "id": str(case_id),
         "remediation_kind": kind,
-        "version_unverified": unverified is not None,
-        "version_unverified_reason": unverified,
+        **match.verdict(marks),
+        **({version_missing.MARKS: marks} if marks["marks"] else {}),
     }
 
 
 def _case_read(row: dict[str, Any], running: dict[str, Any] | None) -> dict[str, Any]:
     """What ``get_ctem_case`` and the case page answer for the same row (#4827)."""
     body = copy.deepcopy(row)
-    match.reconcile_unverified(body, running)
+    state = body.pop(version_missing.MARKS, None)
+    if state:
+        version_missing.clear(state, None, version_missing.inventory_versions(running))
+        body.update(match.verdict(state))
     return body
 
 

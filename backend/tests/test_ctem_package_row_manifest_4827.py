@@ -15,6 +15,7 @@ from typing import Any
 
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as match
+from app.services import ctem_version_missing as version_missing
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 from app.services.inventory.connectors import code
@@ -164,25 +165,37 @@ def test_an_upgraded_manifest_resolves_the_case_on_the_new_read() -> None:
 
 
 def _signal(installed: str = "") -> SimpleNamespace:
-    return SimpleNamespace(source="signal", cve="CVE-2026-0001", installed_version=installed)
+    return SimpleNamespace(source="signal", cve="CVE-2026-0001", installed_version=installed, assets=("acme/mono",))
+
+
+def _reason(running: dict[str, Any] | None, *members: Any) -> str | None:
+    """The marker's reason once the inventory answer *running* is read, the repository being the asset ``repo-1``."""
+    marks = version_missing.marks_of(members, members)
+    names = {"assets": {"acme/mono": "repo-1"}}
+    version_missing.clear(marks, {"names": names}, version_missing.inventory_versions(running))
+    reason = match.verdict(marks)["version_unverified_reason"]
+    return str(reason) if reason else None
+
+
+def _inventory(version: str, source: str = "github") -> dict[str, Any]:
+    return {"devices": {"repo-1": {"versions": [version], "sources": [source]}}}
 
 
 def test_inventory_running_versions_clear_no_running_version_reported() -> None:
     """(b) no signal installed_version, but the inventory reads a parsed version: not "not reported"."""
-    running = {"versions": [{"version": "46.0.7", "asset_count": 1, "sources": ["github"]}]}
     assert match.unverified_reason([_signal()]) == match.UNVERIFIED_NOT_REPORTED
-    assert match.unverified_reason([_signal()], running=running) is None
-    row = {"version_unverified": True, "version_unverified_reason": match.UNVERIFIED_NOT_REPORTED}
-    match.reconcile_unverified(row, running)
-    assert row == {"version_unverified": False, "version_unverified_reason": None}
+    assert _reason(_inventory("46.0.7"), _signal()) is None
 
 
 def test_unparsed_or_non_inventory_versions_keep_the_marker() -> None:
-    unknown = {"versions": [{"version": "unknown", "asset_count": 1, "sources": ["github"]}]}
-    signal_only = {"versions": [{"version": "46.0.7", "asset_count": 1, "sources": ["signal"]}]}
-    assert match.unverified_reason([_signal()], running=unknown) == match.UNVERIFIED_NOT_REPORTED
-    assert match.unverified_reason([_signal()], running=signal_only) == match.UNVERIFIED_NOT_REPORTED
+    assert _reason(_inventory("unknown"), _signal()) == match.UNVERIFIED_NOT_REPORTED
+    assert _reason(_inventory("46.0.7", "signal"), _signal()) == match.UNVERIFIED_NOT_REPORTED
     # "Not known" outcomes are unchanged by the inventory.
-    not_known = {"version_unverified": True, "version_unverified_reason": f"{match.UNVERIFIED_NOT_KNOWN} 17.1"}
-    match.reconcile_unverified(not_known, {"versions": [{"version": "17.1", "sources": ["github"]}]})
-    assert not_known["version_unverified"] is True
+    unplaced = SimpleNamespace(
+        source="opencti",
+        cve="CVE-2026-0001",
+        installed_version="17.1",
+        version_outcomes=[{"version": "17.1", "outcome": "unknown"}],
+        assets=("acme/mono",),
+    )
+    assert _reason(_inventory("17.1"), unplaced) == f"{match.UNVERIFIED_NOT_KNOWN} 17.1"

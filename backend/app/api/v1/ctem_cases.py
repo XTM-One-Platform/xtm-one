@@ -55,6 +55,7 @@ from app.services import ctem_loop_measures as measures
 from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
 from app.services import ctem_version_match as version_match
+from app.services import ctem_version_missing as version_missing
 from app.services.ctem_case_chat import CaseChatTarget
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
@@ -237,6 +238,9 @@ async def visible_case(
     version_history.with_asset_count(rendered, events)
     # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
     await ticketing.person_ticket_links(db, [rendered])
+    if not read_only and not for_update:
+        # #6705: what a change answers says the same as the case page, which reconciles its own body.
+        await version_match.reconcile_rows_unverified(db, [rendered])
     return found, rendered
 
 
@@ -425,6 +429,8 @@ async def list_ctem_cases(
             # #6247: the inventory's primary asset links could not be read for this view: the row's
             # primary assets are unknown, never "none".
             row["primary_assets_unread"] = bool(view.primary_assets_unread)
+    # #6705: the machines the open evidence requests ask the version of, from the same history.
+    version_missing.with_requests(rows, history)
     # #5903: the inventory's running versions clear "no running version reported", as the case read does.
     # #6247: shared per case version across requests, off this session, within a budget; a row not read says so.
     async with view_of.timed("versions"):
@@ -1540,8 +1546,8 @@ async def get_ctem_case(
     from app.services.ctem_case_asset_table import with_head_counts
 
     with_head_counts(body)
-    # #4827: the inventory's running versions clear "no running version reported" on the same read.
-    version_match.reconcile_unverified(body, body.get("running_versions"))
+    # #4827, #6705: the inventory's and the findings' versions clear their devices, by the list's own function.
+    await version_match.reconcile_rows_unverified(db, [body], budget=version_match.CASE_READ_BUDGET_SECONDS)
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
     # The detection rules the detection desk drafted, from the whole history (#5194): the case page
