@@ -13,17 +13,19 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_accepted_device as accepted
+from app.services import ctem_accepted_risks as accepted
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
+from app.services.ctem_accepted_risk_fill import fill_cases
 from app.services.ctem_decision_devices import COVERED_KIND
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -66,6 +68,8 @@ async def _accept(
         row = member or world.signal(*hosts, kev=kev, cve=cve)
         row.case_id, row.state = case.id, "case_opened"
         session.add(row)
+        await session.flush()
+        await fill_cases(session, now=NOW)
         await session.commit()
         return case.id
 
@@ -251,6 +255,8 @@ async def test_a_later_sighting_does_not_widen_the_decision(world: Any, close: A
         held = await session.get(CtemSignal, member.id)
         assert held is not None
         held.case_id, held.state = case, "case_opened"
+        await session.execute(delete(CtemAcceptedRisk))
+        await fill_cases(session, now=NOW)
         await session.commit()
     for host in ("lap-b", "lap-c"):
         again = await record(host)

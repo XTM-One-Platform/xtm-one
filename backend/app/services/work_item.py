@@ -6432,6 +6432,7 @@ async def answer_work_item(
     writer: CompanyManagedWriter,
     in_conversation: dict[str, str] | None = None,
     accepted_until: datetime | None = None,
+    no_end_date: bool = False,
     from_card: bool = False,
     held_since: datetime | None = None,
 ) -> dict | None:
@@ -6543,6 +6544,7 @@ async def answer_work_item(
                 check_acceptance,
                 gate_key,
                 option_acceptance,
+                option_has_no_end,
                 proposed_reason,
             )
 
@@ -6550,9 +6552,11 @@ async def answer_work_item(
             # on the ctem.accept_risk gate the option carries what the person did not type (#5298); on the
             # remediation decision, a channel that asks neither (or a free-text accept) carries them too (#5483).
             accept_gate = (gate_key(item.correlation_key) or ("", ""))[0]
+            # #6744: a person says an accepted risk has no end date, or chooses the option that says it.
+            no_end_date = accepted_until is None and (no_end_date or option_has_no_end(chosen))
             accept_reason, accepted_until = option_acceptance(
                 accept_gate,
-                chosen or {"key": ""},
+                {**(chosen or {"key": ""}), **({"accepted_until": "none"} if no_end_date else {})},
                 text=words,
                 accepted_until=accepted_until,
                 now=now,
@@ -6562,7 +6566,7 @@ async def answer_work_item(
                 # The reason the card proposed, never the option's effect (#5939).
                 proposed=proposed_reason(accept_gate, ask, chosen),
             )
-            check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until)
+            check_acceptance(by=uid, reason=accept_reason, accepted_until=accepted_until, no_end_date=no_end_date)
         answered_at = held_since or now
         answer: dict[str, Any] = {"answered_at": answered_at.isoformat()}
         if ask.get("question") or item.blocked_reason:
@@ -6581,6 +6585,8 @@ async def answer_work_item(
             answer["text"] = words
         if accepting and accepted_until is not None:
             answer["accepted_until"] = accepted_until.isoformat()
+        elif accepting and no_end_date:
+            answer["no_end_date"] = True
         if answered_by:
             answer["answered_by"] = answered_by
         if acting_as:
@@ -6911,6 +6917,7 @@ async def answer_work_item(
                     now=now,
                     reason=accept_reason if accepting else None,
                     accepted_until=accepted_until if accepting else None,
+                    no_end_date=accepting and no_end_date,
                     from_card=accepting,
                     pending=case_events,
                     text=words or None,

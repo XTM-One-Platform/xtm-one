@@ -40,7 +40,7 @@ class _Db:
 
     async def execute(self, _query: object) -> SimpleNamespace:
         # A close reads the case's open items and timers (#2494): none in this fake session.
-        return SimpleNamespace(scalars=lambda: [])
+        return SimpleNamespace(scalars=lambda: [], all=lambda: [])
 
 
 def _case(**kw) -> CtemCase:

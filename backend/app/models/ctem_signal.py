@@ -94,6 +94,12 @@ CASE_HOLD_WHERE = (
     f" AND (decision ->> '{HOLD_RULE_KEY}') IS NULL)"
 )
 
+#: #6744: the rows of ``ix_ctem_signals_accepted_hold``: the signals an accepted risk holds.
+ACCEPTED_HOLD_WHERE = (
+    "(state = 'watchlist' AND (decision ->> 'reason_code')"
+    " IN ('accepted_risk', 'accepted_same_devices', 'accepted_no_new_fact'))"
+)
+
 
 class CtemSignal(Base):
     __tablename__ = "ctem_signals"
@@ -142,6 +148,13 @@ class CtemSignal(Base):
             "ix_ctem_signals_case_hold",
             text("coalesce(gate_attempted_at, updated_at)"),
             postgresql_where=text(CASE_HOLD_WHERE),
+        ),
+        # #6744: what the accepted risks hold: read again when one ends, and counted on its page.
+        Index(
+            "ix_ctem_signals_accepted_hold",
+            "organization_id",
+            text("coalesce(gate_attempted_at, updated_at)"),
+            postgresql_where=text(ACCEPTED_HOLD_WHERE),
         ),
     )
 

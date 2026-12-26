@@ -27,6 +27,7 @@ import json
 import re
 import uuid
 import weakref
+from collections.abc import Mapping
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -648,20 +649,6 @@ class PolicyExclusion(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
-class AcceptedRisk(BaseModel):
-    """A risk the organization accepts until a date, with the person who owns the decision."""
-
-    model_config = _Strict
-
-    #: What is accepted: a CVE id, a product, a finding title.
-    subject: str = Field(min_length=1, max_length=300)
-    #: Where: an asset or asset group name (empty: everywhere).
-    scope: str = Field(default="", max_length=200)
-    owner: str = Field(min_length=1, max_length=200)
-    expires_on: date
-    reason: str = Field(default="", max_length=1000)
-
-
 class SeveritySla(BaseModel):
     """Hours to fix a CTEM case of each severity (#847): P1 a day, P2 three days, P3 thirty days."""
 
@@ -696,7 +683,6 @@ class PrioritizationPolicy(BaseModel):
     #: Keep only findings on assets linked to a primary asset of at least this criticality (empty: any).
     min_primary_asset_criticality: Literal["", "low", "medium", "high", "critical"] = ""
     exclusions: list[PolicyExclusion] = Field(default_factory=list, max_length=200)
-    accepted_risks: list[AcceptedRisk] = Field(default_factory=list, max_length=500)
     #: CTEM scope gate (#847): a confirmed signal opens a case when its subject's criticality (assets,
     #: primary assets, risk scenarios) is at least this; below, it goes to the watchlist.
     scope_min_criticality: Literal["low", "medium", "high", "critical"] = "high"
@@ -734,6 +720,7 @@ class PrioritizationPolicy(BaseModel):
 
         ``forbidden_gate_options`` (#2976) was withdrawn: every CTEM gate option is
         the agent's call, guided by its instructions, never refused by a setting.
+        ``accepted_risks`` (#6744) moved to the ledger (``services/ctem_accepted_risks.py``).
         """
         if isinstance(data, dict) and any(k in data for k in _WITHDRAWN_POLICY_KEYS):
             return {k: v for k, v in data.items() if k not in _WITHDRAWN_POLICY_KEYS}
@@ -741,7 +728,18 @@ class PrioritizationPolicy(BaseModel):
 
 
 #: Prioritization policy keys a stored profile may still carry, read and ignored.
-_WITHDRAWN_POLICY_KEYS: frozenset[str] = frozenset({"forbidden_gate_options"})
+_WITHDRAWN_POLICY_KEYS: frozenset[str] = frozenset({"forbidden_gate_options", "accepted_risks"})
+#: The answer to a save that still sends accepted risks (#6744): dropped in silence they would be lost.
+ACCEPTED_RISKS_MOVED = (
+    "accepted risks have moved out of the exposure policy, to the accepted risks of CTEM > Cases: reload the page."
+    " Nothing was saved."
+)
+
+
+def sends_accepted_risks(values: Mapping[str, Any]) -> bool:
+    """Whether a save of *values* carries accepted risks in its policy, as a page opened before #6744 does (pure)."""
+    policy = values.get("prioritization_policy")
+    return isinstance(policy, Mapping) and bool(policy.get("accepted_risks"))
 
 
 #: The values the settings page proposes for a first policy (never applied unless saved).
@@ -2436,13 +2434,13 @@ def exposure_counts(profile: OrganizationProfile, asset_counts: dict[str, int] |
     rules = sum(
         1
         for name in PrioritizationPolicy.model_fields
-        if name not in ("exclusions", "accepted_risks") and getattr(policy, name) != getattr(defaults, name)
+        if name != "exclusions" and getattr(policy, name) != getattr(defaults, name)
     )
     lists = asset_counts or {}
     return {
         "assets_exposure": lists.get("assets_exposure", len(profile.assets_exposure)),
         "asset_groups": lists.get("asset_groups", len(profile.asset_groups)),
-        "prioritization_policy": rules + len(policy.exclusions) + len(policy.accepted_risks),
+        "prioritization_policy": rules + len(policy.exclusions),
         "enterprise_knowledge": len(profile.enterprise_knowledge),
     }
 

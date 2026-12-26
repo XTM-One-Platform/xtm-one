@@ -493,6 +493,29 @@ def _agents_with_no_carrier(request: pytest.FixtureRequest, monkeypatch: pytest.
 
 
 @pytest.fixture(autouse=True)
+def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The accepted-risk ledger is empty in the unit suite (#6744), and a case writes nothing in it.
+
+    The scope gate, the case hold and every case change ask it, and a unit test runs on a fake session. Tests marked
+    ``integration`` read and write the real table.
+    """
+    if request.node.get_closest_marker("integration") is not None:
+        return
+    from app.services import ctem_accepted_risks as ledger
+
+    async def nothing(*_args: object, **_kwargs: object) -> tuple[()]:
+        return ()
+
+    async def none(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(ledger, "entries_in_force", nothing)
+    monkeypatch.setattr(ledger, "fill_owed", none)
+    monkeypatch.setattr(ledger, "entry_of_case", none)
+    monkeypatch.setattr(ledger, "accept_case", none)
+
+
+@pytest.fixture(autouse=True)
 def _no_leaked_loop_watchdogs():
     """Guarantee no watchdog sampler thread outlives the test that started it."""
     yield

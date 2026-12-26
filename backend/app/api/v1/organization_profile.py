@@ -466,6 +466,8 @@ async def save_organization_context(
 ) -> OrganizationContextResponse:
     """Save *body.profile* in place (administrators); 422 names the bad field, 409 a stale ``revision``."""
     submitted = dict(body.profile or {})
+    if org_context.sends_accepted_risks(submitted):
+        raise HTTPException(status_code=409, detail=org_context.ACCEPTED_RISKS_MOVED)
     # #1383: the reference exchange rates are set by API or by an agent, not by the
     # settings form; #1432: the form sends the shipped products (an empty list clears
     # them), and a client that leaves the key out keeps the stored ones.

@@ -55,7 +55,7 @@ SIGNAL_HELD_CLOSED = "held_closed"
 SIGNAL_HELD_ACCEPTED = "held_accepted"
 #: Every ``to`` of a ``signal`` event that is no join: a new hold value goes here, so no reader counts it (#6729).
 SIGNAL_HELD: tuple[str, ...] = (SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED)
-#: Accepted risk lasts at most this long without a policy saying otherwise.
+#: How long an accepted risk lasts when the person named no date; a later date, or none, is theirs to give (#6744).
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
 ONLY_A_PERSON_ACCEPTS = "only a person accepts risk"
@@ -554,6 +554,27 @@ def group_issues(all_issues: Iterable[SourceIssue]) -> Grouping:
     return out
 
 
+@dataclass(frozen=True)
+class AcceptedFlaws:
+    """What the ledger entry of an accepted case covers of the source issues (#6726, #6744).
+
+    *cves*: upper case, each with the folded asset names it is accepted on, ``None`` for everywhere. *members*: the ids
+    of the issues it was accepted on. An asset under another name goes to the scope gate, which reads the inventory.
+    """
+
+    cves: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
+    members: frozenset[str] = frozenset()
+
+    def covers(self, issue: SourceIssue) -> bool:
+        if issue.member_id in self.members:
+            return True
+        cve = (issue.cve or "").strip().upper()
+        if cve not in self.cves:
+            return False
+        places = self.cves[cve]
+        return places is None or {" ".join(a.split()).casefold() for a in issue.assets} <= places
+
+
 @dataclass
 class CaseSnapshot:
     """What recompute reads of an existing case: its keys, state and members (id -> open)."""
@@ -575,6 +596,8 @@ class CaseSnapshot:
     #: Every version of the case's product the asset inventory shows running (#2047), ``None`` when not read or
     #: when no asset runs it. An issue whose known fixed version is at or below all of them leaves the case.
     running_versions: tuple[str, ...] | None = None
+    #: The flaws the case's valid acceptance covers (#6726), ``None`` for a case that is not an accepted risk.
+    accepted: AcceptedFlaws | None = None
 
 
 @dataclass
@@ -598,6 +621,8 @@ class CasePlan:
     #: Members of ``resolve`` (or seen members not added) settled because their fix is below every running
     #: version (#2047): their ``issue_closed`` event carries :data:`FIXED_BELOW_RUNNING`.
     settled: list[str] = field(default_factory=list)
+    #: Open issues on a key of an accepted case that its acceptance does not cover (#6726): never added to it.
+    leave: list[str] = field(default_factory=list)
 
 
 def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bool:
@@ -704,6 +729,12 @@ def _holder_of(key: str, members: list[SourceIssue], cases: list[CaseSnapshot]) 
     return best
 
 
+def _of_fix(key: str, case: CaseSnapshot) -> bool:
+    """Whether *case* holds *key*, another target of its upgrade product, or another spelling of it (#6726)."""
+    prefix = _upgrade_prefix(key)
+    return any(k == key or (prefix and k.startswith(prefix)) or same_product_key(key, k) for k in case.keys)
+
+
 def _running_of_product(key: str, cases: list[CaseSnapshot]) -> tuple[str, ...] | None:
     """The running versions read on an existing case of the same upgrade product as *key*, else ``None``."""
     prefix = _upgrade_prefix(key)
@@ -728,6 +759,9 @@ def plan_recompute(
     user may see it, so a narrower view never closes or shrinks a case.
     Pinned issues (a manual split or a manual case) stay in their case and are
     taken out of the automatic groups.
+
+    #6726: on a key an accepted case holds, the flaws its acceptance covers go to it and the others to the
+    open case of the key, or to a new one through the scope gate, whatever the order of *cases*.
     """
     cases = list(cases)
     issues = list(issues)
@@ -751,17 +785,37 @@ def plan_recompute(
     plans: list[CasePlan] = []
     taken_keys: dict[str, list[str]] = {}
     retarget: dict[str, Remediation] = {}
+    leaves: dict[str, set[str]] = {}
     for key, members in grouping.groups.items():
+        # #6726: an acceptance keeps the flaws it covers; the others go on as if its case did not hold the key.
+        accepting = [c for c in cases if c.accepted is not None and _of_fix(key, c)]
+        rest: list[SourceIssue] = []
+        for member in members:
+            holder = next((c for c in accepting if c.accepted is not None and c.accepted.covers(member)), None)
+            if holder is None:
+                rest.append(member)
+            else:
+                seen_open[holder.id].add(member.member_id)
+            for case in accepting:
+                if case.accepted is not None and not case.accepted.covers(member):
+                    leaves.setdefault(case.id, set()).add(member.member_id)
+        asking = [c for c in cases if c.accepted is None] if rest else cases
         owner = key_owner.get(key)
+        if accepting:
+            holding = [c for c in asking if key in c.keys]
+            owner = next((c for c in holding if c.state in OPEN_STATES), next(iter(holding), None))
         if owner is None:
-            owner = _holder_of(key, members, cases)
+            owner = _holder_of(key, rest or members, asking)
             if owner is not None:
                 key_owner[key] = owner
                 taken_keys.setdefault(owner.id, []).append(key)
                 retarget[owner.id] = grouping.remediations[key]
+        if not rest:
+            continue
+        members = rest
         if owner is None:
             # The same fix of the same product under another spelling joins its open case (#2037).
-            owner = _alias_owner(key, cases)
+            owner = _alias_owner(key, asking)
             if owner is not None:
                 key_owner[key] = owner
                 taken_keys.setdefault(owner.id, []).append(key)
@@ -785,6 +839,7 @@ def plan_recompute(
     by_member = {i.member_id: i for i in issues}
     for case in cases:
         plan = CasePlan(case_id=case.id, remediation=retarget.get(case.id), add_keys=taken_keys.get(case.id, []))
+        plan.leave = sorted(leaves.get(case.id, set()) - seen_open[case.id])
         # #2047: an issue whose known fix is at or below every running version leaves the active issues
         # (kept in history); an unknown fix or an unknown running version keeps it, to validate.
         settled = {
@@ -940,7 +995,7 @@ def check_transition(
     evidence: str | None = None,
     accepted_until: datetime | None = None,
     now: datetime,
-    max_acceptance: timedelta = DEFAULT_MAX_ACCEPTANCE,
+    no_end_date: bool = False,
     validation_plan: bool = False,
     validations: Iterable[dict[str, Any]] | None = None,
     resolution_kind: str | None = None,
@@ -979,6 +1034,7 @@ def check_transition(
     ``ctem_not_relevant_close.held`` gives (#6415, #6646): the newest scoping is proven affected or not settled
     below the bar, or a check proved the exposure, and no person decided this close; a person's own close stays
     allowed.
+    *no_end_date* (#6744): the person said the accepted risk has none; never a default.
     The same answered accept edits the reason and the review date of a case already in
     ``accepted_risk`` (``accepted_risk`` to ``accepted_risk``, #5966); any other move to the current state
     is refused.
@@ -1041,15 +1097,10 @@ def check_transition(
             raise CaseRuleError("accepting risk needs an owner")
         if not reason:
             raise CaseRuleError("accepting risk needs a reason")
-        if accepted_until is None:
-            raise CaseRuleError("accepting risk needs an expiry date")
-        if accepted_until <= now:
+        if accepted_until is None and not no_end_date:
+            raise CaseRuleError("accepting risk needs an expiry date, or a person saying that it has none")
+        if accepted_until is not None and accepted_until <= now:
             raise CaseRuleError("the expiry date must be in the future")
-        if accepted_until.date() > (as_utc(now) + max_acceptance).date():
-            # The limit is a calendar day (UTC), its end included: the dialogs
-            # send the end of the picked day, so the default (today + 90) stays
-            # valid at any hour (#2490).
-            raise CaseRuleError(f"the expiry date is at most {max_acceptance.days} days away")
     if (
         target in OPEN_STATES
         and current in ("resolved", "accepted_risk", "mitigated_watching")

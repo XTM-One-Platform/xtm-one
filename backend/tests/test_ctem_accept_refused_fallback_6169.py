@@ -105,10 +105,10 @@ def test_an_evidence_request_carries_an_accept_and_other_keys_do_not() -> None:
 async def test_an_answered_evidence_accept_gives_the_person_their_words_and_a_review_date() -> None:
     case = _case()
     item, decision = _decision(f"ctem:evidence:{case.id}")
-    person, reason, until, found = await answer.answered_acceptance(
+    reason, until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and reason == WORDS and found is item
+    assert str(accepted.by) == PERSON and reason == WORDS and accepted.item == item.id
     assert until == datetime(2026, 12, 18, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
 
 
@@ -146,10 +146,10 @@ async def test_a_misspelled_accept_on_a_remediation_decision_is_applied_since_62
     """#6279: the agent read "we acept the risk" as an accept; the guard checks provenance, not the spelling."""
     case = _case()
     item, decision = _decision(f"ctem:remediation:{case.id}", text="we acept the risk")
-    person, reason, _until, found = await answer.answered_acceptance(
+    reason, _until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and reason == "we acept the risk" and found is item
+    assert str(accepted.by) == PERSON and reason == "we acept the risk" and accepted.item == item.id
 
 
 # 3. The Gate answered prompt's fallback -----------------------------------------------------------------------

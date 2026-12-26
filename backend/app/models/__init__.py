@@ -41,6 +41,7 @@ import app.models.chat_artifact_share
 import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share
+import app.models.ctem_accepted_risk
 import app.models.ctem_added_source
 import app.models.ctem_case
 import app.models.ctem_crypto_inventory

@@ -36,6 +36,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.utils import format_exception_message
@@ -101,13 +102,22 @@ async def _paused() -> bool:
 async def _case_expiry(_deadline: float) -> None:
     """#11545: an accepted risk past its expiry returns to needs attention."""
     from app.core.database import async_session
+    from app.services import ctem_accepted_risk_fill, ctem_accepted_risks
     from app.services.ctem_cases_store import expire_acceptances
 
     async with async_session() as db:
         expired = await expire_acceptances(db)
-        if expired:
+        # #6744: the ledger follows, then takes the acceptances it does not hold yet, a few a cycle.
+        settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
+        moved = await ctem_accepted_risk_fill.fill_policy(db)
+        filled = await ctem_accepted_risk_fill.fill_cases(db)
+        known = await ctem_accepted_risks.complete_facts(db)
+        if expired or settled or moved or filled or known:
             await db.commit()
+        if expired:
             logger.info("Returned %d CTEM case(s) whose accepted risk expired", expired)
+        if settled or moved or filled:
+            logger.info("CTEM accepted risks: %d closed, %d moved from the policy, cases %s", settled, moved, filled)
 
 
 async def _decide_within(

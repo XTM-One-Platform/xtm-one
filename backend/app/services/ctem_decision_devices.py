@@ -155,6 +155,11 @@ async def _records(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID, di
     return out
 
 
+async def recorded_members(db: AsyncSession, case: Any) -> dict[str, Member]:
+    """The members of *case* recorded since it closed, by the signal they were (``signal:<id>``)."""
+    return (await _records(db, [case])).get(case.id, {})
+
+
 async def case_members(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID, list[Member]]:
     """Per case of *cases* (closed), what its signals carried at the close: two statements."""
     from app.models.ctem_signal import CtemSignal
@@ -284,4 +289,5 @@ __all__ = [
     "members_about",
     "note_covered",
     "recorded_member",
+    "recorded_members",
 ]

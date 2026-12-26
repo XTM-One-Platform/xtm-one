@@ -203,7 +203,13 @@ async def test_the_recompute_add_keys_path_flags_the_open_decision_too(
     decisions[str(case.id)] = [item]
     remediation = SimpleNamespace(title=f"Upgrade {package} to {new}", fixed_version=new, fixed_versions={})
     plan = SimpleNamespace(
-        case_id=str(case.id), add_keys=[f"{family}{new}"], remediation=remediation, add=[], reopen=[], resolve=[]
+        case_id=str(case.id),
+        add_keys=[f"{family}{new}"],
+        remediation=remediation,
+        add=[],
+        reopen=[],
+        resolve=[],
+        leave=[],
     )
     await _apply_add_keys(monkeypatch, case, plan)
 

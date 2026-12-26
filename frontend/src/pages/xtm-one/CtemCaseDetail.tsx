@@ -51,6 +51,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
+import { formatEndDay } from "@/lib/accepted-risk-end-day";
 import { CASE_RUN_LINE, caseRunLine } from "@/lib/ctem-case-activity";
 import { auditChange, auditRows, personReason, reasonLabel, type AuditRow } from "@/lib/ctem-case-audit";
 import { CaseAuditTrail } from "./ctem/CaseAuditTrail";
@@ -976,7 +977,7 @@ export default function CtemCaseDetail() {
             {kase.accepted_reason && <div className="text-default-secondary">{kase.accepted_reason}</div>}
             {kase.accepted_until && (
               <div className="text-default-secondary">
-                {t_i18n("Expires on {date}", { date: intl.formatDate(kase.accepted_until, { dateStyle: "medium" }) })}
+                {t_i18n("Expires on {date}", { date: formatEndDay(intl, kase.accepted_until) })}
               </div>
             )}
           </CardContent>

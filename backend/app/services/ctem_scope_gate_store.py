@@ -39,7 +39,14 @@ from typing import Any, Literal, cast
 from sqlalchemy import case, func, inspect, literal_column, select, text, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import PARKED_PROOF, PARKED_WHERE, SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
+from app.models.ctem_signal import (
+    HOLD_RULE_KEY,
+    PARKED_PROOF,
+    PARKED_WHERE,
+    SCORE_RECHECK_WHERE,
+    SCORES_DUE_KEY,
+    CtemSignal,
+)
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -3128,6 +3135,37 @@ def _proof(record: Any) -> tuple[Any, Any] | None:
     return (record.get("profile_read_at"), record.get("decided_at")) if isinstance(record, dict) else None
 
 
+async def accepted_reading(
+    db: AsyncSession, row: CtemSignal, facts: Any, resolution: gate.Resolution | None, *, now: datetime
+) -> Any:
+    """What the accepted-risk ledger covers of *row*, read with what the gate resolved (#6744)."""
+    from types import SimpleNamespace
+
+    from app.services import ctem_accepted_risks as ledger
+
+    if resolution is None:
+        return ledger.Reading()
+    asked = SimpleNamespace(
+        id=getattr(row, "id", None),
+        organization_id=row.organization_id,
+        subject_kind=facts.subject_kind,
+        subject_ref=facts.subject_ref,
+        subject_label=getattr(row, "subject_label", None),
+        trigger_path=facts.trigger_path,
+        source_provider=facts.source_provider,
+        evidence=facts.evidence,
+        decision={"reconcile": {"products": resolution.products}},
+    )
+    return await ledger.covering(db, asked, vertical="cyber", now=now, reach=ledger.reach_of(resolution))
+
+
+async def accepted_reason(db: AsyncSession, reading: Any) -> tuple[str, str, dict[str, Any]] | None:
+    """The reason *reading* holds a signal for, ``None`` when it goes on or its devices could not be compared."""
+    from app.services.ctem_accepted_device import reason_of
+
+    return await reason_of(db, reading) if reading.held and not reading.unread else None
+
+
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -3207,6 +3245,9 @@ async def evaluate(
         # incomplete, so the verdict taken with its fix is kept (#6236) or the signal is retried (#6237).
         facts = replace(facts, fix_lookup=gate.LOOKUP_NOT_READ)
     _step("resolve")
+    reading = await accepted_reading(db, row, facts, resolution, now=at)
+    accepted = await accepted_reason(db, reading)
+    _step("accepted")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
     decision = await run_in_cpu_lane(
@@ -3219,6 +3260,7 @@ async def evaluate(
             primary_assets=primary_assets,
             today=at.date(),
             resolution=resolution,
+            accepted=accepted,
         )
     )
     _step("decide")
@@ -3234,6 +3276,7 @@ async def evaluate(
                 primary_assets=primary_assets,
                 today=at.date(),
                 resolution=resolution,
+                accepted=accepted,
             )
         )
         if gate.verdict_key(most) != gate.verdict_key(decision):
@@ -3286,6 +3329,12 @@ async def evaluate(
     else:
         row.state = decision.state
         row.decision = decision.record
+        if accepted is not None and decision.record.get("reason_code") == accepted[1]:
+            from app.services.ctem_accepted_device import note_sighting
+            from app.services.ctem_settled_relevance import HOLD_RULE
+
+            row.decision[HOLD_RULE_KEY] = HOLD_RULE
+            note_sighting(db, row, reading.held, at)
         # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
         # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
         # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
@@ -3416,7 +3465,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
-_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
+_EVALUATE_STEPS = ("reads", "related", "resolve", "accepted", "decide", "inventory", "join")
 
 
 async def _reread_expired(db: AsyncSession, row: Any) -> None:

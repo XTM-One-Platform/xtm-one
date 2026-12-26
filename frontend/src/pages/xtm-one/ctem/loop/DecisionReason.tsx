@@ -147,11 +147,25 @@ function awaitsPortName(decision: CtemDecisionRecord | null | undefined): boolea
   return decision?.reason_code === "exposure_not_confirmed" && decision.reason_params?.open_port === "unnamed";
 }
 
+/** #6744: the reason of a signal held by an accepted risk a person gave no end date. @i18n-keys */
+const ACCEPTED_NO_END_SENTENCE = {
+  accepted_risk: "Accepted risk owned by {owner}, with no end date",
+  accepted_same_devices: "Accepted risk on the same devices, owned by {owner}, with no end date",
+  accepted_no_new_fact: "Accepted risk owned by {owner}, with no end date",
+} as const;
+const ACCEPTED_NO_END_SENTENCES: Readonly<Record<string, string>> = ACCEPTED_NO_END_SENTENCE;
+
+/** The backend sends an empty `until` when the accepted risk has no end date (`until_day` in ctem_accepted_device.py). */
+function acceptedWithNoEnd(decision: CtemDecisionRecord): boolean {
+  return Boolean(ACCEPTED_NO_END_SENTENCES[decision.reason_code ?? ""]) && !String(decision.reason_params?.until ?? "").trim();
+}
+
 /** The sentence of a record, its variants chosen by the params (a source with no name, an open port with none). */
 function reasonSentence(decision: CtemDecisionRecord): string | undefined {
   const code = decision.reason_code;
   if (!code) return undefined;
   if (awaitsPortName(decision)) return OPEN_PORT_UNNAMED.reason;
+  if (acceptedWithNoEnd(decision)) return ACCEPTED_NO_END_SENTENCES[code];
   if (code !== "asset_not_seen") return REASON_SENTENCES[code];
   const source = String(decision.reason_params?.source ?? "").trim();
   if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
@@ -234,6 +248,22 @@ const KNOWN_EXPLOITED_STEP = {
     "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = KNOWN_EXPLOITED_STEP;
+
+/** #6744: the next step of a signal held by an accepted risk with no end date: no day to wait for. @i18n-keys */
+const NO_END_STEP = {
+  accepted_risk: "Becomes a case if the accepted risk is ended",
+  known_exploited:
+    "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+} as const;
+const NO_END_STEPS: Readonly<Record<string, string>> = {
+  accepted_risk: NO_END_STEP.accepted_risk,
+  accepted_same_devices: NEXT_STEP.not_relevant_same_devices,
+  accepted_no_new_fact: NEXT_STEP.settled_not_relevant,
+};
+const NO_END_KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = {
+  accepted_same_devices: KNOWN_EXPLOITED_STEP.not_relevant_same_devices,
+  accepted_no_new_fact: NO_END_STEP.known_exploited,
+};
 
 /** #2542: the lookups that settle a decision (`ctem_scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
 const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable"]);
@@ -472,10 +502,12 @@ export function nextStepSentence(
       count: unmatchedRetentionDays,
     });
   }
+  const code = decision.reason_code;
   const exploited = Boolean(decision.reason_params?.known_exploited);
+  const pick = (steps: Readonly<Record<string, string>>, exploitedSteps: Readonly<Record<string, string>>) => (exploited && exploitedSteps[code]) || steps[code];
   const sentence = awaitsPortName(decision)
     ? OPEN_PORT_UNNAMED.next
-    : (exploited && KNOWN_EXPLOITED_STEPS[decision.reason_code]) || NEXT_STEPS[decision.reason_code];
+    : (acceptedWithNoEnd(decision) && pick(NO_END_STEPS, NO_END_KNOWN_EXPLOITED_STEPS)) || pick(NEXT_STEPS, KNOWN_EXPLOITED_STEPS);
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }
 

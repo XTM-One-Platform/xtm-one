@@ -80,6 +80,8 @@ async def _save(db: AsyncSession, admin: User, domain: str, body: SaveDomainSett
     unknown = sorted(set(body.settings) - set(ds.DOMAIN_FIELDS[domain]))
     if unknown:
         raise HTTPException(status_code=422, detail=f"not a field of the {domain} settings: {', '.join(unknown)}")
+    if org_context.sends_accepted_risks(body.settings):
+        raise HTTPException(status_code=409, detail=org_context.ACCEPTED_RISKS_MOVED)
     current_profile = await org_context.current_version(db)
     stored = org_context.parse_profile(org_context.profile_json(current_profile)).model_dump(mode="json")
     try:

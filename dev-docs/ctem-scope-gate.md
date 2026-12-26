@@ -667,7 +667,7 @@ Then, in order, each check stops at the first that fails, with its reason:
 
 | Check | Outcome when it fails |
 |---|---|
-| An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
+| The accepted risks in force cover everything the signal names, on every device, and weighed its facts ([ctem-accepted-risks.md](ctem-accepted-risks.md)) | watchlist, owner and end date named |
 | CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
 | #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
 | #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
@@ -840,8 +840,9 @@ recorded only when no finding was left unread and no case failed to repair
 #4125: the asset's criticality, and the basis of its primary asset link (inferred by a rule or proven), no longer lift a low or medium flaw into a case: the flaw checks run before the scope threshold. A Dependabot or repository advisory signal names its CVE as `evidence.cve_id` only (its label is a display name, #3530): `score_cve_ids` reads it for the score checks and the store's score read (`inputs.score_cves`), so `cvss_min` and `epss_min` weigh dependency alerts too. The store reads the scores of a code flaw or a new vulnerability whenever `vulnerability_severity_min` is set or `dev_dependency` is `watchlist`, with no score minimum set: the KEV lift and the CVSS band of both checks come from OpenCTI when the evidence lacks them.
 
 The existing fields (`cvss_min`, `epss_min`, `kev_always_in`,
-`internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`,
-`accepted_risks`) are honoured as section 3 says. The defaults are open
+`internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`)
+are honoured as section 3 says; the accepted risks are no field of the policy
+(#6744, [ctem-accepted-risks.md](ctem-accepted-risks.md)). The defaults are open
 product choices, configurable per organization.
 
 ## 6. Decision record

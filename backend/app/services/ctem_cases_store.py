@@ -37,6 +37,7 @@ from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affec
 from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
+    from app.services.ctem_accepted_risks import Acceptance
     from app.services.ctem_case_loop import PendingEvents
     from app.services.ctem_case_split_inherit import Inheritance
 
@@ -351,6 +352,11 @@ async def apply_recompute(
             fixed_in_inventory.add(c.id)
     # A resolved case closed by a decision holds while its issues stay as they were (#1646).
     decided = _decided_closures({c.id: history.get(c.id, []) for c in cases if c.state == "resolved"})
+    from app.services import ctem_accepted_risks as ledger
+
+    flaws = {
+        e.case_id: ledger.flaws_of(e) for e in await ledger.entries_in_force(db, organization_id, vertical, now=now)
+    }
     snapshots = [
         rules.CaseSnapshot(
             id=str(c.id),
@@ -363,6 +369,7 @@ async def apply_recompute(
             fixed_in_inventory=c.id in fixed_in_inventory,
             decided_closure=decided.get(c.id),
             running_versions=running_of.get(c.id),
+            accepted=_accepted_flaws(c, members[c.id], flaws),
         )
         for c in cases
     ]
@@ -370,7 +377,29 @@ async def apply_recompute(
     seen = {i.member_id: i for i in issues if not i.not_affected}
     opened: set[uuid.UUID] = set()
     joined: dict[uuid.UUID, set[str]] = {}
-    for plan in rules.plan_recompute(snapshots, issues, closed):
+    plans = rules.plan_recompute(snapshots, issues, closed)
+    # #6726: a flaw an acceptance does not cover leaves it before its own case is looked for.
+    kept: set[str] = set()
+    room = LEAVE_MAX
+    for plan in plans:
+        if not plan.leave or plan.case_id is None:
+            continue
+        case = by_id[plan.case_id]
+        left, waiting = await _leave_acceptance(
+            db,
+            case,
+            members[case.id],
+            {m: seen[m] for m in plan.leave if m in seen},
+            room=room,
+            now=now,
+            checkpoint=checkpoint,
+        )
+        room -= left
+        kept |= waiting
+    for plan in plans:
+        if kept and plan.case_id is not None:
+            plan.add = [m for m in plan.add if m not in kept]
+            plan.reopen = [m for m in plan.reopen if m not in kept]
         if plan.case_id is None:
             # A fix no case holds yet: each issue is a signal; the gate decides whether a case opens (#1529).
             remediation = plan.remediation
@@ -378,7 +407,7 @@ async def apply_recompute(
                 continue
             for member_id in plan.add:
                 issue = seen.get(member_id)
-                if issue is None:
+                if issue is None or member_id in kept:
                     continue
                 signal, created = await _source_signal(db, organization_id, issue, remediation, now)
                 # Hand the loop back between signals: a read of hundreds of new issues never holds it in one go.
@@ -501,6 +530,9 @@ async def apply_recompute(
             seen[m] for m, row in rows.items() if m in seen and (row.open or m in plan.reopen) and m not in plan.resolve
         ]
         still_open = [*still_open, *(seen[m] for m in plan.add if m in seen)]
+        if case.id in flaws:
+            # #6726: a flaw the acceptance does not cover never raises the priority of its case.
+            still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
         if settled:
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
             _rerank(case, still_open, now)
@@ -539,6 +571,8 @@ async def remap_members(
     counts = {"remapped": 0, "merged": 0, "retired": 0, "resolved": 0}
     if not remap:
         return counts
+    from app.services import ctem_accepted_risks as ledger
+
     cases = await _scope_cases(db, organization_id, vertical)
     members = await _members(db, [c.id for c in cases])
     for case in cases:
@@ -579,6 +613,7 @@ async def remap_members(
                     at=now,
                 )
             )
+        await ledger.rekey_issues(db, case.id, remap)
         if pinned != list(case.pinned_issues or []):
             case.pinned_issues = pinned
         if had_members and not rows and case.state in OPEN_STATES:
@@ -618,9 +653,6 @@ async def _source_signal(
     (``ctem_source_signals.signal_of``): a re-read moves ``last_seen_at``. A
     gate failure leaves the signal ``new`` for the on-demand pass.
     """
-    import logging
-
-    from app.services import ctem_scope_gate_store as gate_store
     from app.services import ctem_signals, ctem_source_signals
 
     inp = ctem_source_signals.signal_of(issue, fix)
@@ -645,15 +677,92 @@ async def _source_signal(
             now=now,
         )
     if created:
-        try:
-            async with db.begin_nested():
-                # #1953: this pass holds signal row locks: no remote read (#2171).
-                await gate_store.evaluate(db, row, now=now, remote_reads=False)
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
-            )
+        await _gate(db, row, now)
     return row, created
+
+
+async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
+    """Run the scope gate on a source signal; a failure leaves it ``new`` for the on-demand pass (logged)."""
+    import logging
+
+    from app.services import ctem_scope_gate_store as gate_store
+
+    try:
+        async with db.begin_nested():
+            # #1953: this pass holds signal row locks: no remote read (#2171).
+            await gate_store.evaluate(db, row, now=now, remote_reads=False)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
+        )
+
+
+def _accepted_flaws(
+    case: CtemCase, rows: list[CtemCaseIssue], flaws: Mapping[uuid.UUID | None, rules.AcceptedFlaws]
+) -> rules.AcceptedFlaws | None:
+    """What the acceptance of *case* covers (#6744); one not in the ledger yet keeps what it holds and takes nothing."""
+    held = flaws.get(case.id)
+    if held is None and case.state == "accepted_risk" and not case.demo:
+        return rules.AcceptedFlaws(members=frozenset(f"{r.source}:{r.external_id}" for r in rows))
+    return held
+
+
+#: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
+LEAVE_MAX = 25
+#: The note the accepted case's history gets for each of them.
+LEFT_NOTE = "not among the flaws accepted on this case. It is decided on its own; the acceptance is unchanged."
+
+
+async def _leave_acceptance(
+    db: AsyncSession,
+    case: CtemCase,
+    rows: list[CtemCaseIssue],
+    leaving: dict[str, rules.SourceIssue],
+    *,
+    room: int,
+    now: datetime,
+    checkpoint: Callable[[], Awaitable[None]] | None,
+) -> tuple[int, set[str]]:
+    """Take from an accepted *case* the open issues *leaving* its acceptance does not cover (#6726).
+
+    An open member row leaves the case; a closed one stays as history. The signals that recorded the issue go back
+    through the scope gate, and one note says so. At most *room* issues; answers how many left and the ones that
+    wait for a next recompute. An issue with neither an open row nor a signal here has nothing to leave.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_accepted_risks import source_issue_of
+
+    state, since = case.state, case.state_since
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars()
+    recorded: dict[str, list[CtemSignal]] = {}
+    for signal in signals:
+        if (issue := source_issue_of(signal)) in leaving:
+            recorded.setdefault(issue, []).append(signal)
+    held = {f"{r.source}:{r.external_id}": r for r in rows}
+    owed = [m for m in leaving if m in recorded or (m in held and held[m].open)]
+    if not owed:
+        return 0, set()
+    if checkpoint:
+        await db.refresh(case, with_for_update=True)
+    if (case.state, case.state_since) != (state, since):
+        return 0, set(owed)  # Decided again since the read: the next recompute reads that decision.
+    going, waiting = owed[: max(room, 0)], set(owed[max(room, 0) :])
+    for member_id in going:
+        gone = [held[member_id]] if member_id in held and held[member_id].open else []
+        for signal in recorded.get(member_id, []):
+            gone += [held[ref]] if (ref := f"signal:{signal.id}") in held else []
+            signal.case_id, signal.state, signal.updated_at = None, "new", now
+        for row in gone:
+            await db.delete(row)
+            rows.remove(row)
+        name = leaving[member_id].cve or leaving[member_id].name
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {LEFT_NOTE}", at=now))
+        await db.flush()
+        for signal in recorded.get(member_id, []):
+            await _gate(db, signal, now)
+    if going and checkpoint:
+        await checkpoint()
+    return len(going), waiting
 
 
 async def _case_of_signal(
@@ -767,6 +876,7 @@ async def update_case(
     closed_by_level: str = "",
     close_held: str = "",
     side_report: list[dict[str, Any]] | None = None,
+    accepted: Acceptance | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
 
@@ -809,6 +919,9 @@ async def update_case(
     *closed_by_level* (#6601) is the level or the pin, and the fleet, the platform found lets this ``resolved``
     close run without its re-test (``ctem_close_decision.level_close``); *close_held* why it does not, for the
     refusal. Never set from what an agent wrote.
+
+    *accepted* (#6744) says who accepted the risk and how, for the ledger; without it a person's own write is
+    theirs on the case page, and any other is not known.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -890,6 +1003,7 @@ async def update_case(
             reason=reason,
             evidence=evidence,
             accepted_until=accepted_until,
+            no_end_date=accepted is not None and accepted.no_end_date,
             now=now,
             validation_plan=bool(getattr(case, "validation_plan", False)),
             validations=getattr(case, "validations", None),
@@ -981,15 +1095,21 @@ async def update_case(
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
         loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
+    if state is None and case.state == "accepted_risk" and (new_owner, new_team) != (previous_owner, previous_team):
+        from app.services import ctem_accepted_risks as ledger
+
+        await ledger.follow_case(db, case, actor=actor, at=now)
     if state is None and (reason or "").strip():
         # #6126: a reason sent alone is never dropped: on an accepted case a person edits its reason
         # (audited, nothing else moves); anywhere else it is refused, so nothing is silently lost.
         if actor_kind != "user":
             raise rules.CaseRuleError(REASON_ALONE_AGENT)
-        edit_accepted_reason(db, case, reason or "", person=actor, now=now)
+        if edit_accepted_reason(db, case, reason or "", person=actor, now=now):
+            await follow_accepted_reason(db, case, person=actor, now=now)
     if state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
         reopening = case.state in CLOSED_STATES and state in OPEN_STATES
+        was_accepted = case.state == "accepted_risk"
         reason_text = (reason or "").strip()
         evidence_text = (evidence or "").strip()
         if resolution_kind == rules.DISMISSED:
@@ -1036,6 +1156,7 @@ async def update_case(
         else:
             case.accepted_reason = None
             case.accepted_until = None
+        await _write_accepted_risk(db, case, was_accepted, accepted, actor=actor, actor_kind=actor_kind, now=now)
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
             if state == "resolved" and case.resolution_kind in (rules.NOT_RELEVANT, rules.DISMISSED):
@@ -1077,6 +1198,31 @@ REASON_NEEDS_STATE = (
 REASON_ALONE_AGENT = "an agent edits an accepted case's reason only for a person it names (reason_by)"
 
 
+async def _write_accepted_risk(
+    db: AsyncSession,
+    case: CtemCase,
+    was_accepted: bool,
+    accepted: Acceptance | None,
+    *,
+    actor: str,
+    actor_kind: str,
+    now: datetime,
+) -> None:
+    """Keep the accepted-risk ledger (#6744) with the state *case* was just given: written, corrected or ended."""
+    from app.services import ctem_accepted_risks as ledger
+
+    if case.state != "accepted_risk":
+        if was_accepted:
+            await ledger.end_for_case(db, case, actor=actor, at=now, reason=f"the case moved to {case.state}")
+        return
+    if accepted is None:
+        person = ledger.person_id(actor) if actor_kind == "user" else None
+        accepted = ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
+    if was_accepted and await ledger.follow_case(db, case, actor=actor, at=now, accepted=accepted):
+        return
+    await ledger.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+
+
 def edit_accepted_reason(
     db: AsyncSession,
     case: CtemCase,
@@ -1116,6 +1262,20 @@ def edit_accepted_reason(
     )
     case.accepted_reason = text_
     return True
+
+
+def note_accepted_change(db: AsyncSession, case: CtemCase, *, actor: str, reason: str, now: datetime) -> None:
+    """Record on an accepted *case* that its accepted risk was corrected from the ledger (#6744)."""
+    until = f"{case.accepted_until:%Y-%m-%d}" if case.accepted_until else "no end date"
+    db.add(_event(case.id, actor, "note", reason=f"Accepted risk corrected, ends: {until}. {reason}"[:2000], at=now))
+
+
+async def follow_accepted_reason(db: AsyncSession, case: CtemCase, *, person: str, now: datetime) -> None:
+    """Give the ledger entry of *case* the reason *person* just gave it, their own words."""
+    from app.services import ctem_accepted_risks as ledger
+
+    accepted = ledger.Acceptance(by=ledger.person_id(person), reason_source="person")
+    await ledger.follow_case(db, case, actor=person, at=now, accepted=accepted)
 
 
 #: The result written on a work item a close cancelled (#2494).
@@ -1621,6 +1781,45 @@ async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[A
     return keys
 
 
+async def _open_signals(db: AsyncSession, case_ids: list[uuid.UUID]) -> list[Any]:
+    """The signals that are open members of *case_ids*."""
+    from app.models.ctem_signal import CtemSignal
+
+    member = select(CtemCaseIssue.id).where(
+        CtemCaseIssue.case_id == CtemSignal.case_id,
+        CtemCaseIssue.source == "signal",
+        CtemCaseIssue.external_id == cast(CtemSignal.id, String),
+        CtemCaseIssue.open.is_(True),
+    )
+    query = select(CtemSignal).where(CtemSignal.case_id.in_(case_ids), member.exists())
+    return list((await db.execute(query)).scalars())
+
+
+async def _send_back(db: AsyncSession, case: CtemCase, signals: list[Any], *, now: datetime) -> None:
+    """Take from an accepted *case* the *signals* its entry does not cover, each back through the scope gate."""
+    from app.services import ctem_accepted_risks as ledger
+
+    left = []
+    for signal in signals:
+        await db.refresh(signal)
+        if not await ledger.takes(db, case, signal, now=now):
+            left.append(signal)
+    if not left:
+        return
+    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := ledger.source_issue_of(s))}
+    for row in (await _members(db, [case.id]))[case.id]:
+        if f"{row.source}:{row.external_id}" in refs:
+            await db.delete(row)
+    for signal in left:
+        signal.case_id, signal.state, signal.updated_at = None, "new", now
+        name = signal.subject_label or signal.subject_ref
+        ref = f"signal:{signal.id}"
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now))
+    await db.flush()
+    for signal in left:
+        await _gate(db, signal, now)
+
+
 async def merge_cases(
     db: AsyncSession,
     *,
@@ -1659,6 +1858,10 @@ async def merge_cases(
     ``to``). Raises :class:`ctem_cases.CaseRuleError` when the target is among
     the sources, a case is unknown in this organization and vertical, or
     nothing is left to merge.
+
+    #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
+    back through the scope gate (:func:`_send_back`). The entry of a merged case that was accepted stays in force
+    with no case.
     """
     now = now or datetime.now(UTC)
     wanted = list(dict.fromkeys(source_ids))
@@ -1671,6 +1874,7 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
+    brought = await _open_signals(db, wanted) if target.state == "accepted_risk" else []
     # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
     settled = await not_affected_cases(db, wanted)
     taken = _take_priority(target, [cases[s] for s in wanted if s not in settled])
@@ -1749,6 +1953,8 @@ async def merge_cases(
     target.pinned_issues = pinned
     target.tickets = tickets[-20:]
     await db.flush()
+    # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
+    await _send_back(db, target, brought, now=now)
     # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor
     # re-states its own basis (recomputed over the union when the routing gave the owner), owner unchanged.
     restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)

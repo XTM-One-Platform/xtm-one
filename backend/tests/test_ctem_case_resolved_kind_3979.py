@@ -55,6 +55,7 @@ async def _recompute(
         reopen=[],
         resolve=[],
         settled=[],
+        leave=[],
         new_state=new_state,
         reason=None,
         evidence=evidence,
