@@ -360,7 +360,8 @@ default-on source). It runs at the end of the daily inventory evaluation
 inventory was read whole, and also when path 6 is excluded. It reads the
 inventory records of category `host` page by page (keyset on the record id,
 20,000 at most) and, per canonical asset, the latest `last_seen_at` of a record
-of an EDR source (`defender`, `crowdstrike`, `sentinelone`, `tanium`). A device
+of an EDR source (every source the integration catalog types `edr`, read by
+`source_types.sources_typed`; #6760). A device
 with no EDR record is `no_sensor`; one whose EDR records were all last seen
 past `attack_surface.stale_after_days` is `sensor_silent`; an EDR record with
 no date is never silent. One signal per device (dedupe key

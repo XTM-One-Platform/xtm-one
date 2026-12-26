@@ -185,7 +185,6 @@ SOURCE_NAMES: dict[str, dict[str, int]] = {
     "services/ctem_repository_scope_repair.py": {"github": 3},
     "services/ctem_scope_gate.py": {"aikido": 2, "defender": 1, "github": 2},
     "services/ctem_scope_gate_store.py": {"github": 7},
-    "services/ctem_sensor_coverage.py": {"crowdstrike": 1, "defender": 1, "sentinelone": 1, "tanium": 1},
     "services/ctem_signal_resync.py": {"aikido": 10, "github": 13, "gitlab": 4},
     "services/ctem_signal_sources.py": {
         "aikido": 2,
