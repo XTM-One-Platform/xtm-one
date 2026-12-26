@@ -2876,17 +2876,23 @@ CTEM_OPERATOR_LEARNING_RULE = (
     "says so."
 )
 
-#: How every CTEM agent keeps its learned skills under the cap (#5437): a full skill
-#: loses every later lesson, so a size answer is consolidated and the lesson retried.
+#: How every CTEM agent keeps its own learned skill under the cap (#5437): a full skill
+#: loses every later lesson, so a size answer is consolidated and the lesson retried. The
+#: organization's operator decisions are people's: no agent shortens or drops one for room (#6718).
 CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
-    "\n- Keep learned skills small: a learned skill (yours or the organization's operator decisions) "
+    "\n- Keep your own learned skill small: it "
     "holds durable lessons, never a run log or a diary of what a run did. When a record_learned_lesson "
-    "answer says near_cap, or a lesson is not written because the skill would pass its size limit, "
-    "consolidate in the same turn: merge the largest related sections into one with mode revise, or "
+    "answer for your own skill says near_cap, or a lesson is not written because it would pass its size "
+    "limit, consolidate in the same turn: merge the largest related sections into one with mode revise, or "
     "drop an obsolete or duplicate one with mode remove (the answer lists the sections, largest first), "
     "then call record_learned_lesson again once with the same lesson. Never end the run on that "
     "answer and never keep the lesson only in your memory. If the second call is still not written, "
-    "say so in your result: the lesson, its scope and the skill size."
+    "say so in your result: the lesson, its scope and the skill size. The organization's operator "
+    "decisions (scope organization) are different: they are people's words. Never shorten, merge or remove "
+    "one to make room. Revise or remove one only when a person changed or withdrew it, or to merge two "
+    "sections that state the same rule, and check against the answer's previous_text that no detail was "
+    "lost. When a decision is not written, say so with its full text and who gave it: in your answer to "
+    "the person when one is present, otherwise on the case you are working on, and in your result."
 )
 
 #: How every CTEM agent classifies its own frictions (#5540): a member disposing in its run

@@ -91,6 +91,11 @@ def _patch(monkeypatch, skill, *, frictions_on=True):
         disposed.append((friction_id, friction_class, ref))
         return True
 
+    async def _nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("app.services.skill_versioning.lock_skill_for_edit", _nothing)
+    monkeypatch.setattr(learned, "_serialize_writers", _nothing)
     monkeypatch.setattr(database, "async_session", _session)
     monkeypatch.setattr(learned, "ensure_learned_skill", _ensure)
     monkeypatch.setattr("app.services.skill_versioning.create_skill_version", _version)
@@ -176,7 +181,8 @@ async def test_d_a_frozen_skill_is_never_consolidated(monkeypatch) -> None:
 
 
 async def test_e_the_operator_decisions_are_never_consolidated(monkeypatch) -> None:
-    body = _multi_line_body(11857)
+    # At the organization's own limit (#6718), where only an administrator makes room.
+    body = _multi_line_body(11857) + "\n## Long decision\n" + "d" * (learned.OPERATOR_DECISIONS_MAX_CHARS - 12000) + "\n"
     own = SimpleNamespace(id=uuid.uuid4(), name="Own", content="", tags=[])
     decisions = SimpleNamespace(id=uuid.uuid4(), name="Decisions", content=body, tags=[])
     agent, versions, _, _ = _patch(monkeypatch, own)
