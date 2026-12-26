@@ -170,11 +170,30 @@ export interface CtemCaseSummary {
   catch_up?: CtemCaseCatchUp | null;
   /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
   catch_up_spent?: boolean;
-  /** A running version OpenCTI cannot place (#2004): kept and to validate first; priority and SLA unchanged. */
+  /** A running version not read, or that OpenCTI cannot place (#2004, #6705); priority and SLA unchanged. */
   version_unverified?: boolean;
+  /** The agents' sentence, in English: a screen reads the code and `version_missing`, never this. */
   version_unverified_reason?: string | null;
+  version_unverified_code?: "not_reported" | "not_known" | null;
+  version_missing?: CtemCaseVersionMissing | null;
+  /** The version reads that did not answer for this row (#6247). */
+  version_inventory_unread?: "failed" | "pending";
   /** The version the title names after the case's product when no recorded fix is that version (#6694); `fixes` is empty when none is recorded. */
   title_version_gap?: CtemCaseTitleVersionGap | null;
+}
+
+/** Which running version a case misses (#6705), from the issues this viewer sees. */
+export interface CtemCaseVersionMissing {
+  /** The first devices with no version read; `device_count` counts them all. */
+  devices: string[];
+  device_count: number;
+  /** An issue names no device, and no open request says which machine. */
+  no_device: boolean;
+  /** The versions OpenCTI does not know, when the code is `not_known`. */
+  versions: string[];
+  /** The open evidence request asking for the version, in the agent's words. */
+  request: string | null;
+  restricted_issues: number;
 }
 
 export interface CtemCaseTitleVersionGap {

@@ -82,7 +82,7 @@ import {
   CasePriorityChip,
   CaseOwner,
   CaseStateChip,
-  CaseToValidateChip,
+  CaseVersionChip,
   useCasesEmptyLabel,
 } from "./ctem/cases-shared";
 import { CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
@@ -228,11 +228,11 @@ export default function CtemCases() {
       // Critical first on one click (#1503); the default sort is Last change, newest first (#4192).
       key: "priority",
       header: "Priority",
-      // A version-blind open case keeps its priority and says the version is to validate (#2004, #2731).
+      // An open case whose running version is not read keeps its priority and says so (#2004, #2731, #6705).
       cell: (c) => (
         <span className="inline-flex items-center gap-1">
           <CasePriorityChip priority={c.priority} />
-          <CaseToValidateChip unverified={c.version_unverified} state={c.state} />
+          <CaseVersionChip facts={c} />
         </span>
       ),
       sortValue: (c) => CASE_PRIORITY_RANK[c.priority],
