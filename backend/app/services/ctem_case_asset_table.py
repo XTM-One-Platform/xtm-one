@@ -1489,7 +1489,7 @@ def fold(
             unproven = by_source or _windows_gap(row, builds)
             lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
             row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
-        labels = [label for label, _v in given_readings]
+        labels = [label for label, _v, _of in given_readings]
         if _retest_overruled(
             row, builds, contact=(contacts or {}).get(str(row["asset_id"])), labels=labels, fix_keys=fix_keys
         ):
