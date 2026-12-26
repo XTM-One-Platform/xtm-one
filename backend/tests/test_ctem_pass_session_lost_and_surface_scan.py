@@ -47,7 +47,7 @@ async def test_evidence_inventory_read_raises_a_dead_session(monkeypatch: pytest
     monkeypatch.setattr(store.gate, "evidence_hosts_past_cap", lambda _p, _f: ["host.corp.example"])
     monkeypatch.setattr(store.gate, "evidence_identities_past_cap", lambda _p, _f: ([], []))
     monkeypatch.setattr(store.gate, "SignalFacts", SimpleNamespace)
-    facts = SimpleNamespace(evidence_inventory=None)
+    facts = SimpleNamespace(evidence_inventory=None, source_provider="", evidence={})
     row = SimpleNamespace(id="row-1", organization_id="org-1")
     with pytest.raises(PendingRollbackError):
         await store._with_evidence_inventory(None, row, facts, object())  # type: ignore[arg-type]
@@ -62,7 +62,7 @@ async def test_evidence_inventory_read_keeps_a_row_error(monkeypatch: pytest.Mon
     monkeypatch.setattr(store.gate, "profile_assets_capped", lambda _p: True)
     monkeypatch.setattr(store.gate, "evidence_hosts_past_cap", lambda _p, _f: ["host.corp.example"])
     monkeypatch.setattr(store.gate, "evidence_identities_past_cap", lambda _p, _f: ([], []))
-    sentinel = SimpleNamespace(evidence_inventory=None)
+    sentinel = SimpleNamespace(evidence_inventory=None, source_provider="", evidence={})
     monkeypatch.setattr(store.gate, "SignalFacts", SimpleNamespace)
     row = SimpleNamespace(id="row-1", organization_id="org-1")
     # The facts come back as they were: the row's decision input is the one it had before this change.

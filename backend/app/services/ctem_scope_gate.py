@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.services import ctem_aikido_subject as aikido_subject
 from app.services.ctem_fixed_version import names_macos
 from app.services.ctem_primary_assets import (
     PrimaryAssetIndex,
@@ -797,6 +798,8 @@ class Resolution:
     #: or inventory asset, each once by its stable key, in the evidence's own spelling. They are a fact
     #: about exposure (a source sees a host the inventory lacks), never a match, so they never resolve.
     unmatched_assets: list[str] = field(default_factory=list)
+    #: #6672: the container image of an Aikido finding whose repository is held, that no inventory read.
+    images_not_read: list[str] = field(default_factory=list)
     #: #6136: the bare repository names (no owner part, an Aikido issue detail) that more than one non-fork
     #: ``code_repository`` asset carries, each with the ``owner/name`` candidates: never a match.
     ambiguous_repositories: list[dict[str, Any]] = field(default_factory=list)
@@ -1400,9 +1403,14 @@ def resolve(
     # #4671: the profile's asset keys are read from its index, built once per profile, never per signal.
     index = profile_keys(profile)
     # #5777: a host subject names its machine as an evidence asset does, so it narrows the reach the same way.
-    evidence_keys = set(naming_keys(facts))
-    keys = [stable_key(facts.subject_ref), stable_key(facts.source_external_id)]
+    # #6672: the ids an Aikido signal carries (its issue, repository and image) are numbers of Aikido's own.
+    subject = aikido_subject.subject_of(facts.source_provider, facts.evidence)
+    vendor_ids: frozenset[str] = subject.ids if subject is not None else frozenset()
+    evidence_keys = set(naming_keys(facts)) - vendor_ids
+    keys = [stable_key(facts.subject_ref)]
+    keys += [stable_key(facts.source_external_id)] if subject is None else []
     keys += [stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)]
+    keys = [k for k in keys if k not in vendor_ids]
     # #3509: an OpenAEV asset's MACs and external reference name the machine another source holds.
     identity_keys = evidence_identity_keys(facts.evidence)
     keys += sorted(identity_keys)
@@ -1431,6 +1439,13 @@ def resolve(
             out.assets.append(asset)
             narrow = narrow or bool(names & evidence_keys) or by_identity
             identified = identified or by_identity
+    # #6672: an Aikido id matches the rows of source ``aikido`` alone, which then reach by their own name.
+    repository_held = False
+    if subject is not None:
+        rows, repository_held = _resolve_aikido_rows(index, profile, facts, subject, out)
+        narrow = narrow or bool(rows)
+        named_by_row = dict.fromkeys(k for a in rows for k in (stable_key(a.name), stable_key(a.hostname)) if k)
+        keys += [k for k in named_by_row if k not in wanted]
     for group in profile.asset_groups:
         names = {stable_key(group.name), stable_key(group.external_id)} - {""}
         if names & wanted:
@@ -1457,6 +1472,15 @@ def resolve(
         out.unmatched_assets = []
     if bare_matched:
         out.unmatched_assets = [a for a in out.unmatched_assets if stable_key(a) not in bare_matched]
+    # #6672: the values of one Aikido finding are one subject: what is left of it is told apart, not listed.
+    if subject is not None:
+        out.unmatched_assets, out.images_not_read = aikido_subject.split_unmatched(
+            subject,
+            out.unmatched_assets,
+            looked_up=keys,
+            matched=[a.name for a in out.assets],
+            repository_held=repository_held,
+        )
     if narrow:
         out.scope = EVIDENCE_ASSETS_SCOPE
     if facts.subject_kind == "identity":
@@ -1751,11 +1775,55 @@ def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) ->
         return []
     known = profile_keys(profile).known
     out: dict[str, str] = {}
+    # #6672: an Aikido id names no record of another source; the store reads the Aikido rows it keys apart.
+    vendor_ids = aikido_ids(facts)
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
-        if key and key not in known:
+        if key and key not in known and key not in vendor_ids:
             out.setdefault(key, value)
     return list(out.values())
+
+
+def aikido_ids(facts: SignalFacts) -> frozenset[str]:
+    """#6672: Aikido's own ids of the repository and image an Aikido signal is about (pure)."""
+    subject = aikido_subject.subject_of(facts.source_provider, facts.evidence)
+    return subject.ids if subject is not None else frozenset()
+
+
+def _resolve_aikido_rows(
+    index: ProfileKeys,
+    profile: OrganizationProfile,
+    facts: SignalFacts,
+    subject: aikido_subject.AikidoSubject,
+    out: Resolution,
+) -> tuple[list[AssetEntry], bool]:
+    """#6672: the inventory rows of source ``aikido`` keyed by one of the finding's ids, added to ``out.assets``.
+
+    An Aikido id is a number of Aikido's own: a GitHub or GitLab row whose id is the same number is another
+    repository. Answers those rows, and whether the finding's repository is held by a row its ``owner/name``
+    does not name: one keyed by its id, or a repository row typed under its bare name.
+    """
+    keyed = [profile.assets_exposure[p] for p in index.assets_named(set(subject.ids), set())]
+    rows: list[AssetEntry] = []
+    held = False
+    listed = {_asset_bucket(a) for a in out.assets}
+    for asset in [*keyed, *(facts.evidence_inventory or ())]:
+        ids = inventory_asset_names(asset) & subject.ids
+        if not ids or asset.source.strip().lower() != aikido_subject.PROVIDER:
+            continue
+        rows.append(asset)
+        held = held or bool(ids & subject.repository_ids)
+        if _asset_bucket(asset) not in listed:
+            listed.add(_asset_bucket(asset))
+            out.assets.append(asset)
+    # A finding whose repository is known by its bare name alone: a repository row typed under that name.
+    bare = {r for r in subject.repositories if "/" not in r}
+    held = held or any(
+        stable_key(a.name) in bare
+        and (a.category == "source_code" or a.source.strip().lower() == aikido_subject.PROVIDER)
+        for a in out.assets
+    )
+    return rows, held
 
 
 def evidence_identities_past_cap(profile: OrganizationProfile, facts: SignalFacts) -> tuple[list[str], list[str]]:
@@ -2394,6 +2462,8 @@ def decide(
             # and how many were cut past the cap.
             "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
             "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
+            # #6672: a held repository's container image no inventory read: not a missing host, still unverified.
+            **({"images_not_read": resolution.images_not_read} if resolution.images_not_read else {}),
             # #2890 review: the list was not computed because the profile's asset list is capped.
             "unmatched_assets_skipped": unmatched_assets_skipped(profile, facts),
             "asset_groups": resolution.groups,

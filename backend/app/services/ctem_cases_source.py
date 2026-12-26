@@ -3288,8 +3288,8 @@ async def _signal_members(
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
             # #2890: the hosts its evidence named that the inventory lacks, kept apart from the matched ones.
-            assets_not_in_inventory=tuple(decision_unmatched_assets(s.decision or {})),
-            assets_not_in_inventory_more=decision_unmatched_assets_more(s.decision or {}),
+            assets_not_in_inventory=tuple(decision_unmatched_assets(s.decision or {}, s)),
+            assets_not_in_inventory_more=decision_unmatched_assets_more(s.decision or {}, s),
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),
@@ -3312,6 +3312,7 @@ SIGNAL_MEMBER_BATCH = 2000
 _SIGNAL_MEMBER_COLUMNS = (
     "id",
     "trigger_path",
+    "source_provider",
     "subject_kind",
     "subject_ref",
     "subject_label",

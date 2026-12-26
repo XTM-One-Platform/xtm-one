@@ -726,6 +726,12 @@ still closes only on its passing validation (#857); a case whose fixed version
 is unknown never leaves the scope on the inventory; an asset that falls back
 below the fix (or a new one running an old version) brings the case back
 through the usual reopen rule.
+A patch case also needs every member row checked (`patch_unverified`). The
+container image of an Aikido finding whose repository is in the inventory is not
+listed as missing, but stays a member with the reason `image_not_read` (#6672): it may
+still ship the old package. It stops blocking when the inventory reads the image
+or when Aikido closes the issue; an Aikido id or a bare repository name never
+blocks.
 
 **Re-scoping the open cases (#4181).** A case opened on a subject that
 later stops being true stays open: the gate never moves a `case_opened`
