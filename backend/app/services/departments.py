@@ -266,82 +266,28 @@ async def decide_user_departments(
     return resolved
 
 
-async def _active_people(db: AsyncSession, mapping: DepartmentMap) -> list[tuple[uuid.UUID | None, dict[str, Any]]]:
-    """``(department, person)`` of every active person, by email."""
+async def department_preview(db: AsyncSession, *, users_per_department: int = 200) -> dict[str, Any]:
+    """Who the mapping resolves where, over the active people: the Departments screen's preview."""
+    mapping = await load_department_map(db, fresh=True)
     people = (
         await db.execute(
             select(User.id, User.email, User.full_name, User.directory_department).where(User.is_active.is_(True))
         )
     ).all()
     decided = await decide_user_departments(db, [row.id for row in people], mapping)
-    return [
-        (
-            decided[row.id][0],
+    by_department: dict[uuid.UUID | None, list[dict[str, Any]]] = defaultdict(list)
+    for row in sorted(people, key=lambda item: item.email.casefold()):
+        department_id, source = decided[row.id]
+        by_department[department_id].append(
             {
                 "user_id": str(row.id),
                 "email": row.email,
                 "full_name": row.full_name,
                 "directory_department": row.directory_department,
                 # What decided: "main", "directory" or "groups"; None = unassigned.
-                "source": decided[row.id][1],
-            },
+                "source": source,
+            }
         )
-        for row in sorted(people, key=lambda item: item.email.casefold())
-    ]
-
-
-async def department_people(
-    db: AsyncSession,
-    *,
-    search: str = "",
-    departments: Sequence[str] = (),
-    sources: Sequence[str] = (),
-    sort: str = "person",
-    descending: bool = False,
-    limit: int = 25,
-    offset: int = 0,
-) -> dict[str, Any]:
-    """One page of the active people with their department and what decided it.
-
-    ``departments``: ids, or ``unassigned``; ``sources``: ``main``,
-    ``directory`` or ``groups``. ``total_all`` counts everyone, ``total`` the
-    people the search and the filters keep.
-    """
-    mapping = await load_department_map(db, fresh=True)
-    everyone = [
-        {
-            **person,
-            "department_id": str(department_id) if department_id else None,
-            "department": mapping.names.get(department_id) if department_id else None,
-        }
-        for department_id, person in await _active_people(db, mapping)
-    ]
-    needle = search.strip().casefold()
-    kept = [
-        person
-        for person in everyone
-        if (not needle or needle in f"{person['full_name'] or ''}\n{person['email']}".casefold())
-        and (not departments or (person["department_id"] or "unassigned") in departments)
-        and (not sources or person["source"] in sources)
-    ]
-    field = {"department": "department", "source": "source", "directory": "directory_department"}.get(sort)
-    if field is None:
-        kept.sort(key=lambda person: (person["full_name"] or person["email"]).casefold(), reverse=descending)
-    else:
-        # The empty values last, whatever the direction.
-        filled = [person for person in kept if person[field]]
-        filled.sort(key=lambda person: str(person[field]).casefold(), reverse=descending)
-        kept = [*filled, *(person for person in kept if not person[field])]
-    return {"people": kept[offset : offset + limit], "total": len(kept), "total_all": len(everyone)}
-
-
-async def department_preview(db: AsyncSession, *, users_per_department: int = 200) -> dict[str, Any]:
-    """Who the mapping resolves where, over the active people: the Departments screen's preview."""
-    mapping = await load_department_map(db, fresh=True)
-    people = await _active_people(db, mapping)
-    by_department: dict[uuid.UUID | None, list[dict[str, Any]]] = defaultdict(list)
-    for department_id, person in people:
-        by_department[department_id].append(person)
     departments = [
         {
             "department_id": str(department_id),
