@@ -196,12 +196,12 @@ async def test_the_backfill_takes_only_string_packages_oldest_case_first() -> No
 async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(monkeypatch: pytest.MonkeyPatch) -> None:
     keys_read: list[object] = []
 
-    async def rows(_db: object, _org: object, keys: object) -> list[tuple[str, str, str]]:
+    async def rows(_db: object, _org: object, keys: object, _case_id: object) -> list[tuple[str, dict[str, Any]]]:
         keys_read.append(keys)
-        return [("acme/web#a", "", "minimatch"), ("acme/web#b", "", "lodash")]
+        return [("acme/web#a", {"product": "minimatch"}), ("acme/web#b", {"product": "lodash"})]
 
     monkeypatch.setattr(versions, "_read_running_names", rows)
-    monkeypatch.setattr(versions, "matches_case", lambda label, _vendor, product: label == product)
+    monkeypatch.setattr(versions, "matches_case", lambda label, _vendor, product, package: label == product)
     names = await versions.running_asset_names(_Db([_dependabot()]), _case())  # type: ignore[arg-type]
     assert names == ["acme/web#a"]
     assert keys_read

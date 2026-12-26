@@ -379,8 +379,9 @@ class MemoryWorkspaceStore(_BaseStore):
             upserts = list(upserts)
             removals = list(removals)
             plan = plan_commit(current, upserts, removals, limits)
+            written_at = datetime.now(UTC).timestamp()
             for entry in upserts:
-                current[entry.path] = entry
+                current[entry.path] = replace(entry, written_at=written_at)
             for path in removals:
                 current.pop(path, None)
             record = self.records[workspace_id]
@@ -605,11 +606,15 @@ class WorkspaceStore(_BaseStore):
 
         async with self._sessions() as db:
             rows = (
-                await db.execute(select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id))
+                await db.execute(
+                    select(F.path, F.size, F.sha256, F.mtime, F.updated_at).where(F.workspace_id == workspace_id)
+                )
             ).all()
         return {
-            path: ManifestEntry(path=path, size=int(size), sha256=sha, mtime=float(mtime))
-            for path, size, sha, mtime in rows
+            path: ManifestEntry(
+                path=path, size=int(size), sha256=sha, mtime=float(mtime), written_at=updated_at.timestamp()
+            )
+            for path, size, sha, mtime, updated_at in rows
         }
 
     async def commit(
@@ -641,7 +646,6 @@ class WorkspaceStore(_BaseStore):
 
         upserts = list(upserts)
         removals = list(removals)
-        now = datetime.now(UTC)
         async with self._sessions() as db:
             timeout_ms = commit_statement_timeout_ms()
             if timeout_ms:
@@ -654,6 +658,9 @@ class WorkspaceStore(_BaseStore):
             locked = (await db.execute(select(W.id).where(W.id == workspace_id).with_for_update())).scalar_one_or_none()
             if locked is None:
                 raise WorkspaceAccessError("The sandbox workspace is gone (deleted meanwhile).")
+            # Read once the row is held: a commit that waited for another one is not dated before it. A lab's
+            # sync picks files by this date.
+            now = datetime.now(UTC)
             rows = (
                 await db.execute(select(F.path, F.size, F.sha256, F.mtime).where(F.workspace_id == workspace_id))
             ).all()

@@ -37,7 +37,7 @@ def test_the_platform_read_binds_the_product_keys_never_the_asset_ids() -> None:
     sql = str(compiled)
     assert "organization_asset_software" in sql
     assert "organization_assets.id IN" not in sql
-    # Bounded by the product patterns, never by the assets (#2748 adds the qualifier-suffix patterns).
+    # Bounded by the stored product keys, never by the assets.
     assert len(compiled.params) <= 8
 
 
@@ -118,15 +118,9 @@ def test_running_versions_count_the_publisher_prefixed_rows() -> None:
     assert (answer["assets_below_fixed"], answer["assets_on_fixed"]) == (2, 3)
 
 
-def test_the_product_read_also_binds_the_publisher_prefixed_pattern() -> None:
-    from sqlalchemy.dialects import postgresql
-
-    from app.models.organization_asset import OrganizationAssetSoftware
-
-    clause = versions.product_filter(OrganizationAssetSoftware.product_key, ("google_chrome%", "x"))
-    compiled = clause.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
-    assert "LIKE" in str(compiled)
-    assert "% google\\_chrome\\%" in compiled.params.values()
+def test_the_product_read_also_covers_the_publisher_prefixed_key() -> None:
+    stored = ("google llc google_chrome%", "google_chrome%", "googlexchromey")
+    assert versions.covered_keys(stored, ("google_chrome%", "x")) == stored[:2]
 
 
 def test_no_asset_running_the_product_answers_none():
