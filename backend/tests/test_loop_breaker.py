@@ -1269,14 +1269,15 @@ def _screenshot_tool(shots: list):
         n = len(shots) + 1
         ref = FileRef.from_bytes(b"\x89PNG shot %d" % n, f"shot{n}.png", "image/png")
         shots.append(ref)
+        attached = "The PNG is attached as a native vision block - you can see the pixels."
         return ToolResult(
             tool_call_id="",
             content=(
-                f"Screenshot captured and saved as shot{n}.png. The PNG is attached as a native "
-                f"vision block - you can see the pixels. Include this EXACT Markdown in your "
+                f"Screenshot captured and saved as shot{n}.png. {attached} Include this EXACT Markdown in your "
                 f"response: ![Screenshot](/api/v1/chat/files/{ref.file_id}/download)"
             ),
             files=[ref],
+            attachment_sentence=attached,
         )
 
     return _browser
@@ -1395,6 +1396,7 @@ async def test_a_dedup_cache_replay_of_a_shown_image_is_not_re_sent(_quiet_langf
                 tool_call_id="",
                 content=f"[[FILE:{figure.file_id}]] The PNG is attached to this result.",
                 files=[figure],
+                attachment_sentence="The PNG is attached to this result.",
             ),
         }
     )

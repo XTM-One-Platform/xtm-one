@@ -2586,7 +2586,6 @@
       "family": "agent_loop_phrases",
       "phrase_lists": [
         "_ACTION_INTENT_RE",
-        "_ATTACHMENT_CLAIM_RE",
         "_COMPLETION_AFTER_PROMISE_RE",
         "_DEFERRED_PROMISE_RE",
         "_HANDBACK_RE",

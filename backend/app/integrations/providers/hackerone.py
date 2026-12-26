@@ -529,6 +529,7 @@ def build_tools(
             f"Web URL: https://hackerone.com/reports/{report_id}\n"
             f"file_id: {file_ref.file_id} - forward it to any tool that takes a file."
         )
+        attached = ""
         if persisted:
             content = (
                 f"Generated the PDF for HackerOne report #{report_id} "
@@ -537,12 +538,9 @@ def build_tools(
                 "user gets a download card."
             )
         else:
-            content = (
-                f"Generated the PDF for HackerOne report #{report_id} "
-                f"({size_kb:,} KB). It is attached to this conversation for "
-                f"analysis.\n{links}"
-            )
-        return ToolResult(tool_call_id="", content=content, files=[file_ref])
+            attached = "It is attached to this conversation for analysis."
+            content = f"Generated the PDF for HackerOne report #{report_id} ({size_kb:,} KB). {attached}\n{links}"
+        return ToolResult(tool_call_id="", content=content, files=[file_ref], attachment_sentence=attached)
 
     async def create_hackerone_report(
         team_handle: str,

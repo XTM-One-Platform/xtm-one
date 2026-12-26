@@ -29,7 +29,7 @@ The agentic loop (`run_agent_loop`), tool executors, gating, run budget and MCP 
 - "The offered tools" are read live (`_offer_at(iteration)`), never a snapshot.
 - **Context gates** measure with `_transcript_chars` / `message_payload_chars` (provider extras included, never stripped), never a `len(m.content)` sum. Triggers: real signals, never a fixed char threshold.
 - A tool result is not curated before a completed request carried it; `_consume_transcript()` alone marks the transcript consumed and writes `FileContext.vision_views`. Never raise the vision budget to fix a vision problem.
-- Dropped pixels: only `_drop_tool_result_files()` (file id + `read_file_content`). A new file-bearing tool's "attached" sentence must match `_ATTACHMENT_CLAIM_RE`, or extend it in the same change.
+- Dropped pixels: only `_drop_tool_result_files()` (file id + `read_file_content`). A tool that says a file is attached passes that sentence as `ToolResult.attachment_sentence`, cut with the pixels.
 - `read_file_content` stays in `DEDUP_EXEMPT_TOOLS`; tools declare output-naming arguments (`ToolDefinition.cosmetic_arguments`) and pollers `ToolDefinition.live_state`, never a name list; the dedup cache stores successes only.
 - Emergency truncation: `_emergency_truncate_text()` (never longer, never splits an untrusted block).
 - **Budget**: enforced in the loop, never per provider. `_merge_usage` is the single usage sink (compaction and backstop calls included, each once); `cost_calculator.price_usage` the one pricing rule; no price row fails open. A budget-cut answer is flagged `stop_reason="budget_exhausted"`, never delivered as complete.

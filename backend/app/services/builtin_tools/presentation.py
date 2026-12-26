@@ -3849,16 +3849,19 @@ def build_presentation_tools(
                 "capture_presentation_slides could not describe the pictures: %s",
                 format_exception_message(exc),
             )
+        attached = (
+            "The PNGs are attached to this result as native vision blocks - LOOK at them and judge "
+            "the render yourself; never ask the user to describe or verify it."
+        )
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Captured slide(s) {listed} of **{title}** ({len(deck_slides)} in "
-                f"the deck, {aspect_ratio}). The PNGs are attached to this result as "
-                "native vision blocks - LOOK at them and judge the render yourself; "
-                "never ask the user to describe or verify it."
+                f"the deck, {aspect_ratio}). {attached}"
                 f"{_unchanged_capture_line(unchanged, numbers)}{pictures}"
             ),
             files=refs,
+            attachment_sentence=attached,
         )
 
     executor = CallableToolExecutor()

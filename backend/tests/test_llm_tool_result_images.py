@@ -410,28 +410,24 @@ def _incident_v2_executor() -> tuple[CompositeToolExecutor, list[tuple[str, str]
     async def _read(file_id: str, **_kw):
         executed.append(("read_file_content", file_id))
         ref = _sized_ref(file_id, "platform-overview-current.png", _DIAGRAM_BYTES)
-        return ToolResult(
-            tool_call_id="",
-            content=(
-                "File: platform-overview-current.png (image/png, 377.5 KB) - the image is attached to this result."
-            ),
-            files=[ref],
-        )
+        claim = "File: platform-overview-current.png (image/png, 377.5 KB) - the image is attached to this result."
+        return ToolResult(tool_call_id="", content=claim, files=[ref], attachment_sentence=claim)
 
     async def _browser(action: str, **_kw):
         shots["n"] += 1
         executed.append(("browser", action))
         ref = _sized_ref(f"shot-{shots['n']}", f"screenshot_{shots['n']}.png", _SCREENSHOT_BYTES)
+        claim = "The PNG is attached as a native vision block - you can see the pixels."
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Screenshot captured ({_SCREENSHOT_BYTES} bytes) and saved as a file. "
-                "The PNG is attached as a native vision block - you can see the "
-                "pixels. Read the page yourself (URL bar, labels, errors). Also "
+                f"{claim} Read the page yourself (URL bar, labels, errors). Also "
                 "include this EXACT Markdown in your response so the image renders "
                 f"for the human: ![Screenshot](/api/v1/chat/files/{ref.file_id}/download)"
             ),
             files=[ref],
+            attachment_sentence=claim,
         )
 
     callable_exec.register("read_file_content", _read)
@@ -829,25 +825,23 @@ def _recovery_executor() -> tuple[CompositeToolExecutor, list[tuple[str, str]]]:
         executed.append(("read_file_content", file_id))
         filename = known.get(file_id, "platform-overview-current.png")
         ref = _sized_ref(file_id, filename, _DIAGRAM_BYTES)
-        return ToolResult(
-            tool_call_id="",
-            content=(f"File: {filename} (image/png, 377.5 KB) - the image is attached to this result."),
-            files=[ref],
-        )
+        claim = f"File: {filename} (image/png, 377.5 KB) - the image is attached to this result."
+        return ToolResult(tool_call_id="", content=claim, files=[ref], attachment_sentence=claim)
 
     async def _browser(action: str, **_kw):
         shots["n"] += 1
         executed.append(("browser", action))
         ref = _sized_ref(f"shot-{shots['n']}", f"screenshot_{shots['n']}.png", _SCREENSHOT_BYTES)
+        claim = "The PNG is attached as a native vision block - you can see the pixels."
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Screenshot captured ({_SCREENSHOT_BYTES} bytes) and saved as a file. "
-                "The PNG is attached as a native vision block - you can see the "
-                "pixels. Also include this EXACT Markdown in your response: "
+                f"{claim} Also include this EXACT Markdown in your response: "
                 f"![Screenshot](/api/v1/chat/files/{ref.file_id}/download)"
             ),
             files=[ref],
+            attachment_sentence=claim,
         )
 
     callable_exec.register("download_notion_file", _download)

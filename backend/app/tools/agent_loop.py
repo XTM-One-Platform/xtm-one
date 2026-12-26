@@ -4761,11 +4761,15 @@ class _CachedToolResult:
     bounded by ``_DEDUP_CACHE_MAX_ENTRIES`` like before.
     """
 
-    __slots__ = ("content", "files", "stored_at", "ttl")
+    __slots__ = ("attachment_sentence", "content", "files", "stored_at", "ttl")
 
-    def __init__(self, content: str, files: list | None = None, ttl: float | None = None) -> None:
+    def __init__(
+        self, content: str, files: list[Any] | None = None, ttl: float | None = None, attachment_sentence: str = ""
+    ) -> None:
         self.content = content
         self.files = list(files) if files else None
+        # The sentence of ``content`` saying a file is attached, replayed with it.
+        self.attachment_sentence = attachment_sentence
         # A shorter life than the default bound (a live read), or ``None``.
         self.ttl = ttl
         # Monotonic time the call ran: bounds the entry's life
@@ -4784,12 +4788,15 @@ class _DedupedCall:
     the mirror is file-bearing too — see :class:`_CachedToolResult`).
     """
 
-    __slots__ = ("content", "files", "success")
+    __slots__ = ("attachment_sentence", "content", "files", "success")
 
-    def __init__(self, content: str, success: bool = True, files: list | None = None) -> None:
+    def __init__(
+        self, content: str, success: bool = True, files: list[Any] | None = None, attachment_sentence: str = ""
+    ) -> None:
         self.content = content
         self.success = success
         self.files = list(files) if files else None
+        self.attachment_sentence = attachment_sentence
 
 
 # When a tool hits a rate-limit (classified by ``base.is_rate_limit_error``),
@@ -7638,30 +7645,6 @@ _FILES_REMOVED_NOTE_RE = re.compile(
     r"\[(?:Image|File)\(s\) (?:removed from the working context to save space"
     r"|not attached - vision budget exhausted for this turn)[^\]\n]*\]"
 )
-# The attachment claims the platform's own file-bearing tools write ("the
-# image is attached to this result", "The PNG is attached as a native vision
-# block - you can see the pixels", "The PNGs are attached to this result as
-# native vision blocks - LOOK at them", the download tools' "The file has been
-# attached for analysis" / "It is attached to this conversation for
-# analysis"). When the pixels are dropped the WHOLE sentence carrying the
-# claim is removed from the kept body (:func:`_strip_attachment_claims`), so
-# the message states one thing — the note — instead of "the image was
-# attached" right before "the image is no longer attached" (the model
-# read the two sentences as a contradiction and re-read the file).
-# Deterministic and narrow: only the platform's phrasings match, anything
-# else is left alone — the note's own "no longer attached" included, since no
-# copula precedes it.
-_ATTACHMENT_CLAIM_RE = re.compile(
-    r"\b(?:is|are|has been|have been) attached "
-    r"(?:to this (?:result|conversation)|as (?:a )?native vision blocks?|for analysis)"
-)
-# Where the sentence that carries such a claim ends: a terminator followed by
-# whitespace or the end of the text (so ``377.5 KB`` and ``diagram.png`` do
-# not end a sentence), or a line break (a Markdown list never is one).
-_CLAIM_SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)|\n")
-# ... and where it starts: right after the previous such terminator + space, or
-# after a line break.
-_CLAIM_SENTENCE_START_RE = re.compile(r"[.!?]\s+|\n")
 
 
 def _format_file_size(size: int | None) -> str:
@@ -7849,49 +7832,35 @@ def _vision_budget_note(files: list, *, in_flight: int, cap: int) -> str:
     )
 
 
-def _strip_attachment_claims(text: str) -> str:
-    """Remove every sentence of *text* that claims a file is attached.
+def _without_attachment_sentence(text: str, sentence: str) -> str:
+    """*text* without *sentence*, the one its tool declared as saying a file is attached.
 
-    Applied to a tool body that KEEPS its text while its files are dropped.
-    The platform's own file-bearing tools assert the attachment in the
-    present tense — "the image is attached to this result", "The PNG is
-    attached as a native vision block - you can see the pixels" — and a body
-    that goes on saying so right before the note that says the pixels are
-    gone states two contradictory things in one message. The sentence that
-    carries the claim is cut out whole (see :data:`_ATTACHMENT_CLAIM_RE` and
-    the sentence bounds next to it); the rest of the body — the ``[[FILE:id]]``
-    marker, the Markdown image tag the reply must carry, page numbers,
-    evidence ids — is untouched, and a body without such a claim is returned
-    unchanged. Never a tense change: "was attached" next to "no longer
-    attached" is still two statements about the same pixels.
+    Applied to a tool body that KEEPS its text while its files are dropped:
+    a body that goes on saying "the image is attached to this result" right
+    before the note that says the pixels are gone states two contradictory
+    things in one message, and the model re-reads the file. The tool names the
+    sentence it wrote (``ToolResult.attachment_sentence``), so any wording and
+    any language is cut whole, and the rest of the body — the ``[[FILE:id]]``
+    marker, the Markdown image tag the reply must carry, page numbers, evidence
+    ids — is untouched. A body whose tool declared none, or that no longer
+    holds the sentence whole (cut to size), is returned unchanged. Never a tense
+    change: "was attached" next to "no longer attached" is still two statements
+    about the same pixels.
     """
-    out = text
-    while True:
-        claim = _ATTACHMENT_CLAIM_RE.search(out)
-        if claim is None:
-            return out
-        starts = [m.end() for m in _CLAIM_SENTENCE_START_RE.finditer(out, 0, claim.start())]
-        start = starts[-1] if starts else 0
-        end_match = _CLAIM_SENTENCE_END_RE.search(out, claim.end())
-        if end_match is None:
-            end = len(out)
-        elif out[end_match.start()] == "\n":
-            end = end_match.start()  # the line break is kept
-        else:
-            end = end_match.end()
-        head = out[:start]
-        tail = out[end:]
-        # Whitespace bookkeeping: the cut sentence took its separator with it
-        # on one side; never leave two behind, or none.
-        if not tail:
-            head = head.rstrip()
-        elif not head:
-            tail = tail.lstrip()
-        elif head[-1].isspace() and tail[0].isspace():
-            tail = tail.lstrip(" ")
-        elif not head[-1].isspace() and not tail[0].isspace():
-            head += " "
-        out = head + tail
+    if not sentence or sentence not in text:
+        return text
+    head, _, tail = text.partition(sentence)
+    # Whitespace bookkeeping: the cut sentence took its separator with it on
+    # one side; never leave two behind, or none.
+    if not tail:
+        head = head.rstrip()
+    elif not head:
+        tail = tail.lstrip()
+    elif head[-1].isspace() and tail[0].isspace():
+        tail = tail.lstrip(" ")
+    elif not head[-1].isspace() and not tail[0].isspace():
+        head += " "
+    return head + tail
 
 
 def _split_files_removed_note(content: str) -> tuple[str, str | None]:
@@ -7943,12 +7912,12 @@ def _drop_tool_result_files(msg: ChatMessage, *, replace_content: str | None = N
     The single choke point for every site that removes vision attachments from
     a tool result. ``replace_content`` swaps the body for a curation stub at
     the same time (the note is appended to the stub); without it the tool's
-    text is kept — minus every sentence claiming the attachment
-    (:func:`_strip_attachment_claims`) — and the note is appended to it, so
-    the message states ONE thing about the pixels: stored, not in context,
-    ``read_file_content`` to view. A body that was nothing but the claim
-    ("File: x.png (image/png, 377.5 KB) - the image is attached to this
-    result.") becomes the note alone. A message that already carries a note
+    text is kept — minus the sentence the tool declared as claiming the
+    attachment (:func:`_without_attachment_sentence`) — and the note is
+    appended to it, so the message states ONE thing about the pixels: stored,
+    not in context, ``read_file_content`` to view. A body that was nothing but
+    the claim ("File: x.png (image/png, 377.5 KB) - the image is attached to
+    this result.") becomes the note alone. A message that already carries a note
     (files dropped on an earlier pass) keeps that note rather than gaining a
     second one. ``note`` supplies the sentence for a drop that is not a
     retention prune - the vision budget's refusal at append time
@@ -7969,7 +7938,7 @@ def _drop_tool_result_files(msg: ChatMessage, *, replace_content: str | None = N
         msg.content = body if replace_content is not None else (msg.content or "")
         return ""
     if replace_content is None and dropping_now:
-        body = _strip_attachment_claims(body)
+        body = _without_attachment_sentence(body, msg.attachment_sentence)
     msg.content = f"{body}\n\n{note}" if body else note
     return note
 
@@ -17692,6 +17661,7 @@ async def run_agent_loop(
                             tool_call_id=tc.id,
                             name=tc.name,
                             files=list(_cached_hit.files) if _cached_hit.files else None,
+                            attachment_sentence=_cached_hit.attachment_sentence,
                         )
                     )
                     # A re-fetch is never re-stubbed this turn (#4596).
@@ -18098,6 +18068,7 @@ async def run_agent_loop(
                             tool_call_id=tc.id,
                             name=tc.name,
                             files=result.files,
+                            attachment_sentence=getattr(result, "attachment_sentence", ""),
                         )
                     )
                     _record_breaker_answer(tc)
@@ -18135,7 +18106,10 @@ async def run_agent_loop(
                         and len(tool_result_cache) < _DEDUP_CACHE_MAX_ENTRIES
                     ):
                         tool_result_cache[_tc_cache_key] = _CachedToolResult(
-                            content, result.files, ttl=_cache_ttl(_tc_orig_name)
+                            content,
+                            result.files,
+                            ttl=_cache_ttl(_tc_orig_name),
+                            attachment_sentence=getattr(result, "attachment_sentence", ""),
                         )
                 finally:
                     # DRY: contextvar reset always runs regardless of
@@ -18403,7 +18377,9 @@ async def run_agent_loop(
                 # replayed download is the image, not a claim about one.
                 for _ci, _cached in _cache_hit_indices.items():
                     results[_ci] = _DedupedCall(
-                        _format_cached_result(_cached.content, _cached.age()), files=_cached.files
+                        _format_cached_result(_cached.content, _cached.age()),
+                        files=_cached.files,
+                        attachment_sentence=_cached.attachment_sentence,
                     )
                     logger.info(
                         "Tool '%s' called again with identical arguments — "
@@ -18437,6 +18413,7 @@ async def run_agent_loop(
                             _format_cached_result(_primary_content),
                             success=_primary_ok,
                             files=_primary.files if _primary_ok else None,
+                            attachment_sentence=getattr(_primary, "attachment_sentence", ""),
                         )
                     logger.info(
                         "Tool '%s' deduplicated within parallel batch — mirroring the identical call's result (id=%s)",
@@ -18599,7 +18576,10 @@ async def run_agent_loop(
                             and len(tool_result_cache) < _DEDUP_CACHE_MAX_ENTRIES
                         ):
                             tool_result_cache[_ri_key] = _CachedToolResult(
-                                content, result.files, ttl=_cache_ttl(_ri_key[0])
+                                content,
+                                result.files,
+                                ttl=_cache_ttl(_ri_key[0]),
+                                attachment_sentence=getattr(result, "attachment_sentence", ""),
                             )
                         await _emit(
                             on_event,
@@ -18624,6 +18604,7 @@ async def run_agent_loop(
                             tool_call_id=tc.id,
                             name=tc.name,
                             files=(None if isinstance(result, BaseException) else result.files),
+                            attachment_sentence=getattr(result, "attachment_sentence", ""),
                         )
                     )
                     if _ri in _cache_hit_indices:

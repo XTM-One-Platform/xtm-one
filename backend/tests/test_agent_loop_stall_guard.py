@@ -406,6 +406,7 @@ def test_dropped_files_remove_the_tools_own_attachment_claim_sentence():
     last.content = (
         "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result. [[FILE:file-1-0]]"
     )
+    last.attachment_sentence = "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result."
     messages += [
         ChatMessage(
             role="assistant",
@@ -421,6 +422,7 @@ def test_dropped_files_remove_the_tools_own_attachment_claim_sentence():
             tool_call_id="s1",
             name="capture_screenshot",
             files=[_shot_file("desktop.png", file_id="shot-1")],
+            attachment_sentence="The PNG is attached as a native vision block you can read.",
         ),
     ]
     messages += _image_batch(3, 1)
@@ -455,6 +457,7 @@ def test_dropped_files_note_is_the_only_statement_when_the_body_was_the_claim():
     messages += _image_batch(1, 1)
     messages[-1].name = "read_file_content"
     messages[-1].content = "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result."
+    messages[-1].attachment_sentence = messages[-1].content
     messages += _image_batch(2, 1)
     messages += _image_batch(3, 1)
 
@@ -535,10 +538,11 @@ def test_mark_tool_results_consumed_dates_a_result_once():
 
 
 @pytest.mark.parametrize(
-    ("body", "expected"),
+    ("body", "sentence", "expected"),
     [
         # The whole body was the claim.
         (
+            "File: d.png (image/png, 377.5 KB) - the image is attached to this result.",
             "File: d.png (image/png, 377.5 KB) - the image is attached to this result.",
             "",
         ),
@@ -548,6 +552,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "attached as a native vision block - you can see the pixels. Read the "
             "page yourself (URL bar, labels, errors). Also include this EXACT "
             "Markdown: ![Screenshot](/api/v1/chat/files/s1/download)",
+            "The PNG is attached as a native vision block - you can see the pixels.",
             "Screenshot captured (2500000 bytes) and saved as a file. Read the page "
             "yourself (URL bar, labels, errors). Also include this EXACT Markdown: "
             "![Screenshot](/api/v1/chat/files/s1/download)",
@@ -557,6 +562,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "Full-desktop screenshot captured on runner 'audit-box'.\nThe PNG is "
             "attached as a native vision block on this tool result - you can see "
             "the pixels. Read the URL bar yourself.\nsource_file_id: abc",
+            "The PNG is attached as a native vision block on this tool result - you can see the pixels.",
             "Full-desktop screenshot captured on runner 'audit-box'.\nRead the URL bar yourself.\nsource_file_id: abc",
         ),
         # Rendered pages: plural claim spanning to "LOOK at them."
@@ -564,6 +570,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "Rendered page(s) 1, 2 of **deck.pdf** (12 pages, 1.2 MB). The PNGs are "
             "attached to this result as native vision blocks — LOOK at them. Colours "
             "you name from a rendered page are ESTIMATES.",
+            "The PNGs are attached to this result as native vision blocks — LOOK at them.",
             "Rendered page(s) 1, 2 of **deck.pdf** (12 pages, 1.2 MB). Colours you "
             "name from a rendered page are ESTIMATES.",
         ),
@@ -573,23 +580,28 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "attached to this result, so you can see which one is the logo. Bind it "
             "with attach_template_asset using its file id:\n- logo.png (file_id a)\n"
             "- mark.png (file_id b)",
+            "Extracted the 3 smallest as platform files — the images among them are attached to this result, "
+            "so you can see which one is the logo.",
             "Bind it with attach_template_asset using its file id:\n- logo.png (file_id a)\n- mark.png (file_id b)",
         ),
         # download_opencti_file: the claim is the last line of a metadata block.
         (
             "File: import/global/report.pdf\nContent-Type: application/pdf\n"
             "Size: 48213 bytes\n\nThe file has been attached for analysis.",
+            "The file has been attached for analysis.",
             "File: import/global/report.pdf\nContent-Type: application/pdf\nSize: 48213 bytes",
         ),
         # HackerOne report PDF: "attached to this conversation" variant.
         (
             "Generated the PDF for HackerOne report #4242 (47 KB). It is attached to this conversation for analysis.",
+            "It is attached to this conversation for analysis.",
             "Generated the PDF for HackerOne report #4242 (47 KB).",
         ),
         # No claim: untouched, whitespace included.
         (
             "Downloaded 'x.png' (377.5 KB) from Notion as a reusable file. "
             "[[FILE:f1]]\n\nForward it to another tool with file_id=f1.",
+            "",
             "Downloaded 'x.png' (377.5 KB) from Notion as a reusable file. "
             "[[FILE:f1]]\n\nForward it to another tool with file_id=f1.",
         ),
@@ -597,15 +609,28 @@ def test_mark_tool_results_consumed_dates_a_result_once():
         (
             "[Image(s) removed from the working context to save space - no longer "
             "attached to this result: d.png (file_id x).]",
+            "The image is attached to this result.",
             "[Image(s) removed from the working context to save space - no longer "
             "attached to this result: d.png (file_id x).]",
         ),
+        # Any wording, any language: the tool names what it wrote.
+        (
+            "Capture enregistrée. L'image est jointe, regardez-la. Fichier : a.png",
+            "L'image est jointe, regardez-la.",
+            "Capture enregistrée. Fichier : a.png",
+        ),
+        # A body cut to size inside the sentence no longer holds it: untouched.
+        (
+            "Captured. The PNG is attached as a native vi",
+            "The PNG is attached as a native vision block - you can see the pixels.",
+            "Captured. The PNG is attached as a native vi",
+        ),
     ],
 )
-def test_strip_attachment_claims_cuts_the_whole_sentence(body, expected):
-    from app.tools.agent_loop import _strip_attachment_claims
+def test_the_declared_sentence_is_cut_whole(body, sentence, expected):
+    from app.tools.agent_loop import _without_attachment_sentence
 
-    assert _strip_attachment_claims(body) == expected
+    assert _without_attachment_sentence(body, sentence) == expected
 
 
 def test_claims_are_only_stripped_from_a_body_that_is_losing_files():
@@ -619,6 +644,7 @@ def test_claims_are_only_stripped_from_a_body_that_is_losing_files():
         role="tool",
         content="Error: no file 'x.png' is attached to this conversation. Use list_files.",
         tool_call_id="e1",
+        attachment_sentence="Error: no file 'x.png' is attached to this conversation.",
         name="read_file_content",
     )
     assert _drop_tool_result_files(error) == ""
@@ -632,6 +658,7 @@ def test_claims_are_only_stripped_from_a_body_that_is_losing_files():
         tool_call_id="p1",
         name="download_hackerone_report_pdf",
         files=[FileRef.from_bytes(b"%PDF-1.4", "report-4242.pdf", "application/pdf", file_id="pdf-1")],
+        attachment_sentence="It is attached to this conversation for analysis.",
     )
     note = _drop_tool_result_files(pdf)
     assert pdf.files is None
