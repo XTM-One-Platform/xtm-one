@@ -158,6 +158,9 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
     async def live(*_a: Any, **_kw: Any) -> set[str]:
         return set()
 
+    async def software_known(_db: Any, _case: Any, asset_ids: Any) -> set[str]:
+        return set(asset_ids)
+
     class _Rows:
         def __init__(self, rows: list[Any]) -> None:
             self._rows = rows
@@ -185,6 +188,7 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
     monkeypatch.setattr(case_assets, "mark_inventory_rows", lambda rows: rows)
     monkeypatch.setattr(close, "_last_seen", last_seen)
     monkeypatch.setattr(close, "_live_assets", live)
+    monkeypatch.setattr(versions, "assets_with_known_software", software_known)
     db: Any = SimpleNamespace(execute=execute)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
     verdicts = await close.decide_case(db, case, signals, now=NOW, stale_days=30)

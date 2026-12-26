@@ -227,6 +227,26 @@ async def software_read_at(db: AsyncSession, organization_id: Any, asset_ids: It
     return {str(asset_id): at for asset_id, seen in rows.all() if (at := _aware(seen)) is not None}
 
 
+async def with_software_listed(db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]) -> set[str]:
+    """The *asset_ids* the inventory lists any software on, dated or not (#6772).
+
+    :func:`software_read_at` answers when, and leaves out an asset whose software has no date: its software was
+    read all the same.
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware as Soft
+
+    ids = [uuid.UUID(str(a)) for a in dict.fromkeys(asset_ids)]
+    if not ids:
+        return set()
+    listed = select(Soft.asset_id).where(Soft.organization_id == organization_id, Soft.asset_id == OrganizationAsset.id)
+    rows = await db.execute(
+        select(OrganizationAsset.id).where(
+            OrganizationAsset.organization_id == organization_id, OrganizationAsset.id.in_(ids), listed.exists()
+        )
+    )
+    return {str(asset_id) for (asset_id,) in rows.all()}
+
+
 async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]) -> dict[str, set[str]]:
     """Per asset id, the product keys its source records list, the other place the gate reads a label from."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Record

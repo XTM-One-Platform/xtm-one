@@ -159,6 +159,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "kev": False,
         "affected": True,
         "apart_reason": None,
+        # #6772: why no product is read on an asset the inventory holds: ``no_software_listed``.
+        "unread_reason": None,
         # #6338: the findings of another product than the case's (a bundled Brotli in Visual Studio, Edge
         # WebView2 on a Chrome case), each its own sub-line, never folded into the case product's columns.
         "other_products": [],
@@ -641,7 +643,7 @@ def row_state(
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
       runs, beside a copy on the fix, an older one whose release line has no known fix (#6720).
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
-      inventory, silent since a date, no source reports it).
+      inventory, silent since a date, no software listed on it (#6772), no source reports it).
     - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, one a source only
       lists with nothing read open on it included (#6698), and the states :func:`check_state` reads from a
       check, asked before this rule.
@@ -765,6 +767,8 @@ def row_state(
         return "no_data", f"no source has read the device since {silent[:10]}", silent
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
+    if row.get("unread_reason") == "no_software_listed":
+        return "no_data", NO_SOFTWARE_REASON, None
     return "no_data", "no source reports this product on the device", None
 
 
@@ -781,6 +785,8 @@ def no_line_reason(lines: list[str]) -> str:
 
 #: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
 INFERRED_REASON = "matched by name by the scope gate, not confirmed by an owner; no source reports it"
+#: #6772: the reason of a row whose asset the inventory holds without any software: absent there proves nothing.
+NO_SOFTWARE_REASON = "the inventory lists no software on the device, so it cannot say whether the product is on it"
 #: #6414: the blocker and the decision of a case whose table names no device at all.
 NO_DEVICE_BLOCKER = "no device on the case"
 NO_DEVICE_DECISION = (
@@ -948,8 +954,10 @@ def closing(
         )
     if ambiguous:
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
+    unlisted = sum(1 for r in rows if r["state"] == "no_data" and r.get("state_reason") == NO_SOFTWARE_REASON)
     if no_data:
-        blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
+        why = f" (no software listed in the inventory on {unlisted})" if unlisted else ""
+        blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data{why}")
     held = counts["not_proven"]
     if held:
         # #6749: a retest and the inventory that differ with no date to order them, apart from a source gone quiet.
@@ -991,7 +999,9 @@ def closing(
                 "pick the device among the matching records, merge the same-name records, or set the row apart"
             )
         if no_data:
-            decisions.append("read those devices (inventory sync or a retest), or set them apart")
+            # #6772: an asset no source can list software on is never read by a sync: a retest or a person answers.
+            never = "; where no source lists software, check the product on the device itself" if unlisted else ""
+            decisions.append(f"read those devices (inventory sync or a retest), or set them apart{never}")
         if held:
             decisions.append(
                 "have the devices not proven fixed report again or retest them, else set them apart or accept the risk"
@@ -1422,6 +1432,7 @@ def fold(
         if asset.get("affected") is False:
             row["affected"] = False
             row["apart_reason"] = asset.get("apart_reason") or None
+        row["unread_reason"] = asset.get("unread_reason") or None
         if asset.get("accepted") or asset.get("apart_reason") == "accepted_risk":
             row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:
