@@ -431,6 +431,13 @@ def _exec(run_dir, cwd, timeout):
         json.dump(result, fh)
     os.replace(tmp, os.path.join(run_dir, "exit.json"))
 
+def _which(program, out_path):
+    # Whether *program* (a name or an absolute path) is there to run, on the PATH _exec gives a command.
+    import shutil
+    path = _user_bin_env(dict(os.environ)).get("PATH")
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(shutil.which(program, path=path) is not None, fh)
+
 def _probe(root, paths_path, out_path):
     # Which of the relative paths listed in paths_path are files under root (the
     # install cache checks that what an install produced is still there). The
@@ -528,6 +535,8 @@ if __name__ == "__main__":
                 pass
     elif action == "exec":
         _exec(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif action == "which":
+        _which(sys.argv[2], sys.argv[3])
     elif action == "probe":
         _probe(sys.argv[2], sys.argv[3], sys.argv[4])
     elif action == "tree":
@@ -553,10 +562,11 @@ def _stderr_tail(result: Any) -> str:
         return ""
 
 
-async def _run(sandbox: Any, command: str) -> Any:
+async def _run(sandbox: Any, command: str, *, envs: dict[str, str] | None = None) -> Any:
     from opensandbox.models.execd import RunCommandOpts
 
-    result = await sandbox.commands.run(command, opts=RunCommandOpts(working_directory="/tmp"))  # noqa: S108
+    opts = RunCommandOpts(working_directory="/tmp", **({"envs": envs} if envs else {}))  # type: ignore[arg-type]  # noqa: S108
+    result = await sandbox.commands.run(command, opts=opts)
     if getattr(result, "exit_code", 0) not in (0, None):
         raise RuntimeError(f"workspace helper failed ({command.split()[2]}): {_stderr_tail(result)}")
     return result
@@ -611,6 +621,15 @@ async def probe_files(sandbox: Any, root: str, paths: list[str]) -> set[str]:
     await _run(sandbox, f"python {TOOL_PATH} probe {shlex.quote(root)} {TOOL_DIR}/probe.json {TOOL_DIR}/probe-out.json")
     found = json.loads(await sandbox.files.read_bytes(f"{TOOL_DIR}/probe-out.json"))
     return {path for path in paths if found.get(path) is True}
+
+
+async def has_program(sandbox: Any, program: str, envs: dict[str, str]) -> bool:
+    """Whether *program* exists in the container for a command given *envs*; the tool must be installed."""
+    import shlex
+
+    out = f"{TOOL_DIR}/which-out.json"
+    await _run(sandbox, f"python {TOOL_PATH} which {shlex.quote(program)} {out}", envs=envs)
+    return json.loads(await sandbox.files.read_bytes(out)) is not False
 
 
 def snapshot_json(entries: dict[str, ManifestEntry]) -> bytes:
