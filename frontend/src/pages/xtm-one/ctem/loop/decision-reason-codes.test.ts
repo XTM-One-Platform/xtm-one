@@ -33,6 +33,7 @@ function backendReasonCodes(file: string): Set<string> {
 describe("reason codes of the loop (#5183)", () => {
   const gate = backendReasonCodes("ctem_scope_gate.py");
   const caseLoop = backendReasonCodes("ctem_case_loop.py");
+  const acceptance = backendReasonCodes("ctem_accepted_device.py");
 
   it("reads the codes of both writers", () => {
     expect(gate).toContain("in_scope");
@@ -42,10 +43,11 @@ describe("reason codes of the loop (#5183)", () => {
     expect(gate).toContain("pir_desk_hunt");
     expect(gate).toContain("pir_desk_hits_no_case");
     expect(caseLoop).toContain("joined_open_case");
+    expect(acceptance).toContain("accepted_same_devices");
   });
 
   it("has a sentence for every code the backend writes", () => {
-    const missing = [...gate, ...caseLoop].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
+    const missing = [...gate, ...caseLoop, ...acceptance].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
     expect(missing).toEqual([]);
   });
 
@@ -82,5 +84,21 @@ describe("reason codes of the loop (#5183)", () => {
     expect(step("settled_not_relevant")).not.toMatch(/another device/);
     expect(step("settled_not_relevant", 1)).toMatch(/or an affected version is verified on another device$/);
     expect(step("settled_not_relevant", 1)).not.toMatch(/known exploited/);
+  });
+
+  it("says what opens a case past a person's decision, by what holds it (#6703)", () => {
+    const step = (reason_code: string, known_exploited = 0) =>
+      nextStepSentence({ reason_code, outcome: "watchlist", reason_params: { until: "2027-06-30", known_exploited } }, t) ?? "";
+    for (const code of ["decided_same_devices", "accepted_same_devices"]) {
+      expect(decisionSentence({ reason_code: code }, t)).toMatch(/on the same devices/);
+      expect(step(code)).toMatch(/reported on another device, is known exploited/);
+      expect(step(code, 1)).toMatch(/reported on another device, matches a PIR/);
+    }
+    for (const code of ["decided_no_new_fact", "accepted_no_new_fact"]) {
+      expect(step(code)).not.toMatch(/another device/);
+      expect(step(code, 1)).not.toMatch(/known exploited/);
+    }
+    // The policy acceptance, and the acceptance of the signal's own device, hold until they end.
+    expect(step("accepted_risk")).toBe("Becomes a case when the accepted risk ends on {until}");
   });
 });

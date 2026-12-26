@@ -41,7 +41,7 @@ CVE, OTHER = "CVE-2026-1001", "CVE-2026-1002"
 BELOW = {"running_version": "1.2.0", "fixed_version": "1.4.0"}
 ASSETS = ("srv-a", "LAP-B.corp.example", "lap-c", "lap-d")
 _REVISION = (
-    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "s6685settled1_ctem_signals_settled_hold_index.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "a6703casehold1_ctem_signals_case_hold_index.py"
 )
 
 
@@ -380,7 +380,7 @@ async def test_the_pass_waits_for_the_inventory(world: _World) -> None:
 
 
 async def test_the_revision_builds_the_index_the_model_declares_and_the_selection_reads_it() -> None:
-    spec = importlib.util.spec_from_file_location("s6685settled1", _REVISION)
+    spec = importlib.util.spec_from_file_location("a6703casehold1", _REVISION)
     assert spec is not None and spec.loader is not None
     revision = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(revision)
@@ -396,7 +396,7 @@ async def test_the_revision_builds_the_index_the_model_declares_and_the_selectio
             async with db.engine.connect() as conn:
                 if step is not None:
                     await conn.run_sync(run, step)
-                definition = text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_ctem_signals_settled_hold'")
+                definition = text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_ctem_signals_case_hold'")
                 found: str | None = await conn.scalar(definition)
                 return found
 
@@ -410,4 +410,4 @@ async def test_the_revision_builds_the_index_the_model_declares_and_the_selectio
         async with db.sessions() as session:
             await session.execute(text("SET LOCAL enable_seqscan = off"))
             plan = "\n".join((await session.execute(text(f"EXPLAIN {sql}".replace(":", "\\:")))).scalars())
-        assert "ix_ctem_signals_settled_hold" in plan
+        assert "ix_ctem_signals_case_hold" in plan

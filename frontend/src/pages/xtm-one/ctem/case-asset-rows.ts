@@ -65,6 +65,8 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   not_proven: "No longer listed (finding)",
+  // #6698: the source only lists the asset; nothing was read open on it.
+  listed: "Listed only (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
@@ -77,10 +79,10 @@ export function sourceStateLabel(source: Pick<CtemCaseAssetSource, "state" | "no
   return source.state === "not_proven" && source.not_assessed ? REPLACED_RECORD_LABEL : SOURCE_STATE_LABEL[source.state];
 }
 
-export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
+export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", listed: "neutral", unread: "neutral", fixed: "green" };
 
-/** Open first, then a finding not proven fixed, then a source that could not be read, then Fixed. */
-const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, unread: 2, fixed: 3 };
+/** Open first, then a finding not proven fixed, then an asset only listed, then a source that could not be read, then Fixed. */
+const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, listed: 2, unread: 3, fixed: 4 };
 
 /** What the sources of another product say of it, as a source state. */
 export const OTHER_PRODUCT_SOURCE_STATE = {
@@ -245,6 +247,7 @@ export const STATE_REASON = {
   checkUnnamed: "A check by {source} failed without naming which asset is exposed",
   checkUnsettled: "A test by {source} failed, which does not say whether the asset is still exposed",
   notChecked: "Not checked yet: no conclusive check covers this asset",
+  listed: "{source} lists it, no open port read on it yet",
 } as const;
 
 /** A catalog key and its values: the sentence the page writes for a row's state. */
@@ -321,7 +324,10 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };
     // The three states only a check gives (#6581); a row to check with no check at all has its own sentence.
-    case "to_check":
+    case "to_check": {
+      const listed = row.sources.find((s) => s.state === "listed");
+      return listed ? { key: STATE_REASON.listed, values: { source: source(listed.provider) } } : { key: STATE_REASON.notChecked };
+    }
     case "mitigated":
     case "not_exposed":
       return { key: STATE_REASON.notChecked };

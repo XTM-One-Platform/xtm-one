@@ -715,6 +715,12 @@ describe("CaseAssetsCard on a case no version closes (#6581)", () => {
     expect(key(checkRow("d", "to_check", "unnamed"))).toBe("A check by {source} failed without naming which asset is exposed");
     expect(key(checkRow("e", "to_check", "test_failed"))).toMatch(/does not say whether/);
     expect(key(checkRow("f", "to_check", null))).toBe("Not checked yet: no conclusive check covers this asset");
+    // #6698: a source that only lists the asset is named, and its finding is never said open.
+    const listed = { ...row("g", "exposed").sources[0], provider: "openaev", state: "listed" as const };
+    const waiting = { ...checkRow("g", "to_check", null), sources: [listed] };
+    expect(stateReason(waiting, (p) => p)).toEqual({ key: "{source} lists it, no open port read on it yet", values: { source: "openaev" } });
+    expect(sourceStateLabel(listed)).toBe("Listed only (finding)");
+    expect(shortReason(waiting)).toBe("Not checked yet (to check reason)");
     expect(shortReason(checkRow("d", "to_check", "unnamed"))).toBe("Failed, asset not named (to check reason)");
     expect(shortReason(checkRow("f", "to_check", null))).toBe("Not checked yet (to check reason)");
   });
