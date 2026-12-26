@@ -34,7 +34,8 @@ const FOCUSABLE_ANCESTOR = "a[href],button,[tabindex]:not([tabindex='-1'])";
  *
  * `full` is the whole text when `text` is already shortened before drawing (#5289: a host
  * list cut to "a, b and 3 more"): when it differs from `text`, the tooltip opens whether
- * the box cuts or not, and names `full` alone instead of `text`.
+ * the box cuts or not, and names `full` alone instead of `text`, on the focus of a row
+ * holding several cut texts too.
  */
 const LINE_CLAMP = { 2: "line-clamp-2", 3: "line-clamp-3" } as const;
 
@@ -93,7 +94,7 @@ export function TruncatedText({
       if (host !== node) {
         const cutLines = Array.from(host.querySelectorAll<HTMLElement>("[data-cut-text]"));
         if (cutLines[0] !== node) return;
-        setHostLines(cutLines.map((line) => line.textContent ?? ""));
+        setHostLines(cutLines.map((line) => line.dataset.fullText ?? line.textContent ?? ""));
       }
       focused = true;
       requestAnimationFrame(() => {
@@ -130,6 +131,7 @@ export function TruncatedText({
             ref={ref}
             tabIndex={ownStop ? 0 : undefined}
             data-cut-text={cut ? "" : undefined}
+            data-full-text={whole ?? undefined}
             className={cn("block min-w-0", lines ? LINE_CLAMP[lines] : "truncate", ownStop && TIP_WRAP_FOCUS_RING, className)}
           >
             {text}

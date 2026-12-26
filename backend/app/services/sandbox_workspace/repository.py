@@ -71,6 +71,8 @@ class ExtractedTree:
     skipped: list[str] = field(default_factory=list)
     #: The archive's top directory, dropped from every path (GitHub's ``<owner>-<repo>-<sha>/``).
     root: str = ""
+    #: The commit the tree is at: the full id the archive tool names, else the short one of ``root``, else "".
+    commit: str = ""
     #: The files kept outside *sub_paths* so the checkout's checks are detected (``detect.companions``).
     companions: list[str] = field(default_factory=list)
     #: The sub_paths written, after :func:`detect.widen_to_check_dirs`; empty without sub_paths.

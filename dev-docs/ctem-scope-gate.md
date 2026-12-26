@@ -742,6 +742,31 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+#6698, an asset OpenAEV listed: `asset_created` says an asset exists, never that
+something answers on it. A `surface_drift` signal of that event with no port, no
+service and no CVE (`gate.awaits_open_port`) is held after every other rule, so
+only a signal that would open a case is held (an unresolved, accepted, excluded
+or below-threshold one keeps its own reason):
+
+| Read on the asset | Outcome, `reason_code` |
+|---|---|
+| nothing conclusive yet | to_validate, `exposure_not_confirmed` |
+| an open port counted, not named by OpenAEV yet | to_validate, `exposure_not_confirmed` (`reason_params`: `open_port` `unnamed`); the next read of the scan opens the case, named or not |
+| a scan of 1,000 TCP ports or more, host up, none open | discarded, `no_open_port` (`reason_params`: `count`, `protocols`) |
+| a port open | the table above; a `WEB_APPLICATION` open on 80 or 443 alone is capped at P3, `severity_capped_by` `web_application_web_ports` |
+
+`ctem_exposure_hold` reads the asset, matched on its OpenAEV id, never on a name
+or an address. A port finding writes `ports` on the signal and decides it again,
+whether it was recorded before the asset, while it waits or after it was settled.
+Its protocol is the one of its scan; when that is not known the port is written
+bare and named in `ports_without_protocol`. `simulation_finished` and
+`atomic_test_finished` mark their port scans as due (`port_scans_due`), and the
+background pass of the exposure rescan plans reads them, 20 signals a pass, on
+the traces scoped to the asset. Each result is kept on `port_scan_reads` with its
+protocols and ports. A host with no answer, a scan cut by a timeout, a UDP, FIN
+or narrower scan settles nothing. A settled signal is still read once a day. The
+`new_host` of the attack-surface pass and the cases already open are unchanged.
+
 A surface signal raised by a passive TLS posture drift (`crypto_change` on its
 evidence) that names no CVE and does not flag quantum-vulnerable cryptography
 is capped at P3 the same way (#4790), `severity_capped_by` `crypto_drift`: a
@@ -828,7 +853,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
-  "severity_capped_by": "no_exposure_recorded (#4243) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
+  "severity_capped_by": "no_exposure_recorded (#4243) | web_application_web_ports (#6698) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
   "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",

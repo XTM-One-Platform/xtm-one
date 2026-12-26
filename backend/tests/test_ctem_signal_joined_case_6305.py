@@ -11,6 +11,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
+from app.services import ctem_cases as rules
 from app.services import ctem_signals as signals
 
 OPENED = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
@@ -49,6 +52,15 @@ def test_the_earliest_signal_event_is_the_join_and_another_member_never_counts()
     assert progress["joined_at"] == JOINED.isoformat()
     other = signals.case_progress(_case(), _history(), member="signal:absent")
     assert other["joined_at"] is None
+
+
+@pytest.mark.parametrize("held", [rules.SIGNAL_HELD_CLOSED, rules.SIGNAL_HELD_ACCEPTED])
+def test_a_hold_before_the_join_is_not_the_join_and_a_hold_alone_has_none(held: str) -> None:
+    hold = SimpleNamespace(kind="signal", to_value=held, issue=MEMBER, at=JOINED - timedelta(hours=5))
+    joined = signals.case_progress(_case(), [hold, *_history()], member=MEMBER)
+    assert joined["joined_at"] == JOINED.isoformat()
+    without_join = [e for e in _history() if e.issue != MEMBER]
+    assert signals.case_progress(_case(), [hold, *without_join], member=MEMBER)["joined_at"] is None
 
 
 def test_without_a_member_the_join_time_is_unknown_and_the_stages_are_unchanged() -> None:

@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
+from app.services import ctem_exposure_read
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -1115,6 +1116,8 @@ def merge_evidence(
     if _is_relationship(incoming):
         # #6301: other signals keep the latest sighting's ``software`` (latest wins).
         _merge_products(before, incoming, merged)
+    # #6698: the ports and scan results read on a listed asset outlive a new delivery of it, which names none.
+    ctem_exposure_read.carry(before, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -1135,6 +1138,7 @@ def merge_evidence(
         merged[PIR_EVIDENCE] = kept
     if len(repr(merged)) > MAX_EVIDENCE_CHARS:
         merged = dict(incoming)
+        ctem_exposure_read.carry(before, merged)
         if PIR_FLOOR_EVIDENCE in before or PIR_FLOOR_EVIDENCE in incoming:
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True
@@ -1583,11 +1587,13 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
     event recorded, so ``validate`` has no time and the trace reads it skipped, never passed.
 
     ``joined_at`` is when the signal *member* (``signal:<id>``) was attached to the case, from its
-    earliest ``signal`` event, and ``case_opened_at`` the case's own opening (#6305): a signal that
+    earliest join event, and ``case_opened_at`` the case's own opening (#6305): a signal that
     joined a case open for days tells the stages the case reached before it from the ones after.
-    Both are ``None`` when unknown (no member named, no ``signal`` event kept for it).
+    An event of a signal the case only held is no join (#6729).
+    Both are ``None`` when unknown (no member named, no join event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
+    from app.services.ctem_cases import signal_joined
 
     state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
@@ -1611,7 +1617,7 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
     if stage != "validate" and not validated:
         reached.pop("validate", None)
-    joins = sorted(e.at for e in events if member and e.kind == "signal" and e.issue == member and e.at)
+    joins = sorted(e.at for e in events if member and signal_joined(e) and e.issue == member and e.at)
     return {
         "stage": stage,
         "status": status,

@@ -354,6 +354,8 @@ async def repair_duplicate_members(
     ``members_before`` / ``members_after`` and ``signal_events_before`` / ``signal_events_after`` counts.
     The caller commits.
     """
+    from app.services.ctem_cases_store import signal_joined_clause
+
     members_before, events_before = await _counts(db, organization_id)
     out: dict[str, Any] = {
         "dry_run": dry_run,
@@ -432,9 +434,7 @@ async def repair_duplicate_members(
             event = (
                 await db.execute(
                     select(CtemCaseEvent)
-                    .where(
-                        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "signal", CtemCaseEvent.issue == member
-                    )
+                    .where(CtemCaseEvent.case_id == case_id, signal_joined_clause(), CtemCaseEvent.issue == member)
                     .order_by(CtemCaseEvent.at)
                     .limit(1)
                 )

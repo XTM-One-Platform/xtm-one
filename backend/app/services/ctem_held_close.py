@@ -215,6 +215,7 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases_store as store
     from app.services.ctem_case_issue_fold import FOLDED_INTO, SIGNAL_SOURCE
+    from app.services.ctem_cases import signal_joined
     from app.services.work_item_ctem_case import case_id_of
 
     joined = joined_signals(getattr(item, "payload", None))
@@ -235,7 +236,7 @@ async def assess(db: Any, item: Any) -> Assessment | None:
         str(s.id): s for s in (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars()
     }
     wanted = {f"{SIGNAL_SOURCE}:{sid}": sid for sid in joined}
-    times = [(wanted[str(e.issue)], _utc(e.at)) for e in history if e.kind == "signal" and e.issue in wanted]
+    times = [(wanted[str(e.issue)], _utc(e.at)) for e in history if signal_joined(e) and e.issue in wanted]
     if {sid for sid, _ in times} != set(joined) or not set(joined) <= set(signals):
         return Assessment(("a signal that can no longer be read",), tuple(joined), False)
     first, last = min(at for _, at in times), max(at for _, at in times)
