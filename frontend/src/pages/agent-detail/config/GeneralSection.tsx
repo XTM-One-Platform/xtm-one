@@ -73,6 +73,7 @@ import { ICON_MAP, OUTPUT_FORMATS, OUTPUT_FORMAT_CONFIG, REASONING_EFFORT_LEVELS
 import { ALL_HANDOVER_TYPES, consultsBackgroundDelegator, editedHandoverType, handoverTypeParts, shownHandoverType } from "@/lib/handover-types";
 import type { Agent, AvailableModel, Integration, LLMProvider, OrganizationContextMode, ProviderCatalogItem, ToolRef } from "@/types";
 import { OrganizationContextModeSelect, useOrganizationContextEffectiveLabel } from "@/components/organization-context-mode-select";
+import { CostCarrierField } from "@/components/cost-carrier-field";
 import { CostDepartmentSelect } from "@/components/cost-department-select";
 import { useUpdateAgent, usePipelineTools, useAgentPersonaVersions } from "@/hooks/api/useAgentApi";
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
@@ -788,11 +789,17 @@ export function GeneralSection({
               <div className="min-w-0">
                 <OrganizationContextModeSelect scope="agent" value={organizationContextMode} onChange={setOrganizationContextMode} />
               </div>
-              {/* Cost department (#6349): administrators only, it moves spend between departments. */}
+              {/* Who pays (#6669) and the cost department (#6349): administrators only, they move spend between people and departments. */}
+              {isAdmin && (
+                <div className="min-w-0">
+                  <CostCarrierField scope="agent" entityId={agent.id} entityName={agent.name} />
+                </div>
+              )}
               {isAdmin && (
                 <div className="min-w-0">
                   <CostDepartmentSelect
                     scope="agent"
+                    entityId={agent.id}
                     value={costDepartmentId}
                     onChange={setCostDepartmentId}
                     notApplied={agent.cost_department_not_applied}
