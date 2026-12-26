@@ -1086,9 +1086,7 @@ def _name_of_reading(reading: str, names: Iterable[str]) -> str | None:
     )
 
 
-def _status_of(
-    product: str | None, versions: Iterable[str], fix: Any, *, package: bool = False
-) -> tuple[str | None, str | None, str | None]:
+def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[str | None, str | None, str | None]:
     """``(status, reason, fix)`` of the *versions* one device runs against *fix* (pure, #6694).
 
     Each version is compared with the fix of its own release line (``ctem_case_versions.status_on_own_line``, the
@@ -1105,7 +1103,7 @@ def _status_of(
     for given in versions:
         version = _version_of(given, macos)
         if fixes and (fixed_versions.macos_version(version) if macos else _is_version(version)):
-            read.append(status_on_own_line(product, version, fixes, package=package))
+            read.append(status_on_own_line(product, version, fixes))
     for wanted in ("below_fixed", "not_comparable", "fixed"):
         hit = next((r for r in read if r[0] == wanted), None)
         if hit is not None and (wanted != "not_comparable" or lined or hit[1]):
@@ -1149,9 +1147,7 @@ def _validated_by_asset(
         build = fixed_versions.windows_build(read["version"])
         named = f"{product or 'Windows'} {build}" if build else product
         own = fix_of_reading(named, fix_keys) if fix_keys and named else None
-        status, reason, _line = _status_of(
-            product if own else fix_product, [read["version"]], own or fix, package=package
-        )
+        status, reason, _line = _status_of(product if own else fix_product, [read["version"]], own or fix)
         if status is None and build and fix_keys and any(fixed_versions.windows_build(f) for f in _every(fix_keys)):
             reason = FIX_NOT_KNOWN_FOR_LINE
         placed = status in {"below_fixed", "fixed"}
@@ -1447,7 +1443,7 @@ def fold(
             target = _as_fix(dict.fromkeys([*_fixes(fix), row["fixed_version"]]))
         elif row["fixed_version"]:
             target = row["fixed_version"]
-        status, _reason, line_fix = _status_of(product, [v for _label, v, _of in readings], target, package=package)
+        status, _reason, line_fix = _status_of(product, [v for _label, v, _of in readings], target)
         if by_source and row["version_status"] in {"not_read", "not_comparable"} and status:
             row["version_status"] = status
         if isinstance(target, str) and not names_macos(product) and status != "not_comparable":
@@ -1456,9 +1452,7 @@ def fold(
             retest = row["validated"]
             same = not per_product or (retest and fix_of_reading(retest.get("product"), fix_keys) == target)
             if retest and same and (not readings or not _older(retest["at"], row["reading_at"])):
-                status, _reason, line_fix = _status_of(
-                    product or fix_product, [retest["version"]], target, package=package
-                )
+                status, _reason, line_fix = _status_of(product or fix_product, [retest["version"]], target)
             # The fix of the version's own line; every line while no version is read, none on a line without a fix.
             row["fixed_version"] = line_fix or (None if status else _fix_text(target))
         row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))

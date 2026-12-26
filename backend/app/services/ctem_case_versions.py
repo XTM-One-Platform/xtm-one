@@ -47,7 +47,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
-from app.services.ctem_program_names import joined, keeps_parallel_majors, program_key, program_words
+from app.services.ctem_program_names import joined, program_key, program_words
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
@@ -496,11 +496,7 @@ class FixResolver:
         lines: Iterable[str] = (),
         ranges: Iterable[Mapping[str, Any]] = (),
         product: str | None = None,
-        package: bool = False,
     ) -> None:
-        # #6720: a product that ships several major versions side by side (Node.js, PHP) and is no package: the only
-        # fix known says nothing of a higher major version.
-        self.parallel = not package and keeps_parallel_majors(product or "")
         # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
         # only, the rule the gate decides on, even when the case holds one fix.
         self.macos = fixed_versions.names_macos(product)
@@ -655,8 +651,6 @@ class FixResolver:
         cmp = fixed_versions.compare_versions(version, fixed or "")
         if cmp is None:
             return "not_comparable", None
-        if self.parallel and fixed_versions.on_higher_major(version, fixed):
-            return "not_comparable", FIX_NOT_KNOWN_FOR_LINE
         if cmp < 0:
             return "below_fixed", None
         if self.unverified:
@@ -664,9 +658,7 @@ class FixResolver:
         return "fixed", None
 
 
-def status_on_own_line(
-    product: str | None, version: str, fixes: Iterable[str], *, package: bool = False
-) -> tuple[str, str | None, str | None]:
+def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) -> tuple[str, str | None, str | None]:
     """``(status, reason, fix)`` of one *version* of *product* against the fix of its own release line (pure, #6694).
 
     The rule of the inventory reads (:class:`FixResolver`) for a version read elsewhere: a retest, a source's
@@ -674,9 +666,8 @@ def status_on_own_line(
     ``not_comparable``, never ``fixed``.
     """
     known = fixed_versions.fixes_of_product(list(fixes))
-    status, reason = FixResolver(
-        None, None, (), platform_neutral=True, lines=known, product=product, package=package
-    ).status(version, None)
+    resolver = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product)
+    status, reason = resolver.status(version, None)
     if reason == FIX_NOT_KNOWN_FOR_LINE:
         return status, reason, None
     own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
@@ -877,11 +868,9 @@ def running_versions(
     platform_of = {str(k): _platform(v) for k, v in (asset_platforms or {}).items()}
     single = {str(a) for a in one_reading}
     merged: dict[tuple[str, str | None], dict[str, Any]] = {}
-    package = False
     for row in rows:
         if not row_matches(product_label, row):
             continue
-        package = package or bool(row.get("package"))
         version = str(row.get("version") or "").strip() or UNKNOWN
         for asset in (str(a) for a in row.get("asset_ids") or () if a):
             platform = _platform(row.get("platform")) or platform_of.get(asset)
@@ -904,7 +893,6 @@ def running_versions(
         lines=fixed_lines,
         ranges=fixed_ranges,
         product=product_label,
-        package=package,
     )
     # Per asset, its status (:func:`asset_verdict`): the worst of its versions, or within one
     # reading the highest version's.
@@ -1007,7 +995,7 @@ def running_versions(
             for a, s in asset_status.items()
             if s == "not_comparable" and asset_reason.get(a) == FIX_NOT_KNOWN_FOR_PLATFORM
         )
-        if resolver.lines or resolver.parallel or resolver.build_fix(resolver.generic):
+        if resolver.lines or resolver.build_fix(resolver.generic):
             answer["assets_fix_not_known_for_line"] = sum(
                 1
                 for a, s in asset_status.items()
@@ -2830,7 +2818,6 @@ def versions_on_assets(
         lines=fixed_lines,
         ranges=fixed_ranges,
         product=product_label,
-        package=any(r.get("package") for r in kept),
     )
     single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}

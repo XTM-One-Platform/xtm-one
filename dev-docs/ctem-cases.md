@@ -2082,11 +2082,7 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (`{name, where}`). Below its fix the device is `exposed`; on a release line
   with no known fix it is `fix_unknown` and keeps the case open. A retest that
   read the copy on the fix does not settle the other one; a source that closed
-  its finding on that copy's version after the inventory's reading does. With one
-  fix known, a higher major version is no proof for a product that ships several
-  majors at once (`keeps_parallel_majors`: Node.js, PHP, Java, .NET, PostgreSQL,
-  Tomcat...): `FIX_NOT_KNOWN_FOR_LINE`. For any other product (a browser) a
-  higher version holds the fix.
+  its finding on that copy's version after the inventory's reading does.
 - An old retest (#6721, `_retest_overruled`): a retest below the fix is dropped
   from the row (`validated` null) once a newer inventory reading of the same
   product is placed: at or above the fix, below it, or on a Windows build line

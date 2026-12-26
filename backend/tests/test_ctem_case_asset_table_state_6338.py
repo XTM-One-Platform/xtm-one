@@ -49,7 +49,7 @@ NODE = [("Node.js", "24.22.1")]
 
 def test_a_finding_on_another_product_is_a_sub_line_and_keeps_the_device_exposed() -> None:
     out = table.fold(
-        affected={"assets": [_asset("lapt-1", versions=["Node.js 24.23.0"], status="fixed")]},
+        affected={"assets": [_asset("lapt-1", versions=["Node.js 26.15.0"], status="fixed")]},
         findings=[
             _finding(
                 "lapt-1",
@@ -67,7 +67,7 @@ def test_a_finding_on_another_product_is_a_sub_line_and_keeps_the_device_exposed
     row = _row(out, "lapt-1")
     # The case product is fixed; another product on the device is still open at the source.
     assert row["state"] == "exposed" and "Visual Studio" in row["state_reason"]
-    assert row["running_versions"] == ["Node.js 24.23.0"]
+    assert row["running_versions"] == ["Node.js 26.15.0"]
     assert row["fixed_version"] == "24.22.1"
     assert row["sources"] == []
     [sub] = row["other_products"]

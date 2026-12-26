@@ -269,12 +269,6 @@ def release_lines(versions: Iterable[str]) -> dict[str, tuple[Any, ...]]:
     return out
 
 
-def on_higher_major(version: str | None, fix: str | None) -> bool:
-    """Whether *version* is on a higher major version than *fix* (pure, #6720), ``False`` when one cannot be read."""
-    read, known = parse_version(version), parse_version(fix)
-    return read is not None and known is not None and _line_head(read)[:2] > _line_head(known)[:2]
-
-
 def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
     """The fix of *fixes* (several release lines of one product) that applies to *version* (pure, #3954).
 

@@ -13,7 +13,7 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_versions as versions
-from app.services.ctem_program_names import keeps_parallel_majors, program_key
+from app.services.ctem_program_names import program_key
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()
@@ -123,21 +123,13 @@ def test_an_older_copy_decides_and_is_named_with_its_place() -> None:
     assert "second_copy" not in _on([_row("lapt-1", "24.22.1"), _row("lapt-1", "24.23.0", product="node.js")])
 
 
-def test_one_known_fix_says_nothing_of_a_higher_major_of_a_product_with_parallel_lines() -> None:
-    seen = _on([_row("lapt-1", "26.1.0")])
-    assert (seen["status"], seen["status_reason"]) == ("not_comparable", versions.FIX_NOT_KNOWN_FOR_LINE)
+def test_a_version_on_its_own_line_is_compared_with_the_fix_of_that_line() -> None:
     assert _on([_row("lapt-1", "24.23.0")])["status"] == "fixed"
     assert _on([_row("lapt-1", "20.1.0")])["status"] == "below_fixed"
-    assert _on([_row("lapt-1", "26.1.0")], fixed=None, lines=("24.22.1", "26.0.5"))["status"] == "fixed"
-    browser = versions.versions_on_assets(
-        [_row("lapt-1", "160.0", product="chrome", vendor="google")],
-        product_label="Google Chrome",
-        fixed_version="150.0",
-        platform_neutral=True,
-    )
-    assert browser["lapt-1"]["status"] == "fixed"
-    assert keeps_parallel_majors("Apache Tomcat") and keeps_parallel_majors("nodejs")
-    assert not keeps_parallel_majors("Google Chrome") and not keeps_parallel_majors("")
+    lines = ("24.22.1", "26.0.5")
+    assert _on([_row("lapt-1", "26.1.0")], fixed=None, lines=lines)["status"] == "fixed"
+    seen = _on([_row("lapt-1", "25.1.0")], fixed=None, lines=lines)
+    assert (seen["status"], seen["status_reason"]) == ("not_comparable", versions.FIX_NOT_KNOWN_FOR_LINE)
 
 
 def _fold(asset: dict[str, Any], findings: list[dict[str, Any]] | None = None, **over: Any) -> dict[str, Any]:
