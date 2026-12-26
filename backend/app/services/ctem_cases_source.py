@@ -3267,7 +3267,7 @@ async def _signal_members(
             source="signal",
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
-            assets=listed_assets(s.subject_kind, s.subject_ref, s.decision),
+            assets=listed_assets(s.subject_kind, s.subject_ref, s.decision, s.evidence),
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),

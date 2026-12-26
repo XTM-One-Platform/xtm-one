@@ -101,7 +101,8 @@ FROM_KEPT = "fallback: kept, no owner found"
 #    inventory assets once (#5924)
 # 9: names are one host only on a certain match, an ambiguous name never joins two devices and counts for an owner
 #    only when its candidates share that owner; every signal of the case is read (#6596)
-ROUTE_VERSION = 9
+# 10: an OpenAEV reference is the host it stands for, never a second host of the ratio (#6699)
+ROUTE_VERSION = 10
 #: An asset criticality, ranked: the tie between owners holding as many assets goes to the most critical one.
 CRITICALITY_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 #: The routing mark of a case routed to an asset or asset group owner: never routed again by this version.
@@ -264,11 +265,20 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
 
 
 def asset_names(signal: Any) -> list[str]:
-    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure)."""
-    names: list[str] = []
-    if getattr(signal, "subject_kind", None) == "asset":
-        names.append(getattr(signal, "subject_ref", None) or "")
-    names.extend(_scope_names(signal, ASSET_SOURCES))
+    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure).
+
+    A subject that is an OpenAEV reference is the host it stands for (#6699): the assets the gate decision
+    matched, else the one its evidence names.
+    """
+    from app.services.ctem_object_references import object_reference, subject_assets
+    from app.services.ctem_primary_assets import decision_assets
+
+    kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
+    decision = getattr(signal, "decision", None)
+    names = list(subject_assets(kind, ref, decision, getattr(signal, "evidence", None)))
+    if kind == "asset" and object_reference(ref):
+        names.extend(decision_assets(decision))
+    names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_reference(n))
     keys = [_key(n) for n in names]
     return list(dict.fromkeys(k for k in keys if k))[:MAX_ASSETS]
 
@@ -1239,8 +1249,9 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
     Every signal, as the title reads them: a capped read gave the owner ratio another device count.
     """
     from app.models.ctem_signal import CtemSignal as S
+    from app.services.ctem_object_references import reference_evidence
 
-    query = select(S.subject_kind, S.subject_ref, S.decision).where(S.case_id == case_id)
+    query = select(S.subject_kind, S.subject_ref, S.decision, reference_evidence()).where(S.case_id == case_id)
     return (await db.execute(query.order_by(S.created_at.asc(), S.id.asc()))).all()
 
 
