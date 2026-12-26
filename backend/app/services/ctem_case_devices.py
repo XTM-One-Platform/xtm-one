@@ -298,6 +298,7 @@ async def _inventory(
     held index, which may be minutes old: they decide whether a member closes.
     """
     from app.models.organization_asset import OrganizationAsset
+
     names = [name for issue in issues.values() for name in issue.assets]
     recorded = [name for issue in issues.values() for name in issue.assets_not_in_inventory]
     raised = {
