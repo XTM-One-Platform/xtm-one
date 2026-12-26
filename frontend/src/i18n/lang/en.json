@@ -25404,5 +25404,6 @@
   "{added} added, {updated} updated, {removed} removed, {missing} no longer returned": "{added} added, {updated} updated, {removed} removed, {missing} no longer returned",
   "{count, plural, one {# device was last read below the fix and needs a new reading} other {# devices were last read below the fix and need a new reading}}": "{count, plural, one {# device was last read below the fix and needs a new reading} other {# devices were last read below the fix and need a new reading}}",
   "{count, plural, one {{closes} # device last read below the fix does not hold the close: its source no longer returns it.} other {{closes} # devices last read below the fix do not hold the close: their source no longer returns them.}}": "{count, plural, one {{closes} # device last read below the fix does not hold the close: its source no longer returns it.} other {{closes} # devices last read below the fix do not hold the close: their source no longer returns them.}}",
+  "{when}: {missing} no longer returned, {added} added, {updated} updated, {removed} removed": "{when}: {missing} no longer returned, {added} added, {updated} updated, {removed} removed",
   "{when}: {added} added, {updated} updated, {removed} removed, {missing} no longer returned": "{when}: {added} added, {updated} updated, {removed} removed, {missing} no longer returned"
 }
