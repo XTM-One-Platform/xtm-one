@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
@@ -193,6 +193,27 @@ async def test_a_port_recorded_before_the_asset_is_read_when_it_is_listed(monkey
         await _list_asset(sessions, org)
         row = await _signal(sessions)
         assert row.state == "confirmed" and row.evidence["ports"] == ["443/tcp"]
+
+
+async def test_a_finding_postgresql_cannot_parse_never_stops_the_read_of_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _database(monkeypatch) as (sessions, org):
+        await _list_asset(sessions, org)
+        await _record(sessions, org, "new_exposure", "finding-1", _port())
+        await _record(sessions, org, "new_exposure", "finding-2", _port())
+        async with sessions() as db:
+            # Written around the ORM, whose serializer would repair the lone surrogate.
+            await db.execute(
+                text("UPDATE ctem_signals SET evidence = CAST(:raw AS json) WHERE source_external_id = 'finding-2'"),
+                {"raw": '{"finding_type": "portscan", "x": "\\ud800"}'},
+            )
+            await db.commit()
+        async with sessions() as db:
+            row = (await db.execute(select(CtemSignal).where(CtemSignal.source_external_id == ASSET))).scalar_one()
+            row.evidence = {k: v for k, v in row.evidence.items() if k != "ports"}
+            assert await hold.stamp_recorded_ports(db, row)
+            assert row.evidence["ports"] == ["443/tcp"]
 
 
 async def test_another_asset_with_the_same_address_stays_held(monkeypatch: pytest.MonkeyPatch) -> None:

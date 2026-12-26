@@ -33,6 +33,7 @@ from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -154,8 +155,14 @@ async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
             CtemSignal.organization_id == row.organization_id,
             CtemSignal.trigger_path == facts.FINDING_PATH,
             CtemSignal.source_provider == facts.PROVIDER,
-            CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
-            cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].contains([asset_id]),
+            # One stored value PostgreSQL cannot parse is no match, never an error for the whole read.
+            when_json_parseable(
+                CtemSignal.evidence,
+                and_(
+                    CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
+                    cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].contains([asset_id]),
+                ),
+            ),
         )
         .order_by(CtemSignal.last_seen_at.desc())
         .limit(facts.PORTS_KEPT)
