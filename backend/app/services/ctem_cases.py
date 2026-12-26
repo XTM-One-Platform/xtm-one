@@ -348,6 +348,10 @@ class SourceIssue:
     #: #4295: per name of ``assets`` that is an inventory asset, the other names the source gave that
     #: same asset (hostname, FQDN, IP), folded away from ``assets``: ``((name, (alias, ...)), ...)``.
     asset_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: A signal member (#6688): the id its source gives the one device it is about, ``""`` when it names none.
+    device_id: str = ""
+    #: #6688: per name of ``assets`` a device id decided against its name, the inventory asset it is.
+    asset_ids: tuple[tuple[str, str], ...] = ()
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
@@ -377,8 +381,6 @@ class SourceIssue:
     #: its device is told from another product's.
     products: tuple[str, ...] = ()
     cves: tuple[str, ...] = ()
-    #: A signal member (#6705): the source device id its evidence carries, which tells two devices of one name apart.
-    device_id: str | None = None
     #: A signal member (#6705): the code repository its evidence names; a repository runs no version itself.
     repository: str | None = None
 

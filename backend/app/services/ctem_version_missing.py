@@ -242,8 +242,10 @@ def marks_of(
         "several_products": several_products,
         "restricted": restricted,
         "requests": [],
+        # #6688: per name the case gives a device its source names by id, the inventory asset it is.
+        "assets": {_key(n): asset_id for m in every for n, asset_id in getattr(m, "asset_ids", None) or ()},
     }
-    out["marks"] = _unread_marks(out, {})
+    out["marks"] = _unread_marks(out, {"assets": out["assets"]})
     return out
 
 
@@ -478,7 +480,9 @@ def clear(
             for product, version in versions
         ),
     ]
-    names = facts.get("names") or {}
+    names = dict(facts.get("names") or {})
+    # A name of the case's own is its device's, never the asset the inventory knows by that name (#6688).
+    names["assets"] = {**(names.get("assets") or {}), **state["assets"]}
     state["marks"] = _unread_marks(state, names)
     unread: list[str] = []
     for request in state["requests"]:
