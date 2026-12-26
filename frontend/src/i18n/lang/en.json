@@ -25326,5 +25326,10 @@
   "No main department": "No main department",
   "Choose a department": "Choose a department",
   "Directory department": "Directory department",
-  "Group rule": "Group rule"
+  "Group rule": "Group rule",
+  "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device": "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device",
+  "Seen again on the same devices with nothing new since its case was closed as not relevant to your organization": "Seen again on the same devices with nothing new since its case was closed as not relevant to your organization",
+  "Seen again with nothing new since its cases were closed as not relevant to your organization": "Seen again with nothing new since its cases were closed as not relevant to your organization"
 }

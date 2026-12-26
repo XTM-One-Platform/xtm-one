@@ -15,7 +15,9 @@ hold did not apply:
   ``not_relevant`` (a newer case resolved another way leaves the key unsettled);
 - :func:`settled_record`: the newest relevance record of that case, when it says not relevant (its
   ``relevant`` verdict, else its score under its bar); a case closed ``not_relevant`` with no
-  record (an exposure proof, a person's dismissal) is not settled by relevance and opens as before;
+  record (an exposure proof, a person's dismissal) is not settled by relevance and opens as before.
+  ``below_bar_settled: false`` (#6685) says a fact nobody read could lift the score to the bar: the close then
+  stands for the devices it covered, not for the key;
 - :func:`new_relevance_fact`: whether the signal brings a fact the settled verdict did not weigh:
   a KEV flag (or exploited in the wild) none of the case's members carried, a PIR match none
   carried, a proof of exploitation (a proving path or verdict), a CVSS that rises by
@@ -26,10 +28,16 @@ hold did not apply:
 - :func:`settled_cases`: the settled case or cases that hold the signal. A device signal naming several
   CVEs is held only when every one of them is settled (#6438): its key names the device or the shared
   fix, never its flaws, so one CVE no settled case weighed opens a case;
-- :func:`hold_on_settled`: no new fact, so no case and no gate: the signal goes to the watchlist
-  with the reason code ``settled_not_relevant`` and each settled case records it in its history
-  (a ``signal`` event, no state change, no member added). Active or passive does not matter: the
-  verdict is about relevance, not exposure. A later signal is decided again.
+- :func:`read_hold`: whether nothing new came, per case (#6685). On a settled score, or a record without the
+  flag, another device changes nothing, but for a known exploited flaw: an affected version proven on a device no
+  close covered is new. On a score that is not settled, any device no close covered is new. The devices covered
+  are those of every ``not_relevant`` close of the key back to the last case resolved another way
+  (:func:`closes_for_key`, :mod:`app.services.ctem_settled_devices`);
+- :func:`hold_on_settled`: no new fact, so no case and no gate: the signal goes to the watchlist and each case
+  records it in its history (a ``signal`` event, no state change, no member added). The reason code says what
+  holds it: ``settled_not_relevant``, ``not_relevant_same_devices``, or ``not_relevant_several_cases`` when its
+  CVEs are held for both. Active or passive does not matter: the verdict is about relevance, not exposure. A later
+  signal is decided again.
 
 The caller commits.
 """
@@ -38,12 +46,15 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ctem_signal import HOLD_RULE_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +62,8 @@ logger = logging.getLogger(__name__)
 CVSS_STEP = 1.0
 #: An EPSS rise at or past this step over the members' highest is a new fact.
 EPSS_STEP = 0.1
+#: #6685: the rule a hold was decided on, kept in its decision: a hold without it is read again once.
+HOLD_RULE = "devices"
 #: The evidence keys a signal flags CISA KEV under (``ctem_scope_gate.KEV_EVIDENCE_KEYS``).
 _KEV_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
 #: The trigger paths and verdicts that prove an exploitation (``ctem_scope_gate.PROVING_*``).
@@ -173,54 +186,84 @@ def settled_score(record: dict[str, Any] | None) -> tuple[bool, Any, Any]:
     return verdict is False, score, bar
 
 
+def _resolved_on(organization_id: uuid.UUID, vertical: str, wanted: Sequence[str]) -> Any:
+    """The resolved, non-demo cases that may hold one of *wanted*, newest close first."""
+    from app.models.ctem_case import CtemCase
+
+    return (
+        select(CtemCase)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.vertical == vertical,
+            CtemCase.state == "resolved",
+            CtemCase.demo.is_(False),
+            or_(*(cast(CtemCase.keys, String).contains(f'"{k}"') for k in wanted)),
+        )
+        .order_by(CtemCase.state_since.desc())
+    )
+
+
 async def settled_case_for_key(
     db: AsyncSession, organization_id: uuid.UUID, vertical: str, keys: tuple[str, ...]
 ) -> Any:
     """The newest resolved, non-demo case holding one of *keys*, when it resolved ``not_relevant``."""
-    from app.models.ctem_case import CtemCase
     from app.services import ctem_cases as rules
     from app.services.ctem_case_loop import join_keys
 
     wanted = [k for k in dict.fromkeys(keys) if k]
     if not wanted:
         return None
-    rows = (
-        await db.execute(
-            select(CtemCase)
-            .where(
-                CtemCase.organization_id == organization_id,
-                CtemCase.vertical == vertical,
-                CtemCase.state == "resolved",
-                CtemCase.demo.is_(False),
-                or_(*(cast(CtemCase.keys, String).contains(f'"{k}"') for k in wanted)),
-            )
-            .order_by(CtemCase.state_since.desc())
-            .limit(5)
-        )
-    ).scalars()
-    for case in rows:
+    for case in (await db.execute(_resolved_on(organization_id, vertical, wanted).limit(5))).scalars():
         if any(k in wanted for k in join_keys(case)):
             return case if case.resolution_kind == rules.NOT_RELEVANT else None
     return None
 
 
+async def closes_for_key(
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, keys: tuple[str, ...]
+) -> list[Any]:
+    """Every ``not_relevant`` close of *keys*, newest first, back to the last case resolved another way (#6685)."""
+    from app.services import ctem_cases as rules
+    from app.services.ctem_case_loop import join_keys
+
+    wanted = [k for k in dict.fromkeys(keys) if k]
+    out: list[Any] = []
+    for case in (await db.execute(_resolved_on(organization_id, vertical, wanted))).scalars() if wanted else ():
+        if not any(k in wanted for k in join_keys(case)):
+            continue
+        if case.resolution_kind != rules.NOT_RELEVANT:
+            break
+        out.append(case)
+    return out
+
+
 async def settled_record(db: AsyncSession, case: Any) -> dict[str, Any] | None:
-    """The newest relevance record of *case*, ``None`` when it has none or it is unreadable."""
+    """The newest relevance record of *case*, ``None`` when it has none or it is unreadable.
+
+    A record without ``below_bar_settled`` takes it from an earlier one with the same score and bar (#6685), as the
+    close guard reads it (``ctem_not_relevant_close``).
+    """
     from app.models.ctem_case import CtemCaseEvent
     from app.services.ctem_case_loop import RELEVANCE_KIND, relevance_of
+    from app.services.ctem_not_relevant_close import _settled_flag
 
-    rows = (
-        await db.execute(
-            select(CtemCaseEvent)
-            .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == RELEVANCE_KIND)
-            # #6450: its own first: a record a merge moved in carries the folded case in ``from_value``.
-            .order_by(CtemCaseEvent.from_value.is_not(None), CtemCaseEvent.at.desc())
-            .limit(1)
-        )
-    ).scalars()
-    for row in rows:
-        return relevance_of(getattr(row, "evidence", None))
-    return None
+    rows = list(
+        (
+            await db.execute(
+                select(CtemCaseEvent)
+                .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == RELEVANCE_KIND)
+                # #6450: its own first: a record a merge moved in carries the folded case in ``from_value``.
+                .order_by(CtemCaseEvent.from_value.is_not(None), CtemCaseEvent.at.desc())
+            )
+        ).scalars()
+    )
+    record = relevance_of(getattr(rows[0], "evidence", None)) if rows else None
+    if record is None:
+        return None
+    origin = getattr(rows[0], "from_value", None)
+    same = [relevance_of(getattr(r, "evidence", None)) for r in rows[1:] if getattr(r, "from_value", None) == origin]
+    flag = _settled_flag([r for r in reversed(same) if r], record)
+    return record if flag is None else {**record, "below_bar_settled": flag}
 
 
 def known_facts(rows: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, Any]:
@@ -246,17 +289,12 @@ def known_facts(rows: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, Any]:
     return known
 
 
-async def member_facts(db: AsyncSession, case: Any) -> dict[str, Any]:
-    """What the members of *case* carried (:func:`known_facts`)."""
+async def member_facts(db: AsyncSession, *cases: Any) -> dict[str, Any]:
+    """What the members of *cases* carried (:func:`known_facts`)."""
     from app.models.ctem_signal import CtemSignal
 
-    rows = (
-        await db.execute(
-            select(CtemSignal.evidence, CtemSignal.decision, CtemSignal.trigger_path, CtemSignal.source_provider).where(
-                CtemSignal.case_id == case.id
-            )
-        )
-    ).all()
+    columns = (CtemSignal.evidence, CtemSignal.decision, CtemSignal.trigger_path, CtemSignal.source_provider)
+    rows = [row for c in cases for row in (await db.execute(select(*columns).where(CtemSignal.case_id == c.id))).all()]
     return known_facts((evidence, decision, path, provider) for evidence, decision, path, provider in rows)
 
 
@@ -287,8 +325,42 @@ def several_cves(signal: Any, keys: tuple[str, ...]) -> list[str]:
     return cves if len(cves) > 1 else []
 
 
-async def settled_cases(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...]) -> list[Any]:
-    """The cases that settled what *signal* names not relevant, each once; ``[]`` when any of it is unsettled.
+@dataclass(frozen=True)
+class SettledKey:
+    """A case closed not relevant that answers for *keys*; *cve* when only its members naming that CVE count."""
+
+    case: Any
+    keys: tuple[str, ...]
+    cve: str = ""
+
+
+@dataclass(frozen=True)
+class Held:
+    """One case that holds a signal: on its settled score, else (#6685) on the devices already covered."""
+
+    case: Any
+    settled: bool
+    score: Any
+    bar: Any
+
+
+@dataclass(frozen=True)
+class HoldReading:
+    """What :func:`read_hold` read: the cases that hold the signal, none when it goes on to a case.
+
+    *why* is the new fact, *new_device* that it is a device no close covered. *unread*: the devices could not be
+    compared, so nothing is decided.
+    """
+
+    held: tuple[Held, ...] = ()
+    why: str = ""
+    new_device: bool = False
+    unread: bool = False
+    known_exploited: bool = False
+
+
+async def settled_cases(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...]) -> list[SettledKey]:
+    """The cases that closed what *signal* names not relevant; ``[]`` when any of it is not closed that way.
 
     One case, found on *keys*, but for a device signal naming several CVEs (:func:`several_cves`): then
     every CVE needs its own (#6438). A CVE is settled by the newest resolved case of its CVE key, else by
@@ -301,98 +373,206 @@ async def settled_cases(db: AsyncSession, signal: Any, *, vertical: str, keys: t
     cves = several_cves(signal, keys)
     if not cves:
         case = await settled_case_for_key(db, organization_id, vertical, keys)
-        return [] if case is None else [case]
+        return [] if case is None else [SettledKey(case, keys)]
     worked = {
         loop.canonical_key(key)
         for case in await loop._open_cases(db, organization_id, vertical)
         for key in loop.join_keys(case)
     }
-    found: dict[Any, Any] = {}
+    found: list[SettledKey] = []
     for cve in cves:
         key = f"patch:vulnerability/{cve.lower()}"
         if key in worked:
             return []
         case = await settled_case_for_key(db, organization_id, vertical, (key,))
-        if case is None:
-            # The CVE key is read too, so a newer case that closed this CVE another way leaves it unsettled.
-            case = await settled_case_for_key(db, organization_id, vertical, (key, *keys))
-            if case is None or cve not in await member_cves(db, case):
-                return []
-        found[case.id] = case
-    return list(found.values())
+        if case is not None:
+            found.append(SettledKey(case, (key,)))
+            continue
+        # The CVE key is read too, so a newer case that closed this CVE another way leaves it unsettled.
+        case = await settled_case_for_key(db, organization_id, vertical, (key, *keys))
+        if case is None or cve not in await member_cves(db, case):
+            return []
+        found.append(SettledKey(case, (key, *keys), cve))
+    return found
 
 
-async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...], now: datetime) -> Any:
-    """Keep a signal with no new fact off a new case on a key settled not relevant; the case, else ``None``.
+async def _closes(db: AsyncSession, signal: Any, vertical: str, found: SettledKey) -> list[Any]:
+    """The closes that answer for *found*, its own case first."""
+    closes = await closes_for_key(db, signal.organization_id, vertical, found.keys)
+    return [found.case, *(c for c in closes if c.id != found.case.id)]
 
-    Held only when every case of :func:`settled_cases` is settled by its record and none meets a new fact;
-    each records the signal, and the decision names the first one's figures. The caller holds the key lock
-    and commits.
+
+async def _uncovered(db: AsyncSession, signal: Any, closes: Sequence[Any], cve: str) -> tuple[str, ...] | None:
+    """The devices of *signal* no close of *closes* covered; ``None`` when the inventory cannot be read.
+
+    A signal that names no device is covered only by a member about the same subject that named none either; its
+    subject is answered otherwise.
     """
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_loop import signal_cves
+    from app.services.ctem_decided_hold import subject_of
+    from app.services.ctem_settled_devices import devices_outside, named_devices
 
-    cases = await settled_cases(db, signal, vertical=vertical, keys=keys)
-    if not cases:
-        return None
-    figures: list[tuple[Any, Any]] = []
-    for held in cases:
-        settled, held_score, held_bar = settled_score(await settled_record(db, held))
-        if not settled:
-            return None
-        why = new_relevance_fact(signal, await member_facts(db, held))
+    columns = (
+        CtemSignal.subject_kind,
+        CtemSignal.subject_ref,
+        CtemSignal.subject_label,
+        CtemSignal.evidence,
+        CtemSignal.decision,
+    )
+    rows = [row for c in closes for row in (await db.execute(select(*columns).where(CtemSignal.case_id == c.id))).all()]
+    members = [
+        (subject_of(row.subject_kind, row.subject_ref), named_devices(*(row[i] for i in (0, 1, 3, 4))))
+        for row in rows
+        if not cve or cve in signal_cves(row)
+    ]
+    devices = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision)
+    if devices.names:
+        return await devices_outside(db, signal.organization_id, devices, [named for _, named in members])
+    subject = subject_of(signal.subject_kind, signal.subject_ref)
+    return () if any(about == subject and not named.names for about, named in members) else (subject[1] or "?",)
+
+
+async def read_hold(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...]) -> HoldReading:
+    """Whether the cases of :func:`settled_cases` hold *signal*; writes nothing.
+
+    Every case must say not relevant and meet no new fact. The devices are compared last, and only when they decide.
+    """
+    from app.services.ctem_settled_devices import affected_names
+
+    read: list[tuple[SettledKey, Held, list[Any]]] = []
+    exploited = signal_facts(signal.evidence, signal.decision, signal.trigger_path, signal.source_provider)["kev"]
+    for found in await settled_cases(db, signal, vertical=vertical, keys=keys):
+        record = await settled_record(db, found.case)
+        below, score, bar = settled_score(record)
+        if not below:
+            return HoldReading()
+        settled = (record or {}).get("below_bar_settled") is not False
+        closes = [found.case] if settled else await _closes(db, signal, vertical, found)
+        known = await member_facts(db, *closes)
+        why = new_relevance_fact(signal, known)
         if why:
-            logger.info("CTEM #5902: signal %s opens past settled case %s (%s)", signal.id, held.id, why)
-            return None
-        figures.append((held_score, held_bar))
-    case, (score, bar) = cases[0], figures[0]
-    names = ", ".join(str(held.id) for held in cases)
-    closed = getattr(case, "state_since", None)
+            return HoldReading(why=why)
+        exploited = exploited or known["kev"]
+        read.append((found, Held(found.case, settled, score, bar), closes))
+    proven = affected_names(signal) if exploited else frozenset()
+    unread = False
+    for found, held, closes in read:
+        if held.settled and not proven:
+            continue
+        covering = await _closes(db, signal, vertical, found) if held.settled else closes
+        outside = await _uncovered(db, signal, covering, found.cve)
+        if outside is None:
+            unread = True
+        elif held.settled and proven.intersection(outside):
+            return HoldReading(why="an affected version proven on a device no close covered", new_device=True)
+        elif not held.settled and outside:
+            return HoldReading(why="a device no close covered, the score not settled", new_device=True)
+    return HoldReading(tuple(held for _, held, _ in read), unread=unread, known_exploited=exploited)
+
+
+def write_hold(signal: Any, reading: HoldReading, now: datetime) -> None:
+    """Put *signal* on the watchlist with the reason *reading* gives, true for each case that holds it (#6685)."""
+    from app.services import ctem_case_loop as loop
+
+    settled = [h for h in reading.held if h.settled]
+    covered = [h for h in reading.held if not h.settled]
+
+    def names(held: Iterable[Held]) -> str:
+        return ", ".join(dict.fromkeys(str(h.case.id) for h in held))
+
+    if not covered:
+        code = loop.SETTLED_NOT_RELEVANT_CODE
+        reason = f"settled below the relevance bar on resolved case {names(settled)}, no new fact"
+    elif not settled:
+        code = loop.NOT_RELEVANT_SAME_DEVICES_CODE
+        reason = f"the devices resolved case {names(covered)} closed as not relevant, no new fact"
+    else:
+        code = loop.NOT_RELEVANT_SEVERAL_CODE
+        reason = (
+            f"no new fact: settled below the relevance bar on resolved case {names(settled)}, "
+            f"the devices resolved case {names(covered)} closed as not relevant"
+        )
+    first = reading.held[0]
+    closed = getattr(first.case, "state_since", None)
+    params: dict[str, Any] = {
+        "case_id": str(first.case.id),
+        "resolved": closed.date().isoformat() if isinstance(closed, datetime) else "",
+        # The steps the next step sentence states, so the words follow the rule (#5926 UX r1 B2).
+        "cvss_step": CVSS_STEP,
+        "epss_step": EPSS_STEP,
+    }
+    if not covered:
+        params.update(score=first.score, bar=first.bar)
+    if reading.known_exploited:
+        params["known_exploited"] = 1
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     signal.state = "watchlist"
     signal.decision = {
         **decision,
         "outcome": "watchlist",
         "state": "watchlist",
-        "reason": f"settled below the relevance bar on resolved case {names}, no new fact"[: loop.COLUMN_MAX],
-        "reason_code": loop.SETTLED_NOT_RELEVANT_CODE,
-        "reason_params": {
-            "case_id": str(case.id),
-            "score": score,
-            "bar": bar,
-            "resolved": closed.date().isoformat() if isinstance(closed, datetime) else "",
-            # The steps the next step sentence states, so the words follow the rule (#5926 UX r1 B2).
-            "cvss_step": CVSS_STEP,
-            "epss_step": EPSS_STEP,
-        },
+        "reason": reason[: loop.COLUMN_MAX],
+        "reason_code": code,
+        "reason_params": params,
+        HOLD_RULE_KEY: HOLD_RULE,
     }
     signal.updated_at = now
-    for held in cases:
+
+
+async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...], now: datetime) -> Any:
+    """Keep a signal with no new fact off a new case on a key closed not relevant; the case, else ``None``.
+
+    Each case of :func:`read_hold` records the signal. When the devices could not be compared, the case is
+    answered and the signal left confirmed with no case, so the next sweep decides it (#6685). The caller holds the
+    key lock and commits.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    reading = await read_hold(db, signal, vertical=vertical, keys=keys)
+    if not reading.held:
+        if reading.why:
+            logger.info("CTEM #5902: signal %s opens past its not relevant close (%s)", signal.id, reading.why)
+        return None
+    first = reading.held[0].case
+    if reading.unread:
+        logger.info("CTEM #6685: signal %s waits, its devices not compared with case %s", signal.id, first.id)
+        return first
+    write_hold(signal, reading, now)
+    for held in {h.case.id: h for h in reading.held}.values():
+        why = "settled below the relevance bar" if held.settled else "closed as not relevant on the same devices"
         db.add(
             loop._event(
-                held.id,
+                held.case.id,
                 rules.SYSTEM_ACTOR,
                 "signal",
                 now,
                 issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
-                reason="settled below the relevance bar, no new fact: case kept resolved (#5902)",
+                reason=f"{why}, no new fact: case kept resolved (#5902)",
             )
         )
-    return case
+    return first
 
 
 __all__ = [
     "CVSS_STEP",
     "EPSS_STEP",
+    "HOLD_RULE",
+    "Held",
+    "HoldReading",
+    "closes_for_key",
     "hold_on_settled",
     "known_facts",
     "member_cves",
     "member_facts",
     "new_relevance_fact",
+    "read_hold",
     "settled_case_for_key",
     "settled_cases",
     "settled_record",
     "settled_score",
     "several_cves",
     "signal_facts",
+    "write_hold",
 ]

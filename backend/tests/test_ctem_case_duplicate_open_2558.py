@@ -34,6 +34,7 @@ def _signal(ref: str, **kw: Any) -> CtemSignal:
         id=uuid.uuid4(),
         organization_id=ORG,
         trigger_path="new_vulnerability",
+        source_provider="opencti",
         lens="world",
         subject_kind="vulnerability",
         subject_ref=ref,

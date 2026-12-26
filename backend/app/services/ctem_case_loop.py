@@ -2423,6 +2423,10 @@ JOINED_OPEN_CASE_CODE = "joined_open_case"
 RESOLVED_NO_NEW_FACT_CODE = "resolved_no_new_fact"
 #: #5902: the ``reason_code`` of a signal with no new fact on a key settled below the relevance bar.
 SETTLED_NOT_RELEVANT_CODE = "settled_not_relevant"
+#: #6685: held on devices a case closed as not relevant already covered, its score not settled.
+NOT_RELEVANT_SAME_DEVICES_CODE = "not_relevant_same_devices"
+#: #6685: several CVEs, some held on a settled score and the others on the devices already covered.
+NOT_RELEVANT_SEVERAL_CODE = "not_relevant_several_cases"
 #: #5961: the ``reason_code`` of a member's signal with no new fact on a key a person closed by decision.
 DECIDED_NO_NEW_FACT_CODE = "decided_no_new_fact"
 
