@@ -874,6 +874,8 @@ interface CtemCaseAssetClosing {
   closable: boolean;
   /** #6581: null on a case a version closes; absent on an older API. */
   checks?: CtemCaseAssetClosingChecks | null;
+  /** #6721: the Windows build lines the case holds no fix for; absent on an older API. */
+  missing_fix_lines?: string[];
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -913,6 +915,8 @@ export interface CtemCaseAssetRow {
   /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
+  /** #6721: the Windows build line(s) of a Fix unknown row the case holds no fix for (`10.0.26300`), comma-separated. */
+  missing_fix_line?: string | null;
 }
 
 export interface CtemCaseAssetTable {
