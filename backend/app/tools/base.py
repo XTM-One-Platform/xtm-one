@@ -1516,7 +1516,9 @@ class ToolDefinition:
     #: changes (``sandbox_run_command`` runs a lint or a test suite on the
     #: workspace the edit tools change): the loop breaker starts its counts over
     #: after every write that took effect except its own, as it does for a
-    #: read, so run, edit, run is never an identical repeat (#175).
+    #: read, so run, edit, run is never an identical repeat (#175). A resumed
+    #: turn's repeat of such a call is probed (``landed_probe``) when it is
+    #: made, never answered from the verdict read at the resume (#6767).
     recheck_after_write: bool = False
     landed_probe: Callable[[Mapping[str, Any]], Awaitable[str | bool | None]] | None = field(
         default=None, compare=False, repr=False

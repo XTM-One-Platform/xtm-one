@@ -72,6 +72,8 @@ another 900 s later.
   :func:`run_watched` stops the turn and raises :class:`ConsultBudgetCutError`,
   and the caller turns the consult into the same durable ask as a rollout cut,
   its texts naming the bound instead of a rollout.
+* Partner work the cut turn had started (#6768): the ask names each A2A task and
+  the run dispatched for it may collect them (``consult_partner_tasks``).
 """
 
 from __future__ import annotations
@@ -82,9 +84,12 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
+
+if TYPE_CHECKING:
+    from app.services.consult_partner_tasks import ConsultPartnerTasks
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +283,7 @@ async def run_watched[T](
     poll_seconds: float = CONSULT_WATCH_POLL_SECONDS,
     cut_check: Callable[[], str | None] | None = None,
     budget_check: Callable[[], str | None] | None = None,
+    partner_tasks: ConsultPartnerTasks | None = None,
 ) -> T:
     """Await *awaitable* while *watchdog* says it is alive.
 
@@ -289,17 +295,22 @@ async def run_watched[T](
     With *budget_check* (:func:`consult_budget_cut_reason`), raises
     :class:`ConsultBudgetCutError` the same way, also read before the first
     wait, so no consult starts with no time left. An outer cancellation
-    cancels it too.
+    cancels it too. *partner_tasks* is told of a cut before the turn is
+    stopped, so its teardown leaves the partner tasks still running alone.
     """
     task = asyncio.ensure_future(awaitable)
     try:
         while True:
             cut = cut_check() if cut_check is not None else None
             if cut is not None:
+                if partner_tasks is not None:
+                    partner_tasks.mark_cut()
                 await _cancel_and_wait(task)
                 raise ConsultCutError(child_run_id, cut)
             budget = budget_check() if budget_check is not None else None
             if budget is not None:
+                if partner_tasks is not None:
+                    partner_tasks.mark_cut()
                 await _cancel_and_wait(task)
                 raise ConsultBudgetCutError(child_run_id, budget)
             done, _pending = await asyncio.wait({task}, timeout=poll_seconds)
@@ -558,6 +569,7 @@ async def durable_consult_after_cut(
     source_work_item_id: str | None = None,
     parent_run_id: str | None = None,
     cause: str | None = None,
+    partner_tasks: ConsultPartnerTasks | None = None,
 ) -> str | None:
     """Turn a consult cut by rollouts, or by its caller's budget, into a durable ask. Never raises.
 
@@ -574,9 +586,26 @@ async def durable_consult_after_cut(
     When no inbox of the consulted agent would take the ask, nothing is written
     and the text is :func:`no_inbox_cut_answer`.
 
+    *partner_tasks* is what the cut turn had sent to external partners (#6768):
+    the ask names each task and is recorded on its row, so the run that answers
+    the ask collects it instead of sending the work again. Without an ask, the
+    text answered to the caller names them.
+
     Returns the text the tool call answers with, or ``None`` when nothing could
     be written (the caller then gets the plain cut message).
     """
+    from app.services.consult_partner_tasks import (
+        ask_note,
+        caller_note,
+        free_held_rows,
+        secure_partner_tasks,
+        tie_to_work_item,
+    )
+
+    sends = partner_tasks.pending() if partner_tasks is not None else []
+    await secure_partner_tasks(sends)
+    untold = caller_note(sends, target_id=target_id, target_name=target_name)
+    handover = ask_note(sends, agent_id=target_id)
     key = durable_consult_key(target_id, question)
     if not await _peer_has_inbox(
         target_id=target_id, correlation_key=key, is_company_managed=caller_is_company_managed
@@ -586,7 +615,8 @@ async def durable_consult_after_cut(
             cuts,
             target_id,
         )
-        return no_inbox_cut_answer(target_name, target_id, cuts, cause)
+        await free_held_rows(sends)
+        return no_inbox_cut_answer(target_name, target_id, cuts, cause) + untold
     try:
         from app.services.company_managed_writes import agent_writer
         from app.services.work_item import create_work_item
@@ -608,7 +638,7 @@ async def durable_consult_after_cut(
                 note=(
                     f"{caller_name} asked again after another cut ({_cut_phrase(cuts, cause)}), "
                     f"in these words; answer both in one result.{source}{run}\n\n"
-                    f"{(question or '')[:20000]}"
+                    f"{(question or '')[:20000]}{handover}"
                 ),
                 writer=writer,
                 stamp_note=True,
@@ -626,11 +656,25 @@ async def durable_consult_after_cut(
                 question=question,
                 cuts=cuts,
                 key=key,
-                trail=f"{source}{run}",
+                trail=f"{source}{run}{handover}",
                 writer=writer,
                 cause=cause,
             )
         ask_id = str(ask["id"])
+        await tie_to_work_item(sends, work_item_id=ask_id, agent_id=target_id)
+        await free_held_rows(sends)
+        if handover and ask.get("deduplicated"):
+            # The same question, cut again: the open ask was written before
+            # these tasks were started.
+            from app.services.work_item import update_work_item
+
+            await update_work_item(
+                ask_id,
+                user_id=user_id,
+                note=f"Asked again and {_cut_phrase(cuts, cause)}.{handover}",
+                writer=writer,
+                stamp_note=True,
+            )
         follow_id: str | None = None
         if source_work_item_id:
             follow = await create_work_item(
@@ -660,7 +704,13 @@ async def durable_consult_after_cut(
             caller_agent_id,
             format_exception_message(exc),
         )
-        return None
+        await free_held_rows(sends)
+        if not untold:
+            return None
+        return (
+            f"The consult with {target_name} (agent {target_id}) was {_cut_phrase(cuts, cause)}, and it could "
+            f"not be asked again as a work item.{untold}"
+        )
     logger.info(
         "consult_agent: cut %d time(s), asked %s as work item %s (follow-up %s)",
         cuts,

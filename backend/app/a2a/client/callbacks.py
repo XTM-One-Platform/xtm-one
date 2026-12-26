@@ -639,6 +639,17 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
         if row.conversation_ref is None:
             return
 
+    if row.run_ref is None and row.conversation_ref is None:
+        # A consulted turn has neither. When it was cut, its question is now a
+        # work item (#6768): nothing to resume, so the answer is announced like
+        # an ended run's. Read now: the cut may be later than this row's read.
+        ask = (
+            await db.execute(select(A2ADelegation.work_item_ref).where(A2ADelegation.id == row.id))
+        ).scalar_one_or_none()
+        if ask is not None:
+            await _publish_delegation_completed(row, result, partner_name=partner_name, run=None, work_item_id=ask)
+        return
+
     if row.conversation_ref is not None:
         from app.services.parent_wake import schedule_partner_wake
 
@@ -653,9 +664,14 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
 
 
 async def _publish_delegation_completed(
-    row: A2ADelegation, result: object, *, partner_name: str, run: object | None
+    row: A2ADelegation,
+    result: object,
+    *,
+    partner_name: str,
+    run: object | None,
+    work_item_id: uuid.UUID | None = None,
 ) -> None:
-    """Raise ``a2a.delegation.completed`` for a delegation whose run has ended.
+    """Raise ``a2a.delegation.completed`` for a delegation whose run has ended, or whose consult was cut.
 
     Ids, the outcome and a bounded, enveloped preview of the answer: the run
     the event starts reads it quarantined, and collects the whole answer with
@@ -675,6 +691,7 @@ async def _publish_delegation_completed(
                 user_id=row.user_id,
                 run_id=row.run_ref,
                 assignment_id=getattr(run, "assignment_id", None),
+                work_item_id=work_item_id,
                 partner=partner_name,
                 partner_task_id=row.partner_task_id,
                 outcome=getattr(result, "outcome", None),

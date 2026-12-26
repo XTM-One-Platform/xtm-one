@@ -271,6 +271,18 @@ An agent can open a SharePoint or OneDrive folder shared with the account that a
 - **Sites.** `list_microsoft_site_files` takes a site by the ID `list_microsoft_sharepoint_sites` gives, by its address (`https://contoso.sharepoint.com/sites/finance`), or as `contoso.sharepoint.com:/sites/finance`. When the account cannot open the site, which is the case when all it holds there is a folder shared with it, the tool says the site is not accessible and points to `list_microsoft_folder_by_url`.
 - It only reads: a read-only binding of the integration offers it. It uses the delegated permissions `Files.Read.All` and `Sites.Read.All`, which the integration already requests.
 
+### Microsoft 365: sharing a file or folder
+
+An agent can share a OneDrive or SharePoint file or folder as the account that authorized the integration, with named people or by a link. The item is given by its link, or by its path (with the site for a SharePoint library). Sharing a folder shares its content.
+
+- **With named people.** `share_microsoft_drive_item` gives people read or write access; they sign in to open the item. Someone outside the organization is refused unless the agent is told to allow it.
+- **By link.** `create_microsoft_drive_item_link` creates a link to view (default) or to edit. By default only people signed in to the organization can use it. An anonymous link is created only when it is asked for: anyone who holds it opens the item without signing in, and can change it when it is an edit link.
+- **Expiry and password.** A link can be given an expiry date. It cannot be given a password: Microsoft offers that on a personal OneDrive only.
+- **An existing link.** Microsoft can return a link that already exists instead of creating one. The agent says so, and names any difference with what was asked, such as a missing expiry.
+- **When the organization forbids it.** If Microsoft refuses the link, the agent gets the error as Microsoft returns it. Nothing is created, and no narrower link is made in its place.
+- **Reviewing and revoking.** `list_microsoft_drive_item_permissions` lists who has access, with the address and expiry of each sharing link. `remove_microsoft_drive_item_permission` revokes one access or one link.
+- **Read-only binding.** It offers the listing only. The listing shows the address of existing links, so an agent that can read an item's permissions can pass on an anonymous link that already exists.
+
 ### Microsoft 365: SharePoint list item fields (metadata columns)
 
 An agent can read the metadata columns a document library adds to its files (a choice, text, date or person column) with their values, without opening the files. It only reads: no tool writes a field.
