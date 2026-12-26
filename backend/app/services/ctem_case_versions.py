@@ -35,9 +35,9 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from sqlalchemy import ColumnElement, Select, and_, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,9 +46,6 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
-
-if TYPE_CHECKING:
-    from app.services.ctem_case_signal_devices import SignalNames
 
 logger = logging.getLogger(__name__)
 
@@ -1365,17 +1362,15 @@ async def patch_case_members(db: AsyncSession, case: Any) -> tuple[list[str], li
         return [], [], None
     try:
         from app.models.ctem_signal import CtemSignal
+        from app.services import ctem_case_owner
         from app.services.ctem_case_loop import signal_products
-        from app.services.ctem_case_signal_devices import signal_names
 
         async with db.begin_nested():
             signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
-            named = await signal_names(db, organization_id, signals)
-            names = named.every()[:MAX_ASSETS]
-            # #6688: a device its source names by id is read on its own asset, never on every asset of its name.
-            pinned = {named.asset_ids[n] for n in names if n in named.asset_ids}
-            asked = [n for n in names if n not in named.asset_ids]
-            ids = {*pinned, *(await _read_scope_ids(db, organization_id, asked) if asked else ())}
+            names = list(dict.fromkeys(n for s in signals for n in ctem_case_owner.case_signal_asset_names(s) if n))[
+                :MAX_ASSETS
+            ]
+            ids = await _read_scope_ids(db, organization_id, names) if names else set()
     except Exception:  # the signals never break a case read
         logger.info("CTEM patch case members unavailable", exc_info=True)
         return [], [], None
@@ -1673,10 +1668,9 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     the inventory reads it or its source closes the finding: it may still ship the old package.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_assets
+    from app.services import ctem_case_assets, ctem_case_owner
     from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
     from app.services.ctem_case_loop import signal_products
-    from app.services.ctem_case_signal_devices import signal_names
     from app.services.ctem_primary_assets import decision_images_not_read, decision_unmatched_assets
 
     case_id = getattr(case, "id", None)
@@ -1685,7 +1679,6 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     try:
         async with db.begin_nested():
             signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
-            named = await signal_names(db, getattr(case, "organization_id", None), signals, strict=True)
     except Exception:  # the signals never break a case read
         logger.info("CTEM patch case signals unavailable", exc_info=True)
         return None
@@ -1693,10 +1686,9 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     names: list[str] = []
     images: list[str] = []
     for s in signals:
-        names += named.of(s)
+        names += ctem_case_owner.case_signal_asset_names(s)
         decision = getattr(s, "decision", None)
-        if named.asset_of(s) is None:  # else every name it gives is that one device
-            names += [ctem_case_assets.asset_key(n) for n in decision_unmatched_assets(decision, s)]
+        names += [ctem_case_assets.asset_key(n) for n in decision_unmatched_assets(decision, s)]
         if not (isinstance(decision, dict) and decision.get(CLOSED_AT_SOURCE)):
             images += [ctem_case_assets.asset_key(n) for n in decision_images_not_read(decision, s)]
     unread = set(images) - set(names)
@@ -1710,9 +1702,7 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     rows: list[dict[str, Any]] = []
     for name in names:
         key = ctem_case_assets.asset_key(name)[:300]
-        if name in named.asset_ids:
-            rows.append({"name": name, "asset_id": named.asset_ids[name]})
-        elif key in single:
+        if key in single:
             rows.append({"name": name, "asset_id": single[key]["asset_id"]})
         elif key in ambiguous:
             rows.append({"name": name, "ambiguous": True, "asset_ids": ambiguous[key]["asset_ids"]})
@@ -1754,6 +1744,44 @@ async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
     if kind != "upgrade" or not getattr(case, "fixed_version", None):
         return False
     return all_on_fixed(await for_case(db, case))
+
+
+def without_devices(answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """An answer of :func:`for_case` read ``with_devices``, as it reads without them (pure, #6705)."""
+    served = {k: v for k, v in (answer or {}).items() if k not in {"devices", "devices_elsewhere", GATE_NOT_READ}}
+    return served or None
+
+
+async def versions_without_fix(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """The running versions of a patch *case* whose fix is not known, read ``with_devices``, else ``None`` (#6705).
+
+    For the "version not read" marker alone. :func:`patch_products` stays empty for such a case: it also decides
+    whether the case has a known fix, and what the close pass reads.
+    """
+    if getattr(case, "remediation_kind", None) != "patch" or patch_products(case):
+        return None
+    _names, named, member_ids = await patch_case_members(db, case)
+    own = [*fixed_versions.product_fixes(getattr(case, "fixed_versions", None)), getattr(case, "product_label", None)]
+    labels = {_key(label): str(label) for label in ([p for p in own if p] or named)}
+    answers = [
+        (
+            label,
+            None,
+            await read_running_versions(
+                db,
+                case.organization_id,
+                product_label=label,
+                fixed_version=None,
+                with_devices=True,
+                case_id=getattr(case, "id", None),
+                platform_neutral=True,
+                newest_reading=True,
+                member_ids=member_ids,
+            ),
+        )
+        for label in labels.values()
+    ]
+    return merge_product_answers(answers, with_devices=True)
 
 
 async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -> dict[str, Any] | None:
@@ -2528,9 +2556,6 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 from app.services.ctem_case_assets import add_aliases
 
                 add_aliases(row, found[name])
-            # #6688: the inventory asset of a name a device id decided, whatever that name matches.
-            if name in (known := issue.get("asset_ids") or {}):
-                row["asset_id"] = str(known[name])
             row["issue_count"] += 1
             row["open_issue_count"] += 1 if issue.get("open") else 0
             row["kev"] = row["kev"] or kev
@@ -2688,16 +2713,11 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     if not keys:
         return answer
     names = [_key(a["name"]) for a in answer["assets"]]
-    pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
-    by_id: dict[str, Any] = {"asset_ids": list(pinned)} if pinned else {}
     family = os_family_of(label)
     try:
         async with db.begin_nested():
-            found = await _read_asset_rows(
-                db, case.organization_id, keys, names, family, getattr(case, "id", None), **by_id
-            )
-            os_assets = await _read_os_assets(db, case.organization_id, family, names, **by_id) if family else []
-            found, os_assets = on_own_names(found, pinned), on_own_names(os_assets, pinned)
+            found = await _read_asset_rows(db, case.organization_id, keys, names, family, getattr(case, "id", None))
+            os_assets = await _read_os_assets(db, case.organization_id, family, names) if family else []
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
@@ -2722,28 +2742,6 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         if seen:
             row.update(seen)
     return answer
-
-
-def on_own_names(rows: list[dict[str, Any]], pinned: Mapping[str, str]) -> list[dict[str, Any]]:
-    """The inventory *rows* under the name the case gives their asset (pure, #6688).
-
-    *pinned* maps the assets a device id decided to that name. Another asset of the same name keeps one of its own,
-    so what one computer runs is never said of the other.
-    """
-    if not pinned:
-        return rows
-    taken = set(pinned.values())
-    out = []
-    for row in rows:
-        asset_id, name = str(row.get("asset_id") or ""), _key(row.get("name"))
-        if asset_id in pinned:
-            out.append({**row, "name": pinned[asset_id]})
-        elif name in taken:
-            own = f"({asset_id[:8]})"
-            out.append({**row, "name": f"{name} {own}", "display": f"{row.get('display') or row.get('name')} {own}"})
-        else:
-            out.append(row)
-    return out
 
 
 def exposed_first(answer: dict[str, Any]) -> dict[str, Any]:
@@ -2866,11 +2864,10 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     by_family = os_product_fixes(products)
     placed: dict[str, list[Mapping[str, Any]]] = {}
     unplaced: list[Mapping[str, Any]] = []
-    pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
     try:
         for family, product_fixes in by_family.items():
             async with db.begin_nested():
-                family_assets = on_own_names(await _read_os_assets(db, case.organization_id, family), pinned)
+                family_assets = await _read_os_assets(db, case.organization_id, family)
             on_product, off_line = os_assets_by_product(family_assets, product_fixes)
             placed.update(on_product)
             unplaced += [{**a, "family": family} for a in off_line]
@@ -2896,7 +2893,6 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                     found = await _read_asset_rows(
                         db, case.organization_id, keys, None, os_family_of(product), case_id, readings=2
                     )
-            found = on_own_names(found, pinned)
             if product in placed:
                 counted = {
                     str(r["asset_id"]) for r in found if matches_case(product, r.get("vendor"), r.get("product"))
@@ -2927,7 +2923,6 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
             products=products,
             plan=[label for label, _fixed in plan],
             seen=[str(entry.get("asset_id") or "") for name, entry in merged.items() if name in members],
-            **({"pinned": {name: asset_id for asset_id, name in pinned.items()}} if pinned else {}),
         )
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM patch case gate products unread on its members", exc_info=True)
@@ -3099,8 +3094,7 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     assets = answer.get("assets") or []
     apart = []
     for row in assets:
-        reported = signal_versions or {}
-        version = reported.get(f"id:{row.get('asset_id')}") or reported.get(asset_key(row.get("name")))
+        version = (signal_versions or {}).get(asset_key(row.get("name")))
         if version and not row.get("signal_version"):
             row["signal_version"] = version
         unaffected = (
@@ -3122,12 +3116,11 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     return answer
 
 
-def signal_versions_of(signals: Iterable[Any], named: SignalNames | None = None) -> dict[str, str]:
+def signal_versions_of(signals: Iterable[Any]) -> dict[str, str]:
     """#6264: per asset key, the running version the first of *signals* naming that asset reports (pure).
 
     Read with ``ctem_cases_source.signal_running_version`` off each signal's evidence; a signal
-    that reports none names no asset here. #6688: *named* gives the names of the case, a device its source
-    names by id under its own name and under ``id:<asset>``.
+    that reports none names no asset here.
     """
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
@@ -3138,9 +3131,7 @@ def signal_versions_of(signals: Iterable[Any], named: SignalNames | None = None)
         version = signal_running_version(getattr(signal, "evidence", None))
         if not version:
             continue
-        if named is not None and (asset_id := named.asset_of(signal)):
-            out.setdefault(f"id:{asset_id}", version)
-        for name in named.of(signal) if named is not None else case_signal_asset_names(signal):
+        for name in case_signal_asset_names(signal):
             out.setdefault(asset_key(name), version)
     return out
 
@@ -3159,16 +3150,14 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     if not could or case_id is None:
         return set_apart_unaffected(answer)
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_signal_devices import signal_names
 
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals)
     except Exception:  # the signals never break a case read
         logger.info("CTEM case signal versions unavailable for case %s", case_id, exc_info=True)
         return set_apart_unaffected(answer)
-    return set_apart_unaffected(answer, signal_versions_of(signals, named))
+    return set_apart_unaffected(answer, signal_versions_of(signals))
 
 
 #: #4331: most affected asset names a ticket lists; the rest are counted.
@@ -3193,7 +3182,6 @@ async def signal_member_issues(db: AsyncSession, case: Any) -> list[dict[str, An
     """
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_owner import asset_names
-    from app.services.ctem_case_signal_devices import signal_names
 
     case_id = getattr(case, "id", None)
     if case_id is None:
@@ -3201,11 +3189,10 @@ async def signal_member_issues(db: AsyncSession, case: Any) -> list[dict[str, An
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals, names_of=asset_names)
     except Exception:  # the store never breaks a ticket
         logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
         return []
-    return named.issues()
+    return [{"assets": names, "open": True} for s in signals if (names := asset_names(s))]
 
 
 def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -3793,12 +3780,6 @@ async def signal_versions_for_case(db: AsyncSession, case: Any) -> dict[str, Any
     )
 
 
-def _named_assets(names: Sequence[str], asset_ids: Sequence[str]) -> ColumnElement[bool]:
-    asset = OrganizationAsset
-    by_name = asset.name_key.in_([n[:300] for n in names])
-    return or_(by_name, asset.id.in_([uuid.UUID(a) for a in asset_ids])) if asset_ids else by_name
-
-
 async def _read_asset_rows(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -3809,11 +3790,8 @@ async def _read_asset_rows(
     readings: int = 1,
     *,
     stored: tuple[str, ...] | None = None,
-    asset_ids: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """The software entries of the case's product on the named assets, every asset when *names* is ``None`` (one read).
-
-    *asset_ids* are assets read beside the named ones, whatever their name (#6688).
 
     The every-asset read (a patch case, #3895) keeps in SQL only the newest reading per asset and
     product (a window over ``last_seen_at``; an undated row only when none is dated), so it reads
@@ -3824,7 +3802,7 @@ async def _read_asset_rows(
     several products at once (:mod:`app.services.ctem_case_plan_reads`); *keys* is then not read.
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
-    named = [_named_assets(names, asset_ids)] if names is not None else []
+    named = [asset.name_key.in_([n[:300] for n in names])] if names is not None else []
     if stored is None:
         stored = await stored_keys_of(db, organization_id, keys)
     if not stored:
@@ -3969,18 +3947,14 @@ async def _read_platforms(
 
 
 async def _read_os_assets(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    family: str,
-    names: list[str] | None = None,
-    asset_ids: Sequence[str] = (),
+    db: AsyncSession, organization_id: uuid.UUID, family: str, names: list[str] | None = None
 ) -> list[dict[str, Any]]:
     """The assets whose ``os_family`` is *family*, with their ``os_version`` and its source (one read)."""
     asset = OrganizationAsset
     fields = asset.fields
     where = [asset.organization_id == organization_id, fields["os_family"]["value"].astext == family]
     if names is not None:
-        where.append(_named_assets(names, asset_ids))
+        where.append(asset.name_key.in_([n[:300] for n in names]))
     result = await db.execute(
         select(
             asset.id,

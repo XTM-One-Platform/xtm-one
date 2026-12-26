@@ -117,8 +117,6 @@ _STATE_RANK = {s: i for i, s in enumerate(STATES)}
 
 def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
     return {
-        #: What tells the row from every other one of the table (#6688), set by :func:`fold`.
-        "key": "",
         "name": name,
         "asset_id": asset_id,
         "in_inventory": asset_id is not None,
@@ -970,8 +968,7 @@ def fold(
     *affected* is the inventory read of the case (``ctem_case_versions.assets_for_case`` after its
     patch-case passes); *findings* are the case's findings as :func:`exposure_findings.with_asset`
     renders them. A finding joins the row of its inventory asset, else the row of the affected asset
-    of the same name (or alias), else a row of its own named by its asset key. #6688: a finding on an inventory
-    asset never joins, by its name, the row of another asset nor one several assets may stand for. A host known only by a
+    of the same name (or alias), else a row of its own named by its asset key. A host known only by a
     raw device id is never a row: it is counted in ``ids_only``.
 
     #6338: *products* (``(product, fix)``, :func:`case_products`) split each row per product: a finding of
@@ -1085,8 +1082,6 @@ def fold(
         asset_id = finding.get("asset_id")
         name = str(finding.get("asset_name") or finding.get("asset_key") or "").strip()
         found: str | None = f"id:{asset_id}" if asset_id and f"id:{asset_id}" in rows else by_name.get(_key(name))
-        if asset_id and found and found != f"id:{asset_id}" and (rows[found]["asset_id"] or rows[found]["ambiguous"]):
-            found = None
         if found is None and asset_id:
             found = f"id:{asset_id}"
         if found is None:
@@ -1140,7 +1135,6 @@ def fold(
     )
     case_total = sum(1 for r in rows.values() if not r["joined"]) + ids_count + not_listed
     for key, row in rows.items():
-        row["key"] = key
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
         # #6338: a member the inventory holds no reading of, but whose source names the version it runs
@@ -1352,6 +1346,19 @@ async def _findings_of(
     signals: list[tuple[str, str]],
     products: Iterable[tuple[str, str | list[str]]] = (),
 ) -> list[dict[str, Any]]:
+    return [finding for _pairs, finding in await findings_by_signal(db, organization_id, signals, products)]
+
+
+async def findings_by_signal(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    signals: list[tuple[str, str]],
+    products: Iterable[tuple[str, str | list[str]]] = (),
+) -> list[tuple[list[tuple[str, str]], dict[str, Any]]]:
+    """The findings of *signals* (``(provider, source external id)`` pairs), each with the pairs that name it.
+
+    #6705: the pairs tell the cases of a whole list page apart after one read of their findings.
+    """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services import exposure_findings as ef
     from app.services import exposure_replaced_records as replaced
@@ -1376,9 +1383,15 @@ async def _findings_of(
     # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
     current = await replaced.current_findings(db, organization_id, rows, list(products))
     unique = list({id(c.row): c for c in current}.values())
+    named_by: dict[int, list[tuple[str, str]]] = {}
+    for row, c in zip(rows, current, strict=True):
+        named_by.setdefault(id(c.row), []).append((str(row.source_provider or "").lower(), str(row.external_id or "")))
     names = await ef.asset_names(db, organization_id, [c.row for c in unique])
     return [
-        as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names)
+        (
+            named_by[id(c.row)],
+            as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names),
+        )
         for c in unique
     ]
 

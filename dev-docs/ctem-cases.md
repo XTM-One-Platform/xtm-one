@@ -145,22 +145,6 @@ stored duplicates into the oldest member once, removes their member history rows
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.
 
-**A signal's device id wins over its name (#6688).** `ctem_case_signal_devices` is the one rule: the device id of a
-signal is the head of an EDR finding's `source_external_id` when `evidence.assets` lists it, else
-`evidence.device_id`, and its device is the one inventory asset whose source record carries that id, even when the
-name matches exactly one other asset. `member_identity` compares that asset, never the raw id: two records of one
-computer are one issue, two computers of one name are two. An id the inventory does not hold is compared as it is
-and its ambiguous name is never settled. When the inventory cannot be read, the page falls back to the names and the
-close pass closes nothing. The assets of a case that share a name are listed as `name (first 8 of the asset id)`;
-an issue carries `asset_ids` (name to asset) and each row of the asset table a unique `key`. In the table, a finding
-that has an asset never joins, by its name, the row of another asset nor an ambiguous one. The open cases of an
-asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
-carries none. The `asset` filter takes a name, so it answers for every device of that name.
-
-`split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
-cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
-open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
-
 ### 4.2 Remediation key
 
 The key is computed per issue, first rule that answers wins:
@@ -224,19 +208,23 @@ With it:
 - when OpenCTI holds no Software of the declared version, nothing is marked
   not affected and every member says "version not known to OpenCTI: <v>";
   the case is kept with its members, priority and SLA (a KEV or CVSS >= 9
-  member still sets P1) and is marked "to validate" (#2004): the case row
-  answers `version_unverified` true and `version_unverified_reason`
-  (`ctem_version_match.unverified_reason`: the versions OpenCTI does not know,
-  or "no running version reported"), shown as one neutral "To validate" chip
+  member still sets P1) and is marked (#2004, #6705): the case row answers
+  `version_unverified` true, `version_unverified_reason` (the agents' sentence),
+  `version_unverified_code` (`not_known`: the versions OpenCTI does not know;
+  `not_reported`: no running version was read) and `version_missing` (see "Which
+  running version is missing" below), shown as one neutral chip, "Version not
+  known" or "Version not read", its tooltip naming the versions or the devices,
   on the Cases list and the case page while the case is open (never on a
   closed case: mitigated and watching, resolved, accepted risk, #2731, while
   the API flag stays the fact about the version); the marker clears on the
-  next read once OpenCTI places every running version. The list reads clear
-  "no running version reported" from the inventory as the case read does,
-  each case's inventory answer kept per case version for 5 minutes and
+  next read once OpenCTI places every running version. Only a case whose work
+  depends on a version carries it (`upgrade` and `patch`,
+  `ctem_remediation_decision.checks_versions`). The list and the case reads clear
+  "no running version reported" by one function, from the inventory and the
+  source findings, each case's answers kept per case version for 5 minutes and
   shared by concurrent reads, read in a session of its own (at most 3 at
   once per worker) within a 1.5 s page budget; a row whose read failed or
-  is still running stays to validate with `version_inventory_unread`
+  is still running stays marked with `version_inventory_unread`
   (`failed`, `pending`) and the list names it in `versions_unread`
   (`ctem_version_match.reconcile_rows_unverified`). Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
@@ -405,12 +393,42 @@ names none: it carries the advisory manifests above marked
 `manifests_inferred: true`, until the next sync fills the column (no
 backfill).
 
-The case's `version_unverified` reads the inventory too (#4827,
-`ctem_version_match.inventory_reports_version`): a parsed running version the
-inventory reads for the case's product on its in-scope assets (a row whose
-sources are not only `validation` or `signal`) clears "no running version
-reported" on the case page and `get_ctem_case`, the way a conclusive
-validation does; "not known" outcomes are unchanged.
+#### Which running version is missing (#6705)
+
+`ctem_version_missing` judges "no running version reported" per device, once for
+the list, the case page and the agents:
+
+- a device an open signal (one that names a CVE) or OpenCTI issue names with no
+  running version is a mark; a signal that names no device is one too. An OpenCTI
+  issue that names none is read on the devices the case's other open members give
+  for its CVE, else on every device of the case;
+- a reading answers a mark on the same device for the same product: another
+  member (a closed one included), an OpenCTI outcome, a conclusive validation, a
+  source finding, or the inventory (#4827; a reading whose sources are only
+  `validation` or `signal` is not the inventory's). One device read never clears
+  another. A validation that names no machine answers only a one-device case;
+- the same device and CVE is the same product; the names are compared
+  (`ctem_case_asset_table.is_case_product`) only when both sides give one;
+- the inventory asset decides which device it is. A name several assets carry
+  proves nothing, unless both sides carry the same source device id;
+- a placeholder ("unknown", "Windows unknown", "N/A") is no version. The known
+  version may be old or below the fix: the marker only says whether one was read;
+- an open evidence request that asks for a version names the machine to read. It
+  stands for the members that name a code repository or no device, and a
+  conclusive check on that machine made since the request answers it. Requests
+  carry no type: one about an owner or an approval is never used, and one whose
+  words are unsure gives its machine and no text.
+
+`version_missing` answers `{devices, device_count, no_device, versions, request,
+restricted_issues}`: the first five devices and how many there are, from the
+issues the viewer sees; the others are counted, never named. `request` passes
+through `ctem_case_header_text.header_text` and is cut at a sentence or a word.
+
+The page's marked rows read their findings and assets in one read
+(`read_facts`), and a patch case with no known fix reads its inventory by
+`ctem_case_versions.versions_without_fix`: `patch_products` stays empty for it,
+since the close pass reads that function. The kept answers hold nothing that
+depends on the viewer.
 
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
@@ -1475,9 +1493,7 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
-  row, so they count as one. A device its signal names by id is its inventory asset (#6688, section 4.1), so two
-  devices of one name count as two. A new routing version (11 with #6688) re-routes and re-titles the open cases
-  once.
+  row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
 - **An OpenAEV reference is never a device (#6699)**: the signal of an OpenAEV object keeps `openaev <kind> <id>` as its
   subject, its dedupe key and its case key. `ctem_object_references` is the one rule that tells such a reference from a
   name (`object_reference`) and what it adds to the assets of a case (`subject_assets`): nothing when the gate decision

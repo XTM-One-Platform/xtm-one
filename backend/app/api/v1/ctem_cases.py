@@ -55,6 +55,7 @@ from app.services import ctem_loop_measures as measures
 from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
 from app.services import ctem_version_match as version_match
+from app.services import ctem_version_missing as version_missing
 from app.services.ctem_case_chat import CaseChatTarget
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
@@ -237,6 +238,9 @@ async def visible_case(
     version_history.with_asset_count(rendered, events)
     # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
     await ticketing.person_ticket_links(db, [rendered])
+    if not read_only and not for_update:
+        # #6705: what a change answers says the same as the case page, which reconciles its own body.
+        await version_match.reconcile_rows_unverified(db, [rendered])
     return found, rendered
 
 
@@ -298,7 +302,6 @@ async def list_ctem_cases(
     offset: int = Query(default=0, ge=0),
     include_demo: bool = Query(default=False),
     asset_group: uuid.UUID | None = Query(default=None),
-    asset_id: uuid.UUID | None = Query(default=None),
     open_only: bool = Query(default=False),
     sort: Literal["title", "state", "priority", "due"] | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
@@ -319,8 +322,7 @@ async def list_ctem_cases(
 
     ``owner_user_id`` keeps the cases that person owns or a team they belong to owns (#2577);
     ``owner_group_id`` keeps the cases that team owns (#5271).
-    ``asset`` keeps the cases one of whose issues the caller sees names that asset: every device of that name.
-    ``asset_id`` keeps the cases on that one inventory asset, the asset page's cases (#6688).
+    ``asset`` keeps the cases on one asset (an issue the caller sees names it): the asset page's cases.
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
     those trigger paths; ``none`` keeps the cases with no such signal (split, legacy; #2556).
@@ -364,9 +366,9 @@ async def list_ctem_cases(
             "ticketing": {"connected": False, "reason": ticketing.NOT_CONNECTED, "settings": ticketing.SETTINGS_PATH},
             "total": 0,
         }
-    assets: tuple[tuple[str, str], ...] | None = None
-    if asset_id is not None or asset_group is not None:
-        assets = await _inventory_assets(db, primary.id, asset_id=asset_id, group_id=asset_group)
+    group_names: tuple[str, ...] | None = None
+    if asset_group is not None:
+        group_names = await _asset_group_names(db, primary.id, asset_group)
     # Cases stay current with no button (s.4.3): a viewer whose last recompute is
     # older than the interval gets one in the background; the list re-reads on its frame.
     from app.services import ctem_cases_refresh as refresh
@@ -386,7 +388,7 @@ async def list_ctem_cases(
             asset=asset,
             primary_asset=primary_asset,
             signal_types=tuple(signal_types),
-            assets=assets,
+            asset_names=group_names,
             open_only=open_only,
         ),
         continuation=offset > 0,
@@ -427,6 +429,8 @@ async def list_ctem_cases(
             # #6247: the inventory's primary asset links could not be read for this view: the row's
             # primary assets are unknown, never "none".
             row["primary_assets_unread"] = bool(view.primary_assets_unread)
+    # #6705: the machines the open evidence requests ask the version of, from the same history.
+    version_missing.with_requests(rows, history)
     # #5903: the inventory's running versions clear "no running version reported", as the case read does.
     # #6247: shared per case version across requests, off this session, within a budget; a row not read says so.
     async with view_of.timed("versions"):
@@ -599,8 +603,8 @@ class _ListFilters:
     asset: str | None
     primary_asset: str | None
     signal_types: tuple[str, ...]
-    #: The ``(id, name)`` of the inventory assets of the read: one asset (#6688) or an asset group's (#5204).
-    assets: tuple[tuple[str, str], ...] | None = None
+    #: #5204: the asset names of an asset group (``None``: no group filter).
+    asset_names: tuple[str, ...] | None = None
     open_only: bool = False
     #: #5271: the team whose cases the read keeps (``None``: no team filter).
     owner_group_id: str | None = None
@@ -633,32 +637,32 @@ def sort_rows(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[st
     return sorted(rows, key=lambda r: str(r.get("title") or "").casefold(), reverse=reverse)
 
 
-async def _inventory_assets(
-    db: AsyncSession, organization_id: uuid.UUID, *, asset_id: uuid.UUID | None, group_id: uuid.UUID | None
-) -> tuple[tuple[str, str], ...]:
-    """The ``(id, name)`` of one inventory asset (#6688), or of each of an asset group (#5204); 404 when unknown."""
+async def _asset_group_names(db: AsyncSession, organization_id: uuid.UUID, group_id: uuid.UUID) -> tuple[str, ...]:
+    """The names of the inventory assets of one asset group, and their records' names (#5204); 404 when unknown."""
     from sqlalchemy import select
 
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetGroup
     from app.services.inventory.asset_store import assets_in_groups
 
-    query = select(OrganizationAsset.id, OrganizationAsset.name).where(
-        OrganizationAsset.organization_id == organization_id
-    )
-    if group_id is not None:
-        group = select(OrganizationAssetGroup.id).where(
-            OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
+    found = (
+        await db.execute(
+            select(OrganizationAssetGroup.id).where(
+                OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
+            )
         )
-        if (await db.execute(group)).scalar() is None:
-            raise HTTPException(status_code=404, detail="No asset group with this id")
-        query = query.where(OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])))
-    if asset_id is not None:
-        query = query.where(OrganizationAsset.id == asset_id)
-    found = tuple(sorted((str(i), str(name or "")) for i, name in (await db.execute(query)).all()))
-    if asset_id is not None and not found:
-        raise HTTPException(status_code=404, detail="No asset with this id")
-    return found
+    ).scalar()
+    if found is None:
+        raise HTTPException(status_code=404, detail="No asset group with this id")
+    names = (
+        await db.execute(
+            select(OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id,
+                OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])),
+            )
+        )
+    ).scalars()
+    return tuple(sorted({str(n) for n in names if str(n or "").strip()}))
 
 
 @dataclass(frozen=True)
@@ -786,7 +790,7 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
             limit=len(cases) + 1,
             offset=0,
             owner_group_ids=owner_groups,
-            assets=filters.assets,
+            asset_names=filters.asset_names,
             open_only=filters.open_only,
         )
     lap("rows")
@@ -1542,8 +1546,8 @@ async def get_ctem_case(
     from app.services.ctem_case_asset_table import with_head_counts
 
     with_head_counts(body)
-    # #4827: the inventory's running versions clear "no running version reported" on the same read.
-    version_match.reconcile_unverified(body, body.get("running_versions"))
+    # #4827, #6705: the inventory's and the findings' versions clear their devices, by the list's own function.
+    await version_match.reconcile_rows_unverified(db, [body], budget=version_match.CASE_READ_BUDGET_SECONDS)
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
     # The detection rules the detection desk drafted, from the whole history (#5194): the case page
