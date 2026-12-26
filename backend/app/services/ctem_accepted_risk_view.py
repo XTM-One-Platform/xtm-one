@@ -254,7 +254,14 @@ def _sort_key(row: Mapping[str, Any], name: str) -> Any:
 
 
 def page(
-    rows: Sequence[dict[str, Any]], wanted: Mapping[str, Any], *, sort: str, order: str, offset: int, limit: int, now: datetime
+    rows: Sequence[dict[str, Any]],
+    wanted: Mapping[str, Any],
+    *,
+    sort: str,
+    order: str,
+    offset: int,
+    limit: int,
+    now: datetime,
 ) -> dict[str, Any]:
     """The page, its total, the counts of the scopes and the choices of each filter, read under the other filters."""
     kept = [row for row in rows if matches(row, wanted, now=now)]

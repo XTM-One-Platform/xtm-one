@@ -124,7 +124,9 @@ async def _signals(db: AsyncSession, row: CtemAcceptedRisk, *, held: bool) -> tu
 async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: Change, *, now: datetime) -> Impact:
     """What *change* will do to the signals and the case of *row*; writes nothing."""
     case = await live_case(db, row)
-    others = [e for e in await ledger.entries_in_force(db, row.organization_id, row.vertical, now=now) if e.id != row.id]
+    others = [
+        e for e in await ledger.entries_in_force(db, row.organization_id, row.vertical, now=now) if e.id != row.id
+    ]
     entry, after = ledger.entry_of(row), changed_entry(row, change)
     left = others if change.end else [*others, after]
     active = ledger.status_of(row, now) == "active"
@@ -142,7 +144,9 @@ async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: Change, *, now
     if wider and change.items is not None:
         current, more_open = await _signals(db, row, held=False)
         reached = [
-            s for s in current if ledger.names_flaw_of(after, s) and await holds(s, [after]) and s.case_id != row.case_id
+            s
+            for s in current
+            if ledger.names_flaw_of(after, s) and await holds(s, [after]) and s.case_id != row.case_id
         ]
         more = more or more_open
     return Impact(

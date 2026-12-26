@@ -199,7 +199,7 @@ async def test_accepting_correcting_and_reopening_a_case_follow_its_entry(world:
     case_id = await _open_case(world, "srv-a")
     async with world.sessions() as session:
         user, case = await _person(session), await session.get(CtemCase, case_id)
-        common = {"actor": str(user.id), "actor_kind": "user", "now": NOW}
+        common: dict[str, Any] = {"actor": str(user.id), "actor_kind": "user", "now": NOW}
         far = NOW + timedelta(days=400)
         await store.update_case(
             session, case, state="accepted_risk", owner_user_id=user.id, reason="isolated", accepted_until=far, **common
@@ -221,8 +221,8 @@ async def test_a_risk_with_no_end_date_is_a_person_s_choice(world: Any) -> None:
     case_id = await _open_case(world, "srv-a")
     async with world.sessions() as session:
         user, case = await _person(session), await session.get(CtemCase, case_id)
-        said = {"state": "accepted_risk", "owner_user_id": user.id, "reason": "decommissioned"}
-        common = {"actor": str(user.id), "actor_kind": "user", "now": NOW}
+        said: dict[str, Any] = {"state": "accepted_risk", "owner_user_id": user.id, "reason": "decommissioned"}
+        common: dict[str, Any] = {"actor": str(user.id), "actor_kind": "user", "now": NOW}
         with pytest.raises(store.rules.CaseRuleError, match="expiry date"):
             await store.update_case(session, case, **said, **common)
         none = ledger.Acceptance(by=user.id, at=NOW, no_end_date=True)
@@ -238,7 +238,10 @@ def test_an_option_that_names_a_date_stores_that_date() -> None:
     assert str(answers.option_until(option)) == "2027-03-12 23:59:59+00:00"
     _, until = answers.option_acceptance("ctem.accept_risk", option, text="ok", accepted_until=None, now=NOW)
     assert until == answers.option_until(option)
-    assert answers.option_has_no_end({"accepted_until": "none"}) and answers.option_until({"accepted_until": "none"}) is None
+    assert (
+        answers.option_has_no_end({"accepted_until": "none"})
+        and answers.option_until({"accepted_until": "none"}) is None
+    )
 
 
 # ── the one-time fill ───────────────────────────────────────────────────

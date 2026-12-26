@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -95,6 +96,5 @@ def test_a_case_that_is_not_accepted_takes_every_issue_of_its_key() -> None:
 
 def test_a_covered_flaw_on_another_asset_goes_to_the_gate() -> None:
     covered = rules.AcceptedFlaws({A: frozenset({"srv-a"})})
-    same, other = _issue("a", A), _issue("a2", A)
-    same.assets, other.assets = ["SRV-A"], ["srv-a", "lap-b"]
+    same, other = (replace(_issue("a", A), assets=names) for names in (("SRV-A",), ("srv-a", "lap-b")))
     assert (covered.covers(same), covered.covers(other)) == (True, False)

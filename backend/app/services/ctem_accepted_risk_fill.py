@@ -285,7 +285,9 @@ async def fill_policy(db: AsyncSession, *, now: datetime | None = None) -> int:
             written += 1
         if unread:
             logger.warning(
-                "CTEM: %d accepted risk(s) of the exposure policy of %s cannot be read", len(unread), row.organization_id
+                "CTEM: %d accepted risk(s) of the exposure policy of %s cannot be read",
+                len(unread),
+                row.organization_id,
             )
             policy["accepted_risks"] = unread
         if unread != lines or not lines:

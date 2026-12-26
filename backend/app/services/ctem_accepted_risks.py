@@ -454,7 +454,17 @@ async def owner_name(db: AsyncSession, entry: Any) -> str:
 
 # ── writing ─────────────────────────────────────────────────────────────
 
-_TRACKED = ("title", "reason", "reason_source", "expires_at", "owner_user_id", "owner_group_id", "owner_name", "covers", "to_confirm")
+_TRACKED = (
+    "title",
+    "reason",
+    "reason_source",
+    "expires_at",
+    "owner_user_id",
+    "owner_group_id",
+    "owner_name",
+    "covers",
+    "to_confirm",
+)
 
 
 def _plain(value: Any) -> Any:
@@ -850,7 +860,9 @@ def names_flaw_of(entry: Entry, signal: Any) -> bool:
     refs = {fold(signal.subject_ref), *(fold(p) for p in _record(signal).get("products") or [])}
     subject = subject_of(signal.subject_kind, signal.subject_ref)
     return any(
-        cves & item.cves or subject in item.subjects or refs & {fold(ref) for kind, ref in item.subjects if kind == NAMED}
+        cves & item.cves
+        or subject in item.subjects
+        or refs & {fold(ref) for kind, ref in item.subjects if kind == NAMED}
         for item in entry.items
     )
 

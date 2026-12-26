@@ -107,6 +107,8 @@ _RISK_WORD = re.compile(r"\brisks?\b")
 ANSWERED_ACCEPT_REASON = "Risk accepted by the person's answer to the {gate} decision (no reason given)"
 #: The history evidence of an accept (#6001) or a close (#6506, #6601) applied from a person's answered decision.
 ANSWERED_ACCEPT_EVIDENCE = "set by {agent} on behalf of {person}, decision {item}"
+
+
 def says_no_reason(reason: object) -> bool:
     """Whether *reason* is the platform's own sentence for an accept given with none (pure)."""
     before, after = ANSWERED_ACCEPT_REASON.split("{gate}")
@@ -860,7 +862,12 @@ async def answered_acceptance(
         until = None
     elif until is None or until <= now:
         reason, until = option_acceptance(
-            gate, {**chosen, "accepted_until": None}, text=words, accepted_until=None, now=now, carried=True,
+            gate,
+            {**chosen, "accepted_until": None},
+            text=words,
+            accepted_until=None,
+            now=now,
+            carried=True,
             proposed=proposed,
         )
     text_ = " ".join((reason or "").split()) or ANSWERED_ACCEPT_REASON.format(gate=gate)
@@ -1474,7 +1481,8 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
         return False
     words = " ".join((reason or "").split()) or f"accepted at the {gate} gate ({option or 'free text'})"
     try:
-        await _accept_risk(db, case, None, by=str(person), reason=words[:2000], accepted_until=until, now=now, own_words=bool(text)
+        await _accept_risk(
+            db, case, None, by=str(person), reason=words[:2000], accepted_until=until, now=now, own_words=bool(text)
         )
     except rules.CaseRuleError as exc:
         logger.warning("CTEM #5483 repair: accept of case %s not applied (%s)", case.id, exc)
