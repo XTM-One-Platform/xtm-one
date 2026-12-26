@@ -690,7 +690,7 @@ async def _build_a2a_delegation_tool(
         executor.a2a_outstanding = outstanding
     # A consulted turn's list of what it sent (#6768), read by its teardown too.
     partner_tasks = calling.partner_tasks
-    executor.a2a_partner_tasks = partner_tasks
+    executor.a2a_partner_tasks = partner_tasks  # type: ignore[attr-defined]
 
     # ONE TOOL PER AGENT the partner exposes. A card describes exactly one
     # agent, so a registration reaching three of them contributes three tools

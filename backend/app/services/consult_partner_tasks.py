@@ -262,6 +262,8 @@ async def _ensure_row(send: PartnerSend) -> None:
 async def tie_to_work_item(sends: list[PartnerSend], *, work_item_id: str, agent_id: str) -> None:
     """Record the durable ask on the rows of the consulted agent's own tasks. Never raises.
 
+    A task an earlier ask was given, that this consult was collecting, goes to this ask.
+
     Another agent's task (a consult made inside the consulted turn) is left alone: the
     run of this ask is not that agent's.
     """
@@ -278,7 +280,7 @@ async def tie_to_work_item(sends: list[PartnerSend], *, work_item_id: str, agent
             for send in own:
                 await db.execute(
                     update(A2ADelegation)
-                    .where(*_rows_of(send), A2ADelegation.work_item_ref.is_(None))
+                    .where(*_rows_of(send))
                     .values(work_item_ref=uuid.UUID(str(work_item_id)))
                     .execution_options(synchronize_session=False)
                 )
