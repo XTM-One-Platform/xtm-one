@@ -11,7 +11,7 @@ import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { type HotTone, ToneBadge } from "@/components/ui/tone-badge";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { type CtemCasePriority, type CtemCaseState, isClosedCaseState } from "@/hooks/api/useCtemCasesApi";
+import { type CtemCasePriority, type CtemCaseState, type CtemCaseSummary, isClosedCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { CTEM_PRODUCT_INFO } from "@/lib/constants";
@@ -139,26 +139,80 @@ export function CasePriorityChip({ priority }: { priority: CtemCasePriority }) {
   return <ToneBadge tone={CASE_PRIORITY_TONE[priority]}>{t_i18n(CASE_PRIORITY_LABEL[priority])}</ToneBadge>;
 }
 
+/** What the version marker reads of a case: the API's code and facts (#6705), never its English reason. */
+export type CaseVersionFacts = Pick<
+  CtemCaseSummary,
+  "state" | "version_unverified" | "version_unverified_code" | "version_missing" | "version_inventory_unread"
+>;
+
+/** Whether a case draws the version marker: a list gives it room beside the fix only then. */
+export function hasCaseVersionChip(facts: CaseVersionFacts): boolean {
+  return Boolean(facts.version_unverified) && !isClosedCaseState(facts.state);
+}
+
 /**
- * The "to validate" marker of a case whose running version OpenCTI cannot
- * place (#2004): the case keeps its members, priority and SLA; the version is
- * validated first. Neutral, so it never reads as a priority or a state. The
- * reason is the DS tooltip, on hover and on keyboard focus, never the native
- * title (UX round 1 B1 on #2007). Only while the case is open: a closed case
- * (mitigated and watching, resolved, accepted risk) is not worked, so it is
- * never "to validate" (#2731).
+ * The marker of a case whose running version still has to be read (#2004, #6705), named after what is missing:
+ * no version was read on a device, or OpenCTI cannot place the one reported. The case keeps its members,
+ * priority and SLA. Neutral, so it never reads as a priority or a state. The DS tooltip, on hover and on
+ * keyboard focus, never the native title (UX round 1 B1 on #2007), names the devices and the open request.
+ * Only while the case is open: a closed case (mitigated and watching, resolved, accepted risk) is not worked (#2731).
  */
-export function CaseToValidateChip({ unverified, state }: { unverified?: boolean; state: CtemCaseState }) {
+export function CaseVersionChip({ facts }: { facts: CaseVersionFacts }) {
   const { t_i18n } = useFormatter();
+  const lines = useVersionMissingLines(facts);
   const tabIndex = useTriggerTabIndex();
-  if (!unverified || isClosedCaseState(state)) return null;
+  if (!hasCaseVersionChip(facts)) return null;
+  const notKnown = facts.version_unverified_code === "not_known";
   return (
-    <Tip content={t_i18n("Running version not verified: validate it before acting on the case.")}>
-      <span tabIndex={tabIndex} className={`inline-flex shrink-0 ${TIP_WRAP_FOCUS_RING}`} data-testid="ctem-case-to-validate">
-        <ToneBadge tone="neutral">{t_i18n("To validate")}</ToneBadge>
+    <Tip
+      content={
+        <span className="flex flex-col gap-1">
+          {lines.map((line) => (
+            <span key={line} className="break-words">
+              {line}
+            </span>
+          ))}
+        </span>
+      }
+    >
+      <span tabIndex={tabIndex} className={`inline-flex shrink-0 ${TIP_WRAP_FOCUS_RING}`} data-testid="ctem-case-version-unverified">
+        <ToneBadge tone="neutral">{notKnown ? t_i18n("Version not known") : t_i18n("Version not read")}</ToneBadge>
       </span>
     </Tip>
   );
+}
+
+/** The tooltip of the version marker, one sentence per line. */
+function useVersionMissingLines({ version_unverified_code: code, version_missing: missing, version_inventory_unread: unread }: CaseVersionFacts): string[] {
+  const { t_i18n, intl } = useFormatter();
+  if (code === "not_known") {
+    const versions = missing?.versions ?? [];
+    return [
+      t_i18n(
+        "{count, plural, one {OpenCTI does not know the running version {versions}, so it cannot tell whether it is affected.} other {OpenCTI does not know the running versions {versions}, so it cannot tell whether they are affected.}}",
+        { count: versions.length, versions: formatList(versions, intl.locale) },
+      ),
+    ];
+  }
+  const devices = missing?.devices ?? [];
+  const more = (missing?.device_count ?? devices.length) - devices.length;
+  const named = more > 0 ? [...devices, t_i18n("{count} more", { count: more })] : devices;
+  const lines = [
+    named.length > 0
+      ? t_i18n("Version not read on {devices}.", { devices: formatList(named, intl.locale) })
+      : t_i18n("No running version was reported."),
+  ];
+  if (missing?.no_device) lines.push(t_i18n("At least one issue names no device."));
+  if (missing?.request) lines.push(t_i18n("Open request: {request}", { request: missing.request }));
+  if (missing?.restricted_issues) {
+    lines.push(
+      t_i18n("{count, plural, one {# issue you cannot see is not detailed here.} other {# issues you cannot see are not detailed here.}}", {
+        count: missing.restricted_issues,
+      }),
+    );
+  }
+  if (unread) lines.push(t_i18n("The inventory could not be read just now. Reload the page to check again."));
+  return lines;
 }
 
 /**
