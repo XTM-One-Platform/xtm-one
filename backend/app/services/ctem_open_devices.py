@@ -24,7 +24,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
@@ -139,21 +139,23 @@ async def _whole_list(
 
 async def _chain(db: AsyncSession, row: CtemSignal) -> tuple[list[CtemSignal], str]:
     """The signals recorded for the devices *row* did not hold, whatever their case, and the next free key."""
-    found: list[CtemSignal] = []
-    last = row
-    while True:
-        key = own_key(last)
-        following = await db.scalar(
-            select(CtemSignal).where(
-                CtemSignal.organization_id == row.organization_id,
-                CtemSignal.recorded_by == row.recorded_by,
-                CtemSignal.dedupe_key == key,
-            )
+    # One read: a flaw seen on many devices has as many signals.
+    owned = await db.execute(
+        select(CtemSignal).where(
+            CtemSignal.organization_id == row.organization_id,
+            CtemSignal.recorded_by == row.recorded_by,
+            CtemSignal.subject_kind == row.subject_kind,
+            func.lower(CtemSignal.subject_ref) == func.lower(row.subject_ref),
+            CtemSignal.dedupe_key.contains(":member:", autoescape=True),
         )
-        if following is None:
-            return found, key
+    )
+    by_key = {signal.dedupe_key: signal for signal in owned.scalars()}
+    found: list[CtemSignal] = []
+    key = own_key(row)
+    while (following := by_key.pop(key, None)) is not None:
         found.append(following)
-        last = following
+        key = own_key(following)
+    return found, key
 
 
 async def place_open(db: AsyncSession, row: CtemSignal, clean: SignalInput, *, at: datetime) -> Placement | None:

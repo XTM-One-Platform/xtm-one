@@ -93,7 +93,8 @@ def _entry(
                 "observed_at": observed,
                 "evidence": signal.evidence,
                 "dedupe_key": signal.dedupe_key,
-                "whole_device_list": signal.whole_device_list,
+                # A stored row the purge keeps has no such flag: its devices are not its source's whole list.
+                "whole_device_list": getattr(signal, "whole_device_list", False),
             },
         },
         default=str,
