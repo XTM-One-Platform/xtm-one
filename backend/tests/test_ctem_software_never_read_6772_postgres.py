@@ -34,13 +34,13 @@ pytestmark = pytest.mark.integration
 
 OTHER = ("example", "viewer", "1.0")
 #: A product no asset runs, on a case that names it as the inventory would.
-EDITOR = {"product_label": "example editor", "fixed_versions": {"example editor": "2.0"}}
+EDITOR: dict[str, Any] = {"product_label": "example editor", "fixed_versions": {"example editor": "2.0"}}
 #: A case about an operating system alone.
-SYSTEM = {"product_label": "macOS", "fixed_versions": {"macOS": "26.2"}}
+SYSTEM: dict[str, Any] = {"product_label": "macOS", "fixed_versions": {"macOS": "26.2"}}
 
 
 async def _member(
-    session: Any, *software: tuple[str, str, str], case: dict[str, Any], at: datetime = READ_SINCE, **os: str
+    session: Any, *software: tuple[str, str, str], case: dict[str, Any], at: datetime = READ_SINCE, **os: Any
 ) -> Any:
     org_id = await _org(session)
     await _asset(session, org_id, "host-1", *software, at=at, **os)
@@ -107,7 +107,7 @@ async def test_a_silent_device_with_no_software_listed_is_stale() -> None:
     ],
 )
 async def test_an_operating_system_case_reads_the_system_not_the_software_list(
-    os: dict[str, str], closes: bool
+    os: dict[str, Any], closes: bool
 ) -> None:
     async with _database() as sessions, sessions() as session:
         case = await _member(session, case=SYSTEM, **os)
