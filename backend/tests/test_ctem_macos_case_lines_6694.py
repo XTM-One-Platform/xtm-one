@@ -18,6 +18,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_verdict as verdicts
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()
@@ -103,9 +104,8 @@ def test_a_retest_is_compared_with_the_fix_of_its_own_line(version: str, status:
 def test_a_finding_version_is_compared_with_the_fix_of_its_own_line(version: str, status: str, fix: str) -> None:
     row, _out = _fold(_case({"macOS": TWO_LINES}), findings=[_finding(version)])
     assert (row["version_status"], row["fixed_version"]) == (status, fix)
-    assert fixed_versions.macos_status(version, TWO_LINES) == (
-        fixed_versions.MACOS_FIXED if status == "fixed" else fixed_versions.MACOS_BELOW_FIX
-    )
+    said = verdicts.case_verdict(version, TWO_LINES, own_os=True)
+    assert (said.status, said.fix) == (verdicts.FIXED if status == "fixed" else verdicts.BELOW, fix)
     assert "_readings" not in row
 
 

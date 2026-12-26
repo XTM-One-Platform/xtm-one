@@ -1058,16 +1058,17 @@ def build_document_vision_tools(
                 is_error=True,
             )
         listed = ", ".join(str(number) for number in numbers)
+        attached = "The PNGs are attached to this result as native vision blocks — LOOK at them."
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Rendered page(s) {listed} of **{ref.filename}** ({count} pages, "
-                f"{format_file_size(ref.size)}). The PNGs are attached to this "
-                "result as native vision blocks — LOOK at them. Colours you name "
+                f"{format_file_size(ref.size)}). {attached} Colours you name "
                 "from a rendered page are ESTIMATES: say so, and let the user "
                 "correct them."
             ),
             files=refs,
+            attachment_sentence=attached,
         )
 
     async def _inspect_pptx_identity(
@@ -1196,6 +1197,7 @@ def build_document_vision_tools(
         lines.append("")
         lines.append(f"Embedded media: {len(media)} file(s).")
         refs = []
+        attached = ""
         if media and _truthy(extract_media):
             # Smallest first: a logo is kilobytes, a full-bleed photograph is
             # not, and the small end is what a template wants as an asset.
@@ -1237,12 +1239,12 @@ def build_document_vision_tools(
                         exc_info=True,
                     )
             if refs:
-                lines.append(
+                attached = (
                     f"Extracted the {len(refs)} smallest as platform files — the "
                     "images among them are attached to this result, so you can see "
-                    "which one is the logo. Bind it with attach_template_asset "
-                    "(role 'logo') using its file id:"
+                    "which one is the logo."
                 )
+                lines.append(f"{attached} Bind it with attach_template_asset (role 'logo') using its file id:")
                 lines.extend(f"- {file_ref.filename}: file_id={file_ref.file_id}" for file_ref in refs)
             else:
                 lines.append(
@@ -1255,7 +1257,7 @@ def build_document_vision_tools(
                 "a logo you can bind to a template."
             )
 
-        return ToolResult(tool_call_id="", content="\n".join(lines), files=refs or None)
+        return ToolResult(tool_call_id="", content="\n".join(lines), files=refs or None, attachment_sentence=attached)
 
     async def _inspect_html_identity(
         file_id: str,

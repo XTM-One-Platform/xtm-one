@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -133,9 +134,9 @@ def test_the_gate_takes_a_chrome_cve_below_the_fix_to_the_policy_checks() -> Non
 
 def test_the_gate_closes_a_chrome_cve_above_the_fix_not_affected_with_its_rule() -> None:
     # #5238: a running version at or above the fix is proven not affected, never held as unverified.
-    above = gate.decide(
-        _profile(), _chrome_cve(), primary_assets=_index(_device("WS-02", "158.0.8200.10")), today=TODAY
-    )
+    # #6750: on a later major, the affected range its source states is the proof.
+    facts = replace(_chrome_cve(), cve_ranges=((f"Chrome {CHROME_FIX}", f"<{CHROME_FIX}"),))
+    above = gate.decide(_profile(), facts, primary_assets=_index(_device("WS-02", "158.0.8200.10")), today=TODAY)
     assert above.outcome == "discarded"
     assert above.record["reason_code"] == gate.VERSION_NOT_AFFECTED_CODE
     assert above.record["version_rule"] == gate.VERSION_RULE
