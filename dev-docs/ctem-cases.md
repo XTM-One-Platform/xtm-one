@@ -1925,6 +1925,13 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
   per CVE, its fixes under `fixes`. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule.
+- Title and fix (#6694): when the title names a version right after the case's
+  product and no recorded fix is that version, the case read carries
+  `title_version_gap` (`{product, named, fixes}`), `update_ctem_case` answers a
+  `title_note`, and an open case's asset card says both values. The title is
+  never refused nor rewritten. In doubt nothing is said: several versions in the
+  title, a version that begins a known fix, or one the devices run. With no
+  recorded fix only the read and the answer say so.
 - No device is never "fixed" (#6414): a table with no row, no device known by
   id only and none past the cap gets `closable` false, the blocker "no device
   on the case" and a `decision`; it never says "Every device is fixed". When
