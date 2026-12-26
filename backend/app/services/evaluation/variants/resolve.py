@@ -22,24 +22,75 @@
 - a change that changes nothing: a ``set`` whose effective value is the
   agent's (a cap is compared after the turn's own resolution: the agent's, its
   home fleet's or the platform's, then the chat floor), a ``pin`` on the
-  version the agent runs, a ``remove`` of what the agent does not have.
+  version the agent runs, a ``remove`` of what the agent does not have;
+- a ``remove`` of what is not the model's choice: a built-in group the turn
+  adds back whatever the agent binds, an integration or a custom tool the
+  agent's pipeline names (it runs before and after the model).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
+from app.models.custom_tool import CustomTool
+from app.models.knowledge_base import KnowledgeBase
+from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
-from app.services.evaluation.variants.ops import Change, ChangeRefusedError
+from app.services.evaluation.overrides import REMOVED_ELEMENT_KEYS
+from app.services.evaluation.variants.ops import KIND_LABELS, Change, ChangeRefusedError, Target
+
+# The row a target of each instance-bound kind names.
+ELEMENT_MODELS: dict[str, type[Prompt | AgentSkill | CustomTool | MCPServer | KnowledgeBase | Agent]] = {
+    "prompt": Prompt,
+    "skill": AgentSkill,
+    "custom_tool": CustomTool,
+    "mcp_server": MCPServer,
+    "knowledge_base": KnowledgeBase,
+    "handover": Agent,
+}
 
 
 def _bound(ids: list[object] | None) -> set[str]:
     return {str(item) for item in ids or []}
+
+
+def bound_elements(agent: Agent, kind: str) -> set[str]:
+    """What *agent* binds of a removable *kind*, as the target names it.
+
+    An integration provider is bound directly (``integration_bindings``, keyed
+    ``provider`` or ``provider#n``) or as a template each user's own integration fills.
+    """
+    if kind == "integration":
+        direct = {str(slot).split("#", 1)[0] for slot in agent.integration_bindings or {}}
+        return direct | _bound(agent.integration_template_bindings)
+    columns = {
+        "builtin_tool": agent.builtin_tool_ids,
+        "custom_tool": agent.custom_tool_ids,
+        "mcp_server": agent.mcp_server_ids,
+        "knowledge_base": agent.knowledge_base_ids,
+        "handover": agent.handover_agent_ids,
+    }
+    return _bound(columns[kind])
+
+
+async def element_names(db: AsyncSession, targets: Iterable[Target]) -> dict[str, str]:
+    """The current name of every row *targets* name, by target key; a deleted row has none."""
+    ids: dict[str, set[uuid.UUID]] = {}
+    for target in targets:
+        if isinstance(target.element_id, uuid.UUID) and target.kind in ELEMENT_MODELS:
+            ids.setdefault(target.kind, set()).add(target.element_id)
+    names: dict[str, str] = {}
+    for kind, element_ids in ids.items():
+        model = ELEMENT_MODELS[kind]
+        for row in await db.execute(select(model.id, model.name).where(model.id.in_(element_ids))):
+            names[f"{kind}:{row.id}"] = row.name
+    return names
 
 
 async def _effective_max_iterations(db: AsyncSession, agent: Agent, value: int | None) -> int:
@@ -103,11 +154,59 @@ async def _check_persona(db: AsyncSession, agent: Agent, change: Change) -> None
             raise ChangeRefusedError(f"Version {version} is the persona the agent runs")
 
 
+def _builtin_group_runs(group: str, tool_name: str) -> bool:
+    """Whether built-in *group* carries *tool_name*: the group, one of its sub-suites or one of its functions."""
+    from app.services.builtin_allowed_tools import builtin_group_functions
+    from app.services.builtin_tool_wiring import sub_suite_group
+
+    return tool_name == group or sub_suite_group(tool_name) == group or tool_name in builtin_group_functions(group)
+
+
+def _pipeline_names(agent: Agent, kind: str, element: str) -> bool:
+    """Whether a step of *agent*'s pipeline (``prepare_tool_ref``, ``finalize_tool_ref``) runs *element*."""
+    for ref in (agent.prepare_tool_ref, agent.finalize_tool_ref):
+        if not isinstance(ref, dict):
+            continue
+        source = ref.get("source")
+        if kind == "integration" and source == "integration" and ref.get("provider") == element:
+            return True
+        if kind == "custom_tool" and source == "custom_tool" and str(ref.get("tool_id")) == element:
+            return True
+        if kind == "builtin_tool" and source == "builtin" and _builtin_group_runs(element, str(ref.get("tool_name"))):
+            return True
+    return False
+
+
+async def _check_removal(db: AsyncSession, agent: Agent, target: Target) -> None:
+    from app.services.builtin_tool_wiring import turn_builtin_keys
+
+    kind, element = target.kind, str(target.element_id)
+    label = KIND_LABELS[kind]
+    bound = bound_elements(agent, kind)
+    if element not in bound:
+        raise ChangeRefusedError(f"The agent does not bind {label} '{element}'")
+    model = ELEMENT_MODELS.get(kind)
+    if model is not None and await db.scalar(select(model.id).where(model.id == target.element_id)) is None:
+        raise ChangeRefusedError(f"{label[0].upper()}{label[1:]} {element} no longer exists")
+    if _pipeline_names(agent, kind, element):
+        raise ChangeRefusedError(
+            f"The agent's pipeline runs {label} '{element}' before or after the model: it is not the model's to use"
+        )
+    # The turn's own expansion of the other groups (``run_agent_chat``): a group it carries along stays.
+    if kind == "builtin_tool":
+        others = [group for group in agent.builtin_tool_ids or () if str(group) != element]
+        added = turn_builtin_keys(others, agent.builtin_allowed_tools, sandbox=bool(agent.is_sandbox))
+        if element in added:
+            raise ChangeRefusedError(f"The turn adds {label} '{element}' back whatever the agent binds")
+
+
 async def _check(db: AsyncSession, agent: Agent, change: Change) -> None:
     kind, element_id = change.target.kind, change.target.element_id
-    if kind == "prompt" and element_id is not None:
+    if change.op == "remove" and kind in REMOVED_ELEMENT_KEYS:
+        return await _check_removal(db, agent, change.target)
+    if kind == "prompt" and isinstance(element_id, uuid.UUID):
         return await _check_prompt(db, agent, change, element_id)
-    if kind == "skill" and element_id is not None:
+    if kind == "skill" and isinstance(element_id, uuid.UUID):
         return await _check_skill(db, agent, change, element_id)
     if kind == "persona":
         return await _check_persona(db, agent, change)

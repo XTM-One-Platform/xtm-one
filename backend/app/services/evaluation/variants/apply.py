@@ -27,11 +27,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.evaluation import EvaluationRun, EvaluationVariant
-from app.models.prompt import Prompt
 from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
-from app.services.evaluation.overrides import EvaluationOverrides
-from app.services.evaluation.variants.ops import Change, check_changes
+from app.services.evaluation.overrides import REMOVED_ELEMENT_KEYS, EvaluationOverrides
+from app.services.evaluation.variants.ops import KIND_LABELS, Change, check_changes
+from app.services.evaluation.variants.resolve import bound_elements, element_names
 
 
 class VariantUnavailableError(Exception):
@@ -42,39 +42,29 @@ async def resolve_snapshot(db: AsyncSession, variant: EvaluationVariant) -> dict
     """What a run of *variant* stores in ``variant_snapshot`` (D7).
 
     ``{"name", "revision", "changes"}``; each change is the stored
-    ``{op, target, value?}``, plus ``name`` for a Prompt or skill target, and
-    ``description`` for a skill whose text the variant sets.
+    ``{op, target, value?}``, plus ``name`` for a target naming a row of this
+    instance, and ``description`` for a skill whose text the variant sets.
     """
     changes = check_changes(list(variant.changes or []))
-    prompt_ids = {c.target.element_id for c in changes if c.target.kind == "prompt"}
-    skill_ids = {c.target.element_id for c in changes if c.target.kind == "skill"}
-    prompts = (
-        dict((await db.execute(select(Prompt.id, Prompt.name).where(Prompt.id.in_(prompt_ids)))).tuples().all())
-        if prompt_ids
-        else {}
-    )
-    skills = (
-        {
-            row.id: row
-            for row in (
-                await db.execute(
-                    select(AgentSkill.id, AgentSkill.name, AgentSkill.description).where(AgentSkill.id.in_(skill_ids))
-                )
-            ).all()
-        }
-        if skill_ids
+    names = await element_names(db, (change.target for change in changes))
+    substituted = {c.target.element_id for c in changes if c.target.kind == "skill" and c.op == "set"}
+    descriptions = (
+        dict(
+            (await db.execute(select(AgentSkill.id, AgentSkill.description).where(AgentSkill.id.in_(substituted))))
+            .tuples()
+            .all()
+        )
+        if substituted
         else {}
     )
     resolved: list[dict[str, object]] = []
     for change in changes:
         stored = change.as_dict()
-        element_id = change.target.element_id
-        if change.target.kind == "prompt" and element_id in prompts:
-            stored["name"] = prompts[element_id]
-        if change.target.kind == "skill" and element_id in skills:
-            stored["name"] = skills[element_id].name
-            if change.op == "set":
-                stored["description"] = skills[element_id].description or ""
+        if change.target.key in names:
+            stored["name"] = names[change.target.key]
+            element_id = change.target.element_id
+            if isinstance(element_id, uuid.UUID) and element_id in substituted:
+                stored["description"] = descriptions.get(element_id) or ""
         resolved.append(stored)
     return {"name": variant.name, "revision": variant.revision, "changes": resolved}
 
@@ -166,7 +156,8 @@ async def variant_overrides(
     """*overrides* (the run's version snapshot) with *snapshot*'s changes applied (6.3).
 
     Map keys merge entry by entry, never key by key: a change to one Prompt or skill leaves the others as the
-    run's version snapshot has them.
+    run's version snapshot has them; a removed element joins its kind's list. An element the agent no longer
+    binds fails the run: removing it would measure nothing.
     """
     from app.services.builtin_tools import SkillSubstitute
 
@@ -177,9 +168,14 @@ async def variant_overrides(
     skill_versions = dict(current.get("skill_versions") or {})  # type: ignore[call-overload]
     substitutes = dict(current.get("skill_substitutes") or {})  # type: ignore[call-overload]
     removed_skills = [str(skill_id) for skill_id in current.get("skill_ids_removed") or []]  # type: ignore[attr-defined]
+    removed: dict[str, list[str]] = {}
     for change in changes:
         kind, element_id = change.target.kind, change.target.element_id
-        if kind in ("temperature", "reasoning_effort", "max_iterations", "guardrails"):
+        if kind in REMOVED_ELEMENT_KEYS:
+            if str(element_id) not in bound_elements(agent, kind):
+                raise VariantUnavailableError(f"The agent no longer binds {KIND_LABELS[kind]} '{element_id}'")
+            removed.setdefault(REMOVED_ELEMENT_KEYS[kind], []).append(str(element_id))
+        elif kind in ("temperature", "reasoning_effort", "max_iterations", "guardrails"):
             applied[kind] = change.value
         elif kind == "persona":
             if change.op == "set":
@@ -216,4 +212,7 @@ async def variant_overrides(
         applied["skill_substitutes"] = substitutes
     if removed_skills:
         applied["skill_ids_removed"] = list(dict.fromkeys(removed_skills))
+    for key, ids in removed.items():
+        already = [str(element) for element in current.get(key) or []]  # type: ignore[attr-defined]
+        applied[key] = list(dict.fromkeys([*already, *ids]))
     return applied

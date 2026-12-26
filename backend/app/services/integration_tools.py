@@ -25,7 +25,7 @@ import json as _json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
@@ -6109,6 +6109,21 @@ class AgentIntegrationBindings:
     bindings: dict[str, str]
     origins: dict[str, str]
     withheld: list[dict]
+
+    def without_providers(self, providers: Collection[str]) -> AgentIntegrationBindings:
+        """These bindings without any slot of *providers*, and nothing withheld for them.
+
+        A provider an evaluation's variant removes (dev-docs/evaluation-variants.md, 6.3): the run neither
+        uses it nor tells the model about it.
+        """
+        if not providers:
+            return self
+        kept = {slot: iid for slot, iid in self.bindings.items() if slot.split("#", 1)[0] not in providers}
+        return AgentIntegrationBindings(
+            bindings=kept,
+            origins={slot: origin for slot, origin in self.origins.items() if slot in kept},
+            withheld=[entry for entry in self.withheld if entry.get("provider") not in providers],
+        )
 
     @property
     def tool_bindings(self) -> ToolBindings:

@@ -133,6 +133,7 @@ from app.services.evaluation.metric_package import (
     to_persistable,
     unscorable_outcomes,
 )
+from app.services.evaluation.overrides import EMPTY_OVERRIDES, EvaluationOverrides, removed_ids
 from app.services.evaluation.placebo_arms import ARM_PLACEBO, ARM_REAL
 from app.services.evaluation.run_mode import FALLBACK_MODE
 from app.services.evaluation.run_ownership import (
@@ -1777,7 +1778,7 @@ async def floored_max_iterations(
     stay reusable.
     """
     from app.models.general_assistant_config import chat_loop_max_iterations, clamp_max_iterations
-    from app.services.evaluation.overrides import EvaluationOverrides, agent_turn_max_iterations
+    from app.services.evaluation.overrides import agent_turn_max_iterations
 
     configured = await agent_turn_max_iterations(
         db, agent, EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
@@ -2192,8 +2193,6 @@ async def _execute_agent_llm_only(
     evaluation's owner, whose providers the model runs on.
     """
     llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
-
-    from app.services.evaluation.overrides import EvaluationOverrides
 
     overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
     override_persona = overrides.get("persona")
@@ -2656,6 +2655,7 @@ async def _build_evaluation_integration_tools(
     db: AsyncSession,
     agent: Agent,
     evaluation: Evaluation | None = None,
+    overrides: EvaluationOverrides = EMPTY_OVERRIDES,
 ) -> IntegrationToolsBundle | None:
     """Build and filter integration tools for evaluation mode, once per run.
 
@@ -2663,7 +2663,8 @@ async def _build_evaluation_integration_tools(
     the agent owner) by ``resolve_agent_integration_bindings``, the resolution
     every chat turn runs: a person who is not the agent's owner never gets an
     integration they may not use. ``run_agent_chat`` refuses a bundle
-    its own resolution would not give (``prebuilt_tools_refusal``).
+    its own resolution would not give (``prebuilt_tools_refusal``). The
+    providers the run's variant removes are left out, as the turn leaves them.
     """
     from app.services.builtin_tools import filter_integration_tools
     from app.services.integration_tools import build_integration_tools, resolve_agent_integration_bindings
@@ -2701,6 +2702,7 @@ async def _build_evaluation_integration_tools(
         acting_user_id,
         company_automation=bool(getattr(agent, "is_company_managed", False)),
     )
+    resolved = resolved.without_providers(removed_ids(overrides.get("removed_integration_providers")))
     effective_bindings = resolved.bindings
 
     if not effective_bindings:
@@ -3759,6 +3761,7 @@ async def execute_evaluation_run(
                     db,
                     agent,
                     evaluation=evaluation,
+                    overrides=EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True),
                 )
             except Exception as bundle_err:
                 logger.warning(

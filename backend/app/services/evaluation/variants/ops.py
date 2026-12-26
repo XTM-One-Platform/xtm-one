@@ -21,22 +21,27 @@ variant's change list, with no database: whether the target is the agent's and
 the change changes something is :mod:`.resolve`'s.
 
 Phase 1 ops: ``set`` a value or a text, ``pin`` a stored version, ``remove`` the
-persona, a Prompt, a skill, or all Prompts or skills.
+persona, a Prompt, a skill, or all Prompts or skills. Phase 3: ``remove`` a
+built-in tool group, a custom tool, an MCP server, a knowledge base, an
+integration provider or a handover agent.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Literal
 
 from app.llm.model_capabilities import EFFORT_LEVELS
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
+from app.services.evaluation.overrides import REMOVED_ELEMENT_KEYS
 from app.services.skill_source import SKILL_CONTENT_MAX_BYTES
 
 Op = Literal["set", "pin", "remove"]
 OPS: tuple[Op, ...] = ("set", "pin", "remove")
+REMOVE: Op = "remove"
 
 # The label of the agent as configured in run tags and on the effects card: no
 # variant may take it (compared trimmed and case-insensitive).
@@ -48,11 +53,26 @@ MAX_CHANGES_PER_VARIANT = 20
 MAX_TEXT_LENGTH = 100_000
 TEMPERATURE_RANGE = (0.0, 2.0)
 
-# Targets with no element id, and the element kinds named ``<kind>:<uuid>``.
+# Targets with no element id; the element kinds named ``<kind>:<uuid>``, a row of
+# this instance; and those named ``<kind>:<name>``, the same on every instance
+# (a built-in tool group, an integration provider).
 SCALAR_TARGETS = ("temperature", "reasoning_effort", "max_iterations", "persona", "guardrails", "prompts", "skills")
-ELEMENT_KINDS = ("prompt", "skill")
+UUID_ELEMENT_KINDS = ("prompt", "skill", "custom_tool", "mcp_server", "knowledge_base", "handover")
+NAMED_ELEMENT_KINDS = ("builtin_tool", "integration")
+_ELEMENT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 # A group target and the element kind of its members: a variant never holds both.
 GROUP_MEMBERS = {"prompts": "prompt", "skills": "skill"}
+# How a message names an element kind.
+KIND_LABELS = {
+    "prompt": "Prompt",
+    "skill": "skill",
+    "builtin_tool": "built-in tool group",
+    "custom_tool": "custom tool",
+    "mcp_server": "MCP server",
+    "knowledge_base": "knowledge base",
+    "integration": "integration",
+    "handover": "handover agent",
+}
 
 
 class ChangeRefusedError(ValueError):
@@ -61,14 +81,23 @@ class ChangeRefusedError(ValueError):
 
 @dataclass(frozen=True)
 class Target:
-    """A parsed target: its kind (``temperature``, ``prompt``, ``skills``...) and an element id."""
+    """A parsed target: its kind (``temperature``, ``prompt``, ``skills``...) and its element.
+
+    The element is a UUID for a row of this instance, a name for a built-in tool
+    group or an integration provider.
+    """
 
     kind: str
-    element_id: uuid.UUID | None = None
+    element_id: uuid.UUID | str | None = None
 
     @property
     def key(self) -> str:
         return f"{self.kind}:{self.element_id}" if self.element_id else self.kind
+
+    @property
+    def instance_bound(self) -> bool:
+        """Whether the element is a row of this instance, which another instance does not have."""
+        return isinstance(self.element_id, uuid.UUID)
 
 
 ValueKind = Literal["none", "temperature", "effort", "iterations", "text", "skill_text", "version"]
@@ -101,6 +130,7 @@ CATALOG: dict[tuple[Op, str], OpSpec] = {
     ("remove", "skill"): OpSpec("none"),
     ("remove", "prompts"): OpSpec("none"),
     ("remove", "skills"): OpSpec("none"),
+    **{(REMOVE, kind): OpSpec("none") for kind in REMOVED_ELEMENT_KEYS},
 }
 
 
@@ -123,11 +153,13 @@ def parse_target(raw: str) -> Target:
     if raw in SCALAR_TARGETS:
         return Target(raw)
     kind, sep, element = raw.partition(":")
-    if sep and kind in ELEMENT_KINDS:
+    if sep and kind in UUID_ELEMENT_KINDS:
         try:
             return Target(kind, uuid.UUID(element))
         except ValueError:
             pass
+    if sep and kind in NAMED_ELEMENT_KINDS and _ELEMENT_NAME.fullmatch(element):
+        return Target(kind, element)
     raise ChangeRefusedError(f"Unknown target '{raw}'")
 
 

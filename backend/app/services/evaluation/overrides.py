@@ -15,14 +15,16 @@
 
 ``evaluation_overrides`` carries what a run's version snapshot or its placebo arm
 sets in place of the agent's current configuration (``resolve_run_snapshot_overrides``,
-``control_arm_overrides``, a Platform Health sandbox run). Every reader goes through
+``control_arm_overrides``, a Platform Health sandbox run), and what its variant removes
+from it (``variant_overrides``). Every reader goes through
 :class:`EvaluationOverrides`, which is empty outside evaluation mode, so no key can
 reach a chat turn or an assignment (``tests/test_evaluation_overrides_accessor.py``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from app.models.agent_config_version import TRACKED_AGENT_CONFIG_FIELDS
@@ -33,9 +35,23 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.services.fleet_runs import FleetRunDefaults
 
+# The element kinds a variant removes, and the key listing the removed ones
+# (dev-docs/evaluation-variants.md, 6.3). Each key is read where the turn
+# assembles that kind, before the tool list and the prompt name it.
+REMOVED_ELEMENT_KEYS: Mapping[str, str] = MappingProxyType(
+    {
+        "builtin_tool": "removed_builtin_tool_ids",
+        "custom_tool": "removed_custom_tool_ids",
+        "mcp_server": "removed_mcp_server_ids",
+        "knowledge_base": "removed_knowledge_base_ids",
+        "integration": "removed_integration_providers",
+        "handover": "removed_handover_agent_ids",
+    }
+)
+
 # Every key a run may set. A tracked config field is replayed from its version, so
 # each one is a key; the rest are the texts and skill choices a snapshot or a control
-# arm puts in place of the agent's.
+# arm puts in place of the agent's, and the elements a variant removes.
 OVERRIDE_KEYS: frozenset[str] = frozenset(
     {
         *TRACKED_AGENT_CONFIG_FIELDS,
@@ -44,6 +60,7 @@ OVERRIDE_KEYS: frozenset[str] = frozenset(
         "skill_versions",
         "skill_ids_removed",
         "skill_substitutes",
+        *REMOVED_ELEMENT_KEYS.values(),
     }
 )
 
@@ -85,6 +102,17 @@ def _known(key: str) -> str:
 
 
 EMPTY_OVERRIDES = EvaluationOverrides()
+
+
+def removed_ids(value: object) -> frozenset[str]:
+    """A ``removed_*`` override's value as text ids; empty when unset."""
+    return frozenset(str(item) for item in value) if isinstance(value, list | tuple | set | frozenset) else frozenset()
+
+
+def without[T](ids: Iterable[T] | None, removed: object) -> list[T]:
+    """*ids* without those *removed* (a ``removed_*`` override's value) lists, compared as text; order kept."""
+    dropped = removed_ids(removed)
+    return [item for item in ids or () if str(item) not in dropped]
 
 
 def configured_turn_max_iterations(
