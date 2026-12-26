@@ -25125,6 +25125,13 @@
   "Show settled ({count})": "Afficher les traités ({count})",
   "Exact number: {count}": "Nombre exact : {count}",
   "Exact numbers": "Nombres exacts",
+  "The search or filter in use covers every asset, the settled ones included.": "La recherche ou le filtre en cours porte sur tous les actifs, y compris les traités.",
+  "Why this switch is on": "Pourquoi cet interrupteur est activé",
+  "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}": "{count, plural, one {{shown} actif cité seulement par un constat} other {{shown} actifs cités seulement par un constat}}",
+  "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}": "{count, plural, one {{shown} actif cité seulement par une validation} other {{shown} actifs cités seulement par une validation}}",
+  "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}": "{count, plural, one {{shown} actif que l’inventaire montre sous la version corrigée} other {{shown} actifs que l’inventaire montre sous la version corrigée}}",
+  "{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}": "{count, plural, one {Les problèmes du cas citent {shown} actif ; le tableau liste aussi {added}.} other {Les problèmes du cas citent {shown} actifs ; le tableau liste aussi {added}.}}",
+  "Assets with nothing left to do: fixed, not exposed, not affected or accepted.": "Actifs sans action restante : corrigés, non exposés, non concernés ou acceptés.",
   "{source}: {state}": "{source} : {state}",
   "{source}: {state}, last seen {date}": "{source} : {state}, vu pour la dernière fois le {date}",
   "{source} could not be read: its state on this asset is unknown": "{source} n’a pas pu être lu : son état sur cet actif est inconnu",
@@ -25274,12 +25281,5 @@
   "Runs of these agents, last 30 days": "Exécutions de ces agents, 30 derniers jours",
   "New owner's agentic quota, {period}": "Quota agentique du nouveau propriétaire, {period}",
   "Agentic quota shared by the whole platform, {period}": "Quota agentique partagé par toute la plateforme, {period}",
-  "{used} used, no limit": "{used} utilisés, sans limite",
-  "The search or filter in use covers every asset, the settled ones included.": "La recherche ou le filtre en cours porte sur tous les actifs, y compris les traités.",
-  "Why this switch is on": "Pourquoi cet interrupteur est activé",
-  "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}": "{count, plural, one {{shown} actif cité seulement par un constat} other {{shown} actifs cités seulement par un constat}}",
-  "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}": "{count, plural, one {{shown} actif cité seulement par une validation} other {{shown} actifs cités seulement par une validation}}",
-  "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}": "{count, plural, one {{shown} actif que l’inventaire montre sous la version corrigée} other {{shown} actifs que l’inventaire montre sous la version corrigée}}",
-  "{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}": "{count, plural, one {Les problèmes du cas citent {shown} actif ; le tableau liste aussi {added}.} other {Les problèmes du cas citent {shown} actifs ; le tableau liste aussi {added}.}}",
-  "Assets with nothing left to do: fixed, not exposed, not affected or accepted.": "Actifs sans action restante : corrigés, non exposés, non concernés ou acceptés."
+  "{used} used, no limit": "{used} utilisés, sans limite"
 }
