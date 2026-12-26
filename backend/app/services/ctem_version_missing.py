@@ -82,6 +82,11 @@ def _names(raw: Any) -> list[str]:
     return [str(n) for n in raw or () if _key(n)]
 
 
+def _devices_of(issue: Any) -> list[str]:
+    """The devices a member names, those the inventory lacks included (#2890: kept out of ``assets``) (pure)."""
+    return _names([*(getattr(issue, "assets", None) or ()), *(getattr(issue, "assets_not_in_inventory", None) or ())])
+
+
 def _cves_of(issue: Any) -> list[str]:
     named = [*(getattr(issue, "cves", None) or ()), getattr(issue, "cve", None)]
     return list(dict.fromkeys(str(c).strip().upper() for c in named if _key(c)))
@@ -138,7 +143,7 @@ def _member_readings(issue: Any) -> list[dict[str, Any]]:
         version = ", ".join(outcomes)
         if not version and not (source == OPENCTI and getattr(issue, "not_affected", None)):
             return []
-    names: list[str | None] = [*_names(getattr(issue, "assets", None))] or [None]
+    names: list[str | None] = [*_devices_of(issue)] or [None]
     return [
         _reading(
             str(source),
@@ -172,7 +177,7 @@ def _devices_for(issue: Any, open_members: Iterable[Any]) -> list[tuple[str, boo
     own = set(_cves_of(issue))
     for member in open_members:
         shared = bool(own & set(_cves_of(member)))
-        named += [(n, _is_repository(n, member), shared) for n in _names(getattr(member, "assets", None))]
+        named += [(n, _is_repository(n, member), shared) for n in _devices_of(member)]
     kept = [row for row in named if row[2]] or named
     return list({_key(name): (name, repository) for name, repository, _shared in kept}.values())
 
@@ -192,9 +197,7 @@ def _marks(open_members: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
                 continue
         elif source != SIGNAL or not _cves_of(issue) or is_reported(getattr(issue, "installed_version", None)):
             continue
-        found: list[tuple[str | None, bool]] = [
-            (name, _is_repository(name, issue)) for name in _names(getattr(issue, "assets", None))
-        ]
+        found: list[tuple[str | None, bool]] = [(name, _is_repository(name, issue)) for name in _devices_of(issue)]
         if not found and source == OPENCTI:
             found = [*_devices_for(issue, open_members)]
         marks += [
@@ -234,7 +237,7 @@ def marks_of(
         "readings": [r for m in every for r in _member_readings(m)]
         + _validation_readings(validations if marks else ()),
         # The members this viewer cannot see may sit on other devices: the case is then never a one-device case.
-        "devices": len({_key(n) for m in every for n in _names(getattr(m, "assets", None))}) + restricted,
+        "devices": len({_key(n) for m in every for n in _devices_of(m)}) + restricted,
         "products": list(dict.fromkeys(_names(products))),
         "several_products": several_products,
         "restricted": restricted,

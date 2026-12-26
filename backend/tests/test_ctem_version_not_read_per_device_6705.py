@@ -291,6 +291,11 @@ def test_a_signal_naming_no_device_keeps_the_marker_and_says_so() -> None:
     assert row["version_missing"]["no_device"] is True and _devices(row) == []
 
 
+def test_a_device_the_inventory_lacks_is_named() -> None:
+    row = _row(_case(), _signal("s1", assets_not_in_inventory=("laptop-new",)))
+    assert _devices(row) == ["laptop-new"] and row["version_missing"]["no_device"] is False
+
+
 def test_a_member_the_viewer_cannot_see_is_counted_never_named() -> None:
     row = _row(_case(), _signal("s1", A), _opencti("v1", "secret-host"), hidden=("v1",))
     assert _devices(row) == [A]

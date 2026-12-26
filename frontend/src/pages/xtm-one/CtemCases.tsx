@@ -83,6 +83,7 @@ import {
   CaseOwner,
   CaseStateChip,
   CaseVersionChip,
+  hasCaseVersionChip,
   useCasesEmptyLabel,
 } from "./ctem/cases-shared";
 import { CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
@@ -228,13 +229,7 @@ export default function CtemCases() {
       // Critical first on one click (#1503); the default sort is Last change, newest first (#4192).
       key: "priority",
       header: "Priority",
-      // An open case whose running version is not read keeps its priority and says so (#2004, #2731, #6705).
-      cell: (c) => (
-        <span className="inline-flex items-center gap-1">
-          <CasePriorityChip priority={c.priority} />
-          <CaseVersionChip facts={c} />
-        </span>
-      ),
+      cell: (c) => <CasePriorityChip priority={c.priority} />,
       sortValue: (c) => CASE_PRIORITY_RANK[c.priority],
       csv: (c) => c.priority,
       firstSort: "desc",
@@ -248,7 +243,22 @@ export default function CtemCases() {
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
       // A demo copy reads exactly like a live case: no mark on its row (#3528).
       // 13rem below 1280 leaves room for Last change, the default sort column, at 1080 in FR (UX round 1 on #4198, B1).
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />,
+      // An open case whose running version is not read says so beside its fix (#2004, #2731, #6705). The marker takes
+      // its room from the title, never from the table: the row adds no width past the sizer, so nothing scrolls.
+      cell: (c) =>
+        hasCaseVersionChip(c) ? (
+          <span className="block">
+            <span aria-hidden className="block h-0 w-[13rem] min-[1280px]:w-[18rem]" />
+            <span className="flex w-0 min-w-full items-center gap-2">
+              <TruncatedText text={c.title} className="min-w-0 font-medium" />
+              <span className="inline-flex shrink-0">
+                <CaseVersionChip facts={c} />
+              </span>
+            </span>
+          </span>
+        ) : (
+          <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />
+        ),
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
     },

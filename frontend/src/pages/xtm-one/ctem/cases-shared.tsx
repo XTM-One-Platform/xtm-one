@@ -145,6 +145,11 @@ export type CaseVersionFacts = Pick<
   "state" | "version_unverified" | "version_unverified_code" | "version_missing" | "version_inventory_unread"
 >;
 
+/** Whether a case draws the version marker: a list gives it room beside the fix only then. */
+export function hasCaseVersionChip(facts: CaseVersionFacts): boolean {
+  return Boolean(facts.version_unverified) && !isClosedCaseState(facts.state);
+}
+
 /**
  * The marker of a case whose running version still has to be read (#2004, #6705), named after what is missing:
  * no version was read on a device, or OpenCTI cannot place the one reported. The case keeps its members,
@@ -156,7 +161,7 @@ export function CaseVersionChip({ facts }: { facts: CaseVersionFacts }) {
   const { t_i18n } = useFormatter();
   const lines = useVersionMissingLines(facts);
   const tabIndex = useTriggerTabIndex();
-  if (!facts.version_unverified || isClosedCaseState(facts.state)) return null;
+  if (!hasCaseVersionChip(facts)) return null;
   const notKnown = facts.version_unverified_code === "not_known";
   return (
     <Tip
