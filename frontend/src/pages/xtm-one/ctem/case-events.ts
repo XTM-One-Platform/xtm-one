@@ -98,13 +98,28 @@ const EVIDENCE_REQUEST_EVENT_LABELS = {
 } as const satisfies Record<EvidenceRequestStep, string>;
 
 /**
+ * The History words of a signal the case held without taking it in, by the `to` of its event
+ * (`ctem_cases.SIGNAL_HELD_*`, #6714): it stays on the watchlist and joined nothing. @i18n-keys
+ */
+const HELD_SIGNAL_LABELS = {
+  held_closed: "Seen again, the case stays closed",
+  held_accepted: "Seen again, the risk stays accepted",
+} as const;
+const HELD_SIGNAL_LABEL: Readonly<Record<string, string>> = HELD_SIGNAL_LABELS;
+
+/** The words of a held signal's event, null for a signal that joined the case and for any other kind (#6714). */
+export function heldSignalLabel(event: Pick<EventWords, "kind" | "to">): string | null {
+  return (event.kind === "signal" && event.to && HELD_SIGNAL_LABEL[event.to]) || null;
+}
+
+/**
  * The words of an event, untranslated: its kind's label, an evidence request by its step
- * (#4352). Null for a kind with no words; the caller says "Changed the case".
+ * (#4352), a held signal by what the case kept (#6714). Null for a kind with no words; the caller says "Changed the case".
  */
 export function caseEventLabel(event: EventWords): string | null {
   const step = evidenceRequestStep(event);
   if (step) return EVIDENCE_REQUEST_EVENT_LABELS[step];
-  return (event.kind && CASE_EVENT_LABEL[event.kind]) || null;
+  return heldSignalLabel(event) ?? ((event.kind && CASE_EVENT_LABEL[event.kind]) || null);
 }
 
 /**

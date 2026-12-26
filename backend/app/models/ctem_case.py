@@ -264,7 +264,8 @@ class CtemCaseEvent(Base):
     actor: Mapped[str] = mapped_column(String(64), nullable=False)
     #: created | state | owner | due | issue_added | issue_closed | issue_reopened | merge | split | note
     #: | retargeted (a folded upgrade target moved, CTEM-11)
-    #: | signal | validation | ticket | sla_breached (#857)
+    #: | signal (to ``held_closed`` or ``held_accepted`` when the case only held it, #6714, else it joined)
+    #: | validation | ticket | sla_breached (#857)
     #: | exploitation (the OpenCRQ reading written by triage, #936)
     #: | attack_path (the OpenCRQ attack-path reach written by triage, #1289)
     #: | gate (a loop gate passed automatically, waited or answered, CTEM-34 #916)

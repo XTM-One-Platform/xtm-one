@@ -48,6 +48,10 @@ from app.services.ctem_fixed_version import (
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"
+#: The ``to`` of a ``signal`` event whose signal joined nothing: the case held it and stays closed (#6714).
+SIGNAL_HELD_CLOSED = "held_closed"
+#: The same on a case accepted as a risk: the risk stays accepted (#6714).
+SIGNAL_HELD_ACCEPTED = "held_accepted"
 #: Accepted risk lasts at most this long without a policy saying otherwise.
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
