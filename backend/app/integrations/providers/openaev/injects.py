@@ -615,29 +615,33 @@ def _stored_dependencies(raw: Any) -> list[dict[str, Any]]:
 
 
 async def _scope_created_expectations(base_url: str, headers: dict[str, str], body: dict[str, Any]) -> str:
-    """Write the scoped default expectations on a create *body* whose content names none (#6171).
+    """Write the default expectations on a create *body* whose content names none (#6171, #6665).
 
-    The rule of :func:`expectation_coverage.scoped_default_expectations`; returns its line for the answer.
-    Best-effort: an unreadable contract or platform list leaves the body as given (OpenAEV seeds the set).
+    The rule of :func:`expectation_coverage.scoped_default_expectations`; returns its line for the answer, which
+    says what the inject stores. An unreadable contract is said, never silent: the inject then carries none.
     """
     from .expectation_coverage import scoped_default_expectations
 
     contract_id = body.get("inject_injector_contract")
     content = body.get("inject_content")
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return ""
     if not contract_id or (isinstance(content, dict) and content.get("expectations")):
         return ""
+    content_json: str | None = None
     try:
         resp, err = await _api(
             base_url, headers, "get", f"/api/injector_contracts/{contract_id}", "contract expectations scope"
         )
         record = resp.json() if not err and resp is not None else None
-        content_json = record.get("injector_contract_content") if isinstance(record, dict) else None
-        kept, line = await scoped_default_expectations(
-            base_url, headers, content_json if isinstance(content_json, str) else None
-        )
+        found = record.get("injector_contract_content") if isinstance(record, dict) else None
+        content_json = found if isinstance(found, str) else None
     except Exception:
-        logger.warning("Could not scope the expectations of a created inject", exc_info=True)
-        return ""
+        logger.warning("Could not read the contract of a created inject for its expectations", exc_info=True)
+    kept, line = await scoped_default_expectations(base_url, headers, content_json, seeded=not content)
     if kept:
         body["inject_content"] = {**(content if isinstance(content, dict) else {}), "expectations": kept}
     return line
@@ -1090,6 +1094,19 @@ async def replace_inject(
     if "inject_content" not in changes and "inject_content" in body:
         accepted = await _contract_field_keys(base_url, headers, new_contract)
         body["inject_content"] = _compatible_content(body["inject_content"], accepted)
+    # #6665: the new inject is a create. The old one's expectations are carried as they are (#2480), an emptied
+    # list included; an old inject that never had any would hand its missing key on, so the new contract's apply.
+    carried = body.get("inject_content")
+    if isinstance(carried, dict) and isinstance(carried.get("expectations"), list):
+        expectations_note = ""
+        if not carried["expectations"]:
+            from .expectation_coverage import NO_EXPECTATION_COST
+
+            expectations_note = (
+                f"No expectation stored: the replaced inject's list is empty and kept so: {NO_EXPECTATION_COST}."
+            )
+    else:
+        expectations_note = await _scope_created_expectations(base_url, headers, body)
     resp, err = await _api(base_url, headers, "post", f"{base}/injects", "create replacing inject", json=body)
     if err:
         return f"{err} Nothing was replaced: inject {inject_id} is unchanged."
@@ -1166,7 +1183,8 @@ async def replace_inject(
             f"Old inject {inject_id} marked superseded (tag {SUPERSEDED_TAG}, description line 'Replaced by "
             f"{new_id} on {day}.'): its reads name superseded_by={new_id} and a case launch refuses to enable it."
         )
-    lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups, exact=True), honour_note) if t]
+    targets_line = inject_targets_line(created, asked_assets, asked_groups, exact=True)
+    lines += [t for t in (targets_line, honour_note, expectations_note) if t]
     return "\n".join(lines)
 
 
@@ -1363,8 +1381,8 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 refusal = await revoked_action_refusal(_api, base_url, headers, injector_contract_id)
                 if refusal:
                     return refusal
-                # #6171: the create path scopes the contract's predefined expectations like
-                # add_openaev_inject_to_scenario, so no inject carries one no collector answers.
+                # #6171, #6665: the create path writes the contract's predefined expectations by the
+                # same rule as add_openaev_inject_to_scenario.
                 scope_note = await _scope_created_expectations(base_url, headers, body)
                 resp, err = await _api(
                     base_url,
@@ -1605,6 +1623,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                         executed=_inject_row_executed(row),
                     )
                 )
+            from .expectation_coverage import unmeasurable_results_line
+
+            unmeasurable = await unmeasurable_results_line(_api, base_url, headers, parent_id)
+            if unmeasurable:
+                blocks += ["", unmeasurable]
             return "\n".join(blocks)
 
         return (

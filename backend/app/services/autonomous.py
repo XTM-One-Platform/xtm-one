@@ -4472,16 +4472,19 @@ async def _dispatch_inbox_item(
     on to the caller).
     """
     from app.services.work_item import bounded_trigger_item, release_work_item_claim
+    from app.services.work_item_context import with_requester
 
     structlog.contextvars.bind_contextvars(agent=agent.name, assignment=assignment.name)
     try:
+        acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
+        handed = await with_requester(item, acts_for=acts_for)
         run_id = await trigger_assignment(
             assignment=assignment,
             agent=agent,
             payload={
                 "trigger_type": "work_item",
                 "work_item_id": item["id"],
-                "work_item": bounded_trigger_item(item),
+                "work_item": bounded_trigger_item(handed),
             },
             db=db,
             trigger_context={

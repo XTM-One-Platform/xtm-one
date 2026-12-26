@@ -981,7 +981,6 @@ class _Refusal:
 
 
 async def _run_time_refusal(db, item: WorkItem) -> _Refusal | None:
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.agent import Agent
     from app.models.user import User
     from app.services.agentic_gate import UNKNOWN_STATE_DETAIL, agentic_verdict, refusal_message
@@ -1010,16 +1009,7 @@ async def _run_time_refusal(db, item: WorkItem) -> _Refusal | None:
             swi.OUTCOME_OWNER_DEACTIVATED,
             "The account of the person who scheduled it is deactivated, so it was not run.",
         )
-    group_ids = await get_user_group_ids(db, user.id)
-    usable = (
-        await db.execute(
-            select(Agent.id).where(
-                Agent.id == agent.id,
-                user_visible_filter(Agent, user.id, group_ids, is_admin=user.is_admin),
-            )
-        )
-    ).scalar_one_or_none()
-    if usable is None:
+    if not await swi.person_may_use_agent(db, user, agent.id):
         return _Refusal(
             swi.OUTCOME_PERMISSION,
             f"{user.full_name or user.email} can no longer use the agent {agent.name}, so it was not run.",

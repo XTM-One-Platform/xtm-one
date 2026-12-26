@@ -2777,19 +2777,26 @@ async def complete_gate_ask(
         return out
     out = _with_other_scenario(out, found, latest)
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
+    # #6665: read whatever the healthcheck answers: a step with no expectation fails no check and is not run.
+    rows = (
+        None
+        if launches_nothing(payload, ask)
+        else await healthcheck.scenario_injects(db, user_id, found["scenario_id"])
+    )
+    left_out = healthcheck.steps_left_out(rows, out.get("options"), payload)
     if errors is not None:
         # #6171: a collector error is judged per inject, against the injects each option plays.
         coverage = (
-            await healthcheck.scenario_coverage(db, user_id, found["scenario_id"])
-            if healthcheck.COLLECTOR_CHECK in errors
-            else None
+            await healthcheck.scenario_coverage(db, user_id, rows) if healthcheck.COLLECTOR_CHECK in errors else None
         )
-        return healthcheck.apply_errors(out, errors, payload=payload, coverage=coverage)
+        return healthcheck.apply_errors(out, errors, payload=payload, coverage=coverage, left_out=left_out)
     # #5552: the platform could not read it; a healthcheck the filing agent read and recorded leads instead.
     recorded = healthcheck.recorded_healthcheck(payload)
     if recorded is not None:
         failed, warned = recorded
-        return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned)
+        return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned, left_out=left_out)
     reason = healthcheck.last_unread_reason()
     # #5643: the platform having no identity to read with is no evidence about the scenario: said, never moved.
-    return healthcheck.apply_errors(out, None, payload=payload, reason=reason, move=reason != healthcheck.NO_READER)
+    return healthcheck.apply_errors(
+        out, None, payload=payload, reason=reason, move=reason != healthcheck.NO_READER, left_out=left_out
+    )
