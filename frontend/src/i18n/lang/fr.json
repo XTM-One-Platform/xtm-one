@@ -25152,6 +25152,8 @@
   "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed": "{source} ne signale plus {product} et l’appareil est silencieux depuis le {date} : correction non prouvée",
   "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed": "{source} ne signale plus {product}, mais n’a pas évalué l’appareil depuis son retour le {date} : correction non prouvée",
   "{source} no longer lists {product}, but the device sent no newer data: not proven fixed": "{source} ne signale plus {product}, mais l’appareil n’a envoyé aucune donnée plus récente : correction non prouvée",
+  "{source} has a new record for this device and has not assessed it yet: not proven fixed": "{source} a un nouvel enregistrement pour cet appareil et ne l’a pas encore évalué : correction non prouvée",
+  "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed": "{source} a un nouvel enregistrement pour cet appareil et n’y a pas encore évalué {product} : correction non prouvée",
   "{product} is still reported open on this device": "{product} est encore signalé ouvert sur cet appareil",
   "Another product is still reported open on this device": "Un autre produit est encore signalé ouvert sur cet appareil",
   "Runs a version below the fix": "Exécute une version sous le correctif",
