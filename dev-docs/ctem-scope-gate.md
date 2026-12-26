@@ -763,7 +763,10 @@ bare and named in `ports_without_protocol`. `simulation_finished` and
 background pass of the exposure rescan plans reads them, 20 signals a pass, on
 the traces scoped to the asset. Each result is kept on `port_scan_reads` with its
 protocols and ports. A host with no answer, a scan cut by a timeout, a UDP, FIN
-or narrower scan settles nothing. A settled signal is still read once a day. The
+or narrower scan settles nothing. A settled signal is still read once a day. On
+an open case, an asset with nothing read open on it is `listed` at its source
+(`ctem_exposure_hold.flag_listed`): its row reads `to_check`, never `exposed`,
+until a check, another source or a port finding speaks for it. The
 `new_host` of the attack-surface pass and the cases already open are unchanged.
 
 A surface signal raised by a passive TLS posture drift (`crypto_change` on its

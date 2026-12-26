@@ -29,8 +29,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import and_, cast, func, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Text, and_, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES
@@ -166,6 +166,54 @@ async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
         if isinstance(evidence, dict) and (not known or any(_same_instance(evidence, i) for i in known)):
             found += finding_ports(evidence)
     return _write_ports(row, found)
+
+
+async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: list[dict[str, Any]]) -> None:
+    """Set ``listed_only`` on the *findings* of an asset OpenAEV listed and on which nothing was read open.
+
+    A port, a service or an open port with no name on the asset's signal, or an active port finding recorded on the
+    same OpenAEV asset, keeps the finding open. Two statements at most, none when no finding is a listing.
+    """
+    from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
+
+    listings = {
+        str(f["external_id"]): f
+        for f in findings
+        if f.get("source_provider") == facts.PROVIDER
+        and f.get("trigger_path") == facts.LISTED_PATH
+        and f.get("external_id")
+    }
+    if not listings:
+        return
+    signals = await db.execute(
+        select(CtemSignal.source_external_id, CtemSignal.evidence).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.source_external_id.in_(list(listings)),
+            _listed(),
+        )
+    )
+    waiting = {
+        str(asset)
+        for asset, evidence in signals.all()
+        if facts.awaits_port(facts.PROVIDER, facts.LISTED_PATH, evidence)
+    }
+    if not waiting:
+        return
+    found = await db.execute(
+        select(CtemSignal.evidence).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.trigger_path == facts.FINDING_PATH,
+            CtemSignal.source_provider == facts.PROVIDER,
+            CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
+            cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].has_any(cast(sorted(waiting), ARRAY(Text))),
+        )
+    )
+    for evidence in found.scalars():
+        if isinstance(evidence, dict) and finding_ports(evidence):
+            waiting -= {str(i) for i in evidence.get(FINDING_ASSET_IDS) or []}
+    for finding in findings:
+        if finding.get("trigger_path") == facts.LISTED_PATH and str(finding.get("external_id")) in waiting:
+            finding["listed_only"] = finding.get("source_provider") == facts.PROVIDER
 
 
 async def note_port_finding(

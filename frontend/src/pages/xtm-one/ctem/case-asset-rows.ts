@@ -65,14 +65,16 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 export const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   not_proven: "No longer listed (finding)",
+  // #6698: the source only lists the asset; nothing was read open on it.
+  listed: "Listed, nothing read open yet",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
 
-export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
+export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", listed: "neutral", unread: "neutral", fixed: "green" };
 
 /** Open first, then a finding not proven fixed, then a source that could not be read, then Fixed. */
-const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, unread: 2, fixed: 3 };
+const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, listed: 2, unread: 3, fixed: 4 };
 
 /** What the sources of another product say of it, as a source state. */
 export const OTHER_PRODUCT_SOURCE_STATE = {
