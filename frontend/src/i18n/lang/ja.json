@@ -14740,7 +14740,7 @@
   "not vulnerable": "脆弱性なし",
   "simulation": "シミュレーション",
   "Actual size": "実寸",
-  "New and dismissed findings over time": "新規および却下された検出事項の推移",
+  "New and dismissed findings per month": "新規および却下された検出事項（月別）",
   "Published dashboard links": "ダッシュボードの公開リンク",
   "Add a filter": "フィルターを追加",
   "Used by {count}": "{count} 件で使用",

@@ -380,6 +380,10 @@ def test_every_opencrq_metric_calls_a_dashboard_query_with_only_its_declared_inp
     }
     assert procedure_input({"metric": "risk_by_scope", "organization_id": org, "window_days": 30}) == {"windowDays": 30}
     assert procedure_input({"metric": "top_controls"}) == {}
+    assert procedure_input({"metric": "findings_trend", "organization_id": org}) == {
+        "organizationId": org,
+        "windowDays": 90,
+    }
 
 
 @pytest.mark.parametrize(

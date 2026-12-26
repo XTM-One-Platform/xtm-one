@@ -14740,7 +14740,7 @@
   "not vulnerable": "non vulnérables",
   "simulation": "simulation",
   "Actual size": "Taille réelle",
-  "New and dismissed findings over time": "Constats nouveaux et écartés dans le temps",
+  "New and dismissed findings per month": "Constats nouveaux et écartés par mois",
   "Published dashboard links": "Liens publiés de tableaux de bord",
   "Add a filter": "Ajouter un filtre",
   "Used by {count}": "Utilisée par {count}",

@@ -5252,7 +5252,7 @@
           },
           {
             "value": "findings_trend",
-            "label": "New and dismissed findings over time",
+            "label": "New and dismissed findings per month",
             "attrs": {
               "window": false
             },
@@ -5354,7 +5354,7 @@
                   },
                   {
                     "value": "findings_trend",
-                    "label": "New and dismissed findings over time"
+                    "label": "New and dismissed findings per month"
                   },
                   {
                     "value": "assets_by_category",

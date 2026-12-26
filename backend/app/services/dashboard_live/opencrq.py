@@ -61,11 +61,12 @@ def normalize(metric: str, answer: object) -> dict:
         # Levels, not counts: a merged bucket is their mean.
         return series_data([(name, [(p.get("date"), p.get(field)) for p in _list(answer)])], aggregate="mean")
     if metric == "findings_trend":
-        points = _list(answer)
+        months = _list(_obj(_obj(answer).get("total")).get("months"))
+        # A month is dated by its first day, the date form a series' axis takes.
         return series_data(
             [
-                ("New", [(p.get("date"), p.get("newCount")) for p in points]),
-                ("Dismissed", [(p.get("date"), p.get("dismissedCount")) for p in points]),
+                ("New", [(f"{m.get('month')}-01", m.get("newCount")) for m in months]),
+                ("Dismissed", [(f"{m.get('month')}-01", m.get("closedCount")) for m in months]),
             ]
         )
     if metric == "risk_by_scope":

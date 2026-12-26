@@ -14740,7 +14740,7 @@
   "not vulnerable": "no vulnerables",
   "simulation": "simulación",
   "Actual size": "Tamaño real",
-  "New and dismissed findings over time": "Hallazgos nuevos y descartados a lo largo del tiempo",
+  "New and dismissed findings per month": "Hallazgos nuevos y descartados por mes",
   "Published dashboard links": "Enlaces publicados de paneles",
   "Add a filter": "Añadir un filtro",
   "Used by {count}": "Usada por {count}",
