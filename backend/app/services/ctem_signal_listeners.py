@@ -760,7 +760,7 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
         if row.object_types and issue_type not in row.object_types:
             return None
         ids = _AIKIDO_ID_KEYS
-    external_id = next((str(b[k]) for b in bodies for k in ids if b.get(k) not in (None, "")), "")
+    id_key, external_id = next(((k, str(b[k])) for b in bodies for k in ids if b.get(k) not in (None, "")), ("", ""))
     ref = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_SUBJECT_KEYS if _text(b.get(k))), "")
     if not ref and not external_id:
         return None
@@ -793,6 +793,8 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
         "ref": ref or f"aikido issue {external_id}",
         "label": label or None,
         "evidence": evidence,
+        # #6739: a group holds the issue of several repositories, each delivery naming one of them.
+        "one_of_several": id_key == "issue_group_id",
     }
 
 
@@ -2085,6 +2087,10 @@ async def note_event(
                     evidence=fields["evidence"],
                     # #3162: a software relationship to a CVE is keyed on (CVE, product family).
                     dedupe_key=fields.get("dedupe_key"),
+                    # #6739: a delivery about one finding, under its own id, names every device of it.
+                    whole_device_list=bool(fields["external_id"])
+                    and not fields.get("dedupe_key")
+                    and not fields.get("one_of_several"),
                 ),
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,

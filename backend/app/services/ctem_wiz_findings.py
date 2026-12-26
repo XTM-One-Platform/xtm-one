@@ -207,6 +207,7 @@ async def record_findings(
                         subject_label=fields["label"],
                         observed_at=at,
                         evidence={**fields["evidence"], ctem_signals.SOURCE_KEY_EVIDENCE: SOURCE_KEY},
+                        whole_device_list=True,
                     ),
                     recorded_via="listener",
                     recorded_by=ctem_signals.SYSTEM_ACTOR,

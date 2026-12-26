@@ -93,6 +93,7 @@ def _entry(
                 "observed_at": observed,
                 "evidence": signal.evidence,
                 "dedupe_key": signal.dedupe_key,
+                "whole_device_list": signal.whole_device_list,
             },
         },
         default=str,
@@ -156,6 +157,7 @@ def _input(raw: dict[str, Any]) -> Any:
         observed_at=datetime.fromisoformat(observed) if observed else None,
         evidence=evidence if isinstance(evidence, dict) else {},
         dedupe_key=raw.get("dedupe_key") or None,
+        whole_device_list=raw.get("whole_device_list") is True,
     )
 
 
