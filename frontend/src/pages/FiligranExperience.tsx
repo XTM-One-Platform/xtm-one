@@ -2,11 +2,11 @@
 
 /**
  * Administration > Filigran Experience (#3594): the Enterprise Edition section,
- * which holds the license card (#3595), also kept on Settings > Platform, and
- * the XTM Hub section, which holds the XTM Hub card (#3599: the connection status
- * and its actions, not the card of Settings > Platform, which stays as it was,
- * #3596), where the Hub's Connect link lands an administrator (#3605). Owner: platform-core. Behind `FILIGRAN_EXPERIENCE`
- * (dev-docs/filigran-experience-feature-flag.md); remove the gate once announced.
+ * which holds the license card (#3595; Copilot mode keeps its own on
+ * Settings > Platform), and the XTM Hub section, which
+ * holds the XTM Hub card (#3599: the connection status and its actions), the
+ * only place of the XTM Hub registration (#3603), where the Hub's Connect link
+ * lands an administrator (#3605). XTM One mode only (`XtmOneRoute`). Owner: platform-core.
  */
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useScrollToHash } from "@/hooks/useScrollToHash";

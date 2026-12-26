@@ -2,7 +2,7 @@
 
 """XTM One's registration with the XTM Hub.
 
-An administrator registers the platform from Settings: the XTM Hub page
+An administrator registers the platform from Administration > Filigran Experience: the XTM Hub page
 ``/redirect/register-xtmone`` (the Hub's own login and organization choice)
 creates the registration and posts the platform token back to the window
 that opened it, which sends it here. The token is stored only once the Hub

@@ -90,7 +90,7 @@ The web application's policy:
 | `style-src` | `'self' 'unsafe-inline'` | Diagrams, the diff viewer and the branding colours use inline style elements. |
 | `img-src` | `'self' data: blob: https: http:` | The chat shows images an agent links to, integration pickers show provider avatars, previews and generated images use `data:` and `blob:`. |
 | `font-src` | `'self' data:` | The typefaces are bundled with the application. |
-| `connect-src` | `'self' ipc: http://ipc.localhost wss://<host> ws://<host>` | The API and its streams, the platform's own WebSocket origin (named explicitly for older Safari) and the XTM One Desktop bridge. With [Filigran Experience](configuration.md#feature-flags) turned on, the application page also names the XTM Hub (see below). |
+| `connect-src` | `'self' ipc: http://ipc.localhost wss://<host> ws://<host>` | The API and its streams, the platform's own WebSocket origin (named explicitly for older Safari) and the XTM One Desktop bridge. In XTM One mode, the application page also names the XTM Hub (see below). |
 | `media-src` | `'self' blob:` | Text-to-speech playback. |
 | `worker-src` | `'self' blob:` | The diff viewer's worker. |
 | `frame-src` | `'self'` | The application frames no other site. |
@@ -103,7 +103,7 @@ The other pages add what they need to it: the MCP OAuth consent page loads its t
 
 ### The XTM Hub in `connect-src`
 
-With Filigran Experience turned on (`FILIGRAN_EXPERIENCE`), the XTM Hub card of `Administration` → `Filigran Experience` checks from the browser that the XTM Hub is reachable (a request to `/health` of the XTM Hub). Under an enforced policy that request is allowed only if the application page names the XTM Hub, so the page's `connect-src` also lists the origin (scheme, host and port, nothing more) of the XTM Hub set by `XTM_HUB_DEFAULT_URL`. Nothing else changes: no other page, file or directive carries it, and with the flag off the policy is exactly the one above.
+In XTM One mode, the XTM Hub card of `Administration` → `Filigran Experience` checks from the browser that the XTM Hub is reachable (a request to `/health` of the XTM Hub). Under an enforced policy that request is allowed only if the application page names the XTM Hub, so the page's `connect-src` also lists the origin (scheme, host and port, nothing more) of the XTM Hub set by `XTM_HUB_DEFAULT_URL`. Nothing else changes: no other page, file or directive carries it, and in Copilot mode the policy is exactly the one above.
 
 - The origin is read anonymously: it is in the policy header of the application page, which anyone who can load the page can read, signed in or not. An XTM Hub on an internal address therefore shows that address to anyone who can reach the platform's page.
 - It also widens what a script injected into the page could contact: the XTM Hub you configured.

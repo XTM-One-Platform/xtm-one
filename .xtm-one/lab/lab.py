@@ -1863,8 +1863,8 @@ def seed_database_licence(token: str, base: str) -> dict[str, str]:
 
     The backend starts with ``ENTERPRISE_LICENSE`` blanked (:func:`edition_env`); the PEM the platform hands the
     lab process is saved through ``PUT /settings/platform`` (``enterprise_license``, the Update License path of
-    Settings > Platform), then ``/platform/config`` must answer ``xtm_license.license_source`` ``database`` and
-    ``GET /settings/platform`` ``has_db_license`` true and ``has_env_license`` false: the Enterprise License card
+    the Filigran Experience card), then ``/platform/config`` must answer ``xtm_license.license_source`` ``database`` and
+    ``GET /settings/platform`` ``has_db_license`` true and ``has_env_license`` false: the Enterprise Edition card
     renders Update License and Remove License on real data, and Remove reaches the no-licence card. Runs first,
     before every seed an Enterprise Edition gate would refuse. Lab-only: nothing in the product changes.
     """
@@ -1880,7 +1880,7 @@ def seed_database_licence(token: str, base: str) -> dict[str, str]:
     platform = api("GET", "/settings/platform", token)
     if not isinstance(platform, dict) or not platform.get("has_db_license") or platform.get("has_env_license"):
         raise RuntimeError("GET /settings/platform does not answer has_db_license true and has_env_license false")
-    return {"id": "database", "url": f"{base}/settings/platform"}
+    return {"id": "database", "url": f"{base}/filigran-experience"}
 
 
 #: The lab backend's registration token: throwaway, valid only inside the lab.

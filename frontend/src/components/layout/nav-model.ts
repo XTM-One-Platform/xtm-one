@@ -55,8 +55,6 @@ export interface NavFlags {
   aiLicensed: boolean;
   /** `DEEP_INVESTIGATION`: the investigation packs live behind it. */
   deepInvestigation: boolean;
-  /** `FILIGRAN_EXPERIENCE`: the Filigran Experience page lives behind it. */
-  filigranExperience: boolean;
   /** `VIDEO_STUDIO`: the Videos page lives behind it. */
   videoStudio: boolean;
   /** `DASHBOARD_STUDIO`: the Dashboards pages live behind it. */
@@ -75,6 +73,10 @@ export interface NavFlags {
    *  mode (AI on or off), off in Copilot mode, where `/ctem/*` is not served
    *  (#1135). */
   ctemCases: boolean;
+  /** The Filigran Experience page (the Enterprise Edition and XTM Hub hub),
+   *  XTM One domain content. The callers set it from the mode, as `intents`:
+   *  on in XTM One mode, off in Copilot mode, where the route is not served (#3594). */
+  experiencePage: boolean;
 }
 
 /** Why a `locked` entry is locked — picks the tooltip that explains it. */
@@ -426,8 +428,8 @@ export const NAV_SECTIONS: NavSection[] = [
       leaf("/objects", "database", "Objects"),
       /* Row and h1 read the same (#9301 A1). */
       leaf("/logs", "history", "Audit logs"),
-      /* Behind FILIGRAN_EXPERIENCE (#3594); the badge, no other Administration row uses it. */
-      leaf("/filigran-experience", "badge-check", "Filigran Experience", (f) => f.filigranExperience),
+      /* XTM One mode only (#3594): not a Copilot page. The badge, no other Administration row uses it. */
+      leaf("/filigran-experience", "badge-check", "Filigran Experience", (f) => f.experiencePage),
       leaf("/settings", "settings", "Settings"),
     ],
   },

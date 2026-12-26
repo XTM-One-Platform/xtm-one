@@ -11,9 +11,9 @@
  * Community Edition is the backend's `edition`, never the absence of an
  * uploaded license, and the reason a stored license was refused is not shown
  * because XTM One does not expose it. The
- * install, update and remove flow is the one of Settings > Platform
- * (`license-flow.tsx`), whose card is unchanged. Copilot mode has no edition:
- * the card renders nothing (the route is XTM One only).
+ * install, update and remove flow (`license-flow.tsx`) is shared with the
+ * license card of Settings > Platform, which only Copilot mode shows. Copilot
+ * mode has no edition: this card renders nothing (the route is XTM One only).
  */
 
 import { useId, type ReactNode } from "react";

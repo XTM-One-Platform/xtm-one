@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 
 import {
   isTrialLicense,
-  isXtmHubPlatformToken,
   XTM_HUB_CONNECT_PATH,
   readXtmHubRegistrationMessage,
   startXtmHubHandshake,
@@ -191,8 +190,7 @@ test("anything else is ignored", () => {
     ["another window", message({ action: "register", token: TOKEN }, { source: { name: "another" } })],
     ["no window", message({ action: "register", token: TOKEN }, { source: null })],
     ["another state", message({ action: "register", token: TOKEN, state: "s-999" })],
-    // A stale document in the reused popup, or a Hub that echoes no state:
-    // the paste fallback covers the latter.
+    // A stale document in the reused popup, or a Hub that echoes no state.
     ["no state", message({ action: "register", token: TOKEN })],
     ["no state on unregister", message({ action: "unregister" })],
     ["a state that is no string", message({ action: "register", token: TOKEN, state: 123 })],
@@ -210,12 +208,6 @@ test("anything else is ignored", () => {
     null,
     "no popup was opened",
   );
-});
-
-test("a pasted platform token must be a UUID", () => {
-  assert.equal(isXtmHubPlatformToken(` ${TOKEN} `), true);
-  assert.equal(isXtmHubPlatformToken("xhp_abc"), false);
-  assert.equal(isXtmHubPlatformToken(""), false);
 });
 
 test("a registration goes only to an https Hub, or an http one on this machine, never to a fallback", () => {
@@ -580,16 +572,14 @@ test("a second answer after the first is ignored", async () => {
   assert.equal(env.tab.closeCalls, 1);
 });
 
-// The registration card's address (#3596): the Filigran Experience page while its flag is on.
+// The registration card's address (#3596, #3603): the Filigran Experience page.
 
-test("the registration path follows the flag in XTM One mode", () => {
-  assert.equal(xtmHubRegistrationPath({ xtmOne: true, filigranExperience: true }), "/filigran-experience#xtm-hub");
-  assert.equal(xtmHubRegistrationPath({ xtmOne: true, filigranExperience: false }), "/settings/platform#xtm-hub");
+test("the registration path is the XTM Hub section of the Filigran Experience page in XTM One mode", () => {
+  assert.equal(xtmHubRegistrationPath({ xtmOne: true }), "/filigran-experience#xtm-hub");
 });
 
-test("the registration path does not exist in Copilot mode, whatever the flag says", () => {
-  assert.equal(xtmHubRegistrationPath({ xtmOne: false, filigranExperience: true }), null);
-  assert.equal(xtmHubRegistrationPath({ xtmOne: false, filigranExperience: false }), null);
+test("the registration path does not exist in Copilot mode", () => {
+  assert.equal(xtmHubRegistrationPath({ xtmOne: false }), null);
 });
 
 test("a trial licence is a valid licence of the trial type", () => {
@@ -601,54 +591,36 @@ test("a trial licence is a valid licence of the trial type", () => {
 });
 
 const PERSONAL = "/integrations/new?provider=xtm_hub";
-const connect = (isAdmin: boolean, filigranExperience: boolean, xtmOne = true) =>
-  xtmHubConnectPath({ isAdmin, xtmOne, filigranExperience });
+const connect = (isAdmin: boolean, xtmOne = true) => xtmHubConnectPath({ isAdmin, xtmOne });
 
-test("the Connect pill, flag on: an administrator goes to the XTM Hub section, anyone else keeps the personal integration", () => {
-  assert.equal(connect(true, true), "/filigran-experience#xtm-hub");
-  assert.equal(connect(false, true), PERSONAL);
-});
-
-test("the Connect pill, flag off: exactly as before", () => {
-  assert.equal(connect(true, false), "/settings/platform#xtm-hub");
-  assert.equal(connect(false, false), PERSONAL);
+test("the Connect pill: an administrator goes to the XTM Hub section, anyone else keeps the personal integration", () => {
+  assert.equal(connect(true), "/filigran-experience#xtm-hub");
+  assert.equal(connect(false), PERSONAL);
 });
 
 test("the Connect pill never points to the Filigran Experience page in Copilot mode", () => {
-  for (const [isAdmin, flag] of [[true, true], [false, true], [true, false]] as const) {
-    const path = connect(isAdmin, flag, false);
-    assert.ok(path === null || !path.includes("filigran-experience"), `${isAdmin} ${flag}`);
+  for (const isAdmin of [true, false]) {
+    const path = connect(isAdmin, false);
+    assert.ok(path === null || !path.includes("filigran-experience"), `${isAdmin}`);
   }
-  assert.equal(connect(true, true, false), PERSONAL);
+  assert.equal(connect(true, false), PERSONAL);
 });
 
 // The pill's wiring (#3596): drawn or not, and where `Connect XTM Hub` leads.
-const pillConnect = (
-  present: boolean,
-  isAdmin: boolean,
-  filigranExperience: boolean,
-  { flagKnown = true, xtmOne = true } = {},
-) => xtmHubPillConnect({ present, flagKnown, isAdmin, xtmOne, filigranExperience });
+const pillConnect = (present: boolean, isAdmin: boolean, { xtmOne = true } = {}) =>
+  xtmHubPillConnect({ present, isAdmin, xtmOne });
 
-test("the pill, flag on, not registered: an administrator's Connect opens the XTM Hub section, a non-admin's the personal integration", () => {
-  assert.deepEqual(pillConnect(false, true, true), { shown: true, connectPath: "/filigran-experience#xtm-hub" });
-  assert.deepEqual(pillConnect(false, false, true), { shown: true, connectPath: PERSONAL });
+test("the pill, not registered: an administrator's Connect opens the XTM Hub section, a non-admin's the personal integration", () => {
+  assert.deepEqual(pillConnect(false, true), { shown: true, connectPath: "/filigran-experience#xtm-hub" });
+  assert.deepEqual(pillConnect(false, false), { shown: true, connectPath: PERSONAL });
 });
 
-test("the pill, flag off, not registered: exactly as before", () => {
-  assert.deepEqual(pillConnect(false, true, false), { shown: true, connectPath: "/settings/platform#xtm-hub" });
-  assert.deepEqual(pillConnect(false, false, false), { shown: true, connectPath: PERSONAL });
+test("a present pill (registered, or an XTM Hub integration) is always drawn", () => {
+  for (const isAdmin of [true, false]) assert.equal(pillConnect(true, isAdmin).shown, true);
 });
 
-test("a present pill (registered, or an XTM Hub integration) is always drawn, the flag included", () => {
-  for (const isAdmin of [true, false]) {
-    for (const flag of [true, false]) assert.equal(pillConnect(true, isAdmin, flag).shown, true);
-  }
-});
-
-test("the pill offers no Connect until the flag is known, and never hides a present pill", () => {
-  assert.deepEqual(pillConnect(false, true, false, { flagKnown: false }), { shown: false, connectPath: null });
-  assert.deepEqual(pillConnect(true, true, false, { flagKnown: false }), { shown: true, connectPath: null });
+test("in Copilot mode an administrator's Connect falls back to the personal integration", () => {
+  assert.deepEqual(pillConnect(false, true, { xtmOne: false }), { shown: true, connectPath: PERSONAL });
 });
 
 // ---------------------------------------------------------------------------
@@ -783,7 +755,7 @@ test("the landing path is built from constants: the Authorize request, then the 
   // The same page the registration link names, so a rename of the page cannot split the two.
   assert.equal(
     xtmHubLandingPath({ connect: false }),
-    xtmHubRegistrationPath({ xtmOne: true, filigranExperience: true }),
+    xtmHubRegistrationPath({ xtmOne: true }),
   );
 });
 

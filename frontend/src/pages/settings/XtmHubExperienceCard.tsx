@@ -5,7 +5,7 @@
  * OpenCTI's Filigran Experience card (`experience-card.tsx`): Connected,
  * Connectivity lost or Not connected, with the connection date, the last
  * check, who connected the platform and the Hub workspace, and the actions the
- * state allows. Settings > Platform keeps `XtmHubRegistrationCard`.
+ * state allows. It is the only place of the registration (#3603).
  *
  * - The Hub is asked once per visit (`POST /xtm-hub/registration/check` on
  *   mount, no Check now button); the body waits for the answer and the last
@@ -21,8 +21,8 @@
  *   (`hub_reachable`) or the browser (`useXtmHubBrowserReachable`) cannot reach
  *   the Hub, or while no valid Hub address is known, and absent on a trial
  *   platform, which is the XTM Hub trial's own. Only one of the two flows runs
- *   at a time (the buttons are locked while either waits). The platform-token
- *   paste fallback and Forget locally are on Settings > Platform only.
+ *   at a time (the buttons are locked while either waits). There is no
+ *   platform-token paste and no local-only way out (#3603).
  * - Landing from the Hub's Connect link (#3605): the page passes `landing`; once
  *   the registration is loaded and the check has settled (answered or failed), the
  *   card consumes the request and, when Connect is offered (not on a trial platform,
@@ -246,9 +246,6 @@ export function XtmHubExperienceCard({
           <Alert
             severity="warning"
             title={t_i18n("The XTM Hub address on record cannot be used for a connection.")}
-            description={t_i18n(
-              "Use Forget locally on Settings > Platform to remove the registration, then connect again.",
-            )}
           />
         )}
       </ConfirmDialog>

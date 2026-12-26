@@ -38,27 +38,22 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useFormatter, AVAILABLE_LANGUAGES, LANGUAGE_AUTO } from "@/i18n";
 import { Tip } from "@/components/ui/tooltip";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { EditionBadge } from "@/components/ui/enterprise-upsell";
 import { useToast } from "@/components/ui/toast";
 import { FileUpload } from "@/components/ui/file-upload";
 import { SettingsNotSet, SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { usePlatformSettings, useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
 import { useResetCtemLoopSetup } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
-import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
-import { useOnIncludedAllowance } from "@/hooks/useEnterpriseUpsell";
 import {
   usePlatformConfig, usePlatformName, usePlatformLoginMessageDefault, useXTMLicense, useIsXtmOne,
 } from "@/hooks/usePlatformConfig";
 import { formatCompactNumber, formatDate, pluralize } from "@/lib/utils";
-import { COPY_FEEDBACK_DELAY, FILIGRAN_CONTACT_URL, XTM_ONE_TRIAL_URL } from "@/lib/constants";
+import { COPY_FEEDBACK_DELAY, FILIGRAN_CONTACT_URL } from "@/lib/constants";
 import { AI_ENABLEMENT_ANCHOR } from "@/lib/settings-routes";
-import { XTM_HUB_ANCHOR } from "@/lib/xtm-hub";
 import type { PlatformSettings as PlatformSettingsT } from "@/types";
 import { withBasePath } from "@/lib/base-path";
 import { BrandAssetSourceCard } from "./BrandAssetSourceCard";
-import { XtmHubRegistrationCard } from "./XtmHubRegistrationCard";
 import { useLicenseFlow } from "./license-flow";
 import { ColorField } from "./ColorField";
 import { Spinner } from "@filigran/design-system";
@@ -121,9 +116,6 @@ export function ParametersSection() {
   const toast = useToast();
   const platformConfig = usePlatformConfig();
   const isXtmOne = useIsXtmOne();
-  // The card stays here in XTM One mode, whatever the Filigran Experience flag says: with the flag on
-  // (#3596) that page also shows it, as a second place, not a move.
-  const showXtmHubCard = isXtmOne;
   const defaultName = usePlatformName();
   // Mode default (not the resolved override) so the placeholder previews the
   // fallback that applies once the field is cleared.
@@ -159,9 +151,6 @@ export function ParametersSection() {
     );
   };
 
-  // `/settings/platform#xtm-hub` (the product switcher, ⌘K, the home pill): bring the card into view once drawn.
-  useScrollToHash(XTM_HUB_ANCHOR, !isLoading && showXtmHubCard);
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -174,21 +163,22 @@ export function ParametersSection() {
     <div className="space-y-6">
       <InstanceIdCard instanceId={settings?.instance_id ?? ""} />
 
-      {/* XTM One mode only; the Filigran Experience page (flag on) shows it too (#3596). */}
-      {showXtmHubCard && <XtmHubRegistrationCard />}
-
       {/* Enterprise License is rendered above Platform Branding so the
           licensing state (and its CTAs) is the first thing an admin sees
           when they land on the Parameters tab — it sets the context for
-          every gated feature below. */}
-      <LicenseManagementCard
-        hasDbLicense={settings?.has_db_license ?? false}
-        hasEnvLicense={settings?.has_env_license ?? false}
-        onSaved={() => {
-          qc.invalidateQueries({ queryKey: ["platform-settings"] });
-          qc.invalidateQueries({ queryKey: ["platform-config"] });
-        }}
-      />
+          every gated feature below. Copilot mode only: in XTM One mode the
+          license is managed on Administration > Filigran Experience (#3603),
+          never shown twice. */}
+      {!isXtmOne && (
+        <LicenseManagementCard
+          hasDbLicense={settings?.has_db_license ?? false}
+          hasEnvLicense={settings?.has_env_license ?? false}
+          onSaved={() => {
+            qc.invalidateQueries({ queryKey: ["platform-settings"] });
+            qc.invalidateQueries({ queryKey: ["platform-config"] });
+          }}
+        />
+      )}
 
       <AiEnablementCard
         value={settings?.ai_enabled ?? null}
@@ -875,6 +865,7 @@ function SubLicensesDisplay({ subLicenses }: { subLicenses?: { opencti_ids: stri
   );
 }
 
+/** The license card of Copilot mode, the only place of the license there; XTM One mode has the Enterprise Edition card of Filigran Experience. */
 function LicenseManagementCard({
   hasDbLicense,
   hasEnvLicense,
@@ -885,18 +876,12 @@ function LicenseManagementCard({
   onSaved: () => void;
 }) {
   const { t_i18n } = useFormatter();
-  const pc = usePlatformConfig();
   const xtmLicense = useXTMLicense();
   const hasLicense = xtmLicense?.valid;
   const source = xtmLicense?.license_source ?? "none";
   const isFromEnv = source === "env_var";
-  // Editions are an XTM One concept — Copilot mode keeps the license-status
-  // badge and copy (its edition is always "").
-  const isXtmOne = useIsXtmOne();
-  // Enterprise Edition inherited from a connected EE platform, no Filigran license
-  // of its own: fully activated, on the included allowance. The card then
-  // invites a license for capacity, never for capability.
-  const onIncludedAllowance = useOnIncludedAllowance();
+  // Editions are an XTM One concept: this card (Copilot mode) keeps the
+  // license-status badge and copy (its edition is always "").
 
   const { openInstall, removeLicense, pending, LicenseDialogs } = useLicenseFlow({
     hasLicense: Boolean(hasLicense),
@@ -912,9 +897,7 @@ function LicenseManagementCard({
         description={t_i18n("The Filigran license of this platform: its edition, its agentic capacity and the products it covers.")}
         action={
           <>
-            {isXtmOne ? (
-              <EditionBadge />
-            ) : hasLicense ? (
+            {hasLicense ? (
               <Badge className="bg-feedback-success-primary/20 text-feedback-success-primary border-feedback-success-primary/30">
                 {xtmLicense.license_type === "trial" ? t_i18n("Trial") : t_i18n("Active")}
               </Badge>
@@ -1029,33 +1012,9 @@ function LicenseManagementCard({
             </>
           ) : (
             <>
-              {onIncludedAllowance ? (
-                <div className="space-y-2 content-base text-default-secondary">
-                  <p>
-                    {t_i18n("Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).", {
-                      daily: pc?.agentic_quotas.daily ?? 0,
-                      monthly: pc?.agentic_quotas.monthly ?? 0,
-                      yearly: pc?.agentic_quotas.yearly ?? 0,
-                    })}
-                  </p>
-                  <p>
-                    {t_i18n("Install a Filigran license to carry your own agentic capacity, sized to your usage.")}
-                  </p>
-                </div>
-              ) : isXtmOne ? (
-                <div className="space-y-2 content-base text-default-secondary">
-                  <p>
-                    {t_i18n("Community Edition: AI is not activated on this deployment.")}
-                  </p>
-                  <p>
-                    {t_i18n("Everything is already installed. Connect an Enterprise Edition OpenCTI, OpenAEV or OpenCRQ platform, or install a Filigran license, to unlock agents, chat and automations - no redeploy.")}
-                  </p>
-                </div>
-              ) : (
-                <p className="content-base text-default-secondary">
-                  {t_i18n("No license detected. Install a Filigran license to use this platform.")}
-                </p>
-              )}
+              <p className="content-base text-default-secondary">
+                {t_i18n("No license detected. Install a Filigran license to use this platform.")}
+              </p>
               {hasEnvLicense && (
                 <div className="rounded-sm bg-feedback-alert-primary/[0.06] border border-feedback-alert-primary/20 p-3 flex items-start gap-2.5">
                   <AlertTriangle className="h-4 w-4 text-feedback-warning-primary shrink-0 mt-0.5" />
@@ -1072,16 +1031,6 @@ function LicenseManagementCard({
                   <KeyRound className="h-4 w-4" />
                   {t_i18n("Install License")}
                 </Button>
-                {isXtmOne && !onIncludedAllowance && (
-                  <Button
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => window.open(XTM_ONE_TRIAL_URL, "_blank", "noopener,noreferrer")}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    {t_i18n("Start free trial")}
-                  </Button>
-                )}
                 <Button
                   variant="outline"
                   className="gap-1.5"

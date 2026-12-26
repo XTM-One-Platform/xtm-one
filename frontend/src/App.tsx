@@ -851,10 +851,10 @@ export default function App() {
         <Route path="/observability/sessions" element={<AdminRoute><Page><TraceSessions /></Page></AdminRoute>} />
         <Route path="/observability/traces/:id/:tab?" element={<Page><TraceDetail /></Page>} />
         <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
-        {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off and in Copilot mode. */}
-        <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute></FeatureFlagGate>} />
-        {/* Connect from the XTM Hub (#3605): an exact path, NOT behind AdminRoute (a non-admin gets a "contact your administrator" dialog on the home page), gone while the flag is off and in Copilot mode. The sign-in comes back here (`remembersReturnPath`). */}
-        <Route path="/redirect/connect-xtm-hub" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><Page><ConnectXtmHubRedirect><HomeRoute /></ConnectXtmHubRedirect></Page></XtmOneRoute></FeatureFlagGate>} />
+        {/* Administration > Filigran Experience (#3594): an exact path, gone in Copilot mode. */}
+        <Route path="/filigran-experience" element={<XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute>} />
+        {/* Connect from the XTM Hub (#3605): an exact path, NOT behind AdminRoute (a non-admin gets a "contact your administrator" dialog on the home page), gone in Copilot mode. The sign-in comes back here (`remembersReturnPath`). */}
+        <Route path="/redirect/connect-xtm-hub" element={<XtmOneRoute><Page><ConnectXtmHubRedirect><HomeRoute /></ConnectXtmHubRedirect></Page></XtmOneRoute>} />
         <Route path="/profile/agent-accounts/:accountId/:tab?" element={<Page><AgentAccountPage /></Page>} />
         <Route path="/profile/:tab?" element={<Page><Profile /></Page>} />
         <Route path="/desktop" element={<Page><Desktop /></Page>} />
