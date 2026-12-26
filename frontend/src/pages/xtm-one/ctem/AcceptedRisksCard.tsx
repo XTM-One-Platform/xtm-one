@@ -29,14 +29,15 @@ export function AcceptedRisksCard() {
 
   const covers = (risk: AcceptedRisk): string => {
     if (risk.covers.kind === "everywhere") return t_i18n("Everywhere");
-    if (risk.covers.kind === "place") return risk.covers.names.join(", ");
+    // The API lists the first names only: the others are counted, never left out in silence.
+    if (risk.covers.kind === "place") return risk.covers.count > 1 ? `${risk.covers.names[0]} +${risk.covers.count - 1}` : (risk.covers.names[0] ?? "-");
     return risk.covers.count ? t_i18n("{count, plural, one {# device} other {# devices}}", { count: risk.covers.count }) : "-";
   };
   const endsOn = (risk: AcceptedRisk): string => (risk.expires_at ? formatEndDay(intl, risk.expires_at) : t_i18n("No end date"));
 
   const columns: DataTableColumn<AcceptedRisk>[] = [
     { key: "title", header: "Accepted risk", cell: (risk) => risk.title, sortValue: (risk) => risk.title.toLowerCase(), csv: (risk) => risk.title },
-    { key: "covers", header: "Covers", hideable: true, cell: covers, csv: covers },
+    { key: "covers", header: "Covers", hideable: true, cell: (risk) => <span className="whitespace-nowrap" title={risk.covers.names.join(", ") || undefined}>{covers(risk)}</span>, csv: covers },
     {
       key: "owner",
       header: "Owner",

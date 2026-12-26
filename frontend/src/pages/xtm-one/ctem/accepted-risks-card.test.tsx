@@ -63,6 +63,13 @@ describe("AcceptedRisksCard", () => {
     expect(screen.getByTestId("ctem-accepted-risks-hidden").textContent).toBe("1 more was accepted on a case you cannot see.");
   });
 
+  it("counts the places it does not name", async () => {
+    const places = { kind: "place", count: 12, names: ["Workstations", "Servers", "Laptops", "Kiosks", "Labs"] };
+    get.mockResolvedValue({ items: [{ ...DIRECT, covers: places }], total: 1, hidden: 0 });
+    card();
+    expect((await screen.findByTestId("ctem-accepted-risk-row")).textContent).toContain("Workstations +11");
+  });
+
   it("says there is none, and says so differently when it could not be read", async () => {
     get.mockResolvedValue({ items: [], total: 0, hidden: 0 });
     const { unmount } = card();

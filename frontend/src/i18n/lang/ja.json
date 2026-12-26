@@ -17953,7 +17953,7 @@
   "Set a posture target": "ポスチャー目標を設定",
   "No posture target yet: an administrator sets it": "ポスチャー目標が未設定です: 管理者が設定します",
   "No posture recorded yet: the first day appears after the next sync": "ポスチャーの記録がまだありません: 次回の同期後に初日が表示されます",
-  "No accepted risk with an end date": "終了日のある受容済みリスクはありません",
+  "No accepted risk with an end date": "終了日のある受容したリスクはありません",
   "SLA adherence": "SLA 遵守",
   "OpenCRQ is connected: SLA adherence arrives with its remediation SLAs": "OpenCRQ は接続済みです: SLA 遵守は修復 SLA とともに提供されます",
   "SLA adherence needs OpenCRQ": "SLA 遵守には OpenCRQ が必要です",
@@ -25391,7 +25391,7 @@
   "Seen again on the same devices with nothing new since a person closed its case by decision": "担当者が判断によりケースをクローズして以降、同じデバイスで新しい事実なしで再検出されました",
   "Covers": "対象範囲",
   "No end date": "終了日なし",
-  "Open the accepted risks": "受容済みリスクを開く",
+  "Open the accepted risks": "受容したリスクを開く",
   "{count, plural, one {# device} other {# devices}}": "{count, plural, other {# 台のデバイス}}",
   "{count, plural, one {# more was accepted on a case you cannot see.} other {# more were accepted on cases you cannot see.}}": "{count, plural, other {閲覧できないケースで受容されたものが他に # 件あります。}}"
 }
