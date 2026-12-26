@@ -74,7 +74,8 @@ async def _marks(session: Any) -> dict[str, datetime | None]:
 
 async def _table(session: Any, case: Any, *members: str) -> dict[str, Any]:
     affected = await asset_table.affected_for_case(session, case, {"issues": [{"assets": list(members), "open": True}]})
-    return (await asset_table.read(session, case, affected))["asset_table"]
+    table: dict[str, Any] = (await asset_table.read(session, case, affected))["asset_table"]
+    return table
 
 
 async def test_a_sync_marks_its_own_records_once_and_the_next_read_clears_them() -> None:

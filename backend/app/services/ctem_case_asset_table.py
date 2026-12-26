@@ -609,9 +609,13 @@ def row_state(
     # #6632: only a version at or above the fix, read after the source's last listing, proves it fixed. A version
     # below it says nothing new: the inventory's date is its sync's, on a silent device too.
     old = row.get("old_reading") if status == "below_fixed" else None
-    if status == "below_fixed" and not old and any(s.get("below_fix") for s in held_sources):
+    if status == "below_fixed" and any(s.get("below_fix") for s in held_sources):
         # #6688: a computer enrolled again is not silent: its version was read since, and it is below the fix.
-        return "exposed", "runs a version below the fix", row.get("reading_at")
+        if not old:
+            return "exposed", "runs a version below the fix", row.get("reading_at")
+        # #6723: that reading is old now. It still says more than a finding nobody assessed, and holds the close.
+        if old["holds_close"]:
+            return other_open or ("old_reading", old_reading.reason(old), old["at"])
     if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
         return other_open or held
     # #6694: a retest read a version no known fix can be compared with (a release line the case holds no fix for).
