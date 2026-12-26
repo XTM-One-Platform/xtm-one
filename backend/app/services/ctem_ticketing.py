@@ -192,6 +192,8 @@ class RemoteTicket:
     priority: str = ""
     #: The mapped fields (or ``assignee``) the system refused, the ticket written without them (#4483).
     refused: tuple[str, ...] = ()
+    #: The ticket's title as the system holds it now (#6695), ``""`` when the answer does not carry it.
+    title: str = ""
 
 
 class TicketingAdapter(Protocol):
@@ -649,20 +651,35 @@ def markdown_to_plain(text: str) -> str:
     return "\n".join(out)
 
 
-def ticket_title(case_title: str) -> str:
+#: #6695: the longest title each tracker takes, cut before the title is compared with the one last written.
+TITLE_LIMITS = {"servicenow": 160}
+TITLE_LIMIT = 250
+
+
+def title_limit(provider: str) -> int:
+    """How long a ticket title may be on *provider* (#6695, pure)."""
+    return TITLE_LIMITS.get(provider, TITLE_LIMIT)
+
+
+def _same_title(one: object, other: object) -> bool:
+    """Whether two titles are the same one, a difference of spaces aside (#6695, pure)."""
+    return " ".join(str(one or "").split()) == " ".join(str(other or "").split())
+
+
+def ticket_title(case_title: str, limit: int = TITLE_LIMIT) -> str:
     """The ticket title of a case (#5541): the case title, without a tail that repeats its host (pure).
 
     ``Close the exposure of kibana.x: kibana.x answers on 80/tcp`` becomes ``Close the exposure of
     kibana.x``: the part after the first ``: `` is dropped when it opens with a word the head already
-    holds. The severity is the ticket's priority, never a title prefix.
+    holds. The severity is the ticket's priority, never a title prefix. Cut to *limit* (:func:`title_limit`).
     """
     title = " ".join(str(case_title or "").split())
     head, sep, tail = title.partition(": ")
     if not sep or not head or not tail:
-        return title
+        return title[:limit].rstrip()
     first = _TITLE_TOKEN.sub("", tail.split(" ", 1)[0]).casefold().strip(".-")
     words = {_TITLE_TOKEN.sub("", w).casefold().strip(".-") for w in head.split()}
-    return head if len(first) >= 3 and first in words else title
+    return (head if len(first) >= 3 and first in words else title)[:limit].rstrip()
 
 
 def unsent_priority_reason(draft: TicketDraft) -> str:
@@ -795,7 +812,7 @@ def draft_of(
         )
         assignee = str(getattr(sync, "assignee", "") or "").strip()
     return TicketDraft(
-        title=ticket_title(case.title)[:250],
+        title=ticket_title(case.title, title_limit(provider)),
         description="\n".join(lines),
         correlation=correlation_of(case),
         priority=priority,
@@ -1004,12 +1021,15 @@ def shared_signature(cases: Sequence[CtemCase]) -> str:
     return ",".join(correlation_of(c) for c in ordered_cases(cases))
 
 
-def shared_title(cases: Sequence[CtemCase]) -> str:
-    """The summary of a ticket shared by *cases* (#5937): the first case's title and how many more (pure)."""
+def shared_title(cases: Sequence[CtemCase], limit: int = TITLE_LIMIT) -> str:
+    """The summary of a ticket shared by *cases* (#5937): the first case's title and how many more (pure).
+
+    #6695: within *limit* the title is cut, never how many more. One case alone gives its own title.
+    """
     ordered = ordered_cases(cases)
     more = len(ordered) - 1
     tail = f" (and {more} more CTEM case{'s' if more != 1 else ''})" if more > 0 else ""
-    return ticket_title(ordered[0].title)[: 250 - len(tail)] + tail
+    return ticket_title(ordered[0].title, limit - len(tail)) + tail
 
 
 def shared_closure_line(others: Sequence[CtemCase], *, base_url: str = "") -> str:
@@ -1091,7 +1111,7 @@ def shared_draft(
     labels = tuple(dict.fromkeys([*drafts[lead].labels, "xtm-ctem", *(correlation_of(c) for c in ordered)]))
     return replace(
         drafts[lead],
-        title=shared_title(ordered),
+        title=shared_title(ordered, title_limit(provider)),
         description=body + "\n\n" + "\n".join(footer),
         correlation=correlation,
         labels=labels,
@@ -1340,6 +1360,7 @@ async def _render_group(
             {"body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""},
             plans=plans,
         )
+        _stamp_title(_followers(case, ticket, others), draft.title)
     fresh = [m.id for m, entry in group if not any((entry.get("sync") or {}).get(k) for k in _LOOKED_AT)]
     said = list(dict.fromkeys(step for member_id in fresh for step in plans[member_id]))
     return kept, _as_plan(said, any(isinstance(plans[member_id], ProposedSteps) for member_id in fresh))
@@ -1499,6 +1520,10 @@ async def leave_shared_ticket(
         await render_shared(
             db, first, entry, adapter, sync, base_url=base_url, now=now, others=remaining[1:], gone=gone
         )
+        # #6695: a description left as it is does not keep the title of the case that left.
+        entry = _linked_ticket(first, integration, key) or entry
+        refused, _said = await follow_title(db, first, entry, adapter, now=now, others=remaining[1:])
+        notes += [refused] if refused else []
     return notes
 
 
@@ -1986,6 +2011,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: #6448: ``origin`` (with the older ``adopted``) says who wrote the ticket, ``body_digest`` what the sync last
 #: wrote on it, ``body_kept`` why its description was left alone, ``comment_plan`` the plan last put in a comment
 #: and ``told`` the case state last said on a ticket the sync did not create. ``kept_check``: :data:`KEPT_CHECK`.
+#: #6695: ``title_written`` is the title the sync last wrote on the ticket (:func:`follow_title`).
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1998,6 +2024,7 @@ _ORIGIN_KEYS = (
     "plan_proposed",
     "comment_plan",
     "told",
+    "title_written",
 )
 _PIN_KEYS = (
     "pinned",
@@ -2005,6 +2032,8 @@ _PIN_KEYS = (
     "shared_signature",
     "undelivered_steps",
     "undelivered_proposed",
+    "title_refused",
+    "title_noted",
     *_ORIGIN_KEYS,
 )
 
@@ -2013,11 +2042,15 @@ def _state_after_read(ticket: dict[str, Any], status: str) -> dict[str, Any]:
     """The sync state a successful read gives *ticket*: ``in_sync``, unless approved steps are still owed (#6448).
 
     A plan the ticketing system refused stays an ``error`` on an open ticket, with its reason, until it is
-    handed over (:func:`deliver_steps`): the case never reads fully in sync without it.
+    handed over (:func:`deliver_steps`): the case never reads fully in sync without it. #6695: nor does it with a
+    title the system refused (``title_refused``), until the title is written (:func:`follow_title`).
     """
     sync = ticket.get("sync") or {}
-    if sync.get("undelivered_steps") and status in ("open", "in_progress"):
-        return {"state": "error", **{k: sync[k] for k in ("error", "fix", "fix_code") if sync.get(k)}}
+    if status not in ("open", "in_progress"):
+        return {"state": "in_sync"}
+    owed = sync if sync.get("undelivered_steps") else sync.get("title_refused")
+    if owed:
+        return {"state": "error", **{k: owed[k] for k in ("error", "fix", "fix_code") if owed.get(k)}}
     return {"state": "in_sync"}
 
 
@@ -2388,6 +2421,8 @@ class SyncOutcome:
     steps: StepsDelivery | None = None
     #: The key of the ticket a relink linked, or found linked, as the tracker writes it (#6564); else empty.
     linked_key: str = ""
+    #: The ticket's title as this step read it (#6695); empty when it was not read.
+    remote_title: str = ""
 
 
 async def ensure_ticket(
@@ -2503,6 +2538,7 @@ async def ensure_ticket(
             # #5688: a ticket this call wrote is in the current format; one found by correlation is rewritten once.
             "body_format": BODY_FORMAT,
             "body_digest": await _written_digest(adapter, remote.key),
+            "title_written": draft.title,
             # #6005: the steps it was written with, read back by every later body rewrite.
             **_plan_record(steps),
         }
@@ -2767,9 +2803,8 @@ async def push_case_state(
     try:
         if reopen and on_reopen == "linked":
             plan = recorded_plan(ticket) or []
-            linked = await adapter.create(
-                draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now, steps=plan)
-            )
+            fresh = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now, steps=plan)
+            linked = await adapter.create(fresh)
             await adapter.comment(
                 linked.key, f"Reopened from {ticket.get('key')}. {reopen_comment(case, base_url=base_url)}"
             )
@@ -2795,6 +2830,7 @@ async def push_case_state(
                     origin=ownership.CREATED,
                     body_format=BODY_FORMAT,
                     body_digest=await _written_digest(adapter, linked.key),
+                    title_written=fresh.title,
                     **_plan_record(plan),
                 ),
             )
@@ -2840,9 +2876,10 @@ async def push_case_state(
             priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
             **_target_extra(ticket_target(ticket)),
-            **_pin_extra(ticket),
+            **_with_title(_pin_extra(ticket), draft.title),
         ),
     )
+    _stamp_title(_followers(case, ticket, others)[1:], draft.title)
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
     outcome.updated = True
     return outcome
@@ -3133,7 +3170,8 @@ def _delivered(db: AsyncSession, case: CtemCase, ticket: dict[str, Any], now: da
     record.pop("undelivered_proposed", None)
     if record.pop("undelivered_steps", None):
         record = {k: v for k, v in record.items() if k not in _FAILED_READ_KEYS}
-        record["state"] = "in_sync"
+        # #6695: a title still refused stays an error.
+        record.update(_state_after_read({"sync": record}, str(ticket.get("status") or "open")))
     case_loop.record_ticket(
         db,
         case,
@@ -3369,11 +3407,13 @@ async def pull_ticket_status(
             and remote.status in ("done", "cancelled"),
             # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
             reopen_declined_at=(ticket.get("sync") or {}).get("reopen_declined_at"),
+            remote_title=_title_seen(ticket, remote),
             **_target_extra(ticket_target(ticket)),
             **_pin_extra(ticket),
         ),
     )
     outcome.updated = before != remote.status
+    outcome.remote_title = remote.title
     refreshed = managed_ticket(case, target)
     if refreshed is not None and closed_by_owner(refreshed):
         # #4935: closed by its owner without the work done: no re-test, detached, never reopened.
@@ -3472,6 +3512,7 @@ async def share_read(
             correlation=previous.get("correlation") or correlation_of(member),
             external_status=remote.external_status,
             priority=remote.priority or str(previous.get("priority") or ""),
+            remote_title=_title_seen(own, remote),
         )
         case_loop.record_ticket(
             db,
@@ -3522,6 +3563,174 @@ def _mark(
         now=now,
         sync=record,
     )
+
+
+# --- The ticket's title (#6695) ----------------------------------------------
+
+#: What a sync record says of the title: ``title_written`` the one the sync last wrote, ``title_refused`` the one the
+#: system refused with its error and fix, ``remote_title`` the ticket's own when a person renamed it since, and
+#: ``title_noted`` the one of those the case history already names.
+_TITLE_KEYS = ("title_written", "title_refused", "remote_title", "title_noted")
+#: The reason of the case note that says a ticket was renamed in the ticketing system.
+TICKET_RENAMED_REASON = "ticket renamed #6695"
+
+
+def _with_title(record: Mapping[str, Any], title: str) -> dict[str, Any]:
+    """*record* once *title* is on the ticket (pure): it is recorded, and the error of a refused one goes."""
+    refused = record.get("title_refused") or {}
+    kept = {k: v for k, v in record.items() if k not in _TITLE_KEYS}
+    if refused and record.get("state") == "error" and record.get("error") == refused.get("error"):
+        kept = {k: v for k, v in kept.items() if k not in _FAILED_READ_KEYS} | {"state": "in_sync"}
+    return {**kept, "title_written": title}
+
+
+def _replace_sync(case: CtemCase, ticket: dict[str, Any], sync: dict[str, Any]) -> None:
+    """Put *sync* in place of the sync record of *ticket* in ``case.tickets``. The caller commits."""
+    case.tickets = [{**t, "sync": sync} if t is ticket else t for t in (case.tickets or [])]
+
+
+def _stamp_title(group: Sequence[tuple[CtemCase, dict[str, Any]]], title: str) -> None:
+    """Record *title* as written on the ticket the *group* follows, on every record of it together."""
+    for member, entry in group:
+        _replace_sync(member, entry, _with_title(entry.get("sync") or {}, title))
+
+
+def _title_seen(ticket: dict[str, Any], remote: RemoteTicket) -> str | None:
+    """The title a read found on a ticket the sync created when it is not the one the sync last wrote (pure)."""
+    sync = ticket.get("sync") or {}
+    if not remote.title:
+        return sync.get("remote_title")
+    written = sync.get("title_written")
+    if not written or ownership.origin_of(ticket) != ownership.CREATED or _same_title(written, remote.title):
+        return None
+    return " ".join(remote.title.split())[:TITLE_LIMIT]
+
+
+def _note_renamed(db: AsyncSession, group: Sequence[tuple[CtemCase, dict[str, Any]]], now: datetime) -> list[str]:
+    """Say once on each case of the *group* that its ticket was renamed in the ticketing system; answers the notes."""
+    notes: list[str] = []
+    for member, entry in group:
+        sync = entry.get("sync") or {}
+        seen = str(sync.get("remote_title") or "")
+        if not seen or _same_title(seen, sync.get("title_noted")):
+            continue
+        said = f'the ticket {entry.get("key")} was renamed in the ticketing system: "{seen}"'
+        db.add(
+            CtemCaseEvent(
+                case_id=member.id,
+                actor="system",
+                kind="note",
+                at=now,
+                to_value=said[: case_loop.COLUMN_MAX],
+                reason=TICKET_RENAMED_REASON,
+                evidence=f"{entry.get('integration')}:{entry.get('key')}",
+            )
+        )
+        _stamp_sync(member, entry, title_noted=seen)
+        notes = notes or [f"{said}; it stays until the case title changes"]
+    return notes
+
+
+async def follow_title(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: Any,
+    *,
+    now: datetime,
+    others: Sequence[CtemCase] | None = None,
+    remote_title: str = "",
+    read_after: datetime | None = None,
+) -> tuple[str, list[str]]:
+    """Give an open *ticket* of the sync the title of its case, or of its cases, when it changed (#6695).
+
+    The title alone is written (the adapter's ``rewrite_title``), at most once, when it is not the one the sync
+    last wrote; a record from before #6695 holds none, so its ticket is written once. With *remote_title*, the
+    title just read on the ticket, one already right is recorded and not written. A title a person wrote on the
+    ticket stays until the case title changes, and the case says so (:func:`_note_renamed`). Never on a ticket the
+    sync did not create (:func:`ticket_origin`), nor on a closed one.
+    A refused title is an ``error`` on every case following the ticket until it is written; the scheduled pass
+    (*read_after*, the start of its lap) tries it once per lap, whichever case is synced.
+    Answers the refusal (``""`` without one) and the notes. The caller commits.
+    """
+    write = getattr(adapter, "rewrite_title", None)
+    sync = ticket.get("sync") or {}
+    if (
+        write is None
+        or case.state not in OPEN_STATES
+        or str(ticket.get("status") or "open") not in ("open", "in_progress")
+        or (ownership.origin_of(ticket) == ownership.LINKED and not sync.get("shared_signature"))
+    ):
+        return "", []
+    key = str(ticket.get("key") or "")
+    integration = str(ticket.get("integration") or "")
+    if others is None:
+        others = await linked_cases(db, case, ticket)
+    group = _followers(case, ticket, others)
+    limit = title_limit(str(getattr(adapter, "provider", "")))
+    wanted = shared_title([member for member, _entry in group], limit)
+    if not wanted:
+        return "", []
+    records = [entry.get("sync") or {} for _member, entry in group]
+    if all(_same_title(r.get("title_written"), wanted) for r in records):
+        if any(r.get("title_refused") for r in records):
+            _stamp_title(group, wanted)
+            return "", []
+        return "", _note_renamed(db, group, now)
+    refused = sync.get("title_refused") or {}
+    tried = _when(refused.get("at"))
+    if read_after is not None and tried is not None and tried >= read_after and _same_title(refused["title"], wanted):
+        return "", []
+    try:
+        if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
+            return "", []
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s: its title was not compared with the case's: %s", key, exc)
+        return "", []
+    group = _followers(case, _linked_ticket(case, integration, key) or ticket, others)
+    if _same_title(remote_title, wanted):
+        _stamp_title(group, wanted)
+        return "", []
+    try:
+        await write(key, wanted)
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s keeps its former title: %s", key, exc)
+        error = f"the ticket {key} keeps its former title: {exc}"[:300]
+        fix = (
+            f"let the ticketing integration edit the title of {key}"
+            if exc.fix_code == "fix_ticketing_field"
+            else exc.fix[:200]
+        )
+        shown = {"error": error, "fix": fix, "fix_code": exc.fix_code}
+        for member, entry in group:
+            record = {**(entry.get("sync") or {}), "title_refused": {"title": wanted, "at": now.isoformat(), **shown}}
+            if not record.get("undelivered_steps"):
+                record |= {"state": "error", "since": now.isoformat(), **shown}
+            _replace_sync(member, entry, record)
+        return error, ["title: not written, the ticketing system refused it"]
+    _stamp_title(group, wanted)
+    return "", ["the ticket's title was updated to the title of the case"]
+
+
+async def _keep_title(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    outcome: SyncOutcome,
+    *,
+    now: datetime,
+    target: str = "",
+    read_after: datetime | None = None,
+) -> None:
+    """The title step of one sync (#6695), last, so whatever the sync wrote before is not written twice."""
+    ticket = managed_ticket(case, target)
+    if ticket is None:
+        return
+    error, notes = await follow_title(
+        db, case, ticket, adapter, now=now, remote_title=outcome.remote_title, read_after=read_after
+    )
+    outcome.error = outcome.error or error
+    outcome.notes += notes
 
 
 # --- Adapters ----------------------------------------------------------------
@@ -3825,6 +4034,7 @@ class JiraAdapter:
             ),
             external_status=f"{name} ({resolution})" if resolution and category == "done" else name,
             priority=str((fields.get("priority") or {}).get("name") or ""),
+            title=str(fields.get("summary") or ""),
         )
 
     async def find(self, correlation: str) -> RemoteTicket | None:
@@ -3989,6 +4199,10 @@ class JiraAdapter:
             json={"fields": {"description": markdown_to_adf(draft.description)}},
         )
 
+    async def rewrite_title(self, key: str, title: str) -> None:
+        """#6695: the summary alone."""
+        await self._issue_call(key, "put", f"issue/{key}", f"rename {key}", json={"fields": {"summary": title}})
+
     async def read_body(self, key: str) -> ownership.RemoteBody:
         """#6448: the description as it is now, its marks kept, and whether the issue carries a correlation label."""
         from app.integrations.providers.jira._common import adf_to_marked_text
@@ -4063,7 +4277,7 @@ class JiraAdapter:
 
     async def read_status(self, key: str) -> RemoteTicket:
         data = await self._issue_call(
-            key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority,resolution"}
+            key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority,resolution,summary"}
         )
         return self._remote(data)
 
@@ -4117,6 +4331,7 @@ class ServiceNowAdapter:
             status=map_status(state, status_map=self.status_map, table=self.table),
             external_status=state,
             priority=str(rec.get("urgency") or ""),
+            title=str(rec.get("short_description") or ""),
         )
 
     async def check_target(self) -> TargetCheck:
@@ -4156,7 +4371,11 @@ class ServiceNowAdapter:
             "get",
             self._url(),
             action,
-            params={"sysparm_query": query, "sysparm_limit": 1, "sysparm_fields": "sys_id,number,state,urgency"},
+            params={
+                "sysparm_query": query,
+                "sysparm_limit": 1,
+                "sysparm_fields": "sys_id,number,state,urgency,short_description",
+            },
         )
         return rows[0] if isinstance(rows, list) and rows else None
 
@@ -4166,7 +4385,7 @@ class ServiceNowAdapter:
 
     def _body(self, draft: TicketDraft) -> dict[str, Any]:
         body: dict[str, Any] = {
-            "short_description": draft.title[:160],
+            "short_description": draft.title[: title_limit(self.provider)],
             # #5688: the Markdown body as plain text, ServiceNow's description takes no markup.
             "description": markdown_to_plain(draft.description),
             "correlation_id": draft.correlation,
@@ -4218,6 +4437,12 @@ class ServiceNowAdapter:
             self._url(await self._sys_id(key)),
             f"rewrite {key}",
             json={"description": markdown_to_plain(draft.description)},
+        )
+
+    async def rewrite_title(self, key: str, title: str) -> None:
+        """#6695: the short description alone."""
+        await self._call(
+            "patch", self._url(await self._sys_id(key)), f"rename {key}", json={"short_description": title}
         )
 
     async def read_body(self, key: str) -> ownership.RemoteBody:
@@ -4824,7 +5049,10 @@ async def sync_case(
     outcome = await pull_ticket_status(db, case, adapter, sync, now=now, read_after=read_after)
     outcome.action = "pulled"
     outcome.notes[:0] = said
+    reached = not outcome.error
     await _hand_steps(db, case, adapter, sync, outcome, hand_steps, base_url=base_url, now=now)
+    if reached:
+        await _keep_title(db, case, adapter, outcome, now=now, read_after=read_after)
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
     # #6225: the tickets a relink kept beside the managed one are read status-only on the same pass.
@@ -5428,6 +5656,8 @@ async def _move_ticket(
             if owned:
                 draft = draft_of(case, target.sync, provider=adapter.provider)
                 await adapter.update(str(ticket["key"]), draft, status="cancelled")
+                _stamp_title([(case, ticket)], draft.title)
+                ticket = managed_ticket(case, target_id) or ticket
         except TicketingError as exc:
             return SyncOutcome(error=str(exc), notes=[f"{ticket.get('key')} not moved: {exc}"])
     retire_ticket(case, ticket, now, reason=reason)
@@ -5590,6 +5820,7 @@ async def sync_case_routed(
                 new_links.append(str(refreshed.get("url") or refreshed.get("key") or ""))
         else:
             lines = tt.assets_block(part.assets, base_url=base_url)[0]
+            pulled = False
             if push_due(case, ticket):
                 step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
                 step.action = "pushed"
@@ -5602,6 +5833,7 @@ async def sync_case_routed(
                 )
                 step.action = "pulled"
                 step.notes[:0] = said
+                pulled = not step.error
             await _hand_steps(
                 db,
                 case,
@@ -5614,6 +5846,8 @@ async def sync_case_routed(
                 target=target.id,
                 asset_lines=lines,
             )
+            if pulled:
+                await _keep_title(db, case, adapter, step, now=now, target=target.id, read_after=read_after)
             new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
         if outcome.action == "none" or step.action == "created":
             outcome.action = step.action
