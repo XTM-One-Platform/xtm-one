@@ -15,7 +15,8 @@ import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemDecisionRecord, CtemSignalFilterState, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
-import { formatCount } from "@/lib/number-format";
+import { formatList } from "@/lib/format-list";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decision-primary-assets";
@@ -91,7 +92,7 @@ const REASON_SENTENCE = {
   // #6698: an asset OpenAEV listed as exposed, before and after a port scan answered on it.
   exposure_not_confirmed: "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet",
   no_open_port:
-    "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open",
+    "Not exposed: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}, none open",
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
@@ -123,10 +124,25 @@ const ASSET_NOT_SEEN_WITHOUT_NAME = {
     "Not relevant: {asset} not seen by any inventory source for {days, plural, one {# day} other {# days}} (threshold {stale_after_days, plural, one {# day} other {# days}})",
 } as const;
 
-/** The sentence of a record, the asset_not_seen variants chosen by what its source names. */
+/**
+ * A listed asset on which a scan counted an open port OpenAEV has not named yet (#6698 UX r1 B4): its state,
+ * reason and next step say the port is open, until the next read of that scan opens the case. @i18n-keys
+ */
+const OPEN_PORT_UNNAMED = {
+  state: "Waiting for the port name",
+  reason: "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet",
+  next: "Becomes a case at the next read of this scan, even if the port has no name by then",
+} as const;
+
+function awaitsPortName(decision: CtemDecisionRecord | null | undefined): boolean {
+  return decision?.reason_code === "exposure_not_confirmed" && decision.reason_params?.open_port === "unnamed";
+}
+
+/** The sentence of a record, its variants chosen by the params (a source with no name, an open port with none). */
 function reasonSentence(decision: CtemDecisionRecord): string | undefined {
   const code = decision.reason_code;
   if (!code) return undefined;
+  if (awaitsPortName(decision)) return OPEN_PORT_UNNAMED.reason;
   if (code !== "asset_not_seen") return REASON_SENTENCES[code];
   const source = String(decision.reason_params?.source ?? "").trim();
   if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
@@ -335,6 +351,7 @@ export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDec
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
+    if (awaitsPortName(decision)) return OPEN_PORT_UNNAMED.state;
     if (decision?.reason_code === "exposure_not_confirmed") return "Waiting for a port scan";
   }
   return SIGNAL_STATE_LABEL[state] ?? state;
@@ -345,6 +362,13 @@ function SignalStateChip({ state, decision }: { state: CtemSignalFilterState; de
   return <ToneBadge tone={SIGNAL_STATE_TONE[state] ?? "neutral"}>{t_i18n(signalStateLabel(state, decision))}</ToneBadge>;
 }
 
+/** How the figures and lists of a sentence are written: the reader's locale, compact unless `exact` (a tooltip, a CSV). */
+interface SentenceFigures {
+  locale: string;
+  exact?: boolean;
+}
+const DEFAULT_FIGURES: SentenceFigures = { locale: "en" };
+
 /**
  * The sentence of a decision record, or the waiting and unknown-code wordings.
  * `formatDay` draws a date param (the `until` of an accepted risk) with the
@@ -354,6 +378,7 @@ export function decisionSentence(
   decision: CtemDecisionRecord | null | undefined,
   t_i18n: Translate,
   formatDay: (iso: string) => string = (iso) => iso,
+  figures: SentenceFigures = DEFAULT_FIGURES,
 ): string {
   if (!decision || (!decision.reason_code && !decision.outcome)) return t_i18n("Waiting for reconcile");
   // #2542: an unmatched decision taken while OpenCTI did not answer is not final, and says so.
@@ -361,7 +386,7 @@ export function decisionSentence(
   if (lookup === "scheduled") return t_i18n("OpenCTI software not read, will retry");
   const sentence = reasonSentence(decision);
   if (!sentence) return t_i18n("Reason not available in this version");
-  return t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay));
+  return t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay, figures));
 }
 
 /** The record's params, words translated and dates formatted, for a sentence. */
@@ -369,6 +394,7 @@ function sentenceParams(
   decision: CtemDecisionRecord,
   t_i18n: Translate,
   formatDay: (iso: string) => string,
+  figures: SentenceFigures = DEFAULT_FIGURES,
 ): Record<string, string | number> {
   const params: Record<string, string | number> = {};
   const severityReason = SEVERITY_REASONS.has(decision.reason_code ?? "");
@@ -380,6 +406,12 @@ function sentenceParams(
     else if (key === "type" && decision.reason_code === "finding_note") params[key] = findingTypeLabel(value, t_i18n);
     else if (key === "source" && decision.reason_code === "asset_not_seen") params[key] = knownSourceName(String(value ?? "")) ?? "";
     else params[key] = value;
+  }
+  // #6698 UX r1 B1, A1: the ports read, compact, and their protocols joined in the reader's language.
+  if (decision.reason_code === "no_open_port") {
+    const { locale, exact } = figures;
+    params.shown = (exact ? exactCount : formatCount)(locale, Number(params.count));
+    params.protocols = formatList(String(params.protocols ?? "").split(", "), locale);
   }
   return params;
 }
@@ -402,7 +434,7 @@ export function nextStepSentence(
       count: unmatchedRetentionDays,
     });
   }
-  const sentence = NEXT_STEPS[decision.reason_code];
+  const sentence = awaitsPortName(decision) ? OPEN_PORT_UNNAMED.next : NEXT_STEPS[decision.reason_code];
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }
 
@@ -412,6 +444,8 @@ export interface GateStep {
   decision: string;
   /** The why, from the record's reason code; empty when the gate gave none. */
   reason: string;
+  /** The same reason with its exact figures, when they are drawn compact. */
+  reasonExact?: string;
   /** What would make a stopped signal go on (S1's next step), null when it went on. */
   next: string | null;
 }
@@ -477,14 +511,18 @@ export function gateStep(
   t_i18n: Translate,
   formatDay: (iso: string) => string = (iso) => iso,
   unmatchedRetentionDays?: number | null,
+  locale = DEFAULT_FIGURES.locale,
 ): GateStep | null {
   // #6328 UX round 1 B1: a signal parked at the case step after the gate passed shows its decision, reason and next step there.
   const parkedAtCase = stage === "case" && status === "parked";
   if (stage !== "reconcile" && stage !== "scope" && !parkedAtCase) return null;
   if (status === "stopped" || status === "parked") {
+    const reason = decisionSentence(decision, t_i18n, formatDay, { locale });
+    const exact = decisionSentence(decision, t_i18n, formatDay, { locale, exact: true });
     return {
       decision: t_i18n(signalStateLabel(state, decision)),
-      reason: decisionSentence(decision, t_i18n, formatDay),
+      reason,
+      reasonExact: exact === reason ? undefined : exact,
       next: nextStepSentence(decision, t_i18n, formatDay, unmatchedRetentionDays),
     };
   }
@@ -751,7 +789,11 @@ export function DecisionReason({
       <div className="flex min-w-0 items-center gap-2">
         <SignalStateChip state={state} decision={decision} />
         {/* Cut with an ellipsis and named whole by the tooltip in a narrow column (UX r1 B2 on #1272). */}
-        <TruncatedText text={decisionSentence(decision, t_i18n, formatDay)} className="content-compact text-default-secondary" />
+        <TruncatedText
+          text={decisionSentence(decision, t_i18n, formatDay, { locale: intl.locale })}
+          full={decisionSentence(decision, t_i18n, formatDay, { locale: intl.locale, exact: true })}
+          className="content-compact text-default-secondary"
+        />
       </div>
       {next && (
         <p className="content-compact text-default-primary" data-testid="ctem-decision-next-step">

@@ -265,6 +265,27 @@ async def test_a_scan_that_counts_an_open_port_opens_the_asset(monkeypatch: pyte
         assert row.state == "confirmed" and row.evidence["ports"] == ["53/udp"]
 
 
+@pytest.mark.parametrize("settled_first", [False, True])
+async def test_an_open_port_with_no_name_yet_is_said_until_the_scan_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, settled_first: bool
+) -> None:
+    async with _database(monkeypatch) as (sessions, org):
+        await _list_asset(sessions, org)
+        if settled_first:
+            clean = {"inject_id": "clean", "result": read.NONE_OPEN, "wide": True, "count": 1000, "protocols": ["tcp"]}
+            await _list_asset(sessions, org, **{read.SCAN_READS: [clean]})
+            assert (await _signal(sessions)).state == "discarded"
+        openaev = _OpenAev(f"{IP}: host up, 1 open port")
+        await _finish(openaev)
+        assert await hold.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
+        row = await _signal(sessions)
+        assert (row.state, _code(row)) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
+        assert (row.decision or {})["reason_params"] == {"open_port": "unnamed"}
+
+        assert await hold.settle_held(now=NOW + timedelta(minutes=11), reader=openaev) == {"open": 1}
+        assert (await _signal(sessions)).state == "confirmed"
+
+
 async def test_a_scan_of_other_assets_or_an_unread_one_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database(monkeypatch) as (sessions, org):
         await _list_asset(sessions, org)

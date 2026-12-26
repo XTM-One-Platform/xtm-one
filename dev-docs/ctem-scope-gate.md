@@ -751,6 +751,7 @@ or below-threshold one keeps its own reason):
 | Read on the asset | Outcome, `reason_code` |
 |---|---|
 | nothing conclusive yet | to_validate, `exposure_not_confirmed` |
+| an open port counted, not named by OpenAEV yet | to_validate, `exposure_not_confirmed` (`reason_params`: `open_port` `unnamed`); the next read of the scan opens the case, named or not |
 | a scan of 1,000 TCP ports or more, host up, none open | discarded, `no_open_port` (`reason_params`: `count`, `protocols`) |
 | a port open | the table above; a `WEB_APPLICATION` open on 80 or 443 alone is capped at P3, `severity_capped_by` `web_application_web_ports` |
 

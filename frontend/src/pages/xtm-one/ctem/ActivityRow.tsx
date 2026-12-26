@@ -3,6 +3,7 @@
 import type { LucideIcon } from "lucide-react";
 import { Icon as DsIcon, type IconName } from "@filigran/design-system";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -39,6 +40,7 @@ export function ActivityRow({
   icon,
   title,
   detail,
+  detailExact,
   status,
   statusLabel,
   time,
@@ -50,6 +52,8 @@ export function ActivityRow({
   icon: IconName | LucideIcon;
   title: string;
   detail: string;
+  /** The detail with its exact figures, in a tooltip when they are drawn compact. */
+  detailExact?: string;
   status: ActivityRowStatus;
   /** The words read for the status dot; defaults to the run wording. */
   statusLabel?: string;
@@ -86,7 +90,9 @@ export function ActivityRow({
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-elevation-hover">{glyph}</div>
       <div className="min-w-0 flex-1">
         <p className="content-compact font-semibold truncate">{title}</p>
-        <p className="mt-0.5 text-[11px] text-default-secondary truncate">{detail}</p>
+        <p className="mt-0.5 text-[11px] text-default-secondary truncate">
+          {detailExact && detailExact !== detail ? <TruncatedText text={detail} full={detailExact} /> : detail}
+        </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">{at ? <Tip content={formatShortDateTimeIntl(intl, at)}>{timeLabel}</Tip> : timeLabel}</div>
     </>

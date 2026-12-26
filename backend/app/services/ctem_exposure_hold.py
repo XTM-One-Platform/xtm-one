@@ -504,12 +504,18 @@ async def _apply(db: AsyncSession, signal_id: uuid.UUID, look: _Look, now: datet
     if row is None:
         return [], "moved"
     held = row.state == "to_validate"
+    unnamed_before = facts.awaits_port_name(_evidence(row))
     row.evidence = apply_look(_evidence(row), look, now)
     if look.ports and _write_ports(row, look.ports):
         return await _decide(db, row), "open"
     if row.evidence.get(facts.OPEN_PORT_UNNAMED) is True:
         return await _decide(db, row), "open"
-    if held and facts.clean_read(row.evidence) is not None:
+    unnamed = facts.awaits_port_name(row.evidence)
+    if unnamed != unnamed_before:
+        # The reason on screen says an open port was counted, from the look that counted it to the one that names it.
+        woken = await _decide(db, row)
+        return woken, "waiting" if row.state == "to_validate" else "settled"
+    if held and not unnamed and facts.clean_read(row.evidence) is not None:
         return await _decide(db, row), "settled"
     return [], "waiting" if held else "settled"
 

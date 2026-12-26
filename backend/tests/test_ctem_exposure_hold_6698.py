@@ -211,6 +211,9 @@ def test_open_ports_openaev_never_names_stop_the_wait_on_the_second_read() -> No
     look = hold._Look(reads=[("i1", read.OPEN, WIDE)], unnamed=["i1"])
     first = hold.apply_look({"event": "asset_created"}, look, NOW)
     assert read.due_scans(first) == ["i1"] and read.OPEN_PORT_UNNAMED not in first
+    waiting = _decide(_listed(**first))
+    assert (waiting.outcome, waiting.record["reason_code"]) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
+    assert waiting.record["reason_params"] == {"open_port": "unnamed"}
     second = hold.apply_look(first, look, NOW)
-    assert second[read.OPEN_PORT_UNNAMED] is True
+    assert second[read.OPEN_PORT_UNNAMED] is True and not read.awaits_port_name(second)
     assert _decide(_listed(open_port_unnamed=True)).outcome == "case"

@@ -133,7 +133,7 @@ export function DoneForYouCard({ events, runs, digests, fleetRuns, aiLockReason,
     const s = point.subject;
     switch (s.kind) {
       case "event": {
-        const text = activityText(s.event, t_i18n, (iso) => formatDayIntl(intl, iso));
+        const text = activityText(s.event, t_i18n, (iso) => formatDayIntl(intl, iso), intl.locale);
         return { title: text.title, detail: text.detail };
       }
       case "run": {

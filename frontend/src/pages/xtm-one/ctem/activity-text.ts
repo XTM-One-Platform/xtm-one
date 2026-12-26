@@ -18,7 +18,8 @@ export function activityText(
   t_i18n: (id: string, values?: Record<string, string | number>) => string,
   /** The product day formatter for a date param of the decision sentence (#851 UX round 4 B8). */
   formatDay?: (iso: string) => string,
-): { icon: IconName | LucideIcon; title: string; detail: string } {
+  locale = "en",
+): { icon: IconName | LucideIcon; title: string; detail: string; /** The detail with its exact figures. */ detailExact?: string } {
   switch (event.kind) {
     case "posture_synced":
       return {
@@ -42,18 +43,22 @@ export function activityText(
         title: t_i18n("Validation results"),
         detail: t_i18n("{met} of {total} expectations met in simulations", { met: event.met, total: event.total }),
       };
-    case "signal_received":
+    case "signal_received": {
+      const detail = (exact: boolean) =>
+        [
+          t_i18n(event.path),
+          t_i18n(LENS_LABEL[event.lens] ?? event.lens),
+          t_i18n(SIGNAL_STATE_LABEL[event.state] ?? event.state),
+          decisionSentence(event.decision, t_i18n, formatDay, { locale, exact }),
+        ].join(" · ");
       // Never hidden (section 3): the path, the lens, the state and its why on one line.
       // A DS icon (#851 UX round 1 B3): no new direct lucide icon since DS 1.9.0.
       return {
         icon: "activity",
         title: t_i18n("Signal received: {subject}", { subject: event.label }),
-        detail: [
-          t_i18n(event.path),
-          t_i18n(LENS_LABEL[event.lens] ?? event.lens),
-          t_i18n(SIGNAL_STATE_LABEL[event.state] ?? event.state),
-          decisionSentence(event.decision, t_i18n, formatDay),
-        ].join(" · "),
+        detail: detail(false),
+        detailExact: detail(true),
       };
+    }
   }
 }

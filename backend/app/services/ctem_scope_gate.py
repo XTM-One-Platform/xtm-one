@@ -3049,6 +3049,13 @@ def decide(
     # #6698: only a signal every rule above lets through is held, so an asset below a threshold, accepted or excluded
     # keeps its own outcome and reason.
     if awaits_open_port(facts) and not proven:
+        if exposure_read.awaits_port_name(facts.evidence):
+            return done(
+                "to_validate",
+                "exposure not confirmed: a port scan counted an open port OpenAEV has not named yet",
+                code=EXPOSURE_NOT_CONFIRMED_CODE,
+                params={"open_port": "unnamed"},
+            )
         clean = exposure_read.clean_read(facts.evidence)
         if clean is None:
             return done(

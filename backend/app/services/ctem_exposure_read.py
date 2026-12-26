@@ -111,6 +111,17 @@ def awaits_port(provider: Any, trigger_path: Any, evidence: Any) -> bool:
     )
 
 
+def awaits_port_name(evidence: Any) -> bool:
+    """Whether a scan counted an open port OpenAEV has not named yet, and is still to be read again."""
+    if not isinstance(evidence, Mapping) or evidence.get(OPEN_PORT_UNNAMED) is True or named_ports(evidence):
+        return False
+    due = due_scans(evidence)
+    return any(
+        isinstance(read, dict) and read.get("result") == OPEN and read.get("inject_id") in due
+        for read in _list(evidence.get(SCAN_READS))
+    )
+
+
 def clean_read(evidence: Any) -> dict[str, Any] | None:
     """The newest scan result that settles a listed asset: wide enough over TCP, and no port open."""
     reads = evidence.get(SCAN_READS) if isinstance(evidence, Mapping) else None

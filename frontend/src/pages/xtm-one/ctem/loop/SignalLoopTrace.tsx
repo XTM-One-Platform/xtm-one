@@ -29,6 +29,7 @@ import { signalProviderName } from "@/lib/signal-provider-name";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { criticalityFigure, DecisionInputs, DecisionReason, decisionSentence, gateStep, levelLabel, nextStepSentence } from "./DecisionReason";
+import { ExactSentence } from "./ExactSentence";
 import { PolicyFunnel } from "./PolicyFunnel";
 import { PrimaryAssetCards } from "./PrimaryAssetCards";
 import { EVIDENCE_HEALTH_ROW_KEYS, EVIDENCE_STATE_LABEL, evidenceHealthFacts, type EvidenceHealthFact } from "./evidence-health";
@@ -562,14 +563,14 @@ function ruleFactRow(fact: SignalRuleFact, t_i18n: ReturnType<typeof useFormatte
  * and last seen, how many times, and the evidence the source gave.
  */
 /** One labelled row of a fact list. */
-type FactRow = { label: string; value: ReactNode };
+type FactRow = { label: string; value: ReactNode; /** The row's key when labels repeat (scans read in one pass). */ key?: string };
 
 function FactList({ rows, testId }: { rows: FactRow[]; testId?: string }) {
   if (rows.length === 0) return null;
   return (
     <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-3 gap-y-1 content-caption" data-testid={testId}>
       {rows.map((row) => (
-        <div key={row.label} className="contents">
+        <div key={row.key ?? row.label} className="contents">
           <dt className="text-default-secondary">{row.label}</dt>
           <dd className="min-w-0 break-words">{row.value}</dd>
         </div>
@@ -622,7 +623,7 @@ function useSignalFacts(signal: CtemSignal) {
   const surface = surfaceFacts(signal.evidence);
   const staleFacts = freshnessFacts(signal.source.provider, signal.evidence);
   const sensor = sensorFacts(signal.evidence);
-  const portScans = portScanFacts(signal.evidence);
+  const portScans = portScanFacts(signal.evidence, intl.locale);
   const shownKeys: string[] = [
     ...(portScans.length > 0 ? PORT_SCAN_ROW_KEYS : []),
     ...(sensor ? SENSOR_ROW_KEYS : []),
@@ -678,7 +679,15 @@ function useSignalFacts(signal: CtemSignal) {
       { id: "subject", title: t_i18n("Subject details"), rows: identityFacts.map((fact) => subjectFactRow(fact, t_i18n)) },
       { id: "health", title: t_i18n("Evidence coverage"), rows: health ? evidenceHealthRows(health, t_i18n, day) : [] },
       { id: "surface", title: t_i18n("Surface change"), rows: surface ? surfaceFactRows(surface, t_i18n, day) : [] },
-      { id: "port-scans", title: t_i18n("Port scans read"), rows: portScans.map((fact) => ({ label: when(fact.at), value: t_i18n(fact.id, fact.params) })) },
+      {
+        id: "port-scans",
+        title: t_i18n("Port scans read"),
+        rows: portScans.map((fact) => ({
+          key: fact.key,
+          label: when(fact.at),
+          value: <ExactSentence text={t_i18n(fact.id, fact.params)} exact={t_i18n(fact.id, fact.exact)} />,
+        })),
+      },
       { id: "freshness", title: t_i18n("Inventory freshness"), rows: staleFacts.map(() => freshnessFactRow(t_i18n)) },
       { id: "sensor", title: t_i18n("Sensor coverage"), rows: sensor ? sensorFactRows(sensor, t_i18n, (iso) => formatShortDateTimeIntl(intl, iso)) : [] },
     ] as { id: string; title: string; rows: FactRow[] }[],
@@ -778,7 +787,7 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
       {stages.map((stage, index) => {
         const here = stage.status === "current" || stage.status === "stopped" || stage.status === "parked";
         // #874 S2: the reconcile and scope gates are drawn as steps with their decision, reason and next step.
-        const gate = gateStep(stage.key, stage.status, signal.state, signal.decision, t_i18n, formatDay, signal.unmatched_retention_days);
+        const gate = gateStep(stage.key, stage.status, signal.state, signal.decision, t_i18n, formatDay, signal.unmatched_retention_days, intl.locale);
         return (
           <li
             key={stage.key}
@@ -808,7 +817,7 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
                 {/* The stage where the loop stopped names why (#851 UX round 2 B4); a gate says it in its own lines below. */}
                 {/* #4447: the close stage of a signal's case names how the case was closed, a stop included. */}
                 {closeLine && stage.key === "close" && stage.status !== "not_reached" ? ` · ${t_i18n(closeLine)}` : ""}
-                {!gate && stage.key !== "close" && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay)}` : ""}
+                {!gate && stage.key !== "close" && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay, { locale: intl.locale })}` : ""}
               </span>
               {gate && (
                 <dl className={cn("mt-0.5 grid gap-x-3 content-caption", GATE_LABEL_GRID)} data-testid="ctem-loop-gate" data-gate={stage.key}>
@@ -817,7 +826,9 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
                   {gate.reason && (
                     <>
                       <dt className="min-w-0 break-words text-default-secondary">{t_i18n("Reason")}</dt>
-                      <dd className="min-w-0 break-words">{gate.reason}</dd>
+                      <dd className="min-w-0 break-words">
+                        <ExactSentence text={gate.reason} exact={gate.reasonExact} />
+                      </dd>
                     </>
                   )}
                   {gate.next && (
