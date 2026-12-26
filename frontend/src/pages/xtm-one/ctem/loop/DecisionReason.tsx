@@ -103,6 +103,11 @@ const REASON_SENTENCE = {
   resolved_no_new_fact: "Seen again by a passive lookup with nothing new since its case was resolved",
   // #5902: a signal that adds nothing to a fix scoping settled below the relevance bar.
   settled_not_relevant: "Seen again with nothing new since its case was closed as not relevant to your organization",
+  // #6685: the score was not settled, so the close holds the devices it covered.
+  not_relevant_same_devices:
+    "Seen again on the same devices with nothing new since its case was closed as not relevant to your organization",
+  // #6685: several CVEs, some held on a settled score, the others on the devices already covered.
+  not_relevant_several_cases: "Seen again with nothing new since its cases were closed as not relevant to your organization",
   // #5961: a member's signal that adds nothing to a case a person closed by decision.
   decided_no_new_fact: "Seen again with nothing new since a person closed its case by decision",
 } as const;
@@ -170,10 +175,25 @@ const NEXT_STEP = {
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
   settled_not_relevant:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  not_relevant_same_devices:
+    "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  not_relevant_several_cases:
+    "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   decided_no_new_fact:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
+
+/** #6685: the next step of a flaw already known exploited (`reason_params.known_exploited`): that fact opens nothing. @i18n-keys */
+const KNOWN_EXPLOITED_STEP = {
+  settled_not_relevant:
+    "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device",
+  not_relevant_same_devices:
+    "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+  not_relevant_several_cases:
+    "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
+} as const;
+const KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = KNOWN_EXPLOITED_STEP;
 
 /** #2542: the lookups that settle a decision (`ctem_scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
 const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable"]);
@@ -394,7 +414,8 @@ export function nextStepSentence(
       count: unmatchedRetentionDays,
     });
   }
-  const sentence = NEXT_STEPS[decision.reason_code];
+  const exploited = decision.reason_params?.known_exploited === true;
+  const sentence = (exploited && KNOWN_EXPLOITED_STEPS[decision.reason_code]) || NEXT_STEPS[decision.reason_code];
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }
 
