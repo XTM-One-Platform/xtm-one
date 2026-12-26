@@ -65,6 +65,8 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   not_proven: "No longer listed (finding)",
+  // #6698: the source only lists the asset; nothing was read open on it.
+  listed: "Listed only (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
@@ -77,10 +79,10 @@ export function sourceStateLabel(source: Pick<CtemCaseAssetSource, "state" | "no
   return source.state === "not_proven" && source.not_assessed ? REPLACED_RECORD_LABEL : SOURCE_STATE_LABEL[source.state];
 }
 
-export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
+export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", listed: "neutral", unread: "neutral", fixed: "green" };
 
-/** Open first, then a finding not proven fixed, then a source that could not be read, then Fixed. */
-const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, unread: 2, fixed: 3 };
+/** Open first, then a finding not proven fixed, then an asset only listed, then a source that could not be read, then Fixed. */
+const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, listed: 2, unread: 3, fixed: 4 };
 
 /** What the sources of another product say of it, as a source state. */
 export const OTHER_PRODUCT_SOURCE_STATE = {
@@ -233,7 +235,6 @@ export const STATE_REASON = {
   currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
-  noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -246,12 +247,13 @@ export const STATE_REASON = {
   checkUnnamed: "A check by {source} failed without naming which asset is exposed",
   checkUnsettled: "A test by {source} failed, which does not say whether the asset is still exposed",
   notChecked: "Not checked yet: no conclusive check covers this asset",
+  listed: "{source} lists it, no open port read on it yet",
 } as const;
 
 /** A catalog key and its values: the sentence the page writes for a row's state. */
 export interface StateReason {
   key: string;
-  values?: Record<string, string | number>;
+  values?: Record<string, string>;
 }
 
 /** The sentence of a row whose state rests on a check of the case (#6581). */
@@ -275,14 +277,9 @@ function checkReason(check: CtemCaseAssetCheck): string {
 
 /**
  * Why a row is in its state (#6338), from the row's own data: the source that reports it, the retest that read it, or
- * the reading against the fix. `source` names a provider as the page does; `date` and `list` write in its language.
+ * the reading against the fix. `source` names a provider as the page does.
  */
-export function stateReason(
-  row: CtemCaseAssetRow,
-  source: (provider: string) => string,
-  date: (iso: string) => string = (iso) => iso,
-  list: (items: string[]) => string = (items) => items.join(", "),
-): StateReason {
+export function stateReason(row: CtemCaseAssetRow, source: (provider: string) => string, date: (iso: string) => string = (iso) => iso): StateReason {
   if (row.by_check && row.check) return { key: checkReason(row.check), values: { source: source(row.check.provider ?? "") } };
   const open = row.sources.find((s) => s.state === "open");
   const fixedAt = row.sources.find((s) => s.state === "fixed");
@@ -321,16 +318,16 @@ export function stateReason(
       return { key: STATE_REASON.atFix };
     case "not_affected":
       return { key: STATE_REASON.notAffected };
-    case "fix_unknown": {
-      // The missing fact is named when the build says which release has no fix on the case (#6721).
-      const lines = row.missing_fix_lines ?? [];
-      return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
-    }
+    case "fix_unknown":
+      return { key: STATE_REASON.fixUnknown };
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };
     // The three states only a check gives (#6581); a row to check with no check at all has its own sentence.
-    case "to_check":
+    case "to_check": {
+      const listed = row.sources.find((s) => s.state === "listed");
+      return listed ? { key: STATE_REASON.listed, values: { source: source(listed.provider) } } : { key: STATE_REASON.notChecked };
+    }
     case "mitigated":
     case "not_exposed":
       return { key: STATE_REASON.notChecked };

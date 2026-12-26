@@ -78,13 +78,8 @@ def _at_or_above_fix(running: Any, fixed: Any) -> bool:
 
     A version of another line, or one that does not compare, proves nothing.
     """
-    from app.services.ctem_fixed_version import parse_version, windows_build_line
+    from app.services.ctem_fixed_version import parse_version
 
-    if (line := windows_build_line(str(fixed or ""))) is not None:
-        # #6721: the line of a Windows build is its first three parts: 10.0 alone is every release since 2015.
-        stated = running if isinstance(running, list) else [running]
-        if any(windows_build_line(str(v)) != line for v in stated if v):
-            return False
     fix = parse_version(str(fixed or ""))
     versions = [parse_version(str(v)) for v in (running if isinstance(running, list) else [running]) if v]
     if fix is None or not versions:
@@ -187,25 +182,50 @@ async def devices_outside(
     A name the inventory does not hold is compared as written. A name several assets carry is a member's when the
     members cover all of these assets, or name nothing more precise either.
     """
-    covered = [m for m in members if m.names]
-    if not devices.names or not covered:
-        return devices.names
-    every = [v for d in (devices, *covered) for v in (*d.names, *d.addresses, *d.ids)]
+    covered = await devices_covered(db, organization_id, devices, [list(members)])
+    return None if covered is None else tuple(n for n, by in covered.items() if not by)
+
+
+async def devices_covered(
+    db: AsyncSession, organization_id: uuid.UUID, devices: Devices, groups: Sequence[Sequence[Devices]]
+) -> dict[str, tuple[int, ...]] | None:
+    """Per name of *devices*, the *groups* of members that hold it, as :func:`devices_outside` compares (#6703).
+
+    The first group that holds the name, or the groups that together hold every asset a shared name may be; empty
+    when none does. ``None`` when the inventory cannot be read.
+    """
+    named = [m for group in groups for m in group if m.names]
+    if not devices.names or not named:
+        return {name: () for name in devices.names}
+    every = [v for d in (devices, *named) for v in (*d.names, *d.addresses, *d.ids)]
     candidates = await _candidates(db, organization_id, list(dict.fromkeys(every)))
     if candidates is None:
         return None
-    known = {i for m in covered for identity in _identities(m, candidates).values() for i in identity}
+    holder: dict[Identity, int] = {}
+    for index, group in enumerate(groups):
+        for member in group:
+            for identity in (_identities(member, candidates) if member.names else {}).values():
+                for one in identity:
+                    holder.setdefault(one, index)
 
-    def is_known(identity: Identity) -> bool:
+    def holders(identity: Identity) -> tuple[int, ...]:
         kind, value = identity
-        return identity in known or (kind == "several" and all(("asset", a) in known for a in value))
+        if identity in holder:
+            return (holder[identity],)
+        if kind == "several" and all(("asset", a) in holder for a in value):
+            return tuple(sorted({holder["asset", a] for a in value}))
+        return ()
 
-    return tuple(n for n, identity in _identities(devices, candidates).items() if not any(map(is_known, identity)))
+    return {
+        name: next((by for one in identity if (by := holders(one))), ())
+        for name, identity in _identities(devices, candidates).items()
+    }
 
 
 __all__ = [
     "Devices",
     "affected_names",
+    "devices_covered",
     "devices_outside",
     "named_devices",
     "states_affected_version",

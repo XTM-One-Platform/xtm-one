@@ -6,12 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import cardSource from "./CaseAssetsCard.tsx?raw";
-import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
 
 function draw(table: CtemCaseAssetTable, url = "/", headerCount: number | null = null) {
@@ -381,51 +378,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
-  it("names the Windows build line the case holds no fix for, on the row and in the closing line (#6721)", () => {
-    const counts = { exposed: 0, fix_unknown: 2, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
-    const win = row("win-01", "fix_unknown", { running_versions: ["Windows 10.0.26300.9974"], fixed_version: null, missing_fix_lines: ["10.0.26300"] });
-    const plain = row("win-02", "fix_unknown", { running_versions: ["Windows 22H2"], fixed_version: null });
-    const noLineFix = "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}";
-    expect(stateReason(win, String, String)).toEqual({ key: noLineFix, values: { count: 1, lines: "10.0.26300" } });
-    const both = { ...win, missing_fix_lines: ["10.0.26100", "10.0.26300"] };
-    expect(stateReason(both, String, String, (items) => items.join(" and "))).toEqual({ key: noLineFix, values: { count: 2, lines: "10.0.26100 and 10.0.26300" } });
-    expect(stateReason(plain, String, String).key).toBe("Version read, no fixed version known for this product or platform");
-    const { unmount } = draw(table([win, plain], { closing: { counts, closable: false, missing_fix_lines: ["10.0.26300"] } }));
-    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain(
-      "Record the fix of Windows build line 10.0.26300, or accept the risk on those devices.",
-    );
-    unmount();
-    draw(table([win, plain], { closing: { counts, closable: false, missing_fix_lines: ["10.0.26100", "10.0.26300"] } }));
-    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain(
-      "Record the fixes of Windows build lines 10.0.26100 and 10.0.26300, or accept the risk on those devices.",
-    );
-  });
-
-  it.each([
-    [1, "1 other device stays without a known fix."],
-    [2, "2 other devices stay without a known fix."],
-  ])("says when the fix it names leaves %i Fix unknown device out (#6721)", (left, said) => {
-    const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
-    const win = row("win-01", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] });
-    const closing = { counts, closable: false, missing_fix_lines: ["10.0.26300"] };
-    const { unmount } = draw(table([win], { closing: { ...closing, fix_unknown_without_line: left } }));
-    const decision = () => screen.getByTestId("ctem-case-asset-closing-decision").textContent;
-    expect(decision()).toBe(`Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. ${said}`);
-    unmount();
-    draw(table([win], { closing: { ...closing, fix_unknown_without_line: 0 } }));
-    expect(decision()).not.toContain("without a known fix");
-  });
-
-  it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {
-    const onCard = Object.entries(ja as Record<string, string>).filter(([key]) => cardSource.includes(key) || rowsSource.includes(key));
-    const fix = onCard.filter(([key]) => /\b(no fix|known fix|(below|above|reach(es)?|record) the fix(es)?)\b/i.test(key));
-    const recorded = onCard.filter(([key]) => /\b(fix recorded|record the fix)/i.test(key));
-    expect(fix.length).toBeGreaterThan(5);
-    expect(recorded.length).toBeGreaterThan(2);
-    expect(fix.filter(([, text]) => !text.includes("修正版"))).toEqual([]);
-    expect(recorded.filter(([, text]) => !text.includes("登録") || text.includes("記録"))).toEqual([]);
-  });
-
   it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
     const rows = table([row("mac-01", "exposed")]);
     const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>
@@ -763,6 +715,12 @@ describe("CaseAssetsCard on a case no version closes (#6581)", () => {
     expect(key(checkRow("d", "to_check", "unnamed"))).toBe("A check by {source} failed without naming which asset is exposed");
     expect(key(checkRow("e", "to_check", "test_failed"))).toMatch(/does not say whether/);
     expect(key(checkRow("f", "to_check", null))).toBe("Not checked yet: no conclusive check covers this asset");
+    // #6698: a source that only lists the asset is named, and its finding is never said open.
+    const listed = { ...row("g", "exposed").sources[0], provider: "openaev", state: "listed" as const };
+    const waiting = { ...checkRow("g", "to_check", null), sources: [listed] };
+    expect(stateReason(waiting, (p) => p)).toEqual({ key: "{source} lists it, no open port read on it yet", values: { source: "openaev" } });
+    expect(sourceStateLabel(listed)).toBe("Listed only (finding)");
+    expect(shortReason(waiting)).toBe("Not checked yet (to check reason)");
     expect(shortReason(checkRow("d", "to_check", "unnamed"))).toBe("Failed, asset not named (to check reason)");
     expect(shortReason(checkRow("f", "to_check", null))).toBe("Not checked yet (to check reason)");
   });
