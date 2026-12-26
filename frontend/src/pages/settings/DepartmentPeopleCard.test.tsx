@@ -8,7 +8,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
-import { renderWithProviders } from "@/testing/providers";
+import { renderWithProviders, testQueryClient } from "@/testing/providers";
 import type { DepartmentPeoplePage } from "@/types";
 import { DepartmentPeopleCard } from "./DepartmentPeopleCard";
 
@@ -40,11 +40,12 @@ beforeEach(() => {
   put.mockResolvedValue({ people: [] });
 });
 
-const draw = (at = "/") =>
+const draw = (at = "/", client = testQueryClient()) =>
   renderWithProviders(
     <MemoryRouter initialEntries={[at]}>
       <DepartmentPeopleCard departments={DEPARTMENTS} />
     </MemoryRouter>,
+    { client },
   );
 
 async function choose(name: string) {
@@ -91,11 +92,22 @@ describe("DepartmentPeopleCard", () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith("/insights/departments/people", { people: ["u-1", "u-2"], department: null }));
   });
 
-  it("keeps the dialog open on a refusal and says why", async () => {
-    put.mockRejectedValue(new Error("No person ghost; nothing was changed."));
+  it("opens on the main department one person already has, and on none otherwise", async () => {
     draw();
     fireEvent.click(await screen.findByRole("button", { name: "Set the main department of Ada" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("combobox", { name: "Main department" })).toHaveValue("Finance");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set the main department of bob@example.test" }));
+    expect(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("keeps the dialog open on a refusal and says why, once", async () => {
+    put.mockRejectedValue(new Error("No person ghost; nothing was changed."));
+    draw("/", testQueryClient({ appMutationCache: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set the main department of bob@example.test" }));
     const dialog = await choose("Engineering");
     expect(await dialog.findByText(/No person ghost/)).toBeTruthy();
+    expect(screen.getAllByText(/No person ghost/)).toHaveLength(1);
   });
 });

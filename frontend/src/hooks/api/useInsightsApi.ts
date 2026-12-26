@@ -83,6 +83,8 @@ export function useSetMainDepartment() {
   return useMutation<{ people: unknown[] }, Error, { people: string[]; department: string | null }>({
     mutationFn: (body) => api.put("/insights/departments/people", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: PREVIEW_KEY }).then(() => qc.invalidateQueries({ queryKey: PEOPLE_KEY })),
+    // The dialog says a refusal itself.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 
@@ -104,6 +106,8 @@ export function useSetCostCarrier() {
     mutationFn: (body) => api.put("/insights/carriers", body),
     // A fleet's carrier is also what its agents read.
     onSuccess: () => qc.invalidateQueries({ queryKey: CARRIER_KEY }),
+    // The field and its dialog say a refusal themselves.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

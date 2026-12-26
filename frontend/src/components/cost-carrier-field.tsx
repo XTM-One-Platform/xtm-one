@@ -6,7 +6,7 @@
  * else, from now or from a past day. Saved by the dialog, apart from the form
  * around it. Administrators only: the caller renders it for them.
  */
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Spinner } from "@filigran/design-system";
 
 import { Button } from "@/components/ui/button";
@@ -41,51 +41,74 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
   const { data: view, isError, isLoading } = useCostCarrier(scope, entityId);
   const save = useSetCostCarrier();
   const carrier = view?.carrier ?? null;
+  const changeRef = useRef<HTMLButtonElement>(null);
+
+  // Clear goes away with the choice it cleared: the focus stays on the field.
+  useEffect(() => {
+    if (save.isSuccess) changeRef.current?.focus();
+  }, [save.isSuccess]);
 
   const { value, helper } = describe(view ?? null);
+
+  /** A past day is stored as its midnight UTC and read as that day everywhere; a "now" is read in the person's zone. */
+  function startDay(since: string): string {
+    const start = new Date(since);
+    const wholeDay = start.getTime() % 86_400_000 === 0;
+    return intl.formatDate(start, { dateStyle: "medium", ...(wholeDay ? { timeZone: "UTC" } : {}) });
+  }
+
+  function whoPaysMeanwhile(current: CostCarrierView): string {
+    if (scope === "fleet") {
+      return t_i18n("This account is deactivated: until you choose someone else, each home agent counts for its owner, a built-in one for whoever uses it.");
+    }
+    return current.payer
+      ? t_i18n("This account is deactivated: the owner pays until you choose someone else.")
+      : t_i18n("This account is deactivated: whoever uses the agent pays until you choose someone else.");
+  }
 
   function describe(current: CostCarrierView | null): { value: string; helper: React.ReactNode } {
     if (!current) return { value: "", helper: undefined };
     if (current.carrier && !current.carrier.active) {
       return {
         value: nameOf(current.carrier) ?? t_i18n("A deleted account"),
-        helper: (
-          <span className="text-feedback-warning-tertiary">
-            {t_i18n("This account is deactivated: the owner pays until you choose someone else.")}
-          </span>
-        ),
+        helper: <span className="text-feedback-warning-tertiary">{whoPaysMeanwhile(current)}</span>,
       };
     }
     if (current.carrier) {
       return {
         value: nameOf(current.carrier) ?? "",
-        helper: t_i18n("Since {date}. Their quota and their department carry every use.", {
-          date: intl.formatDate(new Date(current.carrier.since), { dateStyle: "medium" }),
-        }),
+        helper: t_i18n("Since {date}. Their quota and their department carry every use.", { date: startDay(current.carrier.since) }),
       };
     }
     if (scope === "fleet") {
-      return { value: t_i18n("Each agent's owner"), helper: t_i18n("Nobody chosen for this fleet: each home agent counts for its owner.") };
+      return { value: t_i18n("Nobody chosen"), helper: t_i18n("Each home agent counts for its owner, a built-in one for whoever uses it.") };
     }
     if (current.payer?.via === "fleet") return { value: nameOf(current.payer) ?? "", helper: t_i18n("Chosen on its fleet. A choice here wins over it.") };
-    if (current.payer) return { value: nameOf(current.payer) ?? "", helper: t_i18n("The owner, as nobody else is chosen.") };
+    if (current.payer) return { value: nameOf(current.payer) ?? "", helper: t_i18n("The owner, as no active person is chosen.") };
     return { value: t_i18n("Whoever uses it"), helper: t_i18n("A built-in agent has no owner: each use counts for the person behind it.") };
   }
 
-  const clear = async () => {
+  const clear = async (current: NonNullable<CostCarrierView["carrier"]>) => {
+    const person = nameOf(current) ?? t_i18n("A deleted account");
     const confirmed = await confirm({
       title: t_i18n("Stop charging this person?"),
       description:
         scope === "agent"
-          ? t_i18n("From now on, the quota and cost of {name} go back to the person chosen on its fleet, else to its owner. Past usage does not change.", { name: entityName })
-          : t_i18n("From now on, the quota and cost of each home agent of {name} go back to its owner. Past usage does not change.", { name: entityName }),
+          ? t_i18n(
+              "From now on, the quota and cost of {name} go back to the person chosen on its fleet, else to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
+              { name: entityName },
+            )
+          : t_i18n(
+              "From now on, the quota and cost of each home agent of {name} go back to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
+              { name: entityName },
+            ),
       confirmLabel: t_i18n("Stop charging"),
     });
     if (!confirmed) return;
     save.mutate(
       { kind: scope, id: entityId, person: null, since: null },
       {
-        onSuccess: () => toast({ title: t_i18n("The owner pays again"), variant: "success" }),
+        onSuccess: () => toast({ title: t_i18n("{name} is no longer charged to {person}", { name: entityName, person }), variant: "success" }),
         onError: (error) => toast({ title: t_i18n("Nothing was changed"), description: error.message, variant: "error" }),
       },
     );
@@ -96,7 +119,7 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
       id={id}
       label={t_i18n("Quota and cost charged to")}
       info={t_i18n(
-        "The person whose agentic quota and department pay for every use: chats, automations, agent accounts and calls from other agents. Example: a fleet you own for oversight, charged to the head of Finance. An agent's own choice wins over its fleet's, then the owner pays. Ownership, access and the account its runs act as do not change. Saved at once, apart from this form.",
+        "The person whose agentic quota and department pay for every use: chats, automations, agent accounts and calls from other agents. Example: a fleet you own for oversight, charged to the head of Finance. An agent's own choice wins over its fleet's, then the owner pays, or whoever uses it for a built-in agent. Ownership, access and the account its runs act as do not change. Saved at once, apart from this form.",
       )}
       helper={helper}
       error={isError ? t_i18n("Who pays could not be read. Try again later.") : undefined}
@@ -111,11 +134,18 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
           aria-invalid={isError || undefined}
           value={isLoading ? t_i18n("Loading...") : value}
         />
-        <Button type="button" variant="secondary" className="shrink-0" disabled={!view || save.isPending} onClick={() => setOpen(true)}>
+        <Button
+          ref={changeRef}
+          type="button"
+          variant="secondary"
+          className="shrink-0"
+          disabled={!view || save.isPending}
+          onClick={() => setOpen(true)}
+        >
           {t_i18n("Change")}
         </Button>
         {carrier && (
-          <Button type="button" variant="ghost" className="shrink-0" disabled={save.isPending} onClick={() => void clear()}>
+          <Button type="button" variant="ghost" className="shrink-0" disabled={save.isPending} onClick={() => void clear(carrier)}>
             {t_i18n("Clear")}
           </Button>
         )}

@@ -38,6 +38,9 @@ const DECIDED_BY = {
   groups: "Group rule",
 } as const satisfies Record<DepartmentDecider, string>;
 
+/** The people the dialog sets; `current` is the main department one person already has, empty for none or for a selection. */
+type Target = { ids: string[]; name: string | null; current: string };
+
 export function DepartmentPeopleCard({ departments }: { departments: { id: string; name: string }[] }) {
   const { t_i18n } = useFormatter();
   const [searchParams] = useSearchParams();
@@ -54,7 +57,7 @@ export function DepartmentPeopleCard({ departments }: { departments: { id: strin
   });
   const [selected, setSelected] = useState<string[]>([]);
   /** The people whose main department is being set; null = the dialog is closed. */
-  const [target, setTarget] = useState<{ ids: string[]; name: string | null } | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
 
   const columns: DataTableColumn<DepartmentPerson>[] = [
     {
@@ -135,7 +138,7 @@ export function DepartmentPeopleCard({ departments }: { departments: { id: strin
           selected,
           onChange: setSelected,
           actions: (
-            <Button variant="secondary" onClick={() => setTarget({ ids: selected, name: null })}>
+            <Button variant="secondary" onClick={() => setTarget({ ids: selected, name: null, current: "" })}>
               {t_i18n("Set main department")}
             </Button>
           ),
@@ -146,7 +149,13 @@ export function DepartmentPeopleCard({ departments }: { departments: { id: strin
               variant="ghost"
               size="icon"
               aria-label={t_i18n("Set the main department of {name}", { name: person.full_name || person.email })}
-              onClick={() => setTarget({ ids: [person.user_id], name: person.full_name || person.email })}
+              onClick={() =>
+                setTarget({
+                  ids: [person.user_id],
+                  name: person.full_name || person.email,
+                  current: person.source === "main" ? (person.department_id ?? "") : "",
+                })
+              }
             >
               <Icon name="pencil" size={16} aria-hidden />
             </Button>
@@ -180,7 +189,7 @@ function MainDepartmentDialog({
   onClose,
   onSaved,
 }: {
-  target: { ids: string[]; name: string | null };
+  target: Target;
   departments: { id: string; name: string }[];
   onClose: () => void;
   onSaved: () => void;
@@ -188,7 +197,7 @@ function MainDepartmentDialog({
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const id = useId();
-  const [choice, setChoice] = useState("");
+  const [choice, setChoice] = useState(target.current);
   const save = useSetMainDepartment();
   const submit = () =>
     save.mutate(

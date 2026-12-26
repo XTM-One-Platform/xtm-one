@@ -5,9 +5,10 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { IntlProvider } from "react-intl";
 
 import { api } from "@/lib/api";
-import { renderWithProviders } from "@/testing/providers";
+import { renderWithProviders, testQueryClient } from "@/testing/providers";
 import type { CostCarrierView } from "@/types";
 import { CostCarrierField } from "./cost-carrier-field";
 
@@ -49,17 +50,36 @@ async function pickAda() {
 }
 
 describe("CostCarrierField", () => {
+  const SINCE = "2026-12-01T09:00:00Z";
+
   it.each([
-    [{}, "Olive Owner", /The owner, as nobody else is chosen/],
-    [{ payer: { via: "fleet" as const, ...ADA } }, "Ada Lovelace", /Chosen on its fleet/],
-    [{ payer: null }, "Whoever uses it", /A built-in agent has no owner/],
-    [{ carrier: { ...ADA, since: "2026-12-01T09:00:00Z", active: true } }, "Ada Lovelace", /Since .*Their quota and their department/],
-    [{ carrier: { ...ADA, since: "2026-12-01T09:00:00Z", active: false } }, "Ada Lovelace", /deactivated: the owner pays/],
-  ])("names who pays and why (%#)", async (state, name, why) => {
+    ["agent" as const, {}, "Olive Owner", /The owner, as no active person is chosen/],
+    ["agent" as const, { payer: { via: "fleet" as const, ...ADA } }, "Ada Lovelace", /Chosen on its fleet/],
+    ["agent" as const, { payer: null }, "Whoever uses it", /A built-in agent has no owner/],
+    ["agent" as const, { carrier: { ...ADA, since: SINCE, active: true } }, "Ada Lovelace", /Since .*Their quota and their department/],
+    ["agent" as const, { carrier: { ...ADA, since: SINCE, active: false } }, "Ada Lovelace", /deactivated: the owner pays/],
+    ["agent" as const, { carrier: { ...ADA, since: SINCE, active: false }, payer: null }, "Ada Lovelace", /deactivated: whoever uses the agent pays/],
+    ["fleet" as const, {}, "Nobody chosen", "Each home agent counts for its owner, a built-in one for whoever uses it."],
+    ["fleet" as const, { carrier: { ...ADA, since: SINCE, active: false } }, "Ada Lovelace", /deactivated: until you choose someone else, each home agent/],
+  ])("names who pays and why (%s, %#)", async (scope, state, name, why) => {
     view = { ...view, ...state };
-    renderWithProviders(<CostCarrierField scope="agent" entityId="a-1" entityName="Triage" />);
+    renderWithProviders(<CostCarrierField scope={scope} entityId="a-1" entityName="Triage" />);
     await waitFor(async () => expect(await field()).toHaveValue(name));
     expect(screen.getByText(why)).toBeTruthy();
+  });
+
+  // A past day is stored as its midnight UTC; "from now" is an instant of the person's own day.
+  it.each([
+    ["2026-12-01T00:00:00+00:00", /Since Dec 1, 2026\./],
+    ["2026-12-01T02:30:00+00:00", /Since Nov 30, 2026\./],
+  ])("shows the day picked in a zone west of UTC (%s)", async (since, shown) => {
+    view = { ...view, carrier: { ...ADA, since, active: true } };
+    renderWithProviders(
+      <IntlProvider locale="en" timeZone="America/New_York" onError={() => {}}>
+        <CostCarrierField scope="agent" entityId="a-1" entityName="Triage" />
+      </IntlProvider>,
+    );
+    expect(await screen.findByText(shown)).toBeTruthy();
   });
 
   it("charges a person from now, without submitting the form around it", async () => {
@@ -76,21 +96,51 @@ describe("CostCarrierField", () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
-  it("shows why the server refused and keeps the dialog open", async () => {
+  it("shows why the server refused, once, and keeps the dialog open", async () => {
     put.mockRejectedValue(new Error("ada@example.test is deactivated and cannot carry a quota."));
-    renderWithProviders(<CostCarrierField scope="agent" entityId="a-1" entityName="Triage" />);
+    renderWithProviders(<CostCarrierField scope="agent" entityId="a-1" entityName="Triage" />, {
+      client: testQueryClient({ appMutationCache: true }),
+    });
     const dialog = await pickAda();
     fireEvent.click(dialog.getByRole("button", { name: "Charge this person" }));
     expect(await dialog.findByText(/cannot carry a quota/)).toBeTruthy();
+    expect(screen.getAllByText(/cannot carry a quota/)).toHaveLength(1);
   });
 
-  it("clears the choice after a confirmation", async () => {
-    view = { carrier: { ...ADA, since: "2026-12-01T09:00:00Z", active: true } };
-    renderWithProviders(<CostCarrierField scope="fleet" entityId="f-1" entityName="Finance Office" />);
+  async function clearChoice(scope: "agent" | "fleet", name: string) {
+    view = { ...view, carrier: { ...ADA, since: "2026-12-01T09:00:00Z", active: true } };
+    renderWithProviders(<CostCarrierField scope={scope} entityId="e-1" entityName={name} />, {
+      client: testQueryClient({ appMutationCache: true }),
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
     expect(put).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Stop charging" }));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/insights/carriers", { kind: "fleet", id: "f-1", person: null, since: null }));
+    expect(await screen.findByText(/or to whoever uses it for a built-in agent/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop charging" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/insights/carriers", { kind: scope, id: "e-1", person: null, since: null }));
+  }
+
+  it.each([
+    ["agent" as const, "Triage"],
+    ["fleet" as const, "Finance Office"],
+  ])("clears the choice made on the %s after a confirmation, says who was cleared and keeps the focus on the field", async (scope, name) => {
+    put.mockImplementation(async () => {
+      // The fleet's person pays next, not the owner.
+      view = { carrier: null, payer: { via: "fleet", user_id: "u-f", email: "fay@example.test", full_name: "Fay Finance" } };
+      return {};
+    });
+    await clearChoice(scope, name);
+    expect(await screen.findByText(`${name} is no longer charged to Ada Lovelace`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change" })).toHaveFocus());
+  });
+
+  it("says once that a refused clear changed nothing", async () => {
+    put.mockRejectedValue(new Error("Only an administrator can do this."));
+    await clearChoice("agent", "Triage");
+    expect((await screen.findAllByText(/Only an administrator/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Nothing was changed").length).toBeGreaterThan(0);
+    // The app's own error toast would say it a second time.
+    expect(screen.queryByText("Error")).toBeNull();
   });
 
   it("says a failed read in the field and offers no change", async () => {
