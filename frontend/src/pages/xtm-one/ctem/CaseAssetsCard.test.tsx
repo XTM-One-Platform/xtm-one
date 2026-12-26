@@ -228,82 +228,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
   });
 
-  it("gives an old reading its date, what saw the device since, and whether the case waits for it (#6723)", () => {
-    const at = "2026-11-10T08:00:00Z";
-    const old = { at, sources: [DEFENDER], missing_since: null, seen_since: null, holds_close: true, stale_after_days: 30 };
-    const gone = { ...old, missing_since: "2026-12-18T08:00:00Z" };
-    const seen = { source: DEFENDER, at: "2026-12-20T08:00:00Z" };
-    const lap = (name: string, reading: CtemCaseAssetRow["old_reading"]) => row(name, "old_reading", { state_at: at, old_reading: reading });
-    const day = (iso: string) => iso.slice(0, 10);
-    const by = { source: "Microsoft Defender XDR" };
-    expect(stateReason(lap("a", old), provider, day)).toEqual({ key: "Last read below the fix on {date}: the device needs a new reading", values: { date: "2026-11-10" } });
-    expect(stateReason(lap("a", gone), provider, day)).toEqual({
-      key: "Last read below the fix on {date}. {source} has not returned the device since {gone}: it needs a new reading",
-      values: { ...by, date: "2026-11-10", gone: "2026-12-18" },
-    });
-    expect(stateReason(lap("a", { ...old, seen_since: seen }), provider, day)).toEqual({
-      key: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
-      values: { date: "2026-11-10", seenBy: by.source, seen: "2026-12-20" },
-    });
-    expect(stateReason(lap("a", { ...gone, seen_since: seen }), provider, day).values).toEqual({
-      ...by,
-      date: "2026-11-10",
-      gone: "2026-12-18",
-      seenBy: by.source,
-      seen: "2026-12-20",
-    });
-
-    const released = lap("lap-gone", { ...gone, holds_close: false });
-    const closing = (rows: CtemCaseAssetRow[], holding: number, count: number) =>
-      table(rows, { closing: { counts: { old_reading: holding + count }, closable: holding === 0, old_reading: { holding, released: count, stale_after_days: 30 } } });
-    // Never settled: it is in the view the table opens on.
-    const { unmount } = draw(closing([lap("lap-old", old), released, row("ok-01", "fixed")], 1, 1));
-    expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("data-state"))).toEqual(["old_reading", "old_reading"]);
-    const badge = screen.getAllByTestId("ctem-case-asset-state")[0];
-    expect(badge.textContent).toBe("Old reading (asset state)Nov 10, 2026");
-    expect(badge.getAttribute("aria-label")).toBe("Old reading (asset state): Last read below the fix on Nov 10, 2026: the device needs a new reading");
-    const line = () => screen.getByTestId("ctem-case-asset-closing");
-    expect(line().getAttribute("data-closable")).toBe("false");
-    expect(line().textContent).toContain("No device is left to fix, but 1 device was last read below the fix and needs a new reading: a person decides.");
-    expect(line().textContent).toContain("1 device last read below the fix does not hold the close: its source no longer returns it, only the inventory names it and no source has seen it for over 30 days.");
-    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Read those devices again/);
-    unmount();
-    draw(closing([released, row("ok-01", "fixed")], 0, 1));
-    expect(line().getAttribute("data-closable")).toBe("true");
-    expect(line().textContent).toContain("Every other device is fixed, not affected or accepted: the case closes at its next check.");
-    expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
-  });
-
-  it("tells apart two old readings their source stopped returning the same day, in the tooltip and the panel (#6723)", async () => {
-    const gone = {
-      at: "2026-11-10T08:00:00Z",
-      sources: [DEFENDER],
-      missing_since: "2026-12-18T08:00:00Z",
-      seen_since: null,
-      stale_after_days: 30,
-    };
-    const lap = (name: string, holds_close: boolean) => row(name, "old_reading", { state_at: gone.at, old_reading: { ...gone, holds_close } });
-    draw(table([lap("lap-a", true), lap("lap-b", false)]));
-    const mark = "Last read below the fix on Nov 10, 2026. Microsoft Defender XDR has not returned the device since Dec 18, 2026";
-    const held = `${mark}: it needs a new reading`;
-    const released = `${mark}, only the inventory names it and no source has seen it for over 30 days: the case does not wait for it`;
-    const badges = screen.getAllByTestId("ctem-case-asset-state");
-    expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual([held, released].map((text) => `Old reading (asset state): ${text}`));
-    fireEvent.click(badges[1]);
-    const panel = await screen.findByTestId("ctem-case-asset-drawer-reason");
-    expect(panel.textContent).toContain(released);
-  });
-
-  it("writes the counts of the closing line compact from 1,000, exact in the tooltip (#6723)", async () => {
-    const old_reading = { holding: 1350, released: 12500, stale_after_days: 30 };
-    draw(table([row("a", "exposed")], { closing: { counts: { exposed: 1, old_reading: 13850 }, closable: false, old_reading } }));
-    const line = screen.getByTestId("ctem-case-asset-closing");
-    expect(line.textContent).toContain("1.4K devices were last read below the fix and need a new reading");
-    expect(line.textContent).toContain("12.5K devices last read below the fix do not hold the close: their source no longer returns them");
-    fireEvent.focus(within(line).getByLabelText("Exact numbers"));
-    expect((await screen.findAllByText(/1,350 devices were last read .* 12,500 devices last read .* over 30 days\./)).length).toBeGreaterThan(0);
-  });
-
   it("says the source has not assessed the new record of a device it enrolled again", () => {
     const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
     const mac = row("mac-01", "not_proven", { sources: [old] });
@@ -476,7 +400,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       ],
       { ids_only: { count: 1, providers: [DEFENDER] } },
     );
-    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, notProven: 0, oldReading: 0, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
+    expect(closingCounts(t)).toEqual({ below: 1, bySource: 2, notProven: 0, fixUnknown: 1, noData: 2, fix: "24.22.1", rows: 6 });
     draw(t);
     const closing = screen.getByTestId("ctem-case-asset-closing");
     expect(closing.getAttribute("data-closable")).toBe("false");
@@ -519,9 +443,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     );
   });
 
+  it("names the product a row rests on when the device runs several (#6757)", () => {
+    const below = row("a", "exposed", { sources: [], version_status: "below_fixed", below_fix: ["Editor 1.4"] });
+    expect(stateReason(below, String)).toEqual({ key: "Runs {versions}, below the fix", values: { versions: "Editor 1.4" } });
+    expect(stateReason({ ...below, below_fix: [] }, String)).toEqual({ key: "Runs a version below the fix" });
+    const unknown = row("b", "fix_unknown", { affected_no_fix: ["Acme Agent 1.0"], missing_fix_lines: [] });
+    expect(stateReason(unknown, String)).toEqual({
+      key: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
+      values: { count: 1, versions: "Acme Agent 1.0" },
+    });
+    // Both missing fixes are named: recording one of them does not settle the device.
+    expect(stateReason({ ...unknown, missing_fix_lines: ["10.0.28000"] }, String)).toEqual({
+      key: "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
+      values: { count: 1, lines: "10.0.28000", versions: "Acme Agent 1.0" },
+    });
+  });
+
   it.each([
-    [1, "1 other device stays without a known fix."],
-    [2, "2 other devices stay without a known fix."],
+    [1, "Once recorded, 1 device still has no known fix."],
+    [2, "Once recorded, 2 devices still have no known fix."],
   ])("says when the fix it names leaves %i Fix unknown device out (#6721)", (left, said) => {
     const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     const win = row("win-01", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] });
@@ -531,7 +471,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(decision()).toBe(`Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. ${said}`);
     unmount();
     draw(table([win], { closing: { ...closing, fix_unknown_without_line: 0 } }));
-    expect(decision()).not.toContain("without a known fix");
+    expect(decision()).not.toContain("no known fix");
   });
 
   it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {
@@ -680,7 +620,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     });
 
     it("keeps every state that still needs work in view, a state it does not know included", () => {
-      const open = ["exposed", "not_proven", "old_reading", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
+      const open = ["exposed", "not_proven", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
       const settled = ["accepted", "fixed", "not_exposed", "not_affected"] as const;
       const view = assetRowsView(table([...open, ...settled].map((s) => row(s, s))), ASK);
       expect(view.rows.map((r) => r.state)).toEqual([...open]);

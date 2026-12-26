@@ -82,6 +82,21 @@ FIX_NOT_KNOWN_FOR_LINE = "fix not known for this release line"
 #: Said on every answer: an asset running several versions is counted in each of their rows.
 VERSION_ROWS_NOTE = "version rows may sum above asset_count: an asset running several versions is counted in each row"
 _RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2, "not_affected": 3}
+
+
+def _decides(status: str | None, held: str | None, *, defers: bool, held_defers: bool) -> bool:
+    """Whether one more product's *status* replaces the one *held* on the device: the worst wins (pure).
+
+    #6757: a product with no known fix (*defers*, ``ctem_case_gate_products``) never replaces the verdict of another
+    product, and any other product replaces its own.
+    """
+    if status not in _RANK:
+        return False
+    if held is None or defers is not held_defers:
+        return held is None or held_defers
+    return _RANK[status] < _RANK[held]
+
+
 #: The status of a version outside every vulnerable range its case's advisories name (#4360).
 NOT_AFFECTED = "not_affected"
 #: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``), the
@@ -679,11 +694,10 @@ def os_rows(
 ) -> list[dict[str, Any]]:
     """Software-like rows of the case's OS from the assets' ``os_version`` (pure, #1430).
 
-    *assets* hold ``asset_id``, ``name``, ``os_version``, ``source`` (the source of the
-    asset's OS field) and ``seen_at`` (#6723: when the record that gave the build last saw the device).
-    An asset in *skip* (already counted by a software row of the product) is left out, so one asset never runs
-    the OS twice. #6694: a label naming a macOS release line (``macOS 26``) takes the assets of that line, and
-    those whose version cannot be read.
+    *assets* hold ``asset_id``, ``name``, ``os_version`` and ``source`` (the source of the
+    asset's OS field). An asset in *skip* (already counted by a software row of the
+    product) is left out, so one asset never runs the OS twice. #6694: a label naming a macOS release line
+    (``macOS 26``) takes the assets of that line, and those whose version cannot be read.
     """
     skipped = {str(a) for a in skip}
     named_line = fixed_versions.macos_named_line(product_label)
@@ -695,9 +709,6 @@ def os_rows(
         if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
-        build = str(asset.get("os_version") or "").strip()
-        # #6723: the date of the build; a device whose build is not read has no reading to date.
-        dated = {"last_seen": asset["seen_at"]} if build and asset.get("seen_at") else {}
         rows.append(
             {
                 "name": asset.get("name"),
@@ -706,10 +717,9 @@ def os_rows(
                 "asset_ids": [asset_id],
                 "vendor": "",
                 "product": product_label,
-                "version": build or UNKNOWN,
+                "version": str(asset.get("os_version") or "").strip() or UNKNOWN,
                 "platform": _platform(asset.get("os_family")) or os_family_of(product_label),
                 "sources": [source] if source else [],
-                **dated,
             }
         )
     return rows
@@ -1340,7 +1350,8 @@ def merge_product_answers(
     *answers* hold ``(product, fixed version, answer)``, each answer read ``with_devices``
     against its product's own fix. An asset running several of the products counts once,
     with the worst status of them (below the fix, then not comparable, then fixed), so the
-    totals add up to ``asset_count`` as :func:`running_versions` counts them. ``None`` when
+    totals add up to ``asset_count`` as :func:`running_versions` counts them. #6757: a product that defers
+    (:func:`_decides`) counts only on an asset no other product is read on. ``None`` when
     no product could be read; an inventory that answers with no asset running any of them is
     ``{"devices": {}}`` with *with_devices*, else ``None``.
 
@@ -1354,6 +1365,8 @@ def merge_product_answers(
     devices: dict[str, dict[str, Any]] = {}
     rows: list[dict[str, Any]] = []
     elsewhere: set[str] = set()
+    #: The assets only products that defer are read on.
+    deferred: set[str] = set()
     for product, fixed, read_one in collected:
         if read_one is None:
             continue
@@ -1375,9 +1388,10 @@ def merge_product_answers(
                 [*entry["also_reported"], *(f"{shown} {v}" for v in device.get("also_reported") or ())]
             )
             entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
-            status = device.get("status")
-            if status in _RANK and (entry["status"] is None or _RANK[status] < _RANK[entry["status"]]):
+            status, defers = device.get("status"), bool(device.get("defers"))
+            if _decides(status, entry["status"], defers=defers, held_defers=str(asset) in deferred):
                 entry["status"] = status
+                (deferred.add if defers else deferred.discard)(str(asset))
         # A product fixed per release line (#3954): each row already names the fix of its own line.
         rows += [
             {**row, "product": shown, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
@@ -3292,6 +3306,8 @@ def _fold_product_states(
     for name, state in states.items():
         seen = state["seen"]
         shown.setdefault(name, state["shown"])
+        defers = bool(seen.get("defers"))
+        beside = defers and name in merged and not merged[name].get("defers")
         read_at = (state["reading"] or {}).get("synced_at")
         if name in merged:
             before = merged[name].get("products_read_at")
@@ -3309,27 +3325,34 @@ def _fold_product_states(
         )
         entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
         # #6661: every product was read at this time or later; ``None`` while one reading is undated.
-        entry["products_read_at"] = read_at
-        reading = state["reading"]
+        # #6757: a product that defers to one already read on the device dates nothing: its reading proves no fix.
+        if not beside:
+            entry["products_read_at"] = read_at
+        reading = None if beside else state["reading"]
         if reading and (
             entry.get("version_reading") is None or reading["synced_at"] > entry["version_reading"]["synced_at"]
         ):
             entry["version_reading"] = reading
         # #4331: the readings the newest one won over, so the row names the disagreement.
-        if state.get("older"):
+        if state.get("older") and not beside:
             entry["older_readings"] = sorted(
                 [*entry.get("older_readings", []), *state["older"]],
                 key=lambda r: r["synced_at"],
                 reverse=True,
             )[:3]
         status = seen.get("status")
-        if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
-            entry["status"] = status
+        if _decides(status, entry.get("status"), defers=defers, held_defers=bool(entry.get("defers"))):
+            entry.pop("status_reason", None)
+            entry["status"], entry["defers"] = status, defers
             # #6720: the older copy that decides, named by its product.
             copy = seen.get("second_copy")
             entry["second_copy"] = {**copy, "product": named_as} if copy else None
-        if seen.get("status_reason") and entry.get("status") == status:
+        if seen.get("status_reason") and entry.get("status") == status and (not defers or entry["defers"]):
             entry["status_reason"] = seen["status_reason"]
+        if seen.get("affected_no_fix"):
+            # #6757: the product that keeps the device off the fix, named with its versions.
+            named = (f"{named_as} {v}" for v in seen.get("versions") or ())
+            entry["affected_no_fix"] = list(dict.fromkeys([*entry.get("affected_no_fix", []), *named]))
 
 
 def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -3356,8 +3379,6 @@ def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[s
             "status": "not_comparable",
             "status_reason": FIX_NOT_KNOWN_FOR_LINE,
         }
-        if build != UNKNOWN and (read_at := _seen_at(asset.get("seen_at"))):
-            out[name]["version_reading"] = {"sources": [source] if source else [], "synced_at": read_at}
     return out
 
 
@@ -4388,22 +4409,6 @@ async def _read_platforms(
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
-def build_record() -> ColumnElement[bool]:
-    """The source record that gave an asset its OS build, joined to the asset (#6723): the build's date is its last contact.
-
-    An asset can hold two records of one source (a computer enrolled again): the field names its record by source
-    and external id, so the date is never the other record's.
-    """
-    from app.models.organization_asset import OrganizationAssetSource as Src
-
-    field = OrganizationAsset.fields["os_version"]
-    return and_(
-        Src.asset_id == OrganizationAsset.id,
-        Src.source == field["source"].astext,
-        Src.external_id == func.left(field["external_id"].astext, 200),
-    )
-
-
 async def _read_os_assets(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -4411,9 +4416,7 @@ async def _read_os_assets(
     names: list[str] | None = None,
     asset_ids: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """The assets whose ``os_family`` is *family*, with their ``os_version``, its source and its date (one read)."""
-    from app.models.organization_asset import OrganizationAssetSource
-
+    """The assets whose ``os_family`` is *family*, with their ``os_version`` and its source (one read)."""
     asset = OrganizationAsset
     fields = asset.fields
     where = [asset.organization_id == organization_id, fields["os_family"]["value"].astext == family]
@@ -4426,21 +4429,11 @@ async def _read_os_assets(
             fields["os_version"]["value"].astext,
             func.coalesce(fields["os_version"]["source"].astext, fields["os_family"]["source"].astext),
             asset.name,
-            OrganizationAssetSource.last_seen_at,
-        )
-        .outerjoin(OrganizationAssetSource, build_record())
-        .where(*where)
+        ).where(*where)
     )
     return [
-        {
-            "asset_id": asset_id,
-            "name": name,
-            "os_version": version,
-            "source": source,
-            "display": display,
-            "seen_at": seen_at,
-        }
-        for asset_id, name, version, source, display, seen_at in result.all()
+        {"asset_id": asset_id, "name": name, "os_version": version, "source": source, "display": display}
+        for asset_id, name, version, source, display in result.all()
     ]
 
 

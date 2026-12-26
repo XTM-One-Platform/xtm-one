@@ -24,7 +24,6 @@ import type { HotTone } from "@/components/ui/tone-badge";
 export const ROW_STATE_LABEL = {
   exposed: "Exposed (asset state)",
   not_proven: "Fix not proven (asset state)",
-  old_reading: "Old reading (asset state)",
   fix_unknown: "Fix unknown (asset state)",
   to_check: "To check (asset state)",
   no_data: "No data (asset state)",
@@ -39,21 +38,19 @@ export const ROW_STATE_LABEL = {
 export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = {
   exposed: 0,
   not_proven: 1,
-  old_reading: 2,
-  fix_unknown: 3,
-  to_check: 4,
-  no_data: 5,
-  mitigated: 6,
-  accepted: 7,
-  fixed: 8,
-  not_exposed: 9,
-  not_affected: 10,
+  fix_unknown: 2,
+  to_check: 3,
+  no_data: 4,
+  mitigated: 5,
+  accepted: 6,
+  fixed: 7,
+  not_exposed: 8,
+  not_affected: 9,
 };
 
 export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
   exposed: "orange",
   not_proven: "yellow",
-  old_reading: "yellow",
   fix_unknown: "yellow",
   to_check: "yellow",
   no_data: "neutral",
@@ -242,12 +239,7 @@ export const STATE_REASON = {
   undatedFixed: "{source} read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
   undatedFixedAnon: "A retest read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
   belowFix: "Runs a version below the fix",
-  oldReading: "Last read below the fix on {date}: the device needs a new reading",
-  oldReadingSeen: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
-  oldReadingGone: "Last read below the fix on {date}. {source} has not returned the device since {gone}: it needs a new reading",
-  oldReadingAside:
-    "Last read below the fix on {date}. {source} has not returned the device since {gone}, only the inventory names it and no source has seen it for over {days, plural, one {# day} other {# days}}: the case does not wait for it",
-  oldReadingGoneSeen: "Last read below the fix on {date}. {source} has not returned the device since {gone}, but {seenBy} saw it on {seen}: it needs a new reading",
+  belowFixOf: "Runs {versions}, below the fix",
   copyBelowFix: "Also has {copy}, below the fix",
   copyBelowFixIn: "Also has {copy} (in {place}), below the fix",
   copyNoFix: "Also has {copy}, no fix known for its release line",
@@ -260,6 +252,9 @@ export const STATE_REASON = {
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
+  noProductFix: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
+  noLineAndProductFix:
+    "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -333,7 +328,8 @@ export function stateReason(
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
-      return { key: STATE_REASON.belowFix };
+      // The reading below its own fix is named when the device runs other products at theirs (#6757).
+      return row.below_fix?.length ? { key: STATE_REASON.belowFixOf, values: { versions: list(row.below_fix) } } : { key: STATE_REASON.belowFix };
     case "not_proven": {
       const undated = row.validated;
       if (undated?.unsettled_by?.length) {
@@ -351,20 +347,6 @@ export function stateReason(
       if (silent) return { key: held?.product ? STATE_REASON.notProvenOtherSilent : STATE_REASON.notProvenSilent, values: { ...by, date: date(silent) } };
       return { key: held?.product ? STATE_REASON.notProvenOther : STATE_REASON.notProven, values: by };
     }
-    // The reading is no proof of a fix, and no longer a current exposure (#6723): the sentence gives its date, and says
-    // whether the case waits for the device.
-    case "old_reading": {
-      const old = row.old_reading;
-      if (!old) return { key: STATE_REASON.belowFix };
-      const values: Record<string, string | number> = { date: date(old.at) };
-      const seen = old.seen_since;
-      if (seen) Object.assign(values, { seenBy: source(seen.source), seen: date(seen.at) });
-      // A record with no known source cannot be marked: its sentence keeps to the date.
-      if (!old.missing_since || !old.sources[0]) return { key: seen ? STATE_REASON.oldReadingSeen : STATE_REASON.oldReading, values };
-      Object.assign(values, { source: source(old.sources[0]), gone: date(old.missing_since) });
-      if (!old.holds_close) return { key: STATE_REASON.oldReadingAside, values: { ...values, days: old.stale_after_days } };
-      return { key: seen ? STATE_REASON.oldReadingGoneSeen : STATE_REASON.oldReadingGone, values };
-    }
     case "fixed":
       if (retest?.status === "fixed")
         return retestBy
@@ -380,7 +362,13 @@ export function stateReason(
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
-      return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
+      const affected = row.affected_no_fix ?? [];
+      if (lines.length > 0 && affected.length > 0)
+        return { key: STATE_REASON.noLineAndProductFix, values: { count: lines.length, lines: list(lines), versions: list(affected) } };
+      if (lines.length > 0) return { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } };
+      return affected.length > 0
+        ? { key: STATE_REASON.noProductFix, values: { count: affected.length, versions: list(affected) } }
+        : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
@@ -431,12 +419,12 @@ export function shortReason(row: CtemCaseAssetRow): string | null {
  * (`ctem_case_asset_table._check_parts`); the counts are the server's. @i18n-keys
  */
 export const CHECK_CONDITION = {
-  checked: "{count, plural, one {a new check no longer finds the exposure on {shown} device} other {a new check no longer finds the exposure on {shown} devices}}",
-  tested: "{count, plural, one {a new test passes on {shown} device} other {a new test passes on {shown} devices}}",
+  checked: "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}",
+  tested: "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}",
   unnamed:
-    "{count, plural, one {a new check clears {shown} device (the last one failed without naming which is exposed)} other {a new check clears {shown} devices (the last one failed without naming which is exposed)}}",
-  to_check: "{count, plural, one {a check clears {shown} device still to check} other {a check clears {shown} devices still to check}}",
-  mitigated: "{count, plural, one {the permanent fix is proven on {shown} device, only mitigated today} other {the permanent fix is proven on {shown} devices, only mitigated today}}",
+    "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}",
+  to_check: "{count, plural, one {a check clears # device still to check} other {a check clears # devices still to check}}",
+  mitigated: "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}",
 } as const satisfies Record<Exclude<keyof CtemCaseAssetClosingChecks, "closed" | "unproven">, string>;
 
 /** What closes the case, counted from its rows (#6338), the counts the closing line writes. */
@@ -447,8 +435,6 @@ export interface ClosingCounts {
   bySource: number;
   /** Rows with no proof of a fix: a source stopped listing them (#6632), or no date orders a retest and the inventory (#6749). */
   notProven: number;
-  /** Rows last read below the fix on an old reading that still hold the close (#6723). */
-  oldReading: number;
   fixUnknown: number;
   /** Rows with no data, plus the devices named by an id only. */
   noData: number;
@@ -461,7 +447,6 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
   let below = 0;
   let bySource = 0;
   let notProven = 0;
-  let oldReading = 0;
   let fixUnknown = 0;
   let noData = table.ids_only?.count ?? 0;
   const fixes = new Set<string>();
@@ -476,11 +461,10 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
         if (row.fixed_version) fixes.add(row.fixed_version);
       }
     } else if (row.state === "not_proven") notProven += 1;
-    else if (row.state === "old_reading") oldReading += row.old_reading?.holds_close === false ? 0 : 1;
     else if (row.state === "fix_unknown") fixUnknown += 1;
     else if (row.state === "no_data") noData += 1;
   }
-  return { below, bySource, notProven, oldReading, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
+  return { below, bySource, notProven, fixUnknown, noData, fix: fixes.size === 1 ? [...fixes][0] : null, rows: table.rows.length };
 }
 
 /**
