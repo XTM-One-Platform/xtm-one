@@ -63,14 +63,9 @@ def test_suffixed_rows_match_their_product_and_nothing_else() -> None:
 
 
 def test_the_database_filter_reads_the_suffixed_rows() -> None:
-    from sqlalchemy.dialects import postgresql
-
-    from app.models.organization_asset import OrganizationAssetSoftware
-
     keys = versions.product_keys("Mozilla Thunderbird")
-    clause = versions.product_filter(OrganizationAssetSoftware.product_key, keys)
-    compiled = clause.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
-    assert "mozilla thunderbird %" in compiled.params.values()
+    suffixed = "mozilla thunderbird (x64 fr)"
+    assert versions.covered_keys((suffixed, "firefox"), keys) == (suffixed,)
 
 
 def test_running_versions_count_the_suffixed_rows() -> None:

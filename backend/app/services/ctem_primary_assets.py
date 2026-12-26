@@ -140,6 +140,23 @@ def decision_assets(decision: Any) -> list[str]:
     )
 
 
+def decision_assets_cut(decision: Any) -> bool:
+    """Whether a gate decision proved its reach on more links than it kept (pure, #6705).
+
+    A record keeps the first links (``ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT``) and counts them all in
+    ``primary_assets_total``. It does not say how many of the others are proven: they may be as soon as one
+    kept link is, and :func:`decision_assets` then lists only a part of the assets. A record whose kept links
+    are all inferred gives the case no asset by its links, so none is missing from what it lists.
+    """
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    if not isinstance(reconcile, dict):
+        return False
+    kept, total = reconcile.get("primary_assets"), reconcile.get("primary_assets_total")
+    if not isinstance(kept, list) or not isinstance(total, int):
+        return False
+    return total > len(kept) and any(proven_hop(hop) for hop in kept)
+
+
 #: #6306: an opaque device identifier (a UUID, braces allowed, or a 32 or 40 hex digit machine id): it names a
 #: device to the source that sent it, never a host a reader can recognise.
 _OPAQUE_ID = re.compile(

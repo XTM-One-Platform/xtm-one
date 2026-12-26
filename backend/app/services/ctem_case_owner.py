@@ -265,12 +265,8 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
     return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
 
 
-def asset_names(signal: Any) -> list[str]:
-    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure).
-
-    A subject that is an OpenAEV reference is the host it stands for (#6699): the assets the gate decision
-    matched, else the one its evidence names.
-    """
+def _every_asset_name(signal: Any) -> list[str]:
+    """:func:`asset_names` before its bound (pure)."""
     from app.services.ctem_object_references import object_reference, subject_assets
     from app.services.ctem_primary_assets import decision_assets
 
@@ -280,8 +276,16 @@ def asset_names(signal: Any) -> list[str]:
     if kind == "asset" and object_reference(ref):
         names.extend(decision_assets(decision))
     names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_reference(n))
-    keys = [_key(n) for n in names]
-    return list(dict.fromkeys(k for k in keys if k))[:MAX_ASSETS]
+    return list(dict.fromkeys(k for k in map(_key, names) if k))
+
+
+def asset_names(signal: Any) -> list[str]:
+    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure).
+
+    A subject that is an OpenAEV reference is the host it stands for (#6699): the assets the gate decision
+    matched, else the one its evidence names.
+    """
+    return _every_asset_name(signal)[:MAX_ASSETS]
 
 
 def case_signal_asset_names(signal: Any) -> list[str]:
@@ -298,6 +302,21 @@ def case_signal_asset_names(signal: Any) -> list[str]:
     matched = decision_assets(decision if isinstance(decision, dict) else {})
     names = [*asset_names(signal), *(_key(n) for n in matched)]
     return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
+
+
+def case_signal_assets_cut(signal: Any) -> bool:
+    """Whether a signal reaches more assets than :func:`case_signal_asset_names` lists (pure, #6705).
+
+    Past :data:`MAX_ASSETS`, or when its gate decision kept only the first of its proven links
+    (:func:`~app.services.ctem_primary_assets.decision_assets_cut`): such a list never proves a case fixed.
+    """
+    from app.services.ctem_primary_assets import decision_assets, decision_assets_cut
+
+    decision = getattr(signal, "decision", None)
+    if decision_assets_cut(decision):
+        return True
+    matched = {_key(n) for n in decision_assets(decision)}
+    return len({*_every_asset_name(signal), *matched}) > MAX_ASSETS
 
 
 def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
