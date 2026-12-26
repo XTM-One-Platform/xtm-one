@@ -442,7 +442,7 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
     source. A host the inventory does not know, or a name several devices share, keeps the gap (never a
     refusal or a close on a doubt); a source fresher than the sensor past the tolerance keeps it too.
     """
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import edr_sources
     from app.services.inventory.rows import name_key
 
     host_key = name_key(host)
@@ -452,7 +452,8 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
     dated = _device_reported(_other_sources(coverage, [host_key, *assets], ()))
     if not dated:
         return Verdict(True, NO_RULE)
-    edr = [(at, name) for name, at in dated.items() if name in EDR_SOURCES]
+    sensors = edr_sources()
+    edr = [(at, name) for name, at in dated.items() if name in sensors]
     seen, source = max(edr) if edr else max((at, name) for name, at in dated.items())
     # Every device-reported source, the sensor's own included: the freshest of them dates the silence.
     offline = silent_everywhere(
@@ -503,16 +504,16 @@ def _edr_only_stale(
 ) -> Verdict | None:
     """#6397 (pure): ``handed_to_stale`` for a sensor silent past the threshold (*seen* before *limit*) when no
     source of the device other than its EDR records is dated, else ``None`` (the #4803 rule decided)."""
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import edr_sources
 
-    if _other_sources(coverage, [device], EDR_SOURCES):
+    if _other_sources(coverage, [device], edr_sources()):
         return None
     days = max(0, (limit + timedelta(days=stale_days) - seen).days)
     tail = f"; signal {signal.id}" if getattr(signal, "id", None) else ""
     return Verdict(
         False,
         HANDED_TO_STALE,
-        f"device {device}: sensor {_sensor_source(coverage, [device], EDR_SOURCES, 'EDR')} last seen "
+        f"device {device}: sensor {_sensor_source(coverage, [device], edr_sources(), 'EDR')} last seen "
         f"{seen.isoformat()} ({days} days), past the {stale_days}-day threshold, and no other source dates the "
         f"device: the device is offline, the stale-asset path owns it{tail}",
     )
@@ -542,17 +543,17 @@ def _offline_sensor(
 ) -> Verdict | None:
     """The staleness verdict of a device whose own sensor stopped at *seen*, before *limit*, else ``None``."""
     # #4803: a sensor silent with every other source of the device is a staleness question.
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import edr_sources
 
     offline = silent_everywhere(
         seen,
-        _other_sources(coverage, [device], EDR_SOURCES),
+        _other_sources(coverage, [device], edr_sources()),
         now=limit + timedelta(days=stale_days),
         alive=coverage.source_alive,
         stale_days=stale_days,
         subject=f"device {device}",
         signal_id=getattr(signal, "id", None),
-        sensor_source=_sensor_source(coverage, [device], EDR_SOURCES, "EDR"),
+        sensor_source=_sensor_source(coverage, [device], edr_sources(), "EDR"),
     )
     if offline is None and device in coverage.device_seen:
         # #6397: the EDR record is the device's only dated source and it is past the threshold:
@@ -727,16 +728,17 @@ def _decide_by_executor(
         )
     # #4803: the executor's EDR record silent with every other source of the device: not a coverage gap. The
     # EDR sighting is the host-name one, else the one of the device's canonical asset (a name that differs).
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import edr_sources
 
     device_keys = list(keys)
     if record is not None:
         device_keys.extend(_record_keys(record, host))
-    exclude: tuple[str, ...] = tuple(EDR_SOURCES)
-    sensor_source = _sensor_source(coverage, device_keys, EDR_SOURCES, "EDR")
+    sensors = edr_sources()
+    exclude: tuple[str, ...] = sensors
+    sensor_source = _sensor_source(coverage, device_keys, sensors, "EDR")
     if seen is None:
         edr = _other_sources(coverage, device_keys, ())
-        dated = [at for name, at in edr.items() if name in EDR_SOURCES]
+        dated = [at for name, at in edr.items() if name in sensors]
         seen = max(dated) if dated else None
     if seen is None:
         # #4803 reopen: no EDR record of the device in the inventory (the executor is read live, not synced):
@@ -1227,9 +1229,10 @@ async def _joined_assets(
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem_sensor_coverage import EDR_SOURCES, latest_activity, sensor_activity
+    from app.services.ctem_sensor_coverage import edr_sources, latest_activity, sensor_activity
     from app.services.inventory.rows import name_key
 
+    sensors = edr_sources()
     devices: set[str] = set()
     silenceable: set[str] = set()
     #: #6627: the record each asset-keyed gap was raised on, to find the device again when its asset joined another.
@@ -1269,7 +1272,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 )
             )
             for rid, asset_id, source, check_in, fields in rows.all():
-                if str(source or "").lower() in EDR_SOURCES:
+                if str(source or "").lower() in sensors:
                     # #5617: the sensor's activity, never a silent sensor's check-in.
                     sensor_seen[f"record:{rid}"] = sensor_activity(fields, check_in)[0]
                     if asset_id:
@@ -1285,7 +1288,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 select(Rec.asset_id, Rec.fields, Rec.last_seen_at).where(
                     Rec.organization_id == organization_id,
                     Rec.asset_id.in_(list(asset_ids)),
-                    func.lower(Rec.source).in_(EDR_SOURCES),
+                    func.lower(Rec.source).in_(sensors),
                 )
             )
             # #5617: the latest sensor activity of the asset's EDR records, never a silent sensor's check-in.
@@ -1581,7 +1584,7 @@ async def _edr_by_host(
 ) -> dict[str, datetime | None]:
     """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.ctem_sensor_coverage import edr_sources
     from app.services.inventory.rows import name_key
 
     keys = set(hosts)
@@ -1597,7 +1600,7 @@ async def _edr_by_host(
         .where(
             Rec.organization_id == organization_id,
             Rec.name_key.in_(sorted(keys)),
-            func.lower(Rec.source).in_(EDR_SOURCES),
+            func.lower(Rec.source).in_(edr_sources()),
         )
         .group_by(Rec.name_key)
     )
