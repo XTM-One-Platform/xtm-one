@@ -52,6 +52,17 @@ async def test_a_list_past_the_bound_states_nothing(monkeypatch: pytest.MonkeyPa
     assert await _read() == ()
 
 
+async def test_several_flaws_state_ranges_only_when_each_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = _page(("OpenSSL 3.0.0", "<3.0.21"), ("OpenSSL 3.4.0", "<3.4.6"))
+    edges = page["stixCoreRelationships"]["edges"]
+    for edge, target in zip(edges, ("v1", "v2"), strict=True):
+        edge["node"]["to"] = {"id": target}
+    _answers(monkeypatch, (page, None), (page, None))
+    read = software.read_cve_ranges
+    assert len(await read(None, "https://octi.example", {}, ["v1", "v2"]) or ()) == 2  # type: ignore[arg-type]
+    assert await read(None, "https://octi.example", {}, ["v1", "v3"]) == ()  # type: ignore[arg-type]
+
+
 def test_a_cut_evidence_list_states_nothing() -> None:
     evidence: dict[str, Any] = {"software_versions": ["macOS 0 (<27.2)"]}
     assert gate.evidence_ranges(evidence) == [("macOS 0", "<27.2")]

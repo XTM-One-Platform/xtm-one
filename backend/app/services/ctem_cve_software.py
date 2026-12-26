@@ -113,7 +113,7 @@ _OCTI_CVE_RANGES = """
 query CtemGateCveRanges($to: [String], $first: Int, $after: ID) {
   stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first, after: $after) {
     pageInfo { hasNextPage endCursor }
-    edges { node { from { ... on Software { name version } } } }
+    edges { node { from { ... on Software { name version } } to { ... on Vulnerability { id } } } }
   }
 }
 """
@@ -850,7 +850,9 @@ def _relations(data: Any) -> list[dict[str, Any]]:
 type Pairs = tuple[tuple[str, str], ...]
 #: What :func:`read_cve_fixes` answers: the versions, their source, the products they are of when a Software names
 #: them and (#6750) the affected ranges stated, as ``(Software name, version)``, when there are any.
-type CveFixes = tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, Pairs] | tuple[tuple[str, ...], str, Pairs, Pairs]
+type CveFixes = (
+    tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, Pairs] | tuple[tuple[str, ...], str, Pairs, Pairs]
+)
 
 
 def affected_ranges(relations: list[dict[str, Any]]) -> Pairs:
@@ -867,12 +869,20 @@ def affected_ranges(relations: list[dict[str, Any]]) -> Pairs:
     return tuple(out)
 
 
+def _each_states_one(relations: list[dict[str, Any]], ids: list[str]) -> bool:
+    per_id: dict[str, list[dict[str, Any]]] = {}
+    for rel in relations:
+        per_id.setdefault(str(((rel or {}).get("to") or {}).get("id") or ""), []).append(rel)
+    return all(affected_ranges(per_id.get(i, [])) for i in ids)
+
+
 async def read_cve_ranges(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
 ) -> Pairs | None:
     """#6750: :func:`affected_ranges` of the vulnerabilities *ids*, every page read; ``None`` when OpenCTI fails.
 
-    A list cut at :data:`BULK_PAGED_RELATIONS_MAX` proves nothing, so it states no range: ``()``.
+    A list cut at :data:`BULK_PAGED_RELATIONS_MAX` proves nothing, so it states no range: ``()``. Neither do several
+    vulnerabilities when one of them states none: a version past the others may be affected by that one.
     """
     from app.integrations.providers.opencti._common import _graphql
 
@@ -887,7 +897,7 @@ async def read_cve_ranges(
         info = ((data or {}).get("stixCoreRelationships") or {}).get("pageInfo") or {}
         after = info.get("endCursor") if info.get("hasNextPage") else None
         if not after or after == variables.get("after"):
-            return affected_ranges(relations)
+            return affected_ranges(relations) if len(ids) < 2 or _each_states_one(relations, ids) else ()
         if len(relations) >= BULK_PAGED_RELATIONS_MAX:
             logger.warning("CTEM scope gate: more than %d affected Software, no range is read", len(relations))
             return ()
