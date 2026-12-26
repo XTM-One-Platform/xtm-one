@@ -2553,13 +2553,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_cases_store as store
 
                 case = shown[0]
+                named_ports = rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
                 mismatch = ""
                 if result in rules.PASSING_RESULTS and case.remediation_kind == rescan.CLOSE_EXPOSURE:
                     # #4623: a check that never read the exposed port's protocol proves nothing about it.
                     mismatch = rescan.protocol_mismatch(
                         await rescan.case_ports(db, case),
-                        rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
-                        or None,
+                        named_ports or None,
                     )
                     if mismatch:
                         conclusive = False
@@ -2580,6 +2580,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note=composed["note"] or None,
                     not_tested=untested or None,
                     protocol_mismatch=mismatch or None,
+                    # #6700: the one port a failed check read is the one it read open; of several, not said which.
+                    open_ports=sorted(named_ports) if result == "failed" and len(named_ports) == 1 else None,
                     partial_scenario=(
                         {
                             "played": partial["played"],

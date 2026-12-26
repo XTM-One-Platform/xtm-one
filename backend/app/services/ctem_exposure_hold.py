@@ -23,14 +23,14 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy import and_, cast, func, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.json_sql import when_json_parseable
@@ -114,6 +114,11 @@ def _settled() -> Any:
     return and_(CtemSignal.state == "discarded", _reason(NO_OPEN_PORT_CODE))
 
 
+def label_without_ports(label: str) -> str:
+    """The label of a listed asset before :func:`_write_ports` named its ports in it (pure)."""
+    return _PORT_SUFFIX.sub("", label)
+
+
 def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
     """Write the ports of *found* on *row* and name them in its label; whether one was new."""
     evidence = facts.with_ports(_evidence(row), found)
@@ -121,7 +126,7 @@ def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
         return False
     if row.subject_label:
         suffix = ", open on " + ", ".join(evidence[facts.PORTS][:5])
-        label = _PORT_SUFFIX.sub("", str(row.subject_label))[: 300 - len(suffix)] + suffix
+        label = label_without_ports(str(row.subject_label))[: 300 - len(suffix)] + suffix
         row.subject_label = label
         evidence["message"] = label
     row.evidence = evidence
@@ -142,17 +147,19 @@ def finding_ports(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{**port, "protocol": port["protocol"] or str(evidence.get(FINDING_PROTOCOL) or "")}]
 
 
-async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
-    """Write on *row* the ports of the active findings already recorded on its asset; whether one was found."""
+async def recorded_ports(
+    db: AsyncSession, organization_id: uuid.UUID, signals: Sequence[CtemSignal]
+) -> dict[str, list[dict[str, Any]]]:
+    """The ports of the active findings recorded on the asset of each of *signals*, by signal id."""
     from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
 
-    asset_id = str(row.source_external_id or "")
-    if not asset_id:
-        return False
+    asset_ids = sorted({str(s.source_external_id) for s in signals if s.source_external_id})
+    if not asset_ids:
+        return {}
     rows = await db.execute(
         select(CtemSignal.evidence)
         .where(
-            CtemSignal.organization_id == row.organization_id,
+            CtemSignal.organization_id == organization_id,
             CtemSignal.trigger_path == facts.FINDING_PATH,
             CtemSignal.source_provider == facts.PROVIDER,
             # One stored value PostgreSQL cannot parse is no match, never an error for the whole read.
@@ -160,19 +167,29 @@ async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
                 CtemSignal.evidence,
                 and_(
                     CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
-                    cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].contains([asset_id]),
+                    cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].has_any(array(asset_ids)),
                 ),
             ),
         )
         .order_by(CtemSignal.last_seen_at.desc())
-        .limit(facts.PORTS_KEPT)
+        .limit(facts.PORTS_KEPT * len(asset_ids))
     )
-    known = _integrations(_evidence(row))
-    found: list[dict[str, Any]] = []
-    for evidence in rows.scalars():
-        if isinstance(evidence, dict) and (not known or any(_same_instance(evidence, i) for i in known)):
-            found += finding_ports(evidence)
-    return _write_ports(row, found)
+    findings = [e for e in rows.scalars() if isinstance(e, dict)]
+    out: dict[str, list[dict[str, Any]]] = {}
+    for signal in signals:
+        known = _integrations(_evidence(signal))
+        for evidence in findings:
+            if str(signal.source_external_id or "") not in (evidence.get(FINDING_ASSET_IDS) or []):
+                continue
+            if not known or any(_same_instance(evidence, i) for i in known):
+                out.setdefault(str(signal.id), []).extend(finding_ports(evidence))
+    return out
+
+
+async def stamp_recorded_ports(db: AsyncSession, row: CtemSignal) -> bool:
+    """Write on *row* the ports of the active findings already recorded on its asset; whether one was found."""
+    found = await recorded_ports(db, row.organization_id, [row])
+    return _write_ports(row, found.get(str(row.id), []))
 
 
 async def note_port_finding(
@@ -266,6 +283,11 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
     decision.pop("severity_capped_by", None)
     row.decision = {**decision, "severity": severity, "sla_hours": hours}
     pending = loop.PendingEvents()
+    from app.services.ctem_exposure_title import retitle_drift_case
+
+    if await retitle_drift_case(db, case, now=now):
+        pending.verticals.add(case.vertical)
+        pending.frame(case, "title", now)
     if case.severity is None or loop.severity_rank(severity) < loop.severity_rank(case.severity):
         before, case.severity = case.severity, severity
         due = now + timedelta(hours=hours)

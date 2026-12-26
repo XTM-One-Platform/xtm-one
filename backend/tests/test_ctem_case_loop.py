@@ -537,6 +537,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     from app.services import ctem_case_title_count
 
     monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", none_retired)
+    monkeypatch.setattr("app.services.ctem_exposure_title.retitle_open_drift_cases", none_retired)
     events = loop.PendingEvents()
     counts = await loop.sweep(db, events=events, now=NOW)
     assert counts == {
@@ -558,6 +559,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "data_context_read": 0,
         "demo_cards_expired": 0,
         "titles_recounted": 0,
+        "exposures_retitled": 0,
     }
     bad.expired = False
     assert bad.state == "confirmed" and good.state == "case_opened"
