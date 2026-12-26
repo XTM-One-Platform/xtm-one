@@ -66,7 +66,7 @@ async def _asset(
         canonical_key=uuid.uuid4().hex,
         name=name,
         name_key=name.lower(),
-        fields={k: {"value": v, "source": "scanner"} for k, v in os.items()},
+        fields={k: {"value": v, "source": "scanner", "external_id": name} for k, v in os.items()},
     )
     session.add(asset)
     await session.flush()

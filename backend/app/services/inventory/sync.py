@@ -1317,6 +1317,10 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 result["rows_written"] = await imp.apply_record_import(
                     db, plan, actor=f"sync:{sync.id}:{owner.id}"[:120]
                 )
+                if plan.newly_missing:
+                    # #6723: the records kept and newly marked as no longer returned, said on the run: a filter change
+                    # or a lost permission shows here as a sudden number.
+                    result["missing"] = plan.newly_missing
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
                 db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)

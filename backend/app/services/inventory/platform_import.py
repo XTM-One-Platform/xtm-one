@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -353,6 +354,12 @@ class ImportPlan:
     remove_gone: bool = False
     #: ``gone`` rows a sync kept because another writer wrote them (#1473): only its own rows go.
     gone_kept: list[str] = field(default_factory=list)
+    #: #6723: the external ids of the kept asset records the sync wrote itself and this complete read no longer
+    #: returns, not marked yet; and the marked ones this read returns. Written by :func:`apply_record_import`.
+    missing: list[str] = field(default_factory=list)
+    returned: list[str] = field(default_factory=list)
+    #: How many records :func:`apply_record_import` newly marked, what the run says.
+    newly_missing: int = 0
     #: Rows the source returned that the sync excludes (its ``excluded_external_ids``, #1134).
     excluded: list[str] = field(default_factory=list)
     #: Stored rows of an excluded id, removed by this plan whatever ``remove_gone`` says.
@@ -397,8 +404,8 @@ class ImportPlan:
 
     @property
     def has_writes(self) -> bool:
-        """A record plan that writes or removes at least one row, or re-reads group memberships."""
-        return bool(self.writes or self.remove_refs or self.members)
+        """A record plan that writes, marks or removes at least one row, or re-reads group memberships."""
+        return bool(self.writes or self.remove_refs or self.members or self.missing or self.returned)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1055,6 +1062,7 @@ def plan_record_import(
     excluded_ids: list[str] | None = None,
     sync_id: str = "",
     organization_id: uuid.UUID,
+    marked: Collection[str] = (),
 ) -> ImportPlan:
     """What importing *read* into the asset or group records does (no I/O, #1543).
 
@@ -1066,6 +1074,9 @@ def plan_record_import(
     complete read, or a sync's exclusion list). *validate* is the record
     service's validation, so a row equal to its record is ``unchanged`` and
     never written. No cap: the tables hold what the profile could not.
+
+    #6723: *marked* holds the external ids of the records already marked as no longer returned. A complete read of a
+    sync marks the asset records it wrote itself and keeps; any read that returns a marked record clears it.
     """
     from app.services.inventory.rows import name_key
 
@@ -1136,6 +1147,11 @@ def plan_record_import(
     if not plan.truncated and not plan.error:
         gone = [r for r in source_rows if r.external_id not in read_ids and r.external_id not in dropped]
         plan.gone = [r.name for r in gone]
+        if section == "assets" and plan.sync_id and not plan.remove_gone:
+            # #6723: only the records this sync wrote: another sync of the source, an import or a person keeps its own.
+            plan.missing = sorted(
+                r.external_id for r in gone if r.sync_id == plan.sync_id and r.external_id not in marked
+            )
         if plan.remove_gone:
             # A sync removes only the rows it wrote itself (#1473), as the profile merge does.
             owned = [r for r in gone if not plan.sync_id or r.sync_id == plan.sync_id]
@@ -1143,6 +1159,8 @@ def plan_record_import(
             plan.gone_kept = [r.name for r in gone if r.external_id not in owned_ids]
             dropped |= owned_ids
     plan.remove_refs = [(source, e) for e in sorted(dropped)]
+    if not plan.error:
+        plan.returned = sorted((read_ids & set(marked)) - dropped)
     plan.sample = [
         row.model_dump(mode="json") if hasattr(row, "model_dump") else row for row in read.rows[:SAMPLE_SIZE]
     ]
@@ -2707,6 +2725,7 @@ async def _plan_on_records(
         excluded_ids=excluded_ids,
         sync_id=sync_id,
         organization_id=org,
+        marked=await records.missing_refs(db, org, source) if section == "assets" and not read.error else (),
     )
 
 
@@ -2848,6 +2867,16 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             )
         )
     rows_changed = count
+    if plan.section == "assets":
+        # #6723: after the writes, so a record this run wrote back is judged on its new values.
+        plan.newly_missing = await records.mark_missing(
+            db,
+            plan.organization_id,
+            plan.source,
+            sync_id=plan.sync_id,
+            missing=plan.missing,
+            returned=plan.returned,
+        )
     if plan.section in RECORD_SECTIONS and plan.members and plan.members_source:
         # #1556: the source's memberships, after its group rows exist; a hand membership is never touched.
         # #4028: an assets import carries them too, written after its records exist, so a record the

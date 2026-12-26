@@ -67,6 +67,19 @@ _COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed", "super
 _LAST_SECONDS = 30 * 24 * 3600
 
 
+async def stale_after_days(db: AsyncSession, organization_id: uuid.UUID) -> int:
+    """The organization's ``attack_surface.stale_after_days``; the default when its profile cannot be read."""
+    from app.services.organization import profile as org_context
+
+    try:
+        _version, profile = await org_context.current_profile(db, organization_id)
+        surface = getattr(profile, "attack_surface", None)
+        return int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+    except Exception:  # a profile that cannot be read keeps the default
+        logger.info("CTEM staleness threshold: profile unavailable", exc_info=True)
+        return DEFAULT_STALE_DAYS
+
+
 def _failed(sync: Any) -> bool:
     """A sync whose last run failed or that stopped by itself."""
     result = sync.last_result if isinstance(sync.last_result, dict) else {}
