@@ -7,12 +7,15 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from app.services import ctem_settled_devices as devices
 from app.services import ctem_settled_relevance as settled
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 NOW = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
 BELOW = {"running_version": "1.2.0", "fixed_version": "1.4.0"}
@@ -92,5 +95,21 @@ def test_the_reason_is_true_for_each_case_that_holds(settles: tuple[bool, ...], 
     assert ("settled below the relevance bar" in decision["reason"]) is says_below
     assert all(str(h.case.id) in decision["reason"] for h in held)
     assert ("score" in decision["reason_params"]) is all(settles)
-    assert decision["reason_params"]["known_exploited"] is True
+    assert decision["reason_params"]["known_exploited"] == 1
     assert decision["hold_rule"] == settled.HOLD_RULE
+
+
+TWIN = {"twin": ("asset-1", "asset-2"), "a" * 40: ("asset-1",), "b" * 40: ("asset-2",)}
+
+
+@pytest.mark.parametrize(("identifier", "outside"), [("a" * 40, ()), ("b" * 40, ("twin",))])
+async def test_two_devices_that_share_a_name_are_two(
+    monkeypatch: pytest.MonkeyPatch, identifier: str, outside: tuple[str, ...]
+) -> None:
+    async def candidates(*_a: Any) -> dict[str, tuple[str, ...]]:
+        return TWIN
+
+    monkeypatch.setattr(devices, "_candidates", candidates)
+    member = devices.Devices(("twin",), ids=("a" * 40,), one=True)
+    seen = devices.Devices(("twin",), ids=(identifier,), one=True)
+    assert await devices.devices_outside(cast("AsyncSession", None), uuid.uuid4(), seen, [member]) == outside

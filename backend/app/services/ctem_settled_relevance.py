@@ -359,9 +359,7 @@ class HoldReading:
     known_exploited: bool = False
 
 
-async def settled_cases(
-    db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...]
-) -> list[SettledKey]:
+async def settled_cases(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...]) -> list[SettledKey]:
     """The cases that closed what *signal* names not relevant; ``[]`` when any of it is not closed that way.
 
     One case, found on *keys*, but for a device signal naming several CVEs (:func:`several_cves`): then
@@ -507,7 +505,7 @@ def write_hold(signal: Any, reading: HoldReading, now: datetime) -> None:
     if not covered:
         params.update(score=first.score, bar=first.bar)
     if reading.known_exploited:
-        params["known_exploited"] = True
+        params["known_exploited"] = 1
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     signal.state = "watchlist"
     signal.decision = {

@@ -18,7 +18,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
 * No row is written.
 
 Revision ID: s6685settled1
-Revises: s6666selfitem1
+Revises: c6669carrier1
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "s6685settled1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "s6666selfitem1"
+down_revision: str | None = "c6669carrier1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

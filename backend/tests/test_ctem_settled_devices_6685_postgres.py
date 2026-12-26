@@ -25,7 +25,7 @@ from app.core.database import Base
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.models.organization_asset import OrganizationAsset
+from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
 from app.services import ctem_cases_source
@@ -55,7 +55,7 @@ class _World:
         evidence |= {"hostnames": list(hosts)} if hosts else {}
         values: dict[str, Any] = {
             "organization_id": self.org,
-            "trigger_path": "vulnerable_software",
+            "trigger_path": "new_vulnerability",
             "lens": "inside",
             "source_provider": "opencti",
             "subject_kind": "vulnerability",
@@ -67,6 +67,7 @@ class _World:
             "recorded_via": "listener",
             "recorded_by": "system",
             "updated_at": NOW - timedelta(days=1),
+            "gate_attempted_at": NOW - timedelta(days=1),
         }
         values["evidence"] = evidence | over.pop("evidence", {})
         return CtemSignal(**{**values, **over})
@@ -142,13 +143,19 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
             session.add(Organization(id=org, name="A", role="primary", relationship=None))
             await session.flush()
             for name in ASSETS:
+                asset = OrganizationAsset(
+                    organization_id=org, canonical_key=uuid.uuid4().hex, name=name, name_key=name.lower(), fields={}
+                )
+                session.add(asset)
+                await session.flush()
                 session.add(
-                    OrganizationAsset(
+                    OrganizationAssetSource(
                         organization_id=org,
-                        canonical_key=uuid.uuid4().hex,
-                        name=name,
-                        name_key=name.lower(),
-                        fields={"hostname": {"value": name.split(".")[0].lower(), "source": "scanner"}},
+                        asset_id=asset.id,
+                        source="scanner",
+                        external_id=uuid.uuid4().hex,
+                        identifiers={"hostname": [name.split(".")[0].lower()], "fqdn": [name.lower()]},
+                        last_seen_at=NOW,
                     )
                 )
             await session.commit()
@@ -170,8 +177,12 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
         yield built
 
 
+def _decision(signal: CtemSignal) -> dict[str, Any]:
+    return signal.decision or {}
+
+
 def _code(signal: CtemSignal) -> Any:
-    return (signal.decision or {}).get("reason_code")
+    return _decision(signal).get("reason_code")
 
 
 # ── the score is not settled ────────────────────────────────────────────
@@ -189,7 +200,7 @@ async def test_the_same_device_is_held_under_its_other_name(world: _World) -> No
     signal = world.signal("LAP-B.corp.example")
     assert await world.open(signal) is None
     assert signal.state == "watchlist" and _code(signal) == "not_relevant_same_devices"
-    assert "relevance bar" not in signal.decision["reason"]
+    assert "relevance bar" not in _decision(signal)["reason"]
     assert await world.count(CtemCaseEvent, CtemCaseEvent.case_id == case, CtemCaseEvent.kind == "signal") == 1
 
 
@@ -261,7 +272,7 @@ async def test_a_known_exploited_flaw_with_no_version_read_is_held(world: _World
     await world.closed("srv-a", settled=True, kev=True)
     signal = world.signal("lap-c", kev=True)
     assert await world.open(signal) is None
-    assert _code(signal) == "settled_not_relevant" and signal.decision["reason_params"]["known_exploited"] is True
+    assert _code(signal) == "settled_not_relevant" and _decision(signal)["reason_params"]["known_exploited"] == 1
 
 
 def _hop(asset: str, verified: bool) -> dict[str, Any]:
@@ -295,13 +306,13 @@ async def test_two_cves_held_for_two_reasons(world: _World) -> None:
     second = await world.closed("lap-c", settled=False, cve=OTHER)
 
     def both(host: str) -> CtemSignal:
-        names = {"subject_kind": "asset", "subject_ref": host, "subject_label": host}
+        names: dict[str, Any] = {"subject_kind": "asset", "subject_ref": host, "subject_label": host}
         return world.signal(host, evidence={"cve_id": None, "cves": [CVE, OTHER]}, **names)
 
     signal = both("lap-c")
     assert await world.open(signal) is None
     assert _code(signal) == "not_relevant_several_cases"
-    reason = signal.decision["reason"]
+    reason = _decision(signal)["reason"]
     assert f"settled below the relevance bar on resolved case {first}" in reason
     assert f"the devices resolved case {second} closed" in reason
     assert await world.open(both("lap-d")) is not None

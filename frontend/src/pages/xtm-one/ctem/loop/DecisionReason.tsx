@@ -414,7 +414,7 @@ export function nextStepSentence(
       count: unmatchedRetentionDays,
     });
   }
-  const exploited = decision.reason_params?.known_exploited === true;
+  const exploited = Boolean(decision.reason_params?.known_exploited);
   const sentence = (exploited && KNOWN_EXPLOITED_STEPS[decision.reason_code]) || NEXT_STEPS[decision.reason_code];
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }
