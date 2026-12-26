@@ -4,7 +4,7 @@ import { CheckCircle2, PlugZap, RefreshCw, ServerOff, type LucideIcon } from "lu
 import type { IconName } from "@filigran/design-system";
 import { CTEM_PRODUCT_INFO } from "@/lib/constants";
 import type { ActivityEvent } from "./activity-feed";
-import { decisionSentence, SIGNAL_STATE_LABEL } from "./loop/DecisionReason";
+import { decisionSentence, signalStateLabel } from "./loop/DecisionReason";
 
 const LENS_LABEL: Record<string, string> = { inside: "Inside", outside: "Outside", world: "World" };
 
@@ -48,7 +48,7 @@ export function activityText(
         [
           t_i18n(event.path),
           t_i18n(LENS_LABEL[event.lens] ?? event.lens),
-          t_i18n(SIGNAL_STATE_LABEL[event.state] ?? event.state),
+          t_i18n(signalStateLabel(event.state, event.decision)),
           decisionSentence(event.decision, t_i18n, formatDay, { locale, exact }),
         ].join(" · ");
       // Never hidden (section 3): the path, the lens, the state and its why on one line.

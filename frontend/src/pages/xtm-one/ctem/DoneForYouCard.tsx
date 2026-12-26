@@ -21,7 +21,6 @@ import { ArrowUpRight, History, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
-import { TruncatedText } from "@/components/ui/truncated-text";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { AiLockedFooter } from "@/components/ui/enterprise-upsell";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
@@ -130,12 +129,12 @@ export function DoneForYouCard({ events, runs, digests, fleetRuns, aiLockReason,
         : intl.formatDate(dayDate(day), { day: "numeric", month: "short" });
   const shownTick = (day: number) => period === 7 || day === period - 1 || (period - 1 - day) % 7 === 0;
 
-  const describe = (point: DfyPoint): { title: string; detail: string; /** The detail with its exact figures. */ exact?: string } => {
+  const describe = (point: DfyPoint): { title: string; detail: string } => {
     const s = point.subject;
     switch (s.kind) {
       case "event": {
-        const text = activityText(s.event, t_i18n, (iso) => formatDayIntl(intl, iso), intl.locale);
-        return { title: text.title, detail: text.detail, exact: text.detailExact };
+        const text = activityText(s.event, t_i18n, (iso) => formatDayIntl(intl, iso));
+        return { title: text.title, detail: text.detail };
       }
       case "run": {
         const outcome = s.outcome && s.outcome !== "other" ? t_i18n(OUTCOME_LABELS[s.outcome]) : "";
@@ -156,12 +155,12 @@ export function DoneForYouCard({ events, runs, digests, fleetRuns, aiLockReason,
   };
 
   const tip = (point: DfyPoint) => {
-    const { title, detail, exact } = describe(point);
+    const { title, detail } = describe(point);
     const source = point.from ? pointsById.get(point.from) : undefined;
     return (
       <div className="max-w-xs space-y-0.5">
         <p className="content-compact font-semibold">{title}</p>
-        {detail && <p className="text-xs">{exact ?? detail}</p>}
+        {detail && <p className="text-xs">{detail}</p>}
         <p className="text-xs">{formatShortDateTimeIntl(intl, point.at)}</p>
         {source && <p className="text-xs">{t_i18n("Started by {run}", { run: describe(source).title })}</p>}
       </div>
@@ -407,13 +406,13 @@ export function DoneForYouCard({ events, runs, digests, fleetRuns, aiLockReason,
             </div>
             <ul className="flex flex-col divide-y divide-[var(--border-elevation-subtle-soft)]">
               {[...openCell.points].reverse().slice(0, DFY_DAY_LIST_MAX).map((point) => {
-                const { title, detail, exact } = describe(point);
+                const { title, detail } = describe(point);
                 return (
                   <li key={point.id} className="flex min-h-9 items-center gap-2 py-1">
                     <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", TONE_DOT[point.tone])} aria-hidden />
                     <div className="min-w-0 flex-1">
                       <p className="content-compact truncate">{title}</p>
-                      {detail && <TruncatedText text={detail} full={exact} className="text-xs text-default-secondary" />}
+                      {detail && <p className="truncate text-xs text-default-secondary">{detail}</p>}
                     </div>
                     <span className="shrink-0 text-xs tabular-nums text-default-secondary">{formatShortDateTimeIntl(intl, point.at)}</span>
                     {point.runId && (
