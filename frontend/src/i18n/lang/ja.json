@@ -25276,5 +25276,10 @@
   "Becomes a case if OpenAEV finds a port open on it": "OpenAEV がこの資産で開いているポートを見つけた場合、ケースになります",
   "Becomes a case once OpenAEV finds a port open on it": "OpenAEV がこの資産で開いているポートを見つけるとケースになります",
   "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "露出は未確認: OpenAEV がこの資産を登録しましたが、結論の出たポートスキャンはまだ読み取られていません",
-  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "露出なし: {protocols} で {count, plural, other {# 個のポート}} をスキャンし、開いているポートはありません"
+  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "露出なし: {protocols} で {count, plural, other {# 個のポート}} をスキャンし、開いているポートはありません",
+  "No conclusive answer: the host did not respond or was not scanned": "結論なし: ホストが応答しなかったか、スキャンされませんでした",
+  "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}": "開いているポートなし: {protocols} で {count, plural, other {# 個のポート}} をスキャン",
+  "Port open": "開いているポートあり",
+  "Port scans read": "読み取ったポートスキャン",
+  "Waiting for a port scan": "ポートスキャン待ち"
 }
