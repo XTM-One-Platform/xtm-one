@@ -682,9 +682,11 @@ async def _build_a2a_delegation_tool(
 
     turn = calling.turn
     if turn is not None:
+        from app.services.consult_partner_tasks import own_run_of
+
         # The turn's own run, never its caller's (#6786). Not read from the
         # context's ``run_id``, which also stamps files and binds branches.
-        calling = dataclasses.replace(calling, run_ref=await turn.find_own_run(db, calling.agent_id))
+        calling = dataclasses.replace(calling, run_ref=turn.runs_as(await own_run_of(db, turn, calling.agent_id)))
 
     # Tasks a partner reported ``input-required`` for, awaiting this run's
     # answer: task id -> (integration, target). Kept on the executor — built

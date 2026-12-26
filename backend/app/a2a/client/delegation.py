@@ -1391,7 +1391,7 @@ def spawn_delegation_cancel(delegation_ids: Iterable[uuid.UUID]) -> None:
     _spawn_cancels([{"delegation_id": did} for did in delegation_ids])
 
 
-def _spawn_cancels(scopes: list[dict[str, uuid.UUID]]) -> None:
+def _spawn_cancels(scopes: list[dict[str, Any]]) -> None:
     from app.core.database import async_session
 
     if not scopes:

@@ -787,6 +787,9 @@ class TestAStampedCallbackTakesOverIfTheClaimFreesUp:
                     def scalar_one_or_none(self):
                         return None
 
+                    def one_or_none(self):
+                        return None
+
                 return _R()
 
             async def commit(self):

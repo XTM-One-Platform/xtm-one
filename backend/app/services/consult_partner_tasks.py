@@ -45,9 +45,12 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -201,31 +204,16 @@ class TurnPartnerTasks(ConsultPartnerTasks):
 
     def __init__(self, parent: ConsultPartnerTasks | None = None, *, run_id: Any = None) -> None:
         super().__init__(parent)
-        self._started_with = run_id
+        self.started_with = run_id
         self._own_run: uuid.UUID | None = None
 
     @property
     def own_run(self) -> uuid.UUID | None:
         return self._own_run
 
-    async def find_own_run(self, db: Any, agent_id: uuid.UUID) -> uuid.UUID | None:
-        """The turn's own run, kept for its end. ``None`` when it has none."""
-        from sqlalchemy import select
-
-        from app.core.utils import safe_uuid
-        from app.models.assignment import AssignmentRun
-
-        run_id = safe_uuid(str(self._started_with)) if self._started_with else None
-        if self._own_run is None and run_id is not None:
-            self._own_run = (
-                await db.execute(
-                    select(AssignmentRun.id).where(
-                        AssignmentRun.id == run_id,
-                        AssignmentRun.agent_id == agent_id,
-                        AssignmentRun.assignment_id.is_(None),
-                    )
-                )
-            ).scalar_one_or_none()
+    def runs_as(self, run_id: uuid.UUID | None) -> uuid.UUID | None:
+        """Keep the turn's own run, once found (:func:`own_run_of`), for its end."""
+        self._own_run = self._own_run or run_id
         return self._own_run
 
     def sent(self) -> list[PartnerSend]:
@@ -294,6 +282,27 @@ class TurnPartnerTasks(ConsultPartnerTasks):
                 await db.commit()
         except Exception as exc:
             logger.warning("Read of partner task %s not recorded: %s", send.task_id, format_exception_message(exc))
+
+
+async def own_run_of(db: AsyncSession, turn: TurnPartnerTasks, agent_id: uuid.UUID) -> uuid.UUID | None:
+    """The id of the run *turn* was started with when it is its own, else ``None``."""
+    from sqlalchemy import select
+
+    from app.core.utils import safe_uuid
+    from app.models.assignment import AssignmentRun
+
+    run_id = safe_uuid(str(turn.started_with)) if turn.started_with else None
+    if run_id is None:
+        return None
+    return (
+        await db.execute(
+            select(AssignmentRun.id).where(
+                AssignmentRun.id == run_id,
+                AssignmentRun.agent_id == agent_id,
+                AssignmentRun.assignment_id.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
 
 
 #: How a turn ended (:func:`how_turn_ended`).
@@ -508,7 +517,7 @@ def _rows_of(send: PartnerSend) -> list[Any]:
 
     from app.models.a2a import A2ADelegation
 
-    held = [
+    held: list[Any] = [
         A2ADelegation.run_ref.is_(None),
         A2ADelegation.work_item_ref.is_not(None),
         A2ADelegation.turn_ended_at.is_not(None),

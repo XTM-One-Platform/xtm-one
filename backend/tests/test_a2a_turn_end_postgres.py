@@ -12,107 +12,26 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock
 
-import httpx
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 
-import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.a2a import providers
-from app.a2a.client import callbacks, delegation
-from app.a2a.client.delegation import CallingRun
+from app.a2a.client import delegation
 from app.core import worker_shutdown
-from app.models.a2a import MECHANISM_CALLED_BACK, OUTCOME_CANCELLED, A2ADelegation
-from app.models.agent import Agent
-from app.models.assignment import AssignmentRun
-from app.models.integration import Integration
+from app.models.a2a import OUTCOME_CANCELLED
 from app.models.orchestration import OrchestrationExecution
-from app.models.user import User
-from app.services import integration_tools, platform_events
+from app.services import integration_tools
 from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY, TurnPartnerTasks, settle_turn
 from app.tools.base import ToolCall
-from tests.a2a_chat_gate import stub_chat_gate
-from tests.a2a_client_stubs import PollClock, SlowPartnerTask, client_for, settings_row
-from tests.scratch_database import ALL_TABLES, scratch_database
+from tests.a2a_turn_end_world import OWN_RUNS, TASK, collect, partner_answers, partner_world, rows, run, status
 
 pytestmark = pytest.mark.integration
-
-_TASK = "partner-task-1"
-#: The turns that carry a run of their own, as their triggers name it.
-_OWN_RUNS = ["a2a_external", "sub_agent", "scheduled_work_item"]
 
 
 @pytest.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]:
-    """A person, an agent and another, and one partner that answers when the test says so."""
-    stub_chat_gate(monkeypatch)
-    monkeypatch.setattr(delegation, "verdict_is_stale", lambda _s: False)
-    monkeypatch.setattr(delegation, "outbound_headers", AsyncMock(return_value={"Authorization": "Bearer minted"}))
-    monkeypatch.setattr(delegation, "asyncio", PollClock())
-    monkeypatch.setattr(delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 0.05)
-    partner = SlowPartnerTask(task_id=_TASK)
-    monkeypatch.setattr(httpx, "AsyncClient", client_for(partner.handler))
-    target = settings_row(
-        id=None, declared_name="Partner Agent", declared_skills=[], declared_description=None, target_id=None
-    )
-    monkeypatch.setattr(providers, "get_settings", AsyncMock(return_value=target))
-    monkeypatch.setattr(providers, "outbound_targets", AsyncMock(return_value=[target]))
-    monkeypatch.setattr(callbacks, "_target_of", AsyncMock(return_value=target))
-    monkeypatch.setattr(delegation, "_target_for", AsyncMock(return_value=target))
-    published: list[dict[str, Any]] = []
-    seen: set[str | None] = set()
-
-    async def _publish(name: str, data: dict[str, Any], *, event_id: str | None = None) -> str | None:
-        assert name == platform_events.A2A_DELEGATION_COMPLETED
-        if event_id not in seen:
-            seen.add(event_id)
-            published.append(data)
-        return event_id
-
-    monkeypatch.setattr(platform_events, "publish", _publish)
-    async with (
-        scratch_database("a2aturnend", tables=ALL_TABLES, extensions=("vector",)) as db,
-        db.sessions() as session,
-    ):
-        users = [User(email=f"{uuid.uuid4().hex[:8]}@test.local", full_name="T", hashed_password="x") for _ in "ab"]
-        session.add_all(users)
-        await session.flush()
-        agents = [Agent(id=uuid.uuid4(), name=name, user_id=users[0].id) for name in ("Agent", "Other")]
-        integration = Integration(id=uuid.uuid4(), provider="oauth_a2a", name="partner", user_id=users[0].id)
-        session.add_all([*agents, integration])
-        await session.commit()
-        session.expunge(integration)
-        yield SimpleNamespace(
-            sessions=db.sessions,
-            user=users[0].id,
-            stranger=users[1].id,
-            agent=agents[0].id,
-            other=agents[1].id,
-            integration=integration,
-            partner=partner,
-            published=published,
-        )
-        await delegation.drain_background_a2a()
-
-
-async def _run(world: SimpleNamespace, trigger: str = "sub_agent", *, agent: uuid.UUID | None = None) -> uuid.UUID:
-    async with world.sessions() as db:
-        run = AssignmentRun(
-            agent_id=agent or world.agent, user_id=world.user, status="running", trigger_context={"type": trigger}
-        )
-        db.add(run)
-        await db.commit()
-        return run.id
-
-
-async def _status(world: SimpleNamespace, run_id: uuid.UUID, status: str | None = None) -> str:
-    async with world.sessions() as db:
-        if status:
-            await db.execute(update(AssignmentRun).where(AssignmentRun.id == run_id).values(status=status))
-            await db.commit()
-        return (await db.execute(select(AssignmentRun.status).where(AssignmentRun.id == run_id))).scalar_one()
+    async with partner_world(monkeypatch) as made:
+        yield made
 
 
 class _Turn:
@@ -147,50 +66,25 @@ class _Turn:
         await settle_turn(self.tasks, error=error, failed=failed, cancel_event=cancel_event, run_id=self.run_id)
 
 
-async def _rows(world: SimpleNamespace) -> list[A2ADelegation]:
-    async with world.sessions() as db:
-        rows = await db.execute(select(A2ADelegation).order_by(A2ADelegation.submitted_at))
-        return list(rows.scalars().all())
-
-
-async def _partner_answers(world: SimpleNamespace) -> None:
-    """The partner finishes and calls back; the answer is read on the ordinary path."""
-    world.partner.finish("the partner's answer")
-    [row] = await _rows(world)
-    async with world.sessions() as db:
-        await callbacks.on_partner_finished(db, await db.get(A2ADelegation, row.id), mechanism=MECHANISM_CALLED_BACK)
-        await db.commit()
-
-
-async def _collect(world: SimpleNamespace, **calling: Any) -> Any:
-    fields: dict[str, Any] = {"agent_id": world.agent, "user_id": world.user, "run_ref": uuid.uuid4(), **calling}
-    async with world.sessions() as db:
-        result = await delegation.delegate(
-            db, world.integration, settings_row(), continue_task_id=_TASK, calling=CallingRun(**fields)
-        )
-        await db.commit()
-        return result
-
-
-@pytest.mark.parametrize("trigger", [None, *_OWN_RUNS])
+@pytest.mark.parametrize("trigger", [None, *OWN_RUNS])
 async def test_a_later_run_collects_the_answer_which_is_announced_once(
     world: SimpleNamespace, trigger: str | None
 ) -> None:
-    run_id = await _run(world, trigger) if trigger else None
+    run_id = await run(world, trigger) if trigger else None
     turn = _Turn(world, run_id)
     handed_back = await turn.send()
     assert "reach you without you asking" not in handed_back["detail"]
     assert "a2a.delegation.completed" in handed_back["if_this_run_ends_first"]
     await turn.end()
     if run_id:
-        await _status(world, run_id, "completed")
-    await _partner_answers(world)
+        await status(world, run_id, "completed")
+    await partner_answers(world)
 
     [event] = world.published
-    assert (event["partner_task_id"], event["agent_id"]) == (_TASK, str(world.agent))
+    assert (event["partner_task_id"], event["agent_id"]) == (TASK, str(world.agent))
     assert event["run_id"] == (str(run_id) if run_id else None)
     sent = len([c for c in world.partner.operations if "send" in c.lower()])
-    collected = await _collect(world)
+    collected = await collect(world)
     assert collected.succeeded, collected.detail
     assert "the partner's answer" in (collected.result_text or "")
     assert len([c for c in world.partner.operations if "send" in c.lower()]) == sent, "sent a second time"
@@ -201,36 +95,36 @@ async def test_another_agent_and_another_person_stay_refused(world: SimpleNamesp
     await turn.send()
     await turn.end()
     for stranger in ({"agent_id": world.other}, {"user_id": world.stranger}):
-        refused = await _collect(world, **stranger)
+        refused = await collect(world, **stranger)
         assert refused.partner_reason == "continuation_not_owned"
         assert "Do not resend" in (refused.detail or "")
 
 
 @pytest.mark.parametrize("trigger", [None, "sub_agent"])
 async def test_a_turn_still_running_keeps_its_task(world: SimpleNamespace, trigger: str | None) -> None:
-    await _Turn(world, await _run(world, trigger) if trigger else None).send()
-    assert (await _collect(world)).partner_reason == "continuation_not_owned"
-    other = _Turn(world, await _run(world))
+    await _Turn(world, await run(world, trigger) if trigger else None).send()
+    assert (await collect(world)).partner_reason == "continuation_not_owned"
+    other = _Turn(world, await run(world))
     for arguments in ({}, {"message": "one more thing"}, {}):
-        refused = await other.call(continue_task_id=_TASK, **arguments)
+        refused = await other.call(continue_task_id=TASK, **arguments)
         assert refused["refusal"] == "continuation_not_owned", refused
         assert "Do not resend" in refused["detail"]
 
 
 async def test_the_caller_s_run_is_never_recorded(world: SimpleNamespace) -> None:
-    turn = _Turn(world, await _run(world, agent=world.other))
+    turn = _Turn(world, await run(world, agent=world.other))
     await turn.send()
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert row.run_ref is None
 
 
-@pytest.mark.parametrize("trigger", _OWN_RUNS)
+@pytest.mark.parametrize("trigger", OWN_RUNS)
 async def test_an_answer_during_the_turn_leaves_its_run_running(world: SimpleNamespace, trigger: str) -> None:
-    run_id = await _run(world, trigger)
+    run_id = await run(world, trigger)
     await _Turn(world, run_id).send()
-    await _partner_answers(world)
+    await partner_answers(world)
 
-    assert await _status(world, run_id) == "running"
+    assert await status(world, run_id) == "running"
     async with world.sessions() as db:
         assert (await db.execute(select(func.count()).select_from(OrchestrationExecution))).scalar_one() == 0
     assert world.published == []
@@ -241,12 +135,12 @@ async def test_an_answer_during_the_turn_leaves_its_run_running(world: SimpleNam
 async def test_an_answer_during_the_turn_is_announced_only_when_the_turn_did_not_read_it(
     world: SimpleNamespace, trigger: str | None, collected: bool
 ) -> None:
-    run_id = await _run(world, trigger) if trigger else None
+    run_id = await run(world, trigger) if trigger else None
     turn = _Turn(world, run_id)
     await turn.send()
-    await _partner_answers(world)
+    await partner_answers(world)
     if collected:
-        answer = await turn.call(continue_task_id=_TASK)
+        answer = await turn.call(continue_task_id=TASK)
         assert answer["status"] == "completed", answer
     assert world.published == []
     await turn.end()
@@ -254,16 +148,16 @@ async def test_an_answer_during_the_turn_is_announced_only_when_the_turn_did_not
 
 
 async def test_a_turn_resumed_on_another_worker_still_settles_its_task(world: SimpleNamespace) -> None:
-    run_id = await _run(world)
+    run_id = await run(world)
     cut = _Turn(world, run_id)
     await cut.send()
     await cut.end(error=worker_shutdown.TurnWoundDown())
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert (row.turn_ended_at, row.cancel_pending_at) == (None, None)
 
-    await _partner_answers(world)
+    await partner_answers(world)
     resumed = _Turn(world, run_id)
-    answer = await resumed.call(continue_task_id=_TASK)
+    answer = await resumed.call(continue_task_id=TASK)
     assert answer["status"] == "completed", answer
     await resumed.end()
     assert world.published == []
@@ -273,44 +167,44 @@ async def test_a_turn_resumed_on_another_worker_still_settles_its_task(world: Si
 async def test_a_stopped_or_failed_turn_cancels_its_task_and_announces_nothing(
     world: SimpleNamespace, how: str
 ) -> None:
-    run_id = await _run(world) if how == "run_cancelled" else None
+    run_id = await run(world) if how == "run_cancelled" else None
     turn = _Turn(world, run_id)
     await turn.send()
     event = asyncio.Event()
     if how == "stopped":
         event.set()
     if run_id:
-        await _status(world, run_id, "cancelled")
+        await status(world, run_id, "cancelled")
     await turn.end(error=RuntimeError("x") if how == "raised" else None, failed=how == "failed", cancel_event=event)
     await delegation.drain_background_a2a()
 
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert row.outcome == OUTCOME_CANCELLED
     assert any("cancel" in c.lower() for c in world.partner.operations)
     assert world.published == []
 
 
 async def test_a_lost_lease_is_a_cut_not_a_stop(world: SimpleNamespace) -> None:
-    turn = _Turn(world, await _run(world))
+    turn = _Turn(world, await run(world))
     await turn.send()
     event = asyncio.Event()
     event.set()
     await turn.end(cancel_event=event)
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert (row.turn_ended_at, row.cancel_pending_at, row.outcome) == (None, None, None)
 
 
 async def test_an_external_cancel_reaches_the_partner_task(world: SimpleNamespace) -> None:
     from app.a2a.tasks import cascade_cancel
 
-    run_id = await _run(world, "a2a_external")
+    run_id = await run(world, "a2a_external")
     await _Turn(world, run_id).send()
     async with world.sessions() as db:
         cancelled = await cascade_cancel(db, [run_id])
         await db.commit()
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert row.cancel_pending_at is not None
     delegation.spawn_run_cancel(cancelled)
     await delegation.drain_background_a2a()
-    [row] = await _rows(world)
+    [row] = await rows(world)
     assert row.outcome == OUTCOME_CANCELLED
