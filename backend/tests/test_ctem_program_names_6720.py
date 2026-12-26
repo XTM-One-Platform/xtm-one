@@ -181,6 +181,11 @@ def test_an_older_copy_with_no_known_fix_is_fix_unknown_and_keeps_the_case_open(
     }
     assert _fold({"versions": ["Node.js 24.22.1"]}, validations=[retest])["state"] == "fixed"
     assert _fold(_copy("26.1.0", "not_comparable"), validations=[retest])["state"] == "fix_unknown"
+    # #6749: an undated reading that agrees on that copy leaves nothing to settle: the older copy decides, by name.
+    for version, status, state in (("18.15.0", "below_fixed", "exposed"), ("26.1.0", "not_comparable", "fix_unknown")):
+        undated = _fold({**_copy(version, status), "version_reading": None}, validations=[retest])
+        assert (undated["state"], undated["validated"].get("unsettled_by")) == (state, None)
+        assert undated["second_copy"] == {"name": f"Node.js {version}", "where": "Visual Studio Build Tools"}
 
 
 def _finding(version: str, state: str, **over: Any) -> dict[str, Any]:
