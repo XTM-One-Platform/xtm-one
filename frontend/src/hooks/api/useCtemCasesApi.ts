@@ -837,8 +837,6 @@ export type CtemCaseAssetRowState =
   | "exposed"
   /** #6632: a source stopped listing the finding while the device sent it no newer data. */
   | "not_proven"
-  /** #6723: the last version read is below the fix, and that reading is no longer current. */
-  | "old_reading"
   | "fix_unknown"
   /** #6581: the three states only a case its checks close has: no check settles the asset, a mitigation is proven, a check found it not exposed. */
   | "to_check"
@@ -891,18 +889,6 @@ interface CtemCaseAssetValidated {
   status: "fixed" | "below_fixed" | null;
 }
 
-/** #6723: a reading below the fix that is no longer current (`ctem_old_reading.judge`). */
-interface CtemCaseAssetOldReading {
-  at: string;
-  sources: string[];
-  /** Since when the source that gave it no longer returns the device; null while it does. */
-  missing_since: string | null;
-  /** The newest source that saw the device on a later day. */
-  seen_since: { source: string; at: string } | null;
-  /** false: nothing can read the device again and no issue names it, so the case does not wait for it. */
-  holds_close: boolean;
-}
-
 /** #6338: what closes the case, from its rows. */
 interface CtemCaseAssetClosing {
   counts: Partial<Record<CtemCaseAssetRowState, number>>;
@@ -913,8 +899,6 @@ interface CtemCaseAssetClosing {
   missing_fix_lines?: string[];
   /** #6721: the Fix unknown devices the fixes of those lines do not settle, the rows past the cap included. */
   fix_unknown_without_line?: number;
-  /** #6723: the old readings that hold the close and the ones that do not; absent on an older API. */
-  old_reading?: { holding: number; released: number };
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -954,8 +938,6 @@ export interface CtemCaseAssetRow {
   /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
-  /** #6723: what an Old reading row rests on; null on a current reading, absent on an older API. */
-  old_reading?: CtemCaseAssetOldReading | null;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
 }
@@ -1364,9 +1346,9 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
+/** The open cases of one asset or of one asset group, by id, as the server pages and sorts them (#5204, #6688). */
 export interface CtemCasesScope {
-  asset?: string;
+  assetId?: string;
   assetGroup?: string;
 }
 
@@ -1382,7 +1364,7 @@ export interface CtemCasesTableQuery {
 
 function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
   const params = new URLSearchParams({ open_only: "true" });
-  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
+  if (scope.assetId) params.set("asset_id", scope.assetId);
   if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
   if (page.q?.trim()) params.set("q", page.q.trim());
   if (page.sort) {
@@ -1392,10 +1374,10 @@ function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): str
   return params.toString();
 }
 
-const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
+const scopeReady = (scope: CtemCasesScope) => Boolean(scope.assetId || scope.assetGroup);
 
 /**
- * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
+ * One page of the open cases on one asset (an issue the caller sees is about it, #1178) or on any asset of an asset
  * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
  */
 export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {
