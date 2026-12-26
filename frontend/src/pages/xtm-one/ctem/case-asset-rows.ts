@@ -2,8 +2,8 @@
 
 /**
  * The pure half of the case page's asset card (#6307, #6338): the row states as the page names them, the per-source
- * state words, why a row is in its state, what closes the case, and the rows shown with or without the assets no
- * affected product runs on.
+ * state words, why a row is in its state, what closes the case, the rows the table opens on (the devices still to act
+ * on, #6693) and why it can list more devices than the header counts.
  *
  * The row state itself is the backend's (`ctem_case_asset_table.row_state`, one rule): the page never re-derives it,
  * it only names it and explains it from the same row's data, in the catalog's words (never the backend's sentence).
@@ -411,9 +411,60 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
 }
 
 /**
- * The rows shown: every row but the Not affected ones, which the switch adds. Visibility follows the row's state,
- * never `affected`: the backend sets `affected` false on Fixed and Accepted rows too, and those stay in view.
+ * The states that ask nothing more of anyone, the backend's `SETTLED_STATES`: the only ones the table opens without.
+ * Everything else is left to act on, so a state added later is in view until it is listed here (#6693).
  */
-export function shownAssetRows(table: CtemCaseAssetTable, showNotAffected: boolean): CtemCaseAssetRow[] {
-  return showNotAffected ? table.rows : table.rows.filter((r) => r.state !== "not_affected");
+const SETTLED_ROW_STATES: ReadonlySet<CtemCaseAssetRowState> = new Set<CtemCaseAssetRowState>(["accepted", "fixed", "not_exposed", "not_affected"]);
+
+/** What the reader asked of the table: its switch, its search and its filters, read from the URL. */
+export interface AssetRowsAsk {
+  showSettled: boolean;
+  search: string;
+  states: readonly string[];
+  providers: readonly string[];
+}
+
+export interface AssetRowsView {
+  /** The rows the table receives, before its own search and filters. */
+  rows: CtemCaseAssetRow[];
+  /** The settled devices the switch covers, the ones past the server's cap included; 0 when there is nothing to switch. */
+  settled: number;
+  /** The search or a filter reads every row whatever the switch says. */
+  everyRow: boolean;
+}
+
+/**
+ * The rows of the asset table (#6693): the devices still to act on, the settled ones behind the switch. Every row is
+ * given when none is left to act on (never an empty table), when a State filter or a search is on (both reach every
+ * device), and when the Source filter names a source only settled devices have. Visibility follows the row's state,
+ * never `affected`.
+ */
+export function assetRowsView(table: CtemCaseAssetTable, ask: AssetRowsAsk): AssetRowsView {
+  const toActOn = table.rows.filter((r) => !SETTLED_ROW_STATES.has(r.state));
+  const listed = table.rows.length - toActOn.length;
+  if (listed === 0 || toActOn.length === 0) return { rows: table.rows, settled: 0, everyRow: false };
+  // Counted by the server over every row, the ones past its cap included.
+  const counted = [...SETTLED_ROW_STATES].reduce((sum, state) => sum + (table.state_counts?.[state] ?? 0), 0);
+  const settledSourceOnly = ask.providers.length > 0 && !toActOn.some((r) => rowProviders(r).some((p) => ask.providers.includes(p)));
+  const everyRow = ask.search.trim() !== "" || ask.states.length > 0 || settledSourceOnly;
+  return { rows: everyRow || ask.showSettled ? table.rows : toActOn, settled: Math.max(listed, counted), everyRow };
+}
+
+/** The devices the table lists beyond the ones the case counts, per reason (#6596). @i18n-keys */
+const ADDED_ASSETS = {
+  finding_only_count: "{count, plural, one {# asset only a finding names} other {# assets only a finding names}}",
+  joined_count: "{count, plural, one {# asset the inventory shows below the fixed version} other {# assets the inventory shows below the fixed version}}",
+  validation_only_count: "{count, plural, one {# asset only a validation names} other {# assets only a validation names}}",
+} as const;
+
+/**
+ * Why the table lists more devices than the header counts (#6693), as catalog keys with their counts. Empty when it
+ * lists no more, and when the header's own number is not `member_count`: the sentence would explain another number.
+ */
+export function addedAssets(table: CtemCaseAssetTable, headerCount: number | null | undefined): { key: string; count: number }[] {
+  if (!headerCount || table.member_count !== headerCount) return [];
+  return (Object.keys(ADDED_ASSETS) as (keyof typeof ADDED_ASSETS)[]).flatMap((reason) => {
+    const count = table[reason] ?? 0;
+    return count > 0 ? [{ key: ADDED_ASSETS[reason], count }] : [];
+  });
 }

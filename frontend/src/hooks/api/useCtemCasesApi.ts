@@ -912,6 +912,13 @@ export interface CtemCaseAssetTable {
   closing?: CtemCaseAssetClosing;
   /** #6581: no version closes the case: its rows are read from its checks. */
   led_by_checks?: boolean;
+  /** The rows per state, the ones past the cap included. Absent on an older API. */
+  state_counts?: Partial<Record<CtemCaseAssetRowState, number>>;
+  /** #6596: the devices the issues of the case name (its device count), then the rows none names, per what added them. Absent on an older API. */
+  member_count?: number;
+  joined_count?: number;
+  finding_only_count?: number;
+  validation_only_count?: number;
 }
 
 export interface CtemCaseProvenance {

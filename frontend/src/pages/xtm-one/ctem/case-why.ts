@@ -75,13 +75,16 @@ function visibleOpenIssues(kase: Pick<WhyCase, "issues">): CtemCaseVisibleIssue[
 }
 
 /**
- * The KEV count of a case (UX R2 B1, #5284): the larger of the aggregate and the visible open issues
- * listed in the KEV catalog. The case detail can answer the aggregate null (or 0) while its issues
- * carry `kev`, and the strongest reason, active exploitation, must not be dropped.
+ * The number of KEV CVEs of a case: the larger of the aggregate and the distinct CVEs of the visible open issues listed
+ * in the KEV catalog. One CVE on several devices is several issues and counts once (#6693). The case detail can answer
+ * the aggregate null (or 0) while its issues carry `kev`, and the strongest reason, active exploitation, must not be
+ * dropped (UX R2 B1, #5284): a KEV issue that names no CVE still counts for one.
  */
 function caseKevCount(kase: Pick<WhyCase, "kev_count" | "aggregates_restricted" | "issues">): number {
   if (kase.aggregates_restricted === true) return 0;
-  return Math.max(kase.kev_count ?? 0, visibleOpenIssues(kase).filter((issue) => issue.kev === true).length);
+  const listed = visibleOpenIssues(kase).filter((issue) => issue.kev === true);
+  const cves = new Set(listed.map((issue) => (issue.cve ?? "").trim().toUpperCase()).filter(Boolean));
+  return Math.max(kase.kev_count ?? 0, cves.size, listed.length > 0 ? 1 : 0);
 }
 
 /** The highest EPSS of a case (UX R2 B1, #5284): the larger of the aggregate and its visible open issues' scores; null when none is known. */

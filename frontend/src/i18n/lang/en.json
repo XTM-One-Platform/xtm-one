@@ -25122,7 +25122,7 @@
   "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.",
   "State at source": "State at source",
   "Assets (case asset table)": "Assets",
-  "Show assets not affected (case asset table)": "Show assets not affected",
+  "Show assets with nothing left to do ({count, number})": "Show assets with nothing left to do ({count, number})",
   "{source}: {state}": "{source}: {state}",
   "{source}: {state}, last seen {date}": "{source}: {state}, last seen {date}",
   "{source} could not be read: its state on this asset is unknown": "{source} could not be read: its state on this asset is unknown",
@@ -25272,5 +25272,11 @@
   "Runs of these agents, last 30 days": "Runs of these agents, last 30 days",
   "New owner's agentic quota, {period}": "New owner's agentic quota, {period}",
   "Agentic quota shared by the whole platform, {period}": "Agentic quota shared by the whole platform, {period}",
-  "{used} used, no limit": "{used} used, no limit"
+  "{used} used, no limit": "{used} used, no limit",
+  "The search or filter in use covers every asset, these included.": "The search or filter in use covers every asset, these included.",
+  "Why this switch is on": "Why this switch is on",
+  "{count, plural, one {# asset only a finding names} other {# assets only a finding names}}": "{count, plural, one {# asset only a finding names} other {# assets only a finding names}}",
+  "{count, plural, one {# asset only a validation names} other {# assets only a validation names}}": "{count, plural, one {# asset only a validation names} other {# assets only a validation names}}",
+  "{count, plural, one {# asset the inventory shows below the fixed version} other {# assets the inventory shows below the fixed version}}": "{count, plural, one {# asset the inventory shows below the fixed version} other {# assets the inventory shows below the fixed version}}",
+  "{count, plural, one {The issues of the case name # asset; the table also lists {added}.} other {The issues of the case name # assets; the table also lists {added}.}}": "{count, plural, one {The issues of the case name # asset; the table also lists {added}.} other {The issues of the case name # assets; the table also lists {added}.}}"
 }
