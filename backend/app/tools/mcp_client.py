@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import mimetypes
 import os
@@ -50,23 +51,27 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+import anyio
 import httpx
 from mcp import ClientSession as _SDKClientSession
-from mcp import StdioServerParameters
+from mcp import McpError, StdioServerParameters
 from mcp import types as mcp_types
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import StreamableHTTPTransport, streamablehttp_client
+from mcp.shared.message import SessionMessage
 
 import app.core.config as _config
-from app.core.cancellation import uncancel_during_cleanup
+from app.core.cancellation import run_cleanup_to_completion, uncancel_during_cleanup
 from app.core.egress import EgressRoute, egress_client, egress_route
-from app.core.utils import format_exception_message
+from app.core.url_identity import redact_url
+from app.core.utils import format_exception_message, redact_secret_text
 from app.services.code_interpreter import _build_sandbox_env, _sanitize_output
 from app.tools.base import (
     ToolCall,
@@ -317,8 +322,6 @@ def _unfollowed_redirect(exc: BaseException) -> tuple[int, str] | None:
     """
     from mcp.shared._httpx_utils import redirect_location
 
-    from app.core.utils import redact_secret_text
-
     seen: set[int] = set()
 
     def _walk(node: BaseException | None) -> tuple[int, str] | None:
@@ -537,7 +540,110 @@ def _server_unreachable(exc: BaseException) -> bool:
     subs = getattr(exc, "exceptions", None)
     if subs:
         return any(_server_unreachable(sub) for sub in subs)
-    return _connect_error_detail(exc) is not None or type(exc).__name__ in _TRANSPORT_GONE_NAMES
+    return (
+        _connect_error_detail(exc) is not None
+        or type(exc).__name__ in _TRANSPORT_GONE_NAMES
+        or _is_mcp_session_terminated(exc)
+    )
+
+
+#: The code the SDK gives a request answered ``404``: the server no longer
+#: knows the session (it restarted, or ended it). Positive, so never the
+#: ``-32600`` (invalid request) a live server answers. The SDK exports no name
+#: for it; ``tests/test_mcp_reconnect.py`` pins the value.
+_MCP_SESSION_TERMINATED_CODE = 32600
+
+
+def _is_mcp_session_terminated(exc: BaseException) -> bool:
+    """True when *exc* is the SDK's ``McpError`` for a session the server ended."""
+    return isinstance(exc, McpError) and exc.error.code == _MCP_SESSION_TERMINATED_CODE
+
+
+def _failure_leaf(exc: BaseException) -> BaseException:
+    """The failure an exception group carries: an HTTP answer first, else its first one."""
+    subs = getattr(exc, "exceptions", None)
+    if not subs:
+        return exc
+    leaves = [_failure_leaf(sub) for sub in subs]
+    return next((leaf for leaf in leaves if isinstance(leaf, httpx.HTTPStatusError)), leaves[0])
+
+
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>]+")
+
+
+def _quotable_url(url: str) -> str:
+    """*url* without userinfo, query, fragment or token-shaped path segment."""
+    return str(redact_secret_text(redact_url(url)))
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Why a connection failed or was lost, for the agent: never empty, no credential in it."""
+    leaf = _failure_leaf(exc)
+    if isinstance(leaf, httpx.HTTPStatusError):
+        response = leaf.response
+        status = f"HTTP {response.status_code} {response.reason_phrase}".strip()
+        return f"{status} from {_quotable_url(str(leaf.request.url))}"
+    return _URL_IN_TEXT_RE.sub(lambda found: _quotable_url(found.group(0)), format_exception_message(leaf))
+
+
+class MCPConnectionLostError(ConnectionError):
+    """A request got no answer because its connection was lost: the outcome is unknown."""
+
+    def __init__(self, server: str, cause: BaseException | None, *, first_report: bool) -> None:
+        self.reason = _failure_reason(cause) if cause is not None else "the connection was closed"
+        leaf = _failure_leaf(cause) if cause is not None else None
+        #: The HTTP status that ended the connection, when one did.
+        self.status_code = leaf.response.status_code if isinstance(leaf, httpx.HTTPStatusError) else None
+        #: The first call to report this loss: what is counted per loss is
+        #: counted on it, not once per call that was in flight.
+        self.first_report = first_report
+        super().__init__(f"the connection to MCP server '{server}' was lost: {self.reason}")
+
+
+#: Connections lost one after the other, with no request answered in between,
+#: after which a server gets no new one until the pause is over. The circuit
+#: breaker does not cover it: each of those connects succeeds and resets it.
+_MAX_LOSSES_IN_A_ROW = 3
+
+
+class _Link:
+    """One opening of a connection, shared by the task that holds it and the calls that use it."""
+
+    def __init__(self) -> None:
+        self.ended = asyncio.Event()
+        #: Why it was lost; ``None`` while it lives and when the run closed it.
+        self.cause: BaseException | None = None
+        self.opened = False
+        self.closing = False
+        self.reported = False
+        #: The task holding the connection, once started.
+        self.holder: asyncio.Task[None] | None = None
+        self._calls: set[anyio.CancelScope] = set()
+
+    def end(self, cause: BaseException | None) -> None:
+        """The transport is gone (or, without *cause*, no longer wanted): end every
+        call in flight now and have the holder close it, cutting an opening
+        short. The first cause stands."""
+        if self.ended.is_set():
+            return
+        self.cause = cause
+        self.ended.set()
+        for scope in list(self._calls):
+            scope.cancel()
+        if self.holder is not None and not self.opened and not self.closing:
+            self.holder.cancel()
+
+    @contextlib.contextmanager
+    def call(self) -> Iterator[None]:
+        """Run one request, cut short when the connection ends."""
+        with anyio.CancelScope() as scope:
+            self._calls.add(scope)
+            if self.ended.is_set():
+                scope.cancel()
+            try:
+                yield
+            finally:
+                self._calls.discard(scope)
 
 
 # ---------------------------------------------------------------------------
@@ -1254,14 +1360,19 @@ def _build_mcp_error_message(
     escalates to an administrator, ``False`` keeps the self-service
     wording, and ``None`` (runtime built without a DB record) falls back
     to a neutral conditional hint.
+
+    A lost connection (:class:`MCPConnectionLostError`) is classified on the
+    HTTP status that ended it, never on its text, and says that the outcome of
+    the call is unknown instead of giving the parameter reference.
     """
-    raw_error = str(exc)
+    lost = exc if isinstance(exc, MCPConnectionLostError) else None
+    raw_error = format_exception_message(exc)
     parts = [f"Tool '{tool_name}' failed with error: {raw_error}"]
 
     # The auth classifier excludes rate-limit messages internally, so
     # GitHub's secondary-rate-limit phrasing ("Permission Denied: You have
     # exceeded a secondary rate limit…") always lands in this branch.
-    if is_rate_limit_error(raw_error):
+    if (lost.status_code == httpx.codes.TOO_MANY_REQUESTS) if lost else is_rate_limit_error(raw_error):
         parts.append(
             "\nDetected rate limiting: the upstream API has temporarily "
             "blocked further requests. Stop immediate retries and wait a few "
@@ -1270,7 +1381,7 @@ def _build_mcp_error_message(
         )
         return "\n".join(parts)
 
-    if is_auth_or_permission_error(raw_error):
+    if (lost.status_code == httpx.codes.UNAUTHORIZED) if lost else is_auth_or_permission_error(raw_error):
         if per_user:
             remediation = _PER_USER_REMEDIATION[0].lower() + _PER_USER_REMEDIATION[1:]
         elif is_company_managed is True:
@@ -1296,6 +1407,15 @@ def _build_mcp_error_message(
             "correct, the credential configured for this MCP server is "
             f"likely invalid, expired, or missing access — {remediation} "
             "Do not blindly retry the same call."
+        )
+        return "\n".join(parts)
+
+    if lost:
+        parts.append(
+            "\nThe arguments are not the cause. The call was not sent again, and whether "
+            "the server applied it is unknown: if it creates or changes something, check "
+            "for its effect before repeating it. The next call to this server opens a new "
+            "connection."
         )
         return "\n".join(parts)
 
@@ -1409,7 +1529,26 @@ class ClientSession(_SDKClientSession):
     schema document (mcp 1.30 retrieves no other document), fails the call.
     The platform reads only ``result.content``, never ``structuredContent``,
     so the check guards nothing it uses.
+
+    ``on_transport_end`` is told once the transport delivers nothing more, with
+    the HTTP failure behind it when the transport reported one.
     """
+
+    on_transport_end: Callable[[BaseException], None] | None = None
+
+    async def _handle_incoming(self, req: Any) -> None:
+        # The transports report a message they cannot parse here too (and go
+        # on), but an HTTP error only when their stream broke.
+        if isinstance(req, httpx.HTTPError) and self.on_transport_end is not None:
+            self.on_transport_end(req)
+        await super()._handle_incoming(req)
+
+    async def _receive_loop(self) -> None:
+        try:
+            await super()._receive_loop()
+        finally:
+            if self.on_transport_end is not None:
+                self.on_transport_end(ConnectionError("the server closed the connection"))
 
     async def _validate_tool_result(self, name: str, result: Any) -> None:
         return None
@@ -1423,6 +1562,123 @@ class ClientSession(_SDKClientSession):
             mcp_types.ReadResourceResult,
             request_read_timeout_seconds=read_timeout_seconds,
         )
+
+
+class _StreamableHTTPTransport(StreamableHTTPTransport):
+    """The SDK transport, which also tells a request that its answer will not come.
+
+    When the HTTP response to a request breaks off or ends without the answer,
+    the SDK only logs it and the request waits for its whole timeout. Here the
+    request gets a ``CONNECTION_CLOSED`` error, as it does when the transport
+    closes; the session drops it when the request was answered or given up.
+
+    A POST that fails ends the transport, which closes its streams before its
+    error is raised: *report* is told the error first.
+    """
+
+    def __init__(self, url: str, report: Callable[[BaseException], None]) -> None:
+        super().__init__(url)
+        self._report = report
+
+    async def _handle_post_request(self, ctx: Any) -> None:
+        try:
+            await super()._handle_post_request(ctx)
+        except Exception as exc:
+            self._report(exc)
+            raise
+
+    async def _tell_unanswered(self, read_stream_writer: Any, request_id: Any, why: str) -> None:
+        error = mcp_types.ErrorData(code=_MCP_CONNECTION_CLOSED_CODE, message=why)
+        answer = mcp_types.JSONRPCError(jsonrpc="2.0", id=request_id, error=error)
+        await read_stream_writer.send(SessionMessage(mcp_types.JSONRPCMessage(answer)))
+
+    async def _handle_sse_response(self, response: httpx.Response, ctx: Any, is_initialization: bool = False) -> None:
+        await super()._handle_sse_response(response, ctx, is_initialization)
+        await self._tell_unanswered(
+            ctx.read_stream_writer,
+            ctx.session_message.message.root.id,
+            "the server ended its response without answering",
+        )
+
+    async def _handle_json_response(
+        self, response: httpx.Response, read_stream_writer: Any, is_initialization: bool = False
+    ) -> None:
+        try:
+            await response.aread()
+        except httpx.HTTPError as exc:
+            await self._tell_unanswered(
+                read_stream_writer, json.loads(response.request.content)["id"], _failure_reason(exc)
+            )
+            return
+        await super()._handle_json_response(response, read_stream_writer, is_initialization)
+
+    async def _handle_unexpected_content_type(self, content_type: str, read_stream_writer: Any) -> None:
+        # Not an MCP answer (a proxy's or a sign-in page): it ends the connection.
+        raise ConnectionError(f"the server answered with content type '{content_type}', which is not an MCP answer")
+
+
+#: How long closing a connection waits for the server to end its session.
+_SESSION_END_TIMEOUT_SECS = 5
+
+
+@contextlib.asynccontextmanager
+async def _streamable_http_client(
+    *,
+    url: str,
+    headers: dict[str, str],
+    auth: httpx.Auth | None,
+    httpx_client_factory: Any,
+    report: Callable[[BaseException], None],
+) -> AsyncIterator[tuple[Any, Any]]:
+    """The SDK's ``streamable_http_client`` over :class:`_StreamableHTTPTransport`, which it cannot be given."""
+    to_session, read = anyio.create_memory_object_stream[Any](0)
+    write, from_session = anyio.create_memory_object_stream[Any](0)
+    transport = _StreamableHTTPTransport(url, report)
+    async with httpx_client_factory(headers=headers, auth=auth) as client, anyio.create_task_group() as tg:
+
+        def _start_get_stream() -> None:
+            tg.start_soon(transport.handle_get_stream, client, to_session)
+
+        tg.start_soon(transport.post_writer, client, from_session, to_session, write, _start_get_stream, tg)
+        try:
+            yield read, write
+        finally:
+            try:
+                if transport.session_id:
+                    with anyio.move_on_after(_SESSION_END_TIMEOUT_SECS):
+                        await transport.terminate_session(client)
+            finally:
+                tg.cancel_scope.cancel()
+                for stream in (to_session, read, write, from_session):
+                    stream.close()
+
+
+def _reporting_failed_posts(factory: Any, report: Callable[[BaseException], None]) -> Any:
+    """*factory*, whose clients report a POST that failed.
+
+    The SDK's SSE transport only logs one: it stops sending while its event
+    stream stays open, so the request waits for its whole timeout.
+    """
+
+    def build(**kwargs: Any) -> Any:
+        client = factory(**kwargs)
+        send = client.send
+
+        async def reporting_send(request: httpx.Request, **options: Any) -> httpx.Response:
+            try:
+                response: httpx.Response = await send(request, **options)
+            except httpx.HTTPError as exc:
+                if request.method == "POST":
+                    report(exc)
+                raise
+            if request.method == "POST" and response.is_error:
+                report(httpx.HTTPStatusError(str(response.status_code), request=request, response=response))
+            return response
+
+        client.send = reporting_send
+        return client
+
+    return build
 
 
 @contextlib.asynccontextmanager
@@ -1581,6 +1837,12 @@ class MCPConnection:
     no subprocess or HTTP connection is opened until a tool is actually
     invoked via :meth:`execute_tool`.  This makes tool *discovery* nearly
     free when the DB cache is populated.
+
+    The transport and session contexts are entered, held and left by one task
+    per opening (:meth:`_hold`): calls run from tasks of their own, and a call
+    never closes contexts another task entered. When the transport ends, every
+    call in flight ends with :class:`MCPConnectionLostError` and the next call
+    opens a new connection.
     """
 
     def __init__(
@@ -1597,8 +1859,15 @@ class MCPConnection:
         self._connected: bool = False
         #: The server could not be reached during this run: a connect attempt
         #: failed or was skipped by an open circuit, or the transport went away
-        #: during a call. Its tools answered errors.
+        #: during a call. Its tools answered errors. Stays set after a
+        #: reconnection: the calls that failed still shaped the run.
         self.unreachable: bool = False
+        # One opening at a time, the first one included.
+        self._connect_lock = asyncio.Lock()
+        self._link = _Link()
+        self._closed: bool = False
+        self._losses_in_a_row: int = 0
+        self._paused_until: float = 0.0
         self._stderr_capture: _StderrCapture | None = None
         self._has_open_contexts: bool = False
         # Redis key for cross-run persistent failure tracking (stable DB
@@ -1744,14 +2013,21 @@ class MCPConnection:
                 self._has_open_contexts = False
         return failure
 
+    @property
+    def _usable(self) -> bool:
+        return self._connected and not self._link.ended.is_set()
+
     async def connect(self, *, force: bool = False) -> None:
         """Establish connection, initialise session, discover tools.
+
+        Returns at once while the connection lives; opens a new one when there
+        is none or the last one was lost. Parallel callers share one opening.
 
         *force* bypasses the circuit-breaker check.  Pass ``force=True``
         from explicit test/refresh flows (:meth:`MCPManager.test_connection`)
         so that a user-initiated connectivity test is never silently skipped.
         """
-        if self._connected:
+        if self._usable:
             return
         if self.config.transport == "stdio":
             # Before the circuit breaker and the try below: a refusal is
@@ -1761,6 +2037,22 @@ class MCPConnection:
             except MCPStdioDisabledError:
                 self.unreachable = True
                 raise
+        async with self._connect_lock:
+            if self._usable:
+                return
+            if self._closed:
+                raise ConnectionError(f"The connection to MCP server '{self.config.name}' was closed with its run")
+            if not force:
+                await self._refuse_while_cooling_down()
+            await self._open()
+
+    async def _refuse_while_cooling_down(self) -> None:
+        """Raise when this server is not to be tried now."""
+        if self._losses_in_a_row >= _MAX_LOSSES_IN_A_ROW and (wait := self._paused_until - time.monotonic()) > 0:
+            raise ConnectionError(
+                f"it dropped {self._losses_in_a_row} connections in a row without answering, so no new one is "
+                f"opened for {max(1, round(wait / 60))} minute(s)"
+            )
         # ── Circuit-breaker guard ────────────────────────────────────────
         # When the server has been persistently unreachable the circuit is
         # "open" and we skip the connection attempt immediately — no
@@ -1768,7 +2060,7 @@ class MCPConnection:
         # circuit auto-expires after _MCP_CIRCUIT_TTL_SECS; on expiry the
         # next call is allowed through ("half-open").  ``force=True``
         # bypasses this so an explicit test/refresh always reaches the wire.
-        if not force and await _is_mcp_circuit_open(self._failure_key):
+        if await _is_mcp_circuit_open(self._failure_key):
             self.unreachable = True
             logger.debug(
                 "MCP server '%s' circuit breaker open — skipping connection "
@@ -1778,149 +2070,197 @@ class MCPConnection:
             raise _MCPCircuitOpenError(
                 f"MCP server '{self.config.name}' circuit breaker open — cooling down after repeated failures"
             )
-        task = asyncio.current_task()
-        # The cancellations this task already carried before the attempt: they
-        # are never the transport's to withdraw (see the CancelledError branch).
-        cancellations_before = task.cancelling() if task is not None else 0
+
+    async def _open(self) -> None:
+        """Start the task that opens and holds a connection; return once it is open."""
+        await self._settle_holder()  # a lost connection finishes closing first
+        link = self._link = _Link()
+        opened: asyncio.Future[list[Any]] = asyncio.get_running_loop().create_future()
+        link.holder = asyncio.create_task(self._hold(link, opened), name=f"mcp:{self.config.name}")
+
+        def _never_started(_holder: asyncio.Task[None]) -> None:
+            # Cancelled before its first step, the holder ran nothing.
+            if not opened.done():
+                opened.set_exception(ConnectionError("the connection was closed"))
+
+        link.holder.add_done_callback(_never_started)
+        try:
+            tools = await opened
+        except asyncio.CancelledError:
+            # The caller was cancelled (its timeout, a user stop): close what
+            # was opened before the lock lets the next caller try.
+            link.end(None)
+            await run_cleanup_to_completion(self._settle_holder())
+            raise
+        except Exception as exc:
+            await self._settle_holder()
+            if not self._closed:
+                await self._report_connect_failure(exc)
+            raise
+        self._connected = True
+        fresh = [
+            ToolDefinition(
+                name=tool.name,
+                description=_enrich_tool_description(tool.description or "", schema),
+                input_schema=schema,
+                source=f"mcp:{self.config.name}",
+            )
+            for tool in tools
+            for schema in (getattr(tool, "inputSchema", {"type": "object", "properties": {}}),)
+        ]
+        logger.info("Connected to MCP server '%s' – discovered %d tool(s)", self.config.name, len(fresh))
+        # A tool the run was offered and the server no longer lists stays
+        # routed here: the server answers the call, the run is not told that
+        # no server ever provided it.
+        listed = {tool.name for tool in fresh}
+        self._tools = fresh + [tool for tool in self._tools if tool.name not in listed]
+        await _reset_mcp_connection_failures(self._failure_key)
+        await _close_mcp_circuit(self._failure_key)
+
+    async def _hold(self, link: _Link, opened: asyncio.Future[list[Any]]) -> None:
+        """Enter the contexts of one connection, hold them until *link* ends, leave them.
+
+        The whole life of the contexts is in this one task, as anyio requires.
+        A remote transport runs its requests in a task group of its own: when
+        one fails, the group cancels this task and raises the failure on
+        close. So a cancellation here is the transport's report, or
+        :meth:`_Link.end` cutting the opening short, and never reaches a caller.
+        """
+        failure: BaseException | None = None
         try:
             # Bound the WHOLE attempt (transport connect + initialize +
             # list_tools): a half-dead endpoint that accepts the connection
             # but never answers would otherwise hang the caller forever —
             # and a hang never *fails*, so the circuit breaker would never
-            # open.  ``asyncio.timeout`` cancels in place (no child
-            # task), preserving the task affinity the anyio-based transport
-            # context managers require (see the CancelledError note below).
+            # open.
             async with asyncio.timeout(_MCP_CONNECT_TIMEOUT_SECS):
-                route = await runtime_egress_route(self.config)
-                # Same key as the check at the top of connect(), which
-                # refuses this branch when DISABLE_STDIO_MCP_SERVERS is set:
-                # a transport normalised here must be normalised there too.
-                if self.config.transport == "stdio":
-                    if route is not None:
-                        raise ValueError(
-                            "A stdio MCP server runs on the platform itself and cannot be routed through a relay group"
-                        )
-                    if not self.config.command:
-                        raise ValueError("stdio transport requires a 'command'")
-
-                    # Route subprocess stderr through structured logging so
-                    # that messages like "GitHub MCP Server running on stdio"
-                    # appear as JSON instead of raw text.
-                    self._stderr_capture = _StderrCapture(self.config.name)
-                    self._stderr_capture.start()
-                    resolved_command, resolved_args = _resolve_stdio_command(self.config.command, self.config.args)
-
-                    read, write, *_ = await self._exit_stack.enter_async_context(
-                        stdio_client(
-                            server=StdioServerParameters(
-                                command=resolved_command,
-                                args=resolved_args,
-                                env=_build_mcp_env(self.config.env),
-                            ),
-                            errlog=self._stderr_capture.errlog,
-                        )
-                    )
-
-                    # Close parent's copy of the write fd — the child process
-                    # holds its own dup.  This ensures the reader thread sees
-                    # EOF once the subprocess exits.
-                    self._stderr_capture.close_parent_write_end()
-                elif self.config.transport == "sse":
-                    # Trim like the stdio command: persisted configs may carry
-                    # stray whitespace that would otherwise be sent to the
-                    # server (encoded as %20) and fail the connection.
-                    # Imported configs are untyped JSON, so a non-string url
-                    # is treated as missing instead of raising an
-                    # AttributeError on .strip().
-                    raw_url = self.config.url
-                    url = raw_url.strip() if isinstance(raw_url, str) else ""
-                    if not url:
-                        raise ValueError("sse transport requires a 'url'")
-                    read, write, *_ = await self._exit_stack.enter_async_context(
-                        sse_client(
-                            url=url,
-                            headers=self.config.headers or {},
-                            auth=self.config.auth,
-                            **_client_kwargs(route, public_only=self.config.public_only),
-                        )
-                    )
-                elif self.config.transport == "streamable_http":
-                    raw_url = self.config.url
-                    url = raw_url.strip() if isinstance(raw_url, str) else ""
-                    if not url:
-                        raise ValueError("streamable_http transport requires a 'url'")
-                    read, write, *_ = await self._exit_stack.enter_async_context(
-                        streamablehttp_client(
-                            url=url,
-                            headers=self.config.headers or {},
-                            auth=self.config.auth,
-                            **_client_kwargs(route, public_only=self.config.public_only),
-                        )
-                    )
-                else:
-                    raise ValueError(f"Unsupported MCP transport: {self.config.transport}")
-                self._has_open_contexts = True
-
-                self._session = await self._exit_stack.enter_async_context(ClientSession(read, write))
-                await self._session.initialize()
-                self._connected = True
-
-                # Discover tools (refreshes any cached definitions)
-                response = await self._session.list_tools()
-            self._tools = []
-            for tool in response.tools:
-                schema = getattr(tool, "inputSchema", {"type": "object", "properties": {}})
-                self._tools.append(
-                    ToolDefinition(
-                        name=tool.name,
-                        description=_enrich_tool_description(tool.description or "", schema),
-                        input_schema=schema,
-                        source=f"mcp:{self.config.name}",
-                    )
-                )
-            logger.info(
-                "Connected to MCP server '%s' – discovered %d tool(s)",
-                self.config.name,
-                len(self._tools),
+                tools = await self._enter_contexts(link)
+            link.opened = True
+            if not opened.done():
+                opened.set_result(tools)
+            await link.ended.wait()
+        except (Exception, asyncio.CancelledError) as exc:
+            failure = exc
+        link.closing = True
+        run_over = link.ended.is_set() and link.cause is None
+        try:
+            closing = await self._close_exit_stack_best_effort(
+                "disconnecting" if link.opened else "connecting to",
+                suppress_unexpected_runtime=not run_over,
+                hand_back_failure=True,
             )
-            await _reset_mcp_connection_failures(self._failure_key)
-            await _close_mcp_circuit(self._failure_key)
-        except asyncio.CancelledError:
-            # Ensure async context managers entered above are always closed in the
-            # same task that opened them. Without this explicit close, partially
-            # opened stdio_client generators can be finalized later by GC in a
-            # different task, triggering anyio cancel-scope RuntimeError noise.
-            delivered = task.cancelling() if task is not None else 0
-            failure = await self._close_exit_stack_best_effort("connecting to", hand_back_failure=True)
+            if isinstance(failure, asyncio.CancelledError):
+                failure = closing or link.cause
+            elif closing is not None:
+                logger.warning(
+                    "MCP cleanup error on server '%s': %s", self.config.name, format_exception_message(closing)
+                )
+        finally:
+            # In ``finally`` so it also runs when an unexpected RuntimeError
+            # of the close propagates: the stderr reader thread and its pipe
+            # would leak otherwise.
+            self._connected = False
             if self._stderr_capture:
                 self._stderr_capture.stop()
                 self._stderr_capture = None
-            if failure is None or task is None:
-                raise
-            # The transport's task group raised a failure on close: one of its
-            # tasks failed (the first POST of a ``streamable_http`` connection
-            # runs in one), and the group cancelled this task to report it.
-            # That cancellation is the transport's, not the caller's:
-            # anyio would withdraw it when its scope exits, but the close above
-            # ran with it lifted and re-applied it. Withdraw it here, so the
-            # caller's next await (the route's own database write) is not
-            # cancelled, and report the failure as any other failed attempt.
-            # Only what arrived during the attempt is withdrawn: a cancellation
-            # carried before it, or arriving during the close, still stands (a
-            # caller's cancel landing in the same instant as the failure cannot
-            # be told apart and is withdrawn with it).
-            for _ in range(max(0, delivered - cancellations_before)):
-                task.uncancel()
-            await self._report_connect_failure(failure)
-            raise failure from None
-        except Exception as exc:
-            await self._close_exit_stack_best_effort("connecting to")
-            # Clean up stderr capture on connection failure
-            if self._stderr_capture:
-                self._stderr_capture.stop()
-                self._stderr_capture = None
-            await self._report_connect_failure(exc)
-            raise
+            if failure is None or isinstance(failure, asyncio.CancelledError):
+                failure = ConnectionError("the connection was closed")
+            if not opened.done():
+                opened.set_exception(failure)
+            link.end(failure)
+
+    async def _settle_holder(self) -> None:
+        """Wait until the holder has closed its connection; raise what it raised."""
+        holder = self._link.holder
+        if holder is None:
+            return
+        await asyncio.wait({holder})
+        if not holder.cancelled() and (failure := holder.exception()) is not None:
+            raise failure
+
+    async def _enter_contexts(self, link: _Link) -> list[Any]:
+        """Open the transport and the session; return the tools the server lists."""
+        route = await runtime_egress_route(self.config)
+        # Same key as the check at the top of connect(), which
+        # refuses this branch when DISABLE_STDIO_MCP_SERVERS is set:
+        # a transport normalised here must be normalised there too.
+        if self.config.transport == "stdio":
+            if route is not None:
+                raise ValueError(
+                    "A stdio MCP server runs on the platform itself and cannot be routed through a relay group"
+                )
+            if not self.config.command:
+                raise ValueError("stdio transport requires a 'command'")
+
+            # Route subprocess stderr through structured logging so
+            # that messages like "GitHub MCP Server running on stdio"
+            # appear as JSON instead of raw text.
+            self._stderr_capture = _StderrCapture(self.config.name)
+            self._stderr_capture.start()
+            resolved_command, resolved_args = _resolve_stdio_command(self.config.command, self.config.args)
+
+            read, write, *_ = await self._exit_stack.enter_async_context(
+                stdio_client(
+                    server=StdioServerParameters(
+                        command=resolved_command,
+                        args=resolved_args,
+                        env=_build_mcp_env(self.config.env),
+                    ),
+                    errlog=self._stderr_capture.errlog,
+                )
+            )
+
+            # Close parent's copy of the write fd — the child process
+            # holds its own dup.  This ensures the reader thread sees
+            # EOF once the subprocess exits.
+            self._stderr_capture.close_parent_write_end()
+        elif self.config.transport == "sse":
+            # Trim like the stdio command: persisted configs may carry
+            # stray whitespace that would otherwise be sent to the
+            # server (encoded as %20) and fail the connection.
+            # Imported configs are untyped JSON, so a non-string url
+            # is treated as missing instead of raising an
+            # AttributeError on .strip().
+            raw_url = self.config.url
+            url = raw_url.strip() if isinstance(raw_url, str) else ""
+            if not url:
+                raise ValueError("sse transport requires a 'url'")
+            read, write, *_ = await self._exit_stack.enter_async_context(
+                sse_client(
+                    url=url,
+                    headers=self.config.headers or {},
+                    auth=self.config.auth,
+                    httpx_client_factory=_reporting_failed_posts(
+                        mcp_http_client_factory(route, public_only=self.config.public_only), link.end
+                    ),
+                )
+            )
+        elif self.config.transport == "streamable_http":
+            raw_url = self.config.url
+            url = raw_url.strip() if isinstance(raw_url, str) else ""
+            if not url:
+                raise ValueError("streamable_http transport requires a 'url'")
+            read, write, *_ = await self._exit_stack.enter_async_context(
+                _streamable_http_client(
+                    url=url,
+                    headers=self.config.headers or {},
+                    auth=self.config.auth,
+                    report=link.end,
+                    **_client_kwargs(route, public_only=self.config.public_only),
+                )
+            )
+        else:
+            raise ValueError(f"Unsupported MCP transport: {self.config.transport}")
+        self._has_open_contexts = True
+
+        session = ClientSession(read, write)
+        session.on_transport_end = link.end
+        self._session = await self._exit_stack.enter_async_context(session)
+        await self._session.initialize()
+
+        # Discover tools (refreshes any cached definitions)
+        response = await self._session.list_tools()
+        return list(response.tools)
 
     async def _report_connect_failure(self, exc: Exception) -> None:
         """Log and count a failed connection attempt.
@@ -2044,39 +2384,11 @@ class MCPConnection:
                 )
 
     async def disconnect(self) -> None:
-        if not self._connected:
-            return  # Nothing to disconnect (lazy connection never opened)
-        try:
-            # ``suppress_cancelled=True`` matches the existing contract
-            # locked by ``test_disconnect_suppresses_cancelled_error``:
-            # the stdio transport raises ``CancelledError``
-            # when the subprocess wait() is interrupted by the cancel
-            # scope teardown — that's expected teardown noise, not a
-            # signal callers need to observe.
-            # ``suppress_unexpected_runtime=False`` so real bugs (e.g.
-            # a session aclose() that genuinely failed) still surface
-            # up to the caller instead of being silently absorbed.
-            # The helper still suppresses the documented teardown
-            # patterns (``cancel scope``, ``asynchronous generator is
-            # already running``) regardless of these flags.
-            await self._close_exit_stack_best_effort(
-                "disconnecting",
-                suppress_cancelled=True,
-                suppress_unexpected_runtime=False,
-            )
-        finally:
-            # CRITICAL: stderr-capture teardown lives in ``finally`` so
-            # it ALSO runs when the helper re-raises an unexpected
-            # ``RuntimeError`` — otherwise the stderr reader thread /
-            # pipe FDs leak on every disconnect that hits a real
-            # exception. ``_connected`` is similarly cleared here as a
-            # belt-and-braces guarantee in case the helper short-
-            # circuited via the ``_has_open_contexts`` guard (tests
-            # that pre-date this PR rely on this post-condition).
-            self._connected = False
-            if self._stderr_capture:
-                self._stderr_capture.stop()
-                self._stderr_capture = None
+        """Close the connection for good. Nothing of it outlives this call."""
+        self._closed = True
+        self._connected = False
+        self._link.end(None)
+        await run_cleanup_to_completion(self._settle_holder())
 
     # -- tool access ---------------------------------------------------------
 
@@ -2255,21 +2567,22 @@ class MCPConnection:
                 ),
                 is_error=True,
             )
-        if not self._connected:
-            try:
-                await self.connect()
-            except Exception as exc:
-                return ToolResult(
-                    tool_call_id=call.id,
-                    content=f"Failed to connect to MCP server '{self.config.name}': {format_exception_message(exc)}",
-                    is_error=True,
-                )
-        if self._session is None:
-            return ToolResult(tool_call_id=call.id, content="MCP session not connected", is_error=True)
+        if refused := await self._connect_for(call):
+            return refused
         try:
-            result = await self._session.read_resource(uri, read_timeout_seconds=_RESOURCE_READ_TIMEOUT)
+            result = await self._request(
+                lambda session: session.read_resource(uri, read_timeout_seconds=_RESOURCE_READ_TIMEOUT)
+            )
+        except MCPConnectionLostError as exc:
+            await self._count_auth_failure(exc)
+            return ToolResult(
+                tool_call_id=call.id,
+                content=_build_mcp_error_message(
+                    call.name, exc, None, self.config.is_company_managed, self.config.per_user
+                ),
+                is_error=True,
+            )
         except Exception as exc:
-            self._note_call_failure(exc)
             logger.warning(
                 "MCP resources/read failed on server '%s': %s",
                 self.config.name,
@@ -2309,12 +2622,83 @@ class MCPConnection:
             )
         return ToolResult(tool_call_id=call.id, content=_sanitize_output("\n".join(parts)), files=file_refs or None)
 
-    def _note_call_failure(self, exc: BaseException) -> None:
-        """A request of this run failed: when the server, not the request, is
-        the cause (its transport went away), the server is unreachable. Every
-        request a connected session sends goes through here."""
-        if _server_unreachable(exc):
-            self.unreachable = True
+    async def _request[T](self, send: Callable[[Any], Awaitable[T]]) -> T:
+        """Send one request on the open session: every request of a run goes through here.
+
+        Raises :class:`MCPConnectionLostError` when the server, not the
+        request, is the cause: its transport went away or it ended the session.
+        The request is never sent again (the server may have applied it); the
+        next one opens a new connection. Any other error keeps the session: the
+        server's own answer, or the request's own time limit.
+        """
+        session, link = self._session, self._link
+        if session is not None:
+            try:
+                with link.call():
+                    answer = await send(session)
+                    self._losses_in_a_row = 0
+                    return answer
+            except Exception as exc:
+                timed_out = isinstance(exc, TimeoutError) or (
+                    isinstance(exc, McpError) and exc.error.code == httpx.codes.REQUEST_TIMEOUT
+                )
+                if timed_out or not _server_unreachable(exc):
+                    if not timed_out:
+                        self._losses_in_a_row = 0
+                    raise
+                link.end(exc)
+        raise self._connection_lost(link) from link.cause
+
+    def _connection_lost(self, link: _Link) -> MCPConnectionLostError:
+        """The error of a call whose connection *link* was lost; the first one counts the loss."""
+        self.unreachable = True
+        first_report = not link.reported
+        link.reported = True
+        error = MCPConnectionLostError(self.config.name, link.cause, first_report=first_report)
+        if first_report:
+            self._losses_in_a_row += 1
+            if self._losses_in_a_row >= _MAX_LOSSES_IN_A_ROW:
+                self._paused_until = time.monotonic() + _MCP_CIRCUIT_TTL_SECS
+            logger.warning("Lost the connection to MCP server '%s': %s", self.config.name, error.reason)
+        return error
+
+    async def _connect_for(self, call: ToolCall) -> ToolResult | None:
+        """Connect when there is no live connection; the call's error result when that fails."""
+        if self._usable:
+            return None
+        try:
+            await self.connect()
+        except Exception as exc:
+            return ToolResult(
+                tool_call_id=call.id,
+                content=f"Failed to connect to MCP server '{self.config.name}': {_failure_reason(exc)}",
+                is_error=True,
+            )
+        return None
+
+    async def _count_auth_failure(self, exc: Exception) -> None:
+        """Count an authentication failure of a call; escalate a persistent one.
+
+        Tracked across agent runs so a broken credential (e.g. expired token)
+        escalates to a high-signal ERROR after several consecutive failures,
+        making it easy to distinguish from transient tool errors in operator
+        dashboards. A lost connection counts once, whatever was in flight.
+        """
+        if isinstance(exc, MCPConnectionLostError):
+            if exc.status_code != httpx.codes.UNAUTHORIZED or not exc.first_report:
+                return
+        elif not is_auth_or_permission_error(str(exc)):
+            return
+        consecutive = await _record_mcp_auth_failure(self._failure_key)
+        if _should_escalate_mcp_auth_failure(consecutive):
+            logger.error(
+                "MCP server '%s' has failed with an authentication error "
+                "%d consecutive time(s) across agent runs — the credential "
+                "is likely expired, revoked, or missing. %s",
+                self.config.name,
+                consecutive,
+                _auth_escalation_fix_hint(self.config.is_company_managed, self.config.per_user),
+            )
 
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         """Execute a tool call on this MCP server.
@@ -2355,19 +2739,10 @@ class MCPConnection:
             )
 
         # ── Lazy connect: establish connection only when actually needed ──
-        if not self._connected:
-            try:
-                await self.connect()
-            except Exception as exc:
-                return ToolResult(
-                    tool_call_id=call.id,
-                    content=f"Failed to connect to MCP server '{self.config.name}': {exc}",
-                    is_error=True,
-                )
-        if self._session is None:
-            return ToolResult(tool_call_id=call.id, content="MCP session not connected", is_error=True)
+        if refused := await self._connect_for(call):
+            return refused
         try:
-            result = await self._session.call_tool(call.name, call.arguments)
+            result = await self._request(lambda session: session.call_tool(call.name, call.arguments))
 
             parts: list[str] = []
             file_refs: list = []
@@ -2406,27 +2781,13 @@ class MCPConnection:
             await _reset_mcp_auth_failures(self._failure_key)
             return ToolResult(tool_call_id=call.id, content=content, files=file_refs or None)
         except Exception as exc:
-            logger.exception(
-                "MCP tool '%s' execution failed on server '%s'",
-                call.name,
-                self.config.name,
-            )
-            self._note_call_failure(exc)
-            # Track persistent auth failures across agent runs so a broken
-            # credential (e.g. expired token) escalates to a high-signal
-            # ERROR after several consecutive failures, making it easy to
-            # distinguish from transient tool errors in operator dashboards.
-            if is_auth_or_permission_error(str(exc)):
-                consecutive = await _record_mcp_auth_failure(self._failure_key)
-                if _should_escalate_mcp_auth_failure(consecutive):
-                    logger.error(
-                        "MCP server '%s' has failed with an authentication error "
-                        "%d consecutive time(s) across agent runs — the credential "
-                        "is likely expired, revoked, or missing. %s",
-                        self.config.name,
-                        consecutive,
-                        _auth_escalation_fix_hint(self.config.is_company_managed, self.config.per_user),
-                    )
+            if not isinstance(exc, MCPConnectionLostError):  # logged with its cause already
+                logger.exception(
+                    "MCP tool '%s' execution failed on server '%s'",
+                    call.name,
+                    self.config.name,
+                )
+            await self._count_auth_failure(exc)
             schema = self._get_tool_schema(call.name)
             return ToolResult(
                 tool_call_id=call.id,
