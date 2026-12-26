@@ -15,7 +15,8 @@
 
 The rows of ``read_store.analytics_stats_subquery`` - past 7 days the rollup
 and the days it lacks, within 7 days the window's traces - grouped in SQL by a
-time bucket and any of: the department, the person, the agent, the model, the
+time bucket and any of: the department, the person, the agent, its accountable
+owner on the day of the usage (``agent_ownership.OwnerIndex``), the model, the
 source, the attribution class, the rule that placed the department
 (``attribution_basis``). Every row carries the sums every metric is
 computed from, and the number of distinct people it covers; the per-group
@@ -43,6 +44,7 @@ from typing import Any
 from sqlalchemy import Date, DateTime, String, and_, case, cast, false, func, literal, literal_column, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.agent_ownership import OwnerIndex
 from app.services.departments import UNASSIGNED_KEY, UNATTRIBUTED_KEY
 from app.services.platform_builds import BEFORE_HISTORY_BUCKET
 
@@ -58,7 +60,8 @@ class Selection:
     The named sets (*user_ids*, *department_keys*) narrow together; with
     *complement* the read covers everything OUTSIDE them instead. The
     exclusions then remove people and departments, and *reach* (a
-    non-administrator's own usage and their teams') bounds it all.
+    non-administrator's own usage and their teams') bounds it all, widened by
+    the usage of the agents *owner_reach* owned at the time, whoever used them.
     """
 
     attribution: str = "attributed"
@@ -68,6 +71,18 @@ class Selection:
     exclude_user_ids: frozenset[uuid.UUID] = frozenset()
     exclude_department_keys: frozenset[str] = frozenset()
     reach: frozenset[uuid.UUID] | None = None
+    owner_reach: uuid.UUID | None = None
+    #: Who owned each agent when: needed by *owner_reach* and the ``owner`` key.
+    owners: OwnerIndex = field(default_factory=OwnerIndex)
+
+    def owner(self, columns: Any) -> Any:
+        """The accountable owner of the row's agent on the row's day."""
+        day = getattr(columns, "date", None)
+        if day is None:
+            from app.services.tracing.read_store import utc_date
+
+            day = utc_date(columns.started_at)
+        return self.owners.owner(columns.agent_id, day)
 
     def person(self, columns: Any):
         if self.attribution == "raw":
@@ -122,7 +137,10 @@ class Selection:
         if self.exclude_department_keys:
             clauses.append(department.not_in(sorted(self.exclude_department_keys)))
         if self.reach is not None:
-            clauses.append(person.in_(sorted(self.reach, key=str)) if self.reach else false())
+            reached = person.in_(sorted(self.reach, key=str)) if self.reach else false()
+            if self.owner_reach is not None:
+                reached = or_(reached, self.owner(columns) == self.owner_reach)
+            clauses.append(reached)
         return and_(*clauses) if clauses else None
 
 
@@ -195,6 +213,8 @@ def _key_expression(key: str, base: Any, selection: Selection):
         return selection.person(base.c)
     if key == "agent":
         return base.c.agent_id
+    if key == "owner":
+        return selection.owner(base.c)
     if key == "model":
         return base.c.model
     if key == "source":

@@ -50,8 +50,10 @@ export interface Fleet {
   is_company_managed: boolean;
   /** Runs, traces, work items and state hidden from non-admins (#11624). */
   hide_activity_from_non_admins?: boolean;
-  /** The department the members' unattended usage counts for (#6349); null = each owner's. */
+  /** The department the built-in members' unattended usage counts for (#6349); null = each owner's. */
   cost_department_id?: string | null;
+  /** Why a cost department is not applied to this fleet (#6650), the stored one kept. */
+  cost_department_not_applied?: "no_builtin_member" | null;
   /** Seeded by the platform: read-only except archiving and the run defaults. */
   is_builtin?: boolean;
   shared_group_ids: string[] | null;

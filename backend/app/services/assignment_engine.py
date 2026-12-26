@@ -177,6 +177,7 @@ if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
     from app.services.assignment_activation_check import ActivationCheckOutcome
     from app.services.builtin_tools import ResolvedSkill
+    from app.services.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
 
@@ -5719,7 +5720,7 @@ async def execute_assignment_run(
                     run.error,
                     is_company=run.is_company_managed,
                 )
-                await _notify_quota_exhausted(assignment, agent, str(qe), where="dequeue")
+                await _notify_quota_exhausted(assignment, agent, qe, where="dequeue")
                 logger.info("Assignment run %s skipped: %s", run_id, run.error)
                 return
             except Exception as exc:
@@ -11695,12 +11696,18 @@ _QUOTA_DROP_LOG_KEY_PREFIX = "assignment:quota_drop_logged:"
 _QUOTA_DROP_LOG_SECONDS = 3600
 
 
-async def _notify_quota_exhausted(assignment: Any, agent: Any, error: str, *, where: str) -> None:
-    """The once-a-day notice to the agent's owner and the administrators; never raises."""
+async def _notify_quota_exhausted(assignment: Any, agent: Any, refusal: QuotaExceededError, *, where: str) -> None:
+    """The once-a-day notice of an agent that stopped; never raises.
+
+    To the administrators, and to the agent's owner unless the quota spent is
+    their own: ``quota.py`` tells them that one, once per window.
+    """
     try:
+        from app.services.agent_ownership import accountable_owner
         from app.services.quota_exhausted_notice import notify_quota_exhausted_once
 
-        await notify_quota_exhausted_once(assignment, agent, error, where=where)
+        owner_told = not refusal.platform_wide and accountable_owner(agent) is not None
+        await notify_quota_exhausted_once(assignment, agent, refusal, where=where, owner_told=owner_told)
     except Exception as exc:
         logger.debug("Quota exhausted notice skipped for assignment %s: %r", getattr(assignment, "id", None), exc)
 
@@ -11767,15 +11774,15 @@ async def _drop_delivery_over_quota(
         await check_agentic_quota(db, quota_payer(agent, user_id))
         return False
     except QuotaExceededError as qe:
-        error = str(qe)
+        refusal = qe
     except Exception as exc:
         logger.debug("Quota pre-check of assignment %s could not run: %r", assignment.id, exc)
         return False
     trigger_context[QUOTA_DROPPED_CONTEXT] = True
     await record_filtered_events(assignment.id, 1)
     await record_filter_reasons(assignment.id, {QUOTA_DROP_REASON: 1})
-    await _log_quota_drop_once(assignment, error)
-    await _notify_quota_exhausted(assignment, agent, error, where="delivery")
+    await _log_quota_drop_once(assignment, str(refusal))
+    await _notify_quota_exhausted(assignment, agent, refusal, where="delivery")
     return True
 
 

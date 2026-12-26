@@ -36,15 +36,18 @@ from __future__ import annotations
 import uuid
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.agent import Agent
 from app.models.agent_tombstone import AgentTombstone
 from app.models.audit_log import AuditLog
+from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
 from app.models.user import User, is_platform_admin
 from app.models.user_deactivation import UserDeactivation
 
@@ -101,19 +104,19 @@ def _aware(value: datetime) -> datetime:
 
 
 async def _owner_changes(
-    db: AsyncSession, agent_ids: Sequence[uuid.UUID], since: datetime
+    db: AsyncSession, agent_ids: Sequence[uuid.UUID] | None, since: datetime
 ) -> dict[uuid.UUID, list[OwnerChange]]:
-    """The changes of owner of *agent_ids* after *since*, unsettled."""
+    """The changes of owner of *agent_ids* (None: of every agent) after *since*, unsettled."""
     changes: dict[uuid.UUID, list[OwnerChange]] = {}
-    transfers = await db.execute(
-        select(AuditLog.entity_id, AuditLog.created_at, AuditLog.details).where(
-            AuditLog.entity_type == "agent",
-            AuditLog.action == TRANSFER_ACTION,
-            AuditLog.entity_id.in_(agent_ids),
-            AuditLog.created_at > since,
-        )
+    query = select(AuditLog.entity_id, AuditLog.created_at, AuditLog.details).where(
+        AuditLog.entity_type == "agent",
+        AuditLog.action == TRANSFER_ACTION,
+        AuditLog.entity_id.is_not(None),
+        AuditLog.created_at > since,
     )
-    for row in transfers.all():
+    if agent_ids is not None:
+        query = query.where(AuditLog.entity_id.in_(agent_ids))
+    for row in (await db.execute(query)).all():
         details = row.details or {}
         changes.setdefault(row.entity_id, []).append(
             OwnerChange(_aware(row.created_at), _uuid(details.get("old_owner_id")), _uuid(details.get("new_owner_id")))
@@ -127,11 +130,11 @@ async def _owner_changes(
             UserDeactivation.snapshot,
         ).where(or_(UserDeactivation.deactivated_at > since, UserDeactivation.reactivated_at > since))
     )
-    wanted = set(agent_ids)
+    wanted = None if agent_ids is None else set(agent_ids)
     for row in episodes.all():
         for entry in (row.snapshot or {}).get("transfers") or []:
             agent_id = _uuid(entry.get("id"))
-            if entry.get("table") != "agents" or agent_id not in wanted:
+            if entry.get("table") != "agents" or agent_id is None or (wanted is not None and agent_id not in wanted):
                 continue
             of_agent = changes.setdefault(agent_id, [])
             of_agent.append(OwnerChange(_aware(row.deactivated_at), row.user_id, row.successor_user_id))
@@ -155,6 +158,30 @@ async def _deleted_agent_owners(db: AsyncSession, agent_ids: Sequence[uuid.UUID]
     }
 
 
+async def fleets_with_cost_department(db: AsyncSession, fleet_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+    """The fleets a cost department is applied to: those with a home member nobody is accountable for."""
+    rows = await db.execute(
+        select(FleetMember.fleet_id)
+        .join(Agent, Agent.id == FleetMember.agent_id)
+        .where(
+            FleetMember.fleet_id.in_(fleet_ids),
+            FleetMember.role == FLEET_ROLE_MEMBER,
+            or_(Agent.is_builtin.is_(True), Agent.user_id.is_(None)),
+        )
+    )
+    return set(rows.scalars())
+
+
+async def _owners_of_today(db: AsyncSession, agent_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
+    """The accountable owner of each agent now, a deleted one's at its deletion."""
+    rows = await db.execute(select(Agent.id, Agent.user_id, Agent.is_builtin).where(Agent.id.in_(agent_ids)))
+    owners = {row.id: accountable_owner(row) for row in rows.all()}
+    deleted = [agent_id for agent_id in agent_ids if agent_id not in owners]
+    if deleted:
+        owners.update(await _deleted_agent_owners(db, deleted))
+    return owners
+
+
 async def accountable_owners[K: Hashable](
     db: AsyncSession, usage: Mapping[K, tuple[uuid.UUID, datetime | None]]
 ) -> dict[K, uuid.UUID | None]:
@@ -165,11 +192,7 @@ async def accountable_owners[K: Hashable](
     agent_ids = sorted({agent_id for agent_id, _at in usage.values()}, key=str)
     if not agent_ids:
         return {}
-    rows = await db.execute(select(Agent.id, Agent.user_id, Agent.is_builtin).where(Agent.id.in_(agent_ids)))
-    owners = {row.id: accountable_owner(row) for row in rows.all()}
-    deleted = [agent_id for agent_id in agent_ids if agent_id not in owners]
-    if deleted:
-        owners.update(await _deleted_agent_owners(db, deleted))
+    owners = await _owners_of_today(db, agent_ids)
     past = [_aware(at) for _agent_id, at in usage.values() if at is not None]
     changes: dict[uuid.UUID, list[OwnerChange]] = {}
     owned = [agent_id for agent_id in agent_ids if owners.get(agent_id) is not None]
@@ -182,3 +205,61 @@ async def accountable_owners[K: Hashable](
         else owner_at(owners.get(agent_id), changes.get(agent_id, []), _aware(at))
         for key, (agent_id, at) in usage.items()
     }
+
+
+@dataclass(frozen=True)
+class OwnerIndex:
+    """The accountable owner of an agent on a day, as SQL: what an analytics read groups and filters by.
+
+    A day belongs to the owner the agent had as the day began, like a rollup
+    row (``attribution_backfill``): a transfer during the day leaves that day
+    with the former owner.
+    """
+
+    #: ``(last day, former owner, agents)`` of each change of owner, the oldest first.
+    former: tuple[tuple[date, uuid.UUID | None, frozenset[uuid.UUID]], ...] = ()
+    #: The platform administrator's accounts: a deleted agent of theirs may have been a built-in one.
+    administrators: frozenset[uuid.UUID] = frozenset()
+
+    def owner(self, agent_id: Any, day: Any) -> Any:
+        """The owner of the agent in the column *agent_id* on the *day* column; NULL when nobody is accountable."""
+        live = (
+            select(Agent.user_id)
+            .where(Agent.id == agent_id, Agent.is_builtin.is_not(True))
+            .correlate_except(Agent)
+            .scalar_subquery()
+        )
+        deleted = select(AgentTombstone.user_id).where(AgentTombstone.agent_id == agent_id)
+        if self.administrators:
+            deleted = deleted.where(AgentTombstone.user_id.not_in(sorted(self.administrators, key=str)))
+        today = func.coalesce(live, deleted.correlate_except(AgentTombstone).scalar_subquery())
+        if not self.former:
+            return today
+        return case(
+            *(
+                (and_(agent_id.in_(sorted(agents, key=str)), day <= last_day), literal(owner, UUID(as_uuid=True)))
+                for last_day, owner, agents in self.former
+            ),
+            else_=today,
+        )
+
+
+async def load_owner_index(db: AsyncSession, since: datetime) -> OwnerIndex:
+    """The :class:`OwnerIndex` of the days from *since* on."""
+    found = await _owner_changes(db, None, since)
+    owners = await _owners_of_today(db, sorted(found, key=str)) if found else {}
+    former: dict[tuple[datetime, uuid.UUID | None], set[uuid.UUID]] = {}
+    for agent_id, changes in found.items():
+        if owners.get(agent_id) is None:
+            continue
+        for change in settle_changes(owners[agent_id], changes):
+            former.setdefault((change.at, change.previous), set()).add(agent_id)
+    administrators = await db.execute(select(User.id).where(User.email == settings.admin_email))
+    return OwnerIndex(
+        former=tuple(
+            # A change at midnight sharp is the new owner's day already.
+            ((at.astimezone(UTC) - timedelta(microseconds=1)).date(), previous, frozenset(agents))
+            for (at, previous), agents in sorted(former.items(), key=lambda item: (item[0][0], str(item[0][1])))
+        ),
+        administrators=frozenset(administrators.scalars()),
+    )

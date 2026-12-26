@@ -48,6 +48,7 @@ def recorded(monkeypatch):
     seen["notices"] = []
 
     async def _notice(assignment, agent, error, *, where):
+        assert isinstance(error, quota.QuotaExceededError)
         seen["notices"].append((assignment.id, where))
 
     monkeypatch.setattr(engine, "_notify_quota_exhausted", _notice)

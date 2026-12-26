@@ -57,6 +57,7 @@ from app.core.utils import (
 )
 from app.models.assignment import new_trigger_config
 from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
+from app.services.agent_ownership import accountable_owner
 from app.services.assignment_activation_check import describe_check as _describe_gate_check
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
@@ -7507,6 +7508,11 @@ def build_agent_builder_tool(
                 await _db.rollback()
                 return f"Failed to update agent `{agent_id}`. Please try again."
             _result = f"Agent **{agent.name}** updated: {', '.join(updated)}."
+            if "cost_department" in updated and agent.cost_department_id and accountable_owner(agent) is not None:
+                _result += (
+                    " The cost department is kept but not applied: this agent has an owner, whose department carries "
+                    "its whole cost. It applies to built-in agents only."
+                )
             if _builtin_change:
                 _result += f" {_builtin_change}"
             from app.services.tool_surface_timing import agent_change_line

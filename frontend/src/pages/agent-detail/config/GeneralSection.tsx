@@ -791,7 +791,12 @@ export function GeneralSection({
               {/* Cost department (#6349): administrators only, it moves spend between departments. */}
               {isAdmin && (
                 <div className="min-w-0">
-                  <CostDepartmentSelect scope="agent" value={costDepartmentId} onChange={setCostDepartmentId} />
+                  <CostDepartmentSelect
+                    scope="agent"
+                    value={costDepartmentId}
+                    onChange={setCostDepartmentId}
+                    notApplied={agent.cost_department_not_applied}
+                  />
                 </div>
               )}
               </div>

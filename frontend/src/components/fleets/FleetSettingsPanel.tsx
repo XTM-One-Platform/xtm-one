@@ -388,6 +388,7 @@ export function FleetSettingsPanel({
               scope="fleet"
               value={form.cost_department_id}
               onChange={(cost_department_id) => update({ cost_department_id })}
+              notApplied={fleet.cost_department_not_applied}
             />
           )}
 
@@ -573,6 +574,7 @@ export function FleetSettingsPanel({
                 scope="fleet"
                 value={form.cost_department_id}
                 onChange={(cost_department_id) => update({ cost_department_id })}
+                notApplied={fleet.cost_department_not_applied}
                 disabled={readOnly}
               />
             )}

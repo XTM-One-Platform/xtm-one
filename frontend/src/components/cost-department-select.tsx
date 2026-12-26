@@ -4,25 +4,32 @@
  * The cost department of an agent or a fleet (#6349): the department its
  * unattended usage (assignments, webhooks, channels, fleet runs) counts for in
  * LLM analytics. An agent with none follows its fleet, a fleet with none each
- * owner's department. Administrators only: the caller renders it for them.
+ * owner's department. Applied to built-in agents only (#6650): any other agent
+ * counts for its owner's department, and a department stored on it, kept, says
+ * so. Administrators only: the caller renders it for them.
  */
 import { useId } from "react";
 
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useCostDepartmentOptions } from "@/hooks/api/useInsightsApi";
+import type { Fleet } from "@/hooks/api/useFleetApi";
 import { useFormatter } from "@/i18n";
+import type { Agent } from "@/types";
 
 export function CostDepartmentSelect({
   scope,
   value,
   onChange,
   disabled,
+  notApplied,
 }: {
   scope: "agent" | "fleet";
   value: string | null;
   onChange: (departmentId: string | null) => void;
   disabled?: boolean;
+  /** The API's `cost_department_not_applied`: why the department is not read for this agent or fleet. */
+  notApplied?: Agent["cost_department_not_applied"] | Fleet["cost_department_not_applied"];
 }) {
   const { t_i18n } = useFormatter();
   const id = useId();
@@ -32,16 +39,22 @@ export function CostDepartmentSelect({
   if (value && data && !options.some((option) => option.value === value)) {
     options.push({ value, label: t_i18n("A deleted department") });
   }
-  const helper =
+  const applied =
     scope === "agent"
       ? t_i18n("Where the agent's runs with nobody behind them count in LLM analytics. Empty: the fleet's, then the owner's department.")
-      : t_i18n("Where the members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.");
+      : t_i18n("Where the built-in members' runs with nobody behind them count in LLM analytics, unless an agent sets its own. Empty: each owner's department.");
+  const reason =
+    scope === "agent"
+      ? t_i18n("Not applied: this agent has an owner, whose department carries its whole cost.")
+      : t_i18n("Not applied: no home member is a built-in agent. Each member's cost counts for its owner's department.");
+  // A stored department that does nothing is worth a second look; an empty one is not.
+  const helper = notApplied ? <span className={value ? "text-feedback-warning-tertiary" : undefined}>{reason}</span> : applied;
   return (
     <SettingsField
       id={id}
       label={t_i18n("Cost department")}
       info={t_i18n(
-        "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Legal for the agents of a legal office. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.",
+        "The department that pays for usage no person started: assignments, webhooks, channels and fleet runs. Example: Finance pays for a nightly invoice check. It applies to built-in agents only: any other agent counts for its owner's department. Left empty, an agent follows its fleet, then its owner's department; a fleet leaves each agent to its owner's department. Read when the usage is stored; past usage moves only after Settings > Organization > Departments > Apply the mapping to history.",
       )}
       helper={helper}
       error={isError ? t_i18n("The departments could not be read. Try again later.") : undefined}
@@ -54,7 +67,7 @@ export function CostDepartmentSelect({
         options={options}
         value={value}
         onValueChange={(next) => onChange(next || null)}
-        placeholder={scope === "agent" ? t_i18n("The fleet's or the owner's") : t_i18n("Each owner's")}
+        placeholder={scope === "fleet" ? t_i18n("Each owner's") : notApplied ? t_i18n("The owner's") : t_i18n("The fleet's or the owner's")}
         emptyMessage={t_i18n("No department yet: create them in Settings > Organization > Departments.")}
         clearable
         disabled={disabled}

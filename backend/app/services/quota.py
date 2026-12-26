@@ -1948,8 +1948,37 @@ async def _check_combined_agentic_limit(
     sandbox_current = await _get_user_count(redis, user_id, "sandbox", None, period_key)
     total = current + sandbox_current
     if total >= default_limit:
+        # Spent by a sandbox call or a lowered limit, no charge told the owner.
+        await _tell_owner_quota_level(redis, user_id, config)
         note = f"{current} agentic + {sandbox_current} sandbox" if sandbox_current else None
         raise QuotaExceededError("agentic", default_limit, total, period, note=note)
+
+
+async def _tell_owner_quota_level(
+    redis: Redis, user_id: uuid.UUID, config: dict[str, Any] | None = None, *, db: AsyncSession | None = None
+) -> None:
+    """Tell *user_id* once per window that their own agentic limit is nearly or fully spent (#6650).
+
+    Never raises: a notice must not fail the charge or the check it follows. A
+    ``global`` config is a pool everybody shares, nobody's own quota. Without
+    *config*, the user's is read with *db* (cached by the charge before it).
+    """
+    try:
+        from app.services.quota_exhausted_notice import notify_owner_quota_level
+
+        if config is None and db is not None:
+            config = await resolve_quota_config(db, redis, user_id, "agentic")
+        if not config or config.get("global") or not config.get("default"):
+            return
+        period = config.get("period", "monthly")
+        period_key = _current_period_key(period)
+        used = await _get_user_count(redis, user_id, "agentic", None, period_key)
+        used += await _get_user_count(redis, user_id, "sandbox", None, period_key)
+        await notify_owner_quota_level(
+            redis, user_id, used=used, limit=config["default"], period=period, period_key=period_key
+        )
+    except Exception:
+        logger.debug("Quota level of user %s not read for its notice", user_id, exc_info=True)
 
 
 async def check_agentic_quota(
@@ -2323,6 +2352,8 @@ async def increment_agentic_usage(
             agent_key = _usage_key(user_id, "agentic", None, period_key, agent_id)
             await _increment(redis, agent_key)
         await _count_view(redis, user_id)
+        if db is not None:
+            await _tell_owner_quota_level(redis, user_id, db=db)
     if receipt_token:
         # Written LAST, deliberately: a receipt must never outlive the charge it
         # attests to. If anything above fails, no receipt exists and the
@@ -4372,6 +4403,13 @@ async def reset_user_quota_usage(
         await _abandon_clear(db, redis)
         raise
     await _drop_committed_stash(redis, stash)
+    if clears_pools:
+        from app.services.quota_exhausted_notice import forget_owner_notices
+
+        try:
+            await forget_owner_notices(redis, user_id)
+        except Exception:
+            logger.debug("Quota notices of user %s not cleared after the reset", user_id, exc_info=True)
 
 
 #: The quota types and periods a platform-wide reset may name: every

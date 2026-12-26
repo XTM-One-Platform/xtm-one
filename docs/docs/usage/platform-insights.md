@@ -20,7 +20,7 @@ The suite is one built-in tool, `Platform insights`, chosen in the `Built-in Too
 
 - **Administrators** read the whole platform: every user, group, agent and object.
 - **Group managers** read their team's LLM analytics as well: the usage of the current members of the groups they [manage](../deployment/monitoring.md#group-managers), administrators excepted, and those groups. Ask, for example, "List the agents my team used in the last 30 days with their cost". Everything else stays their own slice, traces and sessions included.
-- **Anyone else** reads their own slice only: the objects they own, the usage they generated, the groups they belong to, the audit entries of their own actions. Naming another person, or a group they are neither a member nor a manager of, is refused.
+- **Anyone else** reads their own slice only: the objects they own, the usage they generated and the whole LLM usage of the agents they own (whoever used them), the groups they belong to, the audit entries of their own actions. Naming another person, or a group they are neither a member nor a manager of, is refused.
 
 Every result says which of the three it served. When strict admin access for agent tools (`access.agent_tools_strict_admin_access`, see [Settings](../administration/settings.md)) is on, an administrator's agent reads their own slice as well.
 
@@ -32,7 +32,7 @@ All the tools read only. They never ask for approval, and the audit log tool rec
 
 | Tool | What it reads |
 |---|---|
-| `query_platform_analytics` | LLM usage - cost, tokens (input, output, cached), traces, errors, error rate, active users, duration, latency, feedback and cost per active user, per trace or per 1,000 tokens - as a total or per department, group, user, agent (with each agent's owner and status), model, source, day, week, month or release, split by a second dimension; with a projection, a comparison with the previous period, or as a CSV file |
+| `query_platform_analytics` | LLM usage - cost, tokens (input, output, cached), traces, errors, error rate, active users, duration, latency, feedback and cost per active user, per trace or per 1,000 tokens - as a total or per department, group, user, agent (with each agent's owner and status), agent owner, model, source, day, week, month or release, split by a second dimension; with a projection, a comparison with the previous period, or as a CSV file |
 | `query_platform_objects` | The objects of the platform - agents, assignments, runs, conversations, presentations, videos, reports, files, flows, fleets, workspaces, work items and more - listed, counted per type, or counted per day, week, month or release of their creation |
 | `get_platform_release_history` | The builds the platform has run, with when each was first and last seen, and where the rollout of the newest stands. With no argument every recorded build comes back, oldest first; `last_n` (the newest N) and `since` (first seen at or after an ISO-8601 instant) answer newest first with a `window` naming what was served, and `running_only` answers the running build, its first boot, the previous release and the rollout alone |
 | `query_ai_adoption` | The AI Adoption dashboard (agentic AI on this platform): the overview (active users, top users) and the adoption gaps (inactive and low-activity people, monthly adoption rate) |
@@ -101,7 +101,7 @@ What none of them names is reported apart, by reason: the platform's own calls, 
 
 Departments are the org units an administrator sets in Settings > Observability > Departments (see [Monitoring](../deployment/monitoring.md#departments)). A person's department is the one their identity provider sends as their directory department, else the first group rule they match, else `Unassigned`. It is recorded with the usage when it happens: a person who changes team brings no past usage with them.
 
-The usage of an agent counts for the department of its **owner**, whoever uses it, so the whole cost of an agent is in one department; the General Assistant and the built-in agents count for the person who uses them. The user breakdown still says who used what.
+The usage of an agent counts for the department of its **owner**, whoever uses it, so the whole cost of an agent is in one department; the General Assistant and the built-in agents count for the person who uses them. The user breakdown still says who used what, and the owner breakdown says who answers for it: the owner the agent had as the day of the usage began, so a transfer moves later usage only.
 
 A read can name departments, groups and people together, leave some out, or ask for everyone outside the ones named - "everyone but the seven named departments" is the `Others` bucket.
 

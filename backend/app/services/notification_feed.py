@@ -122,6 +122,7 @@ NOTICE_SOURCES: dict[str, NoticeSource] = {
     "integration_invalid": NoticeSource("/integrations", "Integrations", phone=True),
     "integration_a2a_credential": NoticeSource("/integrations", "Integrations", phone=True),
     "agentic_quota_exhausted": NoticeSource("/agents", "Agentic quota", phone=True),
+    "agentic_quota_warning": NoticeSource("/profile/quotas", "Agentic quota", phone=False),
     "assignment_queue_starvation": NoticeSource("/operations/executions", "Assignments", phone=True),
     "embedding_default_cleared": NoticeSource("/settings/ai/models", "AI and models", phone=True),
     "work_item_decision_unreachable": NoticeSource("/tasks/work-items", "Work items", phone=True),
