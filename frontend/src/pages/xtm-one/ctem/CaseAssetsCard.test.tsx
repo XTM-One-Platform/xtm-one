@@ -148,11 +148,15 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
 
   it("says several inventory assets carry the name, never that one computer runs what is read (#6705)", () => {
     const several = { ambiguous: true, inventory_matches: 3, in_inventory: false, asset_id: null, sources: [] };
-    const says = { key: expect.stringContaining("inventory assets carry this name"), values: { count: 3 } };
-    for (const r of [row("e", "no_data", several), row("f", "exposed", { ...several, version_status: "below_fixed" })]) {
+    const noData = row("e", "no_data", several);
+    const exposed = row("f", "exposed", { ...several, version_status: "below_fixed" });
+    for (const r of [noData, exposed]) {
       expect(shortReason(r)).toBe("Several matches (short reason)");
-      expect(stateReason(r, (p) => p)).toEqual(says);
+      expect(stateReason(r, (p) => p).values).toEqual({ count: 3 });
     }
+    // Each state names its own cause: "none is picked" says why nothing is read, never why the row is exposed.
+    expect(stateReason(noData, (p) => p).key).toContain("# inventory assets carry this name: none is picked");
+    expect(stateReason(exposed, (p) => p).key).toContain("# inventory assets carry this name: at least one runs a version below the fix");
     expect(shortReason(row("g", "fixed", { ...several, version_status: "fixed" }))).toBeNull();
   });
 

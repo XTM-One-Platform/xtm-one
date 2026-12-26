@@ -257,6 +257,9 @@ export const STATE_REASON = {
     "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   notInInventory: "Not in the inventory, and no source reports it",
   severalAssets: "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}",
+  // An exposed row gives why it is exposed: that no asset is picked explains a missing reading alone.
+  severalAssetsBelow:
+    "{count, plural, one {# inventory asset carries this name: it runs a version below the fix} other {# inventory assets carry this name: at least one runs a version below the fix}}",
   silent: "No source has read the device since {date}",
   noSoftware: "The inventory lists no software on this device, so it cannot say whether the product is on it",
   noSource: "No source reports this product on the device",
@@ -323,7 +326,7 @@ export function stateReason(
   const otherOpen = exposingProduct(row);
   const retest = settledRetest(row);
   const retestBy = retest?.provider ? source(retest.provider) : null;
-  const several: StateReason = { key: STATE_REASON.severalAssets, values: { count: row.inventory_matches ?? 2 } };
+  const matches = { count: row.inventory_matches ?? 2 };
   switch (row.state) {
     case "accepted":
       return { key: STATE_REASON.accepted };
@@ -336,7 +339,7 @@ export function stateReason(
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
-      if (severalAssets(row)) return several;
+      if (severalAssets(row)) return { key: STATE_REASON.severalAssetsBelow, values: matches };
       // The reading below its own fix is named when the device runs other products at theirs (#6757).
       return row.below_fix?.length ? { key: STATE_REASON.belowFixOf, values: { versions: list(row.below_fix) } } : { key: STATE_REASON.belowFix };
     case "not_proven": {
@@ -380,7 +383,7 @@ export function stateReason(
         : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
-      if (severalAssets(row)) return several;
+      if (severalAssets(row)) return { key: STATE_REASON.severalAssets, values: matches };
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       if (row.state_at) return { key: STATE_REASON.silent, values: { date: date(row.state_at) } };
       return { key: row.unread_reason === "no_software_listed" ? STATE_REASON.noSoftware : STATE_REASON.noSource };
