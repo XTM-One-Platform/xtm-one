@@ -71,4 +71,16 @@ describe("reason codes of the loop (#5183)", () => {
     );
     expect(seen[seen.length - 1]).toMatchObject({ cvss_step: 1, epss_step: 0.1 });
   });
+
+  it("says what opens a case for a flaw closed as not relevant, by what holds it (#6685)", () => {
+    const step = (reason_code: string, known_exploited = 0) =>
+      nextStepSentence({ reason_code, outcome: "watchlist", reason_params: { cvss_step: 1.0, epss_step: 0.1, known_exploited } }, t) ?? "";
+    for (const code of ["not_relevant_same_devices", "not_relevant_several_cases"]) {
+      expect(step(code)).toMatch(/reported on another device, is known exploited/);
+      expect(step(code, 1)).toMatch(/reported on another device, matches a PIR/);
+    }
+    expect(step("settled_not_relevant")).not.toMatch(/another device/);
+    expect(step("settled_not_relevant", 1)).toMatch(/or an affected version is verified on another device$/);
+    expect(step("settled_not_relevant", 1)).not.toMatch(/known exploited/);
+  });
 });

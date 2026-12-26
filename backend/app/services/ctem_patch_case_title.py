@@ -13,8 +13,9 @@ is recomputed from what the case holds:
 - its devices: one keeps its name, more read ``on <N> devices``.
 
 Only a rule-made patch title is rewritten (``Patch CVE-...`` or ``Patch <N> CVEs``):
-a title a person or an agent set (``update_ctem_case`` ``title``) is kept. A changed
-title is carried onto the case's open decisions (``ctem_decision_retitle``).
+of a title a person or an agent set (``update_ctem_case`` ``title``), the final device
+count alone follows (``ctem_case_title_count``, #6683). A changed title is one ``title``
+event, carried onto the case's open decisions (``ctem_decision_retitle``).
 """
 
 from __future__ import annotations
@@ -22,10 +23,14 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from typing import Any
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_devices import CaseDevices
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +47,9 @@ _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: A title this module (or the case opening) wrote: ``Patch CVE-...`` or ``Patch <N> CVEs``.
 _RULE_TITLE = re.compile(r"^Patch (?:CVE-\d{4}-\d{4,}\b|\d+ CVEs\b)", re.IGNORECASE)
 #: A rule title that counts its devices (#5924): recomputed even when the case holds one host.
-_COUNTED = re.compile(r" on \d+ devices$", re.IGNORECASE)
+_COUNTED = re.compile(r" on \d+ devices?$", re.IGNORECASE)
+#: Why the platform wrote a patch title again.
+RETITLED = "the CVEs and the devices the case holds"
 
 
 def is_rule_title(title: object) -> bool:
@@ -84,7 +91,7 @@ def recomputed_title(case: Any, cves: Iterable[str], devices: Iterable[str]) -> 
     Kept: a case that is not a patch case, a title no rule wrote, no CVE known, a title
     already right, and a one-CVE one-device case (its opening title names them already),
     unless that title counts devices (``on 2 devices`` written over two names of one host, #5924).
-    *devices* are one name per distinct host (:func:`ctem_case_owner.case_hosts`).
+    *devices* are one name per device (:meth:`ctem_case_devices.CaseDevices.names`).
     """
     if getattr(case, "remediation_kind", None) != "patch" or not is_rule_title(case.title):
         return None
@@ -102,48 +109,58 @@ def _case_key_cves(case: Any) -> list[str]:
     return [c for k in case.keys or [] if (c := cve_of_key(k))]
 
 
-async def _case_reads(db: AsyncSession, case: Any) -> tuple[list[str], list[str]]:
-    """The CVEs and one name per distinct host the signals of *case* name, with its key CVEs.
+class DevicesUnreadError(Exception):
+    """The devices of a case could not all be read, so a title that counts them is kept."""
 
-    #5924: names of one canonical inventory asset (``host-a``, ``host-a.corp.example``) are one device.
+
+async def _case_reads(db: AsyncSession, case: Any, devices: CaseDevices | None = None) -> tuple[list[str], list[str]]:
+    """The CVEs the signals and the keys of *case* name, and one name per device of the case.
+
+    The devices are those the case page lists (``asset_count``, #6683): names of one canonical inventory asset
+    (``host-a``, ``host-a.corp.example``) are one device (#5924). While they cannot all be read, a title that
+    counts devices is kept (:class:`DevicesUnreadError`); one that names a single device is written over the names
+    as given, and the next sweep corrects its count.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import case_hosts, case_signal_asset_names
+    from app.services.ctem_case_devices import case_devices
     from app.services.ctem_scope_gate import case_cve_ids
 
+    devices = devices if devices is not None else await case_devices(db, case)
+    if not devices.countable and _COUNTED.search(str(case.title).strip()):
+        raise DevicesUnreadError
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
     cves = list(_case_key_cves(case))
-    devices: list[str] = []
     for signal in signals:
         cves.extend(case_cve_ids(signal.subject_ref, signal.subject_label, signal.evidence))
-        devices.extend(case_signal_asset_names(signal))
-    hosts = await case_hosts(db, getattr(case, "organization_id", None), list(dict.fromkeys(devices)))
-    return list(dict.fromkeys(c.upper() for c in cves)), hosts
+    return list(dict.fromkeys(c.upper() for c in cves)), devices.names()
 
 
-async def retitle_patch_case(db: AsyncSession, case: Any) -> bool:
+async def retitle_patch_case(
+    db: AsyncSession, case: Any, *, now: datetime | None = None, devices: CaseDevices | None = None
+) -> bool:
     """Recompute the title of a CVE patch case after a merge or a join; whether it changed.
 
-    Never raises: a title left as it was is logged, the merge or the join stands.
+    One ``title`` event by ``system``. Never raises: a title left as it was is logged, the merge or the join
+    stands.
     """
     if getattr(case, "remediation_kind", None) != "patch" or not is_rule_title(getattr(case, "title", None)):
         return False
     try:
         await db.flush()
         async with db.begin_nested():
-            cves, devices = await _case_reads(db, case)
+            cves, names = await (_case_reads(db, case) if devices is None else _case_reads(db, case, devices))
+    except DevicesUnreadError:
+        logger.info("CTEM case %s: its devices could not all be read, its title is kept", case.id)
+        return False
     except Exception:
         logger.warning("CTEM case %s: its title could not be recomputed", case.id, exc_info=True)
         return False
-    title = recomputed_title(case, cves, devices)
+    title = recomputed_title(case, cves, names)
     if title is None:
         return False
-    old = case.title or ""
-    case.title = title
-    from app.services.ctem_decision_retitle import refresh_open_decisions
+    from app.services.ctem_cases import SYSTEM_ACTOR
 
-    await refresh_open_decisions(db, case.id, old, title)
-    return True
+    return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC))
 
 
 def set_title_error(title: str) -> str | None:
@@ -154,6 +171,79 @@ def set_title_error(title: str) -> str | None:
     if len(text) > SET_TITLE_MAX:
         return f"title is longer than {SET_TITLE_MAX} characters"
     return None
+
+
+#: #6694: a version a title says: dotted numbers, never a part of a longer word (``macOS 26`` names a line).
+_TITLE_VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)(?![\w.]*\w)", re.IGNORECASE)
+#: Words before a product that make the version the one devices run, or a bound, not the one to install.
+_NOT_THE_TARGET = re.compile(
+    r"\b(?:on|from|running|runs|run|below|before|under|older than|earlier than|prior to)\s+$", re.IGNORECASE
+)
+#: Words after a version that say the same (``macOS 26.5.2 to the latest``, ``26.7.1 and earlier``).
+_NOT_THE_TARGET_AFTER = re.compile(
+    r"^\s*(?:to\b|->|(?:and|or)\s+(?:earlier|older|below|lower|before|prior)\b)", re.IGNORECASE
+)
+
+
+def _version_after(title: str, product: str) -> str | None:
+    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure)."""
+    from app.services import ctem_fixed_version as fixed_versions
+
+    names = fixed_versions.MACOS_NAMES if fixed_versions.names_macos_alone(product) else ()
+    release = "|".join(re.escape(r) for r in fixed_versions.MACOS_RELEASES) if names else ""
+    words = "|".join(re.escape(n) for n in sorted({product, *names}, key=len, reverse=True))
+    found = re.search(rf"(?<!\w)(?:{words})\s+{f'(?:(?:{release})\\s+)?' if release else ''}", title, re.IGNORECASE)
+    if found is None or _NOT_THE_TARGET.search(title[: found.start()]):
+        return None
+    version = _TITLE_VERSION.match(title, found.end())
+    return version[1] if version and not _NOT_THE_TARGET_AFTER.match(title[version.end() :]) else None
+
+
+def title_version_gap(case: Any) -> dict[str, Any] | None:
+    """``{product, named, fixes}`` when the title names another version than the fix of its product (pure, #6694).
+
+    The title is never refused nor rewritten: the case read, the answer of ``update_ctem_case`` and the page say it.
+    *product* is a name a person reads (``macOS`` for a case stored under ``mac_os``). *fixes* holds one version per
+    release line, empty when the case holds no fix for the product. In doubt, ``None``: a title with several
+    versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
+    """
+    from app.services import ctem_fixed_version as fixed_versions
+
+    title = " ".join(str(getattr(case, "title", None) or "").split())
+    if getattr(case, "remediation_kind", None) != "patch" or len(_TITLE_VERSION.findall(title)) != 1:
+        return None
+    stored = fixed_versions.product_fixes(getattr(case, "fixed_versions", None))
+    label = " ".join(str(getattr(case, "product_label", None) or "").split())
+    one_fix = str(getattr(case, "fixed_version", None) or "").strip()
+    macos = fixed_versions.names_macos_alone
+    for product in sorted({*stored, label} - {""}, key=lambda p: (-len(p), p != label, p)):
+        named = _version_after(title, product)
+        if named is None:
+            continue
+        same = [p for p in stored if p.casefold() == product.casefold() or (macos(p) and macos(product))]
+        fixes = list(dict.fromkeys(f for p in same for f in stored[p]))
+        if one_fix and one_fix not in fixes and (product == label or len(stored) <= 1):
+            fixes.append(one_fix)
+        if any(f == named or f.startswith(f"{named}.") or named.startswith(f"{f}.") for f in fixes):
+            return None
+        if any(fixed_versions.compare_versions(named, f) == 0 for f in fixes):
+            return None
+        return {"product": "macOS" if macos(product) else product, "named": named, "fixes": fixes}
+    return None
+
+
+def title_version_note(case: Any) -> str | None:
+    """What :func:`title_version_gap` tells the agent, with the field that records a missing fix (pure, #6694)."""
+    gap = title_version_gap(case)
+    if gap is None:
+        return None
+    if gap["fixes"]:
+        fixes = " or ".join(gap["fixes"])
+        return f"The title names {gap['named']}; the {gap['product']} fix recorded on this case is {fixes}."
+    return (
+        f"The title names {gap['named']}; no fix of {gap['product']} is recorded on this case. "
+        "Record it with cves=[{cve, basis, product, fixed_version}]."
+    )
 
 
 async def set_case_title(db: AsyncSession, case: Any, title: str, *, actor: str, reason: str | None, now: Any) -> bool:

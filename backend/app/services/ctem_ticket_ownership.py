@@ -54,9 +54,10 @@ class RemoteBody:
 def origin_of(ticket: Mapping[str, Any] | None) -> str:
     """The origin recorded on *ticket*: :data:`LINKED`, :data:`CREATED`, or ``""`` when the record does not say."""
     sync = (ticket or {}).get("sync") or {}
-    if sync.get("adopted") or sync.get("adopted_from"):
-        return LINKED
     origin = sync.get("origin")
+    # #6692: a case that adopted a ticket the sync opened for another case is told so when that case leaves it.
+    if origin != CREATED and (sync.get("adopted") or sync.get("adopted_from")):
+        return LINKED
     return str(origin) if origin in (CREATED, LINKED) else ""
 
 
@@ -190,6 +191,8 @@ _OTHER_PART = re.compile(r"(?:evidence|steps|done when|links|remediation steps(?
 _CASE_FACTS = ("ctem case: ", _ASSETS_LABEL)
 #: The heading of one case on a ticket several cases share: its linked title, without the marker in a Jira text.
 _CASE_HEADING = re.compile(r"(?:#{1,6}\s+)?Case: " + _LINK.pattern)
+#: The same heading as any tracker holds it: a plain-text one is in capitals.
+_ANY_CASE_HEADING = re.compile(_CASE_HEADING.pattern, re.I)
 
 
 def without_case_facts(text: str) -> str:
@@ -210,13 +213,34 @@ def without_case_facts(text: str) -> str:
     return "\n".join(kept)
 
 
-def keep_reason(body: RemoteBody, new: str, *, digests: Collection[str], replaced: Sequence[str] = ()) -> str:
+def without_case_headings(text: str, case_ids: Collection[str]) -> str:
+    """*text* without the section headings that link to one of the cases *case_ids* (pure, #6692).
+
+    Only the heading goes: each line under it is still compared, so a person's note inside the section counts.
+    """
+    ends = tuple(f"/ctem/cases/{case_id})".casefold() for case_id in case_ids)
+    return "\n".join(
+        line
+        for line in (text or "").split("\n")
+        if not (_ANY_CASE_HEADING.fullmatch(line.strip()) and line.strip().casefold().endswith(ends))
+    )
+
+
+def keep_reason(
+    body: RemoteBody,
+    new: str,
+    *,
+    digests: Collection[str],
+    replaced: Sequence[str] = (),
+    case_ids: Collection[str] = (),
+) -> str:
     """Why the description *body* of a ticket the sync created must stay, ``""`` when *new* may replace it.
 
     *digests* are the digests of the description as the sync last wrote it, one per case following the
-    ticket. None recorded: the text itself is compared line by line (:func:`dropped_lines`).
+    ticket. None recorded: the text itself is compared line by line (:func:`dropped_lines`), the section headings
+    of the cases *case_ids*, those that follow or followed the ticket, aside (:func:`without_case_headings`).
     """
     wrote = {digest for digest in digests if digest}
     if wrote:
         return "" if body_digest(body.text) in wrote else KEPT_EDITED
-    return KEPT_DROPS if dropped_lines(body.text, new, replaced=replaced) else ""
+    return KEPT_DROPS if dropped_lines(without_case_headings(body.text, case_ids), new, replaced=replaced) else ""

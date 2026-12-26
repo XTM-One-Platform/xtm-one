@@ -129,6 +129,26 @@ def test_a_stored_decision_with_no_source_entry_is_read_by_the_same_rule() -> No
     assert decision_unmatched_assets_more(decision, signal) == 0
 
 
+@pytest.mark.parametrize("stale", ["1230000", "7650000"], ids=["repository-id", "image-id"])
+def test_a_stored_decision_lists_no_id_its_evidence_no_longer_holds(stale: str) -> None:
+    unmatched = ["app", stale, "vendor/image-a"]
+    decision, signal = _stored(
+        OLD_EVIDENCE, keys=["org/app", stale], assets=["Org/app"], unmatched_assets=unmatched, unmatched_assets_more=1
+    )
+    assert stale not in OLD_EVIDENCE["assets"]
+    assert decision_unmatched_assets(decision, signal) == []
+    assert decision_images_not_read(decision, signal) == ["vendor/image-a"]
+    assert decision_unmatched_assets_more(decision, signal) == 0
+
+
+@pytest.mark.parametrize("key", ["code_repo_name", "container_repo_name"])
+def test_a_stored_name_made_of_digits_stays_listed_beside_an_old_id(key: str) -> None:
+    decision, signal = _stored(
+        {key: "2048", "assets": ["2048", "99"]}, keys=["2048", "98"], assets=[], unmatched_assets=["2048", "98"]
+    )
+    assert decision_unmatched_assets(decision, signal) == ["2048"]
+
+
 def test_a_stored_decision_matched_on_another_asset_keeps_the_missing_repository() -> None:
     decision, signal = _stored(
         OLD_EVIDENCE, keys=["org/app"], assets=["Other/unrelated"], unmatched_assets=["Org/app", *OLD_LIST]

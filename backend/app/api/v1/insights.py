@@ -4,7 +4,8 @@
 
 * ``/departments`` (admin): the departments, the ordered group rules and the
   resolution settings, edited as one mapping (``services/departments.py``),
-  with a preview of who it resolves where; the directory departments
+  with a preview of who it resolves where and what decided; the main
+  department an administrator sets on people (#6669); the directory departments
   imported from an HR export; and "apply the mapping to history", which
   resolves the department of every stored usage again
   (``tracing/attribution_backfill.restart_walk``).
@@ -25,30 +26,32 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
-from app.core.utils import safe_uuid
 from app.models.department import Department, DepartmentGroupRule
 from app.models.group import Group
-from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services import agent_carriers
 from app.services.audit import log_audit
 from app.services.departments import (
     DEPARTMENT_SOURCES,
+    MAX_DEPARTMENTS,
+    DepartmentError,
+    department_people,
     department_preview,
     invalidate_department_map,
     load_department_settings,
-    normalize_settings,
+    replace_mapping,
+    set_main_department,
 )
 
 router = APIRouter()
 
-MAX_DEPARTMENTS = 500
 MAX_DIRECTORY_ENTRIES = 50_000
+MAX_MAIN_DEPARTMENT_PEOPLE = 1000
 
 
 class DepartmentItem(BaseModel):
@@ -97,6 +100,13 @@ class HistoryRewrite(BaseModel):
     #: Only the usage from this day on (#6349: re-attribute the window since a
     #: cost department was set); None = every day.
     since: date | None = None
+
+
+class MainDepartmentChange(BaseModel):
+    #: Accounts, by id or email.
+    people: list[str] = Field(min_length=1, max_length=MAX_MAIN_DEPARTMENT_PEOPLE)
+    #: A department's id or name; None lets the directory and the group rules decide again.
+    department: str | None = None
 
 
 class CarrierChange(BaseModel):
@@ -169,81 +179,69 @@ async def put_departments(
     when the first department is created; a later change applies to new usage
     only, unless an administrator applies it to history (``/departments/history``).
     """
-    from app.services.tracing.attribution_backfill import restart_walk
-
-    if len(body.departments) > MAX_DEPARTMENTS:
-        raise HTTPException(status_code=422, detail=f"At most {MAX_DEPARTMENTS} departments.")
-    folded = [item.name.strip().casefold() for item in body.departments]
-    if len(set(folded)) != len(folded) or any(not name for name in folded):
-        raise HTTPException(status_code=422, detail="Department names must be non-empty and unique (any case).")
-    unknown_sources = [source for source in body.settings.sources if source not in DEPARTMENT_SOURCES]
-    if unknown_sources:
-        raise HTTPException(status_code=422, detail=f"Sources must be among {', '.join(DEPARTMENT_SOURCES)}.")
-
-    existing = {department.id: department for department in (await db.execute(select(Department))).scalars().all()}
-    had_departments = bool(existing)
-    kept: dict[str, Department] = {}
-    for item in body.departments:
-        parsed = safe_uuid(item.id) if item.id else None
-        department = existing.get(parsed) if parsed else None
-        values = sorted(
-            {value.strip()[:200] for value in item.directory_values if value and value.strip()}, key=str.casefold
+    try:
+        await replace_mapping(
+            db,
+            admin=admin,
+            departments=[item.model_dump() for item in body.departments],
+            rules=[rule.model_dump() for rule in body.rules],
+            settings=body.settings.model_dump(),
+            request=request,
         )
-        if department is None:
-            department = Department(id=uuid.uuid4())
-            db.add(department)
-        department.name = item.name.strip()
-        department.description = (item.description or "").strip() or None
-        department.directory_values = values or None
-        kept[department.name.casefold()] = department
-    kept_ids = {department.id for department in kept.values()}
-    for department_id, department in existing.items():
-        if department_id not in kept_ids:
-            await db.delete(department)
-    await db.flush()
-
-    group_ids = {parsed for rule in body.rules if (parsed := safe_uuid(rule.group_id)) is not None}
-    known_groups = (
-        set((await db.execute(select(Group.id).where(Group.id.in_(group_ids)))).scalars().all()) if group_ids else set()
-    )
-    await db.execute(delete(DepartmentGroupRule))
-    seen: set[uuid.UUID] = set()
-    for priority, rule in enumerate(body.rules):
-        group_id = safe_uuid(rule.group_id)
-        department = kept.get(rule.department.strip().casefold())
-        if group_id is None or group_id not in known_groups:
-            raise HTTPException(status_code=422, detail=f"No group {rule.group_id!r}.")
-        if department is None:
-            raise HTTPException(status_code=422, detail=f"No department {rule.department!r} in the mapping.")
-        if group_id in seen:
-            raise HTTPException(status_code=422, detail="A group maps to one department: it is named twice.")
-        seen.add(group_id)
-        db.add(DepartmentGroupRule(department_id=department.id, group_id=group_id, priority=priority))
-
-    settings_row = (
-        await db.execute(
-            select(PlatformSettings).order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc()).limit(1)
-        )
-    ).scalar_one_or_none()
-    if settings_row is not None:
-        settings_row.department_settings = normalize_settings(body.settings.model_dump()).payload()
-    if kept and not had_departments:
-        # The first mapping: the history is resolved from it (then never again unasked).
-        await restart_walk(db)
-
-    await log_audit(
-        db,
-        user=admin,
-        action="configure",
-        entity_type="observability",
-        entity_name="Departments",
-        summary=f"Saved the department mapping: {len(kept)} department(s), {len(body.rules)} group rule(s)",
-        details={"departments": sorted(kept), "rules": len(body.rules), "sources": body.settings.sources},
-        request=request,
-    )
+    except DepartmentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
     invalidate_department_map()
     return await _mapping(db)
+
+
+@router.put("/departments/people")
+async def put_main_department(
+    body: MainDepartmentChange,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Set or clear the main department of one or many people, all or nothing (admin-only).
+
+    It decides before the directory and the group rules, for new usage.
+    """
+    try:
+        people = await set_main_department(
+            db, admin=admin, people=body.people, department=body.department, request=request
+        )
+    except DepartmentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.commit()
+    return {"people": people}
+
+
+@router.get("/departments/people")
+async def list_department_people(
+    search: str = Query("", max_length=200),
+    department: list[str] = Query([], max_length=MAX_DEPARTMENTS + 1),
+    source: list[Literal["main", "directory", "groups"]] = Query([]),
+    sort: Literal["person", "department", "source", "directory"] = "person",
+    direction: Literal["asc", "desc"] = "asc",
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The active people, the department each resolves to and what decided it, one page (admin-only).
+
+    ``department``: ids, or ``unassigned``.
+    """
+    return await department_people(
+        db,
+        search=search,
+        departments=department,
+        sources=source,
+        sort=sort,
+        descending=direction == "desc",
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/departments/preview")

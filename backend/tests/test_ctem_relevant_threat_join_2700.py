@@ -36,6 +36,7 @@ def _signal(subject: str = CVE, **kw: Any) -> CtemSignal:
         id=uuid.uuid4(),
         organization_id=ORG,
         trigger_path="relevant_threat",
+        source_provider="opencti",
         lens="world",
         subject_kind="vulnerability",
         subject_ref=subject,

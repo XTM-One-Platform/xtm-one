@@ -1,0 +1,109 @@
+{
+  "$comment": "The ONE list of case header texts (#6700): what a person reads for each stored text (null: the date alone). Read by backend/tests/test_ctem_case_next_check_6700.py and frontend/src/pages/xtm-one/ctem/case-header-text.test.ts, so both guards answer the same.",
+  "values": [
+    "accepted_risk",
+    "case_opened",
+    "closed_at_source",
+    "closed_by_decision",
+    "in_progress",
+    "mitigated_watching",
+    "not_affected",
+    "not_exposed",
+    "not_relevant",
+    "to_validate",
+    "waiting_decision"
+  ],
+  "cases": [
+    {
+      "why": "a value inside a condition is written in words, the condition stays whole",
+      "raw": "If the scan reads not_exposed, close the case; otherwise ask the owner to decide",
+      "text": "If the scan reads not exposed, close the case; otherwise ask the owner to decide"
+    },
+    {
+      "why": "an unless keeps its exception",
+      "raw": "Unless the verdict is not_exposed, open a remediation ticket and tell the owner",
+      "text": "Unless the verdict is not exposed, open a remediation ticket and tell the owner"
+    },
+    {
+      "why": "a value in upper case or between backticks is a value too",
+      "raw": "Record `not_exposed` or NOT_RELEVANT once the scan is in",
+      "text": "Record not exposed or NOT RELEVANT once the scan is in"
+    },
+    {
+      "why": "the one sentence names a tool: the date alone",
+      "raw": "Sync the ticket with sync_ctem_case_ticket and have the owner confirm the fix",
+      "text": null
+    },
+    {
+      "why": "the sentence naming a tool is dropped whole, the one before it stays",
+      "raw": "Read the next nightly scan of the new server. Record it with record_ctem_case_validation, conclusive.",
+      "text": "Read the next nightly scan of the new server"
+    },
+    {
+      "why": "what follows a dropped sentence may depend on it: never drawn",
+      "raw": "Read the verdict with get_ctem_case. Close the case.",
+      "text": null
+    },
+    {
+      "why": "a dropped sentence that restricts the one before it takes it away too",
+      "raw": "Close the case. Do not close it while exposure_state reads exposed.",
+      "text": null
+    },
+    {
+      "why": "a restriction in another language takes the sentence before it away too",
+      "raw": "Clore le dossier. Ne pas le clore tant que exposure_state indique une exposition.",
+      "text": null
+    },
+    {
+      "why": "a field name is a code word, never a value",
+      "raw": "Read next_check_at then ask the owner",
+      "text": null
+    },
+    {
+      "why": "a value beside a tool does not save the sentence",
+      "raw": "Close it as not_relevant with update_ctem_case",
+      "text": null
+    },
+    {
+      "why": "a step of the loop itself",
+      "raw": "collect the task result and record it",
+      "text": null
+    },
+    {
+      "why": "a tool call",
+      "raw": "call get_ctem_case then rescore",
+      "text": null
+    },
+    {
+      "why": "an abbreviation does not end a sentence",
+      "raw": "Check the edge devices, e.g. Ivanti and Fortinet, with list_assets then ask the owner",
+      "text": null
+    },
+    {
+      "why": "a numbered step stays with its number",
+      "raw": "1. Read the scan. 2. Record it with record_ctem_case_validation.",
+      "text": "1. Read the scan"
+    },
+    {
+      "why": "an id is removed, the final period is not drawn",
+      "raw": "Read the scan of the server (case d5180942-4edf-4ae6-b992-552c967342e8). A person is asked if it is inconclusive again.",
+      "text": "Read the scan of the server. A person is asked if it is inconclusive again"
+    },
+    {
+      "why": "a line break is a space",
+      "raw": "Read the next scan\nof the server",
+      "text": "Read the next scan of the server"
+    },
+    {
+      "why": "plain words are drawn as written",
+      "raw": "Re-read the Office build in Microsoft Defender XDR",
+      "text": "Re-read the Office build in Microsoft Defender XDR"
+    },
+    {
+      "why": "accented capitals start a sentence",
+      "raw": "Lire le prochain scan du serveur. À défaut, appeler get_ctem_case.",
+      "text": "Lire le prochain scan du serveur"
+    },
+    { "why": "nothing", "raw": "   ", "text": null }
+  ]
+}

@@ -164,7 +164,8 @@ def publisher_key(value: str | None) -> str:
     from app.services.software_names import certificate_vendor
 
     named = certificate_vendor(value)
-    words = _key(str(value if named is None else named).replace(",", " ")).split()
+    # A row with no publisher has none: ``str(None)`` read as a publisher called "none" (#6694).
+    words = _key(str((value if named is None else named) or "").replace(",", " ")).split()
     while len(words) > 1 and words[-1] in PUBLISHER_SUFFIXES:
         words.pop()
     return " ".join(words)
@@ -275,13 +276,16 @@ def product_keys(product_label: str | None) -> tuple[str, ...]:
     matches vendor ``Node.js Foundation`` and product ``Node.js`` (#2450): a vendor of
     several words is stripped too. The whole label stays first (the publisher-prefixed
     pattern of :func:`product_filter` reads it), so the read covers every row
-    :func:`matches_case` accepts, which still decides.
+    :func:`matches_case` accepts, which still decides. #6694: a name of macOS stands for every name of it.
     """
     label = _key(product_label)
     if not label:
         return ()
     words = label.split(" ")
-    return tuple(" ".join(words[start:]) for start in range(len(words)))
+    keys = tuple(" ".join(words[start:]) for start in range(len(words)))
+    if fixed_versions.names_macos_alone(label):
+        return tuple(dict.fromkeys((label, *fixed_versions.MACOS_NAMES)))
+    return keys
 
 
 #: Case product labels (folded) that name an operating system, and the ``os_family`` the
@@ -292,6 +296,8 @@ OS_FAMILY_LABELS: dict[str, str] = {
     "microsoft windows": "Windows",
     "macos": "macOS",
     "apple macos": "macOS",
+    "mac os": "macOS",
+    "apple mac os": "macOS",
     "mac os x": "macOS",
     "apple mac os x": "macOS",
     "apple ios": "iOS",
@@ -325,7 +331,8 @@ def os_family_of(product_label: str | None) -> str | None:
     #6302: a CPE-style label (``windows_11``, ``apple_macos``) and a per-release product name of a CVE
     case (``Windows 11 Version 25H2``, ``Windows Server 2025 (Server Core installation)``) name their
     family too: the family name, optionally behind its publisher, followed only by release, build,
-    edition or architecture words (:data:`_OS_TAIL`).
+    edition or architecture words (:data:`_OS_TAIL`). #6694: every label ``names_macos`` reads is macOS, and
+    ``macOS Server`` is another product (``server`` is an edition of Windows only).
     """
     key = _key(product_label)
     direct = OS_FAMILY_LABELS.get(key)
@@ -335,8 +342,12 @@ def os_family_of(product_label: str | None) -> str | None:
     for size in range(len(words), 0, -1):
         family = OS_FAMILY_LABELS.get(" ".join(words[:size]))
         if family:
-            return family if all(_OS_TAIL.match(word) for word in words[size:]) else None
-    return None
+            tail = words[size:]
+            if family == "macOS" and "server" in tail:
+                return None
+            named = all(_OS_TAIL.match(word) for word in tail) or fixed_versions.names_macos(key)
+            return family if named else None
+    return "macOS" if fixed_versions.names_macos(key) else None
 
 
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
@@ -586,6 +597,21 @@ class FixResolver:
         return "fixed", None
 
 
+def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) -> tuple[str, str | None, str | None]:
+    """``(status, reason, fix)`` of one *version* of *product* against the fix of its own release line (pure, #6694).
+
+    The rule of the inventory reads (:class:`FixResolver`) for a version read elsewhere: a retest, a source's
+    finding. *fix* is the one of the version's line, ``None`` when no fix names it: the status is then
+    ``not_comparable``, never ``fixed``.
+    """
+    known = fixed_versions.fixes_of_product(list(fixes))
+    status, reason = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product).status(
+        version, None
+    )
+    own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
+    return status, reason, own(version, known)
+
+
 def os_rows(
     assets: Iterable[Mapping[str, Any]], *, product_label: str | None, skip: Iterable[str] = ()
 ) -> list[dict[str, Any]]:
@@ -593,13 +619,17 @@ def os_rows(
 
     *assets* hold ``asset_id``, ``name``, ``os_version`` and ``source`` (the source of the
     asset's OS field). An asset in *skip* (already counted by a software row of the
-    product) is left out, so one asset never runs the OS twice.
+    product) is left out, so one asset never runs the OS twice. #6694: a label naming a macOS release line
+    (``macOS 26``) takes the assets of that line, and those whose version cannot be read.
     """
     skipped = {str(a) for a in skip}
+    named_line = fixed_versions.macos_named_line(product_label)
     rows: list[dict[str, Any]] = []
     for asset in assets:
         asset_id = str(asset.get("asset_id") or "")
         if not asset_id or asset_id in skipped:
+            continue
+        if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
         rows.append(
@@ -628,7 +658,8 @@ def matches_case(product_label: str | None, vendor: str | None, product: str | N
     ``Mozilla Thunderbird (x64 fr)`` and ``Oracle VirtualBox 7.2.6`` are the products
     ``Mozilla Thunderbird`` and ``Oracle VirtualBox`` (#2748). An edition word is not a qualifier:
     ``Mozilla Thunderbird ESR`` stays its own product. The label is never folded: a label that
-    names a version (``Python 3.12``) never widens to every row of the product.
+    names a version (``Python 3.12``) never widens to every row of the product. #6694: a label that names
+    macOS and no version is the product of every row that names macOS (``apple`` / ``mac_os``).
     """
     label = _key(product_label)
     if not label:
@@ -674,8 +705,18 @@ def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...
     label = keys[0]
     exact = set(keys)
     tail, head, middle = " " + label, label + " ", " " + label + " "
+    macos = fixed_versions.names_macos_alone(label)
     return tuple(
-        k for k in dict.fromkeys(stored) if k and (k in exact or k.endswith(tail) or k.startswith(head) or middle in k)
+        k
+        for k in dict.fromkeys(stored)
+        if k
+        and (
+            k in exact
+            or k.endswith(tail)
+            or k.startswith(head)
+            or middle in k
+            or (macos and fixed_versions.names_macos(k))
+        )
     )
 
 
@@ -1110,12 +1151,9 @@ def patch_products(case: Any) -> list[tuple[str, str | list[str]]]:
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return []
-    raw = getattr(case, "fixed_versions", None)
     pairs: list[tuple[str, str | list[str]]] = []
-    for p, v in raw.items() if isinstance(raw, dict) else ():
-        product = str(p or "").strip()
-        fixes = fixed_versions.fixes_of_product(v)
-        if product and fixes:
+    for product, fixes in fixed_versions.product_fixes(getattr(case, "fixed_versions", None)).items():
+        if fixes:
             pairs.append((product, fixes[0] if len(fixes) == 1 else fixes))
     if pairs:
         return sorted(pairs, key=lambda pair: _key(pair[0]))
@@ -1560,6 +1598,9 @@ MAX_UNVERIFIED = 50
 def _product_compared(named: str, compared: Iterable[str]) -> bool:
     """Whether the product a signal *named* is one of the *compared* products of the case (pure, #5928)."""
     key = _key(named)
+    if fixed_versions.names_macos_alone(key):
+        # #6694: the fix of one release line (``macOS 26``) is not the fix of the product a signal names.
+        return any(fixed_versions.names_macos_alone(c) for c in compared)
     return bool(key) and any(
         key == _key(c) or keys_match(_key(c), "", key) or keys_match(key, "", _key(c)) for c in compared
     )
@@ -2073,10 +2114,17 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
             words = form.split(" ")
             for start in range(1, len(words)):
                 candidates.add(" ".join(words[start:]))
+        if _is_macos_row(vendor_key, product_key):
+            candidates.update(fixed_versions.MACOS_NAMES)
         for candidate in candidates:
             if candidate:
                 index.setdefault(candidate, []).append(i)
     return keys, index
+
+
+def _is_macos_row(vendor_key: str | None, product_key: str) -> bool:
+    """Whether a stored (vendor, product) is macOS under any of its names (pure, #6694)."""
+    return (not vendor_key or vendor_key.split(" ")[0] == "apple") and fixed_versions.names_macos(product_key)
 
 
 def keys_match(label: str, vendor_key: str, product_key: str) -> bool:
@@ -2090,7 +2138,7 @@ def keys_match(label: str, vendor_key: str, product_key: str) -> bool:
             return True
         if _publisher_prefixed(label, vendor_key, prod):
             return True
-    return False
+    return fixed_versions.names_macos_alone(label) and _is_macos_row(vendor_key, product_key)
 
 
 def _label_candidates(index: Mapping[str, list[int]], folded: str) -> list[int]:
@@ -2165,6 +2213,8 @@ def matching_product_keys(stored: Iterable[str], labels: Iterable[str]) -> list[
         keys = product_keys(label)
         if not keys:
             continue
+        if fixed_versions.names_macos_alone(label):
+            out.update(dict.fromkeys(key for key in stored if fixed_versions.names_macos(key)))
         for key in keys:
             for found in by_form.get(key, ()):
                 out[found] = None

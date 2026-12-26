@@ -489,7 +489,7 @@ async def evaluate(
 async def _coverage_passes(
     db: AsyncSession, *, organization_id: uuid.UUID, profile: Any, stale_days: int, at: datetime
 ) -> dict[str, Any]:
-    """Path 12's device coverage, then the #4216 re-scope of the open blind_spot cases (EDR sensor or agent).
+    """Path 12's device coverage, the #4216 re-scope of the open blind_spot cases (EDR sensor or agent), their titles.
 
     Run on both branches of :func:`evaluate`: path 6 excluded or the inventory read whole.
     """
@@ -499,7 +499,33 @@ async def _coverage_passes(
         db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
     )
     rescoped = await ctem_case_rescope.daily_blind_spot_pass(db, organization_id=organization_id, now=at)
-    return {"sensor_coverage": coverage, "blind_spot_rescope": rescoped}
+    settled = await _settle_coverage_cases(db, organization_id=organization_id, at=at)
+    return {"sensor_coverage": coverage, "blind_spot_rescope": rescoped, "coverage_cases": settled}
+
+
+async def _settle_coverage_cases(db: AsyncSession, *, organization_id: uuid.UUID, at: datetime) -> dict[str, Any]:
+    """#6682: the sensor-coverage cases settled and counted, with no new signal, committed here.
+
+    Only a joining or closing signal retitled them, so a case that counted signals kept its number. A failure is
+    logged and answered, never raised into the evaluation: the next one settles them.
+    """
+    from app.services import ctem_case_loop, ctem_sensor_coverage
+
+    pending = ctem_case_loop.PendingEvents()
+    try:
+        replaced = await ctem_case_loop.settle_coverage_members(
+            db, organization_id=organization_id, provider=ctem_sensor_coverage.PROVIDER, events=pending, now=at
+        )
+        await db.commit()
+    except Exception:
+        logger.warning("CTEM coverage cases of %s not settled; the next pass retries", organization_id, exc_info=True)
+        try:
+            await db.rollback()
+        except Exception:
+            logger.debug("CTEM coverage cases: rollback after the failed pass failed too", exc_info=True)
+        return {"failed": True}
+    await ctem_case_loop.publish_pending(pending)
+    return {"replaced": replaced}
 
 
 async def _redis() -> Any:

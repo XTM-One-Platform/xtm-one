@@ -36,7 +36,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -335,6 +335,7 @@ async def _write_layer(
     layer_committed: bool,
     totals: dict[str, Any],
     activity: Mapping[str, DeviceActivity] | None = None,
+    settled: Mapping[str, Collection[str]] | None = None,
 ) -> dict[str, str]:
     """#5403: one chunk of a read written to the findings layer (#4642); each external id's finding key.
 
@@ -354,6 +355,7 @@ async def _write_layer(
         "close_gone": totals["skipped"] == 0,
         "written_before": totals["written"],
         "activity": activity,
+        "settled": settled,
     }
     layer = (
         await exposure_findings.record_committed(**args)
@@ -419,6 +421,10 @@ async def record_findings(
     with the layer's (``exposure_finding_holds``). For every source, a member a source close closed reopens once its
     finding is listed again, or held (``ctem_source_reopen``, counted ``reopened``): asked after the routing, from
     every key the read lists, so a read continued from a cut one misses none.
+
+    #6688: a finding on an EDR record a later one replaced is judged on the current record, before anything is
+    written (``exposure_replaced_records``): settled, it is stored fixed, not routed, and its member closes, although
+    the source still lists it.
     """
     from app.core.config import settings
 
@@ -434,7 +440,7 @@ async def record_findings(
             if primary is None:
                 return counts
             organization_id = primary.id
-        from app.services import exposure_findings
+        from app.services import exposure_findings, exposure_replaced_records
 
         route = not spec.layer_only
         if route and spec.source_kind:
@@ -443,6 +449,16 @@ async def record_findings(
             excluded = await excluded_sources(db, organization_id)
             route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind)
         projects = set(findings)
+        settled = await exposure_replaced_records.settled_of_read(
+            db,
+            findings,
+            organization_id=organization_id,
+            provider=spec.provider,
+            integration_id=integration_id,
+            fields_of=spec.fields,
+            trigger_path=spec.trigger_path,
+            activity=activity,
+        )
         chunks = asset_chunks(findings)
         totals: dict[str, Any] = {"written": 0, "skipped": 0, "errors": 0, "error": ""}
         batched = route and batch_size > 0
@@ -462,7 +478,7 @@ async def record_findings(
                     # #6248: the pass result says which shared reads failed; each finding reads them again.
                     counts["gate_reads_not_prepared"] = list(unread)
             for assets in chunks:
-                chunk = {asset: findings[asset] for asset in assets}
+                chunk = settled.without({asset: findings[asset] for asset in assets}, spec.fields)
                 # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
                 layer_keys = await _write_layer(
                     db,
@@ -473,6 +489,7 @@ async def record_findings(
                     layer_committed=layer_committed,
                     totals=totals,
                     activity=activity,
+                    settled=settled.keys,
                 )
                 if route:
                     routed = await _route(
@@ -528,6 +545,7 @@ async def record_findings(
                 integration_id=integration_id,
                 activity=activity,
             )
+            held_back = {key for key in held_back if not settled.covers(key)}
             if held_back:
                 counts["held"] = len(held_back)
         listed = stored & current

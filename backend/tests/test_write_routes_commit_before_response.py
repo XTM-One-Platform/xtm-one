@@ -164,6 +164,10 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
+    r"depth limit at name_candidates in app\.services\.ctem_settled_devices\._candidates": (
+        "#6685: the inventory assets each device name of a signal matches, read inside begin_nested before a case "
+        "closed as not relevant holds the signal; a read only, nothing written through the session"
+    ),
     r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
         "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
         "asset), inside begin_nested; past the depth since a patch case reads the gate's products on its members "

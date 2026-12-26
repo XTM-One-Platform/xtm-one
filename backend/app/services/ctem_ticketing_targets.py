@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
+from urllib.parse import quote
 
 from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
 from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody
@@ -491,6 +492,7 @@ class GitHubIssuesAdapter:
             url=str(issue.get("html_url") or ""),
             status=status,
             external_status=external,
+            title=str(issue.get("title") or ""),
         )
 
     def _issue_path(self, key: str) -> str:
@@ -558,6 +560,10 @@ class GitHubIssuesAdapter:
         """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
         await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
 
+    async def rewrite_title(self, key: str, title: str) -> None:
+        """#6695: the issue title alone."""
+        await self._call("patch", self._issue_path(key), f"rename {key}", json={"title": title})
+
     async def read_body(self, key: str) -> RemoteBody:
         """#6448: the issue body as it is now, and whether the issue carries a correlation label of the sync."""
         issue = await self._call("get", self._issue_path(key), f"read the body of {key}")
@@ -593,6 +599,17 @@ class GitHubIssuesAdapter:
         wanted = [label for label in dict.fromkeys(labels) if label]
         if wanted:
             await self._call("post", f"{self._issue_path(key)}/labels", f"label {key}", json={"labels": wanted})
+
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
+        """#6692: give the issue *reference*, then take the labels *left* off it; any other label stays."""
+        issue = await self._call("get", self._issue_path(key), f"read the labels of {key}")
+        labels = [str(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+        if reference and reference not in labels:
+            await self.add_labels(key, [reference])
+        for label in dict.fromkeys(left):
+            if label in labels:
+                path = f"{self._issue_path(key)}/labels/{quote(label, safe='')}"
+                await self._call("delete", path, f"unlabel {key}")
 
     async def attach(self, key: str, filename: str, text: str) -> None:
         """GitHub issues take no file through the API: the CSV is a comment, cut to the comment limit."""

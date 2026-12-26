@@ -395,7 +395,10 @@ device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
 never one case per device. The coverage sweep (`merge_coverage_cases`) folds
 the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
-action sets its waiting blind spots aside under either key layout.
+action sets its waiting blind spots aside under either key layout. The daily
+evaluation ends by settling these cases with no new signal (#6682,
+`settle_coverage_members`): earlier readings close and the title gives the
+devices of the open members.
 
 A coverage gap joins the open case of its scope (#6400,
 `ctem_scoped_join.scoped_case`): a `blind_spot` or `control_decay` signal
@@ -1552,6 +1555,7 @@ order:
      `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
      that settles nothing, and a row whose evidence names no integration is
      flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
+     (nor any other OpenAEV reference, #6699: `ctem_object_references.object_reference`)
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

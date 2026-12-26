@@ -89,10 +89,16 @@ def _table_total(issues: dict[str, rules.SourceIssue]) -> int:
     return int(ctem_case_asset_table.fold(affected=ctem_case_versions.affected_assets(rendered), findings=[])["total"])
 
 
+async def _hosts(session: Any, names: list[str]) -> list[str]:
+    """One name per distinct host of *names*, as the owner ratio counts them."""
+    found = await owner_of.host_candidates(cast("Any", session), ORG, names)
+    return [host.names[0] for host in owner_of.affected_hosts(names, found).hosts]
+
+
 async def _counts(index: Any, *signals: tuple[str, ...]) -> tuple[int, str, dict[str, rules.SourceIssue]]:
     """The device count of a case whose signals name *signals*, checked equal on every surface."""
     names = list(dict.fromkeys(n for assets in signals for n in assets))
-    hosts = await owner_of.case_hosts(_db(), ORG, names)
+    hosts = await _hosts(_db(), names)
     route = await owner_of.route_case(_db(), ORG, names)
     page = {f"signal:{n}": _signal(str(n), *assets) for n, assets in enumerate(signals)}
     listed = {**page, "signal:elsewhere": _signal("elsewhere", "host-x", "host-y", "certain-1")}
@@ -241,13 +247,13 @@ async def test_a_device_known_by_another_identifier_alone_counts_for_its_owner(m
 def swept(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """An open case routed by version 8: nine devices in its title, ten in its list."""
     index = _index(FOUR, {"name-a": {A1, B1}, "name-b": {A1, B1}})
-    route_case, case_hosts = owner_of.route_case, owner_of.case_hosts
+    route_case = owner_of.route_case
     _sweep(monkeypatch, owner_of.Route(), [])
     _inventory(monkeypatch, index)
     monkeypatch.setattr(owner_of, "route_case", route_case)
 
     async def reads(db: Any, case: Any) -> tuple[list[str], list[str]]:
-        return [CVE], await case_hosts(db, case.organization_id, NAMES)
+        return [CVE], await _hosts(db, NAMES)
 
     async def no_cards(*_a: Any, **_kw: Any) -> None:
         return None
@@ -281,8 +287,8 @@ async def test_the_sweep_retitles_and_reroutes_a_case_routed_by_version_8(swept:
     stale = "asset group: All endpoints (1 of 9 affected assets)"
     db = SweepSession([swept], SIGNALS, [(stale, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
-    assert swept.title == f"Patch {CVE} on 10 devices" and swept.owner_routed == "v9"
-    (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent)]
+    assert swept.title == f"Patch {CVE} on 10 devices" and swept.owner_routed == "v10"
+    (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "owner"]
     assert event.reason == "asset group: All endpoints (2 of 10 affected assets)"
     basis = owner_of.owner_details([event])["owner_basis"]
     assert basis["affected"] == 10 and basis["unreconciled_note"] == owner_of.UNRECONCILED_NOTE
@@ -293,7 +299,7 @@ async def test_a_basis_that_only_gains_its_note_is_recorded_once(swept: SimpleNa
     before = json.dumps({"route": 8, "basis": {"kind": "asset_group", "unreconciled": ["name-a", "name-b"]}})
     db = SweepSession([swept], SIGNALS, [(reason, before)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
-    (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent)]
+    (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "owner"]
     again = SweepSession([swept], SIGNALS, [(reason, event.evidence)])
     assert await owner_of.route_open_cases(cast("Any", again), now=datetime.now(UTC)) == 0 and again.added == []
 

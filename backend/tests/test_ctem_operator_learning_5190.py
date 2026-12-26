@@ -191,6 +191,8 @@ def _patch_writes(monkeypatch, *, decisions=None, agents=()):
     monkeypatch.setattr(organizations, "get_primary", _none)
     monkeypatch.setattr(helpers, "resolve_company_managed_owner_id", _owner)
     monkeypatch.setattr(skill_versioning, "create_skill_version", _version)
+    monkeypatch.setattr(skill_versioning, "lock_skill_for_edit", _none)
+    monkeypatch.setattr(learned, "_serialize_writers", _none)
     customer: list = []
     monkeypatch.setattr(builtin_customer_layer, "record_customer_fields", lambda *a: customer.append(a))
     added: list = []

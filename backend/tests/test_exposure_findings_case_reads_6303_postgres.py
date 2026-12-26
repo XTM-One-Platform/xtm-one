@@ -77,7 +77,8 @@ async def _vacuum_until_all_visible(scratch: ScratchDatabase) -> None:
 
 @pytest.fixture
 async def db() -> AsyncIterator[ScratchDatabase]:
-    tables = [Base.metadata.tables[t] for t in ("exposure_findings", "organization_assets")]
+    names = ("exposure_findings", "organization_assets", "organization_asset_sources")
+    tables = [Base.metadata.tables[t] for t in names]
     async with scratch_database("findings6303", tables=tables) as scratch:
         async with scratch.sessions() as session:
             session.add(Organization(id=ORG, name="A", role="primary", relationship=None))

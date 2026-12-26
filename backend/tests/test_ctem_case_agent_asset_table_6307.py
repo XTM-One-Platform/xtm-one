@@ -24,7 +24,9 @@ from tests.test_source_findings_5213 import _Result
 
 def _ctem_one_db(ids: dict[str, uuid.UUID]) -> _Db:
     signals = [("defender", f"dfn-{i}") for i in range(6)] + [("opencti", "rel-1")]
-    return _Db([_Result(signals), _Result(_defender_findings(ids)), _Result([(ids[n], n) for n in LAPTOPS])])
+    # The two empty answers: no finding on a replaced record, no last contact (#6688).
+    names = _Result([(ids[n], n) for n in LAPTOPS])
+    return _Db([_Result(signals), _Result(_defender_findings(ids)), _Result([]), names, _Result([])])
 
 
 async def test_the_agent_read_gives_the_six_rows_with_the_state_per_source(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -38,23 +38,19 @@ host out of it, so it errs on the side of replacing. A platform variable
 (``#{...}``, ``${...}``, ``{{...}}``) that is the whole host is never touched; one
 glued to a real name (``#{x}.corp.net``) is replaced with it.
 
-Every other member of the archive, and every member's ``ZipInfo`` (comment
-included), is kept; an archive with nothing to replace is returned as it came.
+The archive itself is read and rewritten by :mod:`export_archive`.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
-import zipfile
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
-from io import BytesIO
 from typing import Any
 
-from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
+from .export_archive import ExportArchiveError, OpenedObjects, object_list, rewrite_export
 
 EXAMPLE_HOST = "host.example.com"
 EXAMPLE_IPV4 = "192.0.2.10"
@@ -90,9 +86,6 @@ _CONDITION_TEXTS = ("condition_name", "condition_description", "condition_key", 
 #: The sources of a scope rule whose value is an identifier, never a host.
 _ID_RULE_SOURCES = ("ASSET", "ASSET_GROUP", "TEAM", "PLAYER", "SECURITY_PLATFORM")
 
-#: The zip comment OpenAEV gives the scenario JSON member of an export.
-SCENARIO_COMMENT = b"Scenario"
-
 #: Example names (RFC 2606, RFC 6761), each with its subdomains.
 _ALLOWED_DOMAINS = ("example", "example.com", "example.net", "example.org", "test", "invalid", "localhost")
 #: Loopback and the documentation ranges (RFC 5737, RFC 3849).
@@ -100,10 +93,6 @@ _ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(net)
     for net in ("127.0.0.0/8", "::1/128", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
 )
-
-#: What the archive's members may expand to in all, and the scenario JSON alone.
-_MAX_EXPANDED_BYTES = 256 * 1024 * 1024
-_MAX_SCENARIO_JSON_BYTES = 32 * 1024 * 1024
 
 _NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _VARIABLE = re.compile(r"#\{[^}]*\}|\$\{[^}]*\}|\{\{[^}]*\}\}")
@@ -117,10 +106,6 @@ _SCHEME = re.compile(r"\s*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//")
 _PORT = re.compile(r"[0-9,\0-]*")
 #: An address range a scanner reads (``10.1.2.1-50``, ``10.1.*.1``): never a host name.
 _IPV4_LIKE = re.compile(r"[0-9.*-]+")
-
-
-class ExportNeutraliseError(ValueError):
-    """The export cannot be read as a scenario archive, so it cannot be neutralised."""
 
 
 @dataclass(frozen=True)
@@ -353,52 +338,6 @@ def _mapped(value: Any, change: Callable[[str], str]) -> Any:
     return value
 
 
-def _compact(value: Any) -> str:
-    """JSON as Jackson writes it: compact, non-ASCII text as it is."""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def _objects(holder: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """The objects of the list ``holder[key]``, none when it is absent."""
-    value = holder.get(key)
-    if value is None:
-        return []
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ExportNeutraliseError(f"{key} is not a list of objects")
-    return value
-
-
-class _Opened:
-    """The objects an export may hold as JSON text: read as objects, then written back as text."""
-
-    def __init__(self) -> None:
-        self._texts: list[tuple[dict[str, Any], str, dict[str, Any], str]] = []
-
-    def read(self, holder: dict[str, Any], key: str) -> dict[str, Any] | None:
-        """The object ``holder[key]``, or None when it holds nothing."""
-        value = holder.get(key)
-        if value is None or (isinstance(value, str) and not value.strip()):
-            return None
-        found = value
-        if isinstance(value, str):
-            try:
-                found = json.loads(value)
-            except (ValueError, RecursionError):
-                raise ExportNeutraliseError(f"{key} is not readable JSON") from None
-        if not isinstance(found, dict):
-            raise ExportNeutraliseError(f"{key} is not an object")
-        if isinstance(value, str):
-            self._texts.append((holder, key, found, _compact(found)))
-        return found
-
-    def write_back(self) -> None:
-        """Write each changed object back as text, the innermost first."""
-        for holder, key, found, before in reversed(self._texts):
-            after = _compact(found)
-            if after != before:
-                holder[key] = after
-
-
 def _content_texts(content: dict[str, Any], neutraliser: _Neutraliser) -> None:
     """Replace the recorded hosts in every text of *content*, a URL's query included.
 
@@ -412,20 +351,20 @@ def _content_texts(content: dict[str, Any], neutraliser: _Neutraliser) -> None:
 def neutralise_scenario(scenario: dict[str, Any]) -> Neutralised:
     """Neutralise *scenario* (an export's scenario JSON) in place; what was read and changed.
 
-    ``ExportNeutraliseError`` when a part that may name a target cannot be read.
+    ``ExportArchiveError`` when a part that may name a target cannot be read.
     """
     neutraliser = _Neutraliser()
-    opened = _Opened()
-    injects = _objects(scenario, "scenario_injects")
+    opened = OpenedObjects()
+    injects = object_list(scenario, "scenario_injects")
     workflow = opened.read(scenario, "scenario_workflow") or {}
-    steps = _objects(workflow, "workflow_steps")
+    steps = object_list(workflow, "workflow_steps")
     read = Neutralised(injects=len(injects), steps=len(steps))
     injects = injects + [data for step in steps if (data := opened.read(step, "step_data")) is not None]
     contents = [content for inject in injects if (content := opened.read(inject, "inject_content")) is not None]
-    rules = _objects(workflow, "workflow_scope_rules")
-    conditions = _objects(workflow, "workflow_standalone_conditions")
+    rules = object_list(workflow, "workflow_scope_rules")
+    conditions = object_list(workflow, "workflow_standalone_conditions")
     for step in steps:
-        conditions = conditions + _objects(step, "step_conditions")
+        conditions = conditions + object_list(step, "step_conditions")
 
     # First every host of the whole scenario, so that the texts below lose them all.
     for content in contents:
@@ -441,7 +380,7 @@ def neutralise_scenario(scenario: dict[str, Any]) -> Neutralised:
         if value is None:
             continue
         if not isinstance(value, str):
-            raise ExportNeutraliseError("workflow_scope_rule_value is not a text")
+            raise ExportArchiveError("workflow_scope_rule_value is not a text")
         rule["workflow_scope_rule_value"] = neutraliser.scope_value(value, kind)
     # The sender sits in ``scenario_information`` in an export; read the top level too.
     information = scenario.get("scenario_information")
@@ -469,50 +408,17 @@ def neutralise_scenario(scenario: dict[str, Any]) -> Neutralised:
     return read
 
 
-def _scenario_member(infos: list[zipfile.ZipInfo]) -> zipfile.ZipInfo:
-    commented = [info for info in infos if info.comment == SCENARIO_COMMENT]
-    if len(commented) == 1:
-        return commented[0]
-    if not commented:
-        jsons = [info for info in infos if info.filename.lower().endswith(".json") and not info.is_dir()]
-        if len(jsons) == 1:
-            return jsons[0]
-    raise ExportNeutraliseError("the export holds no single scenario JSON member")
-
-
 def neutralise_export(data: bytes) -> NeutralisedExport:
     """*data*, a scenario export archive, with its lab targets neutralised.
 
-    Synchronous and CPU-bound (decompression): an async caller runs it with
-    ``asyncio.to_thread``. ``ExportNeutraliseError`` when the archive or its
-    scenario JSON cannot be read: the export is then never delivered as is.
+    CPU-bound, and ``ExportArchiveError`` when it cannot be read: see :func:`rewrite_export`.
     """
-    try:
-        with zipfile.ZipFile(BytesIO(data)) as archive:
-            infos = archive.infolist()
-            member = _scenario_member(infos)
-            budget = ArchiveBudget(_MAX_EXPANDED_BYTES)
-            raw = budget.read(archive, member, max_member=_MAX_SCENARIO_JSON_BYTES)
-            scenario = json.loads(raw.decode("utf-8"))
-            if not isinstance(scenario, dict):
-                raise ExportNeutraliseError("the scenario JSON is not an object")
-            read = neutralise_scenario(scenario)
-            if not read.replaced:
-                return NeutralisedExport(data=data, **asdict(read))
-            rewritten = _compact(scenario).encode("utf-8")
-            members = [(info, rewritten if info is member else budget.read(archive, info)) for info in infos]
-            comment = archive.comment
-    except ExportNeutraliseError:
-        raise
-    except ArchiveTooLargeError:
-        raise ExportNeutraliseError("the export expands past what can be read in memory") from None
-    except (zipfile.BadZipFile, UnicodeError, json.JSONDecodeError, RecursionError):
-        raise ExportNeutraliseError("the export is not a readable scenario archive") from None
-    out = BytesIO()
-    with zipfile.ZipFile(out, "w") as rebuilt:
-        rebuilt.comment = comment
-        for info, content in members:
-            # writestr(info, ...) keeps the member's name, date, comment, attributes and
-            # compression; only its sizes and CRC are recomputed.
-            rebuilt.writestr(info, content)
-    return NeutralisedExport(data=out.getvalue(), **asdict(read))
+    read = Neutralised()
+
+    def change(scenario: dict[str, Any]) -> bool:
+        nonlocal read
+        read = neutralise_scenario(scenario)
+        return bool(read.replaced)
+
+    rewritten = rewrite_export(data, change)
+    return NeutralisedExport(data=rewritten, **asdict(read))

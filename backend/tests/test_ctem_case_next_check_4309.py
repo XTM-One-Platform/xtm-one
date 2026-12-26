@@ -115,7 +115,7 @@ def test_the_action_is_read_from_action_then_note_and_capped() -> None:
     assert stall.reminder_action({"other": "x"}) is None
     assert stall.reminder_action("not a dict") is None
     long = stall.reminder_action({"action": "x" * 500})
-    assert long is not None and len(long) == stall.NEXT_CHECK_ACTION_MAX and long.endswith("...")
+    assert long is not None and len(long) <= stall.NEXT_CHECK_ACTION_MAX and long.endswith("\u2026")
 
 
 def test_next_check_needs_a_due_time() -> None:

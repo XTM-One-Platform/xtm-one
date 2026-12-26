@@ -43,6 +43,7 @@ def _signal(fixed: str, *, repository: str | None = REPO, package: str = PACKAGE
             id=uuid.uuid4(),
             organization_id=ORG,
             trigger_path="code_flaw",
+            source_provider="github",
             lens="inside",
             subject_kind="code",
             subject_ref=f"{package} alert",
