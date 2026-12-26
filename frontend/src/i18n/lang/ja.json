@@ -25125,6 +25125,13 @@
   "Show settled ({count})": "対応済みを表示 ({count})",
   "Exact number: {count}": "正確な件数: {count}",
   "Exact numbers": "正確な件数",
+  "The search or filter in use covers every asset, the settled ones included.": "使用中の検索またはフィルターは、対応済みを含むすべての資産を対象とします。",
+  "Why this switch is on": "このスイッチがオンの理由",
+  "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}": "{count, plural, other {検出事項だけが示す資産 {shown} 件}}",
+  "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}": "{count, plural, other {検証だけが示す資産 {shown} 件}}",
+  "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}": "{count, plural, other {インベントリで修正版より古い資産 {shown} 件}}",
+  "{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}": "{count, plural, other {ケースの課題が示す資産は {shown} 件です。表には{added}も表示されています。}}",
+  "Assets with nothing left to do: fixed, not exposed, not affected or accepted.": "対応が残っていない資産です（修正済み、露出なし、影響なし、またはリスク受容）。",
   "{source}: {state}": "{source}：{state}",
   "{source}: {state}, last seen {date}": "{source}：{state}、最終確認 {date}",
   "{source} could not be read: its state on this asset is unknown": "{source} を読み取れませんでした：この資産での状態は不明です",
@@ -25274,12 +25281,5 @@
   "Runs of these agents, last 30 days": "これらのエージェントの実行数(過去30日間)",
   "New owner's agentic quota, {period}": "新しい所有者のエージェントクォータ({period})",
   "Agentic quota shared by the whole platform, {period}": "プラットフォーム全体で共有するエージェントクォータ({period})",
-  "{used} used, no limit": "{used} 使用済み、制限なし",
-  "The search or filter in use covers every asset, the settled ones included.": "使用中の検索またはフィルターは、対応済みを含むすべての資産を対象とします。",
-  "Why this switch is on": "このスイッチがオンの理由",
-  "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}": "{count, plural, other {検出事項だけが示す資産 {shown} 件}}",
-  "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}": "{count, plural, other {検証だけが示す資産 {shown} 件}}",
-  "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}": "{count, plural, other {インベントリで修正版より古い資産 {shown} 件}}",
-  "{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}": "{count, plural, other {ケースの課題が示す資産は {shown} 件です。表には{added}も表示されています。}}",
-  "Assets with nothing left to do: fixed, not exposed, not affected or accepted.": "対応が残っていない資産です（修正済み、露出なし、影響なし、またはリスク受容）。"
+  "{used} used, no limit": "{used} 使用済み、制限なし"
 }
