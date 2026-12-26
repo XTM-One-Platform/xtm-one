@@ -183,6 +183,12 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
     ),
+    r"depth limit at (_covered|_read_asset_rows|_read_rows|_read_os_assets|_read_platforms) in "
+    r"app\.services\.ctem_case_plan_reads\.(asset_rows|_systems)": (
+        "#6303: the inventory rows of a patch case's products, read together: SELECTs on the asset and asset "
+        "software tables (and the distinct stored product keys), inside begin_nested; a read only, nothing "
+        "written through the session"
+    ),
     r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
         "#6328: the upgrade-case join check reads which assets run the case's product "
         "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "

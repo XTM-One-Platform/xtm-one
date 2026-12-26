@@ -1712,6 +1712,11 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
     return {**audit, "gates": gate_records, "other_decisions": others, **await _waits_of(db, rendered)}
 
 
+async def _running_versions_of(case: Any) -> dict[str, Any] | None:
+    async with view_of.timed("inventory-versions"):
+        return await version_match.shared_for_case(case)
+
+
 async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) -> dict[str, Any]:
     """The inventory reads of the case, on a session of their own."""
     async with view_of.timed("details-inventory"), detail_session() as db:
@@ -1725,18 +1730,22 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             if case_versions.attribute_assets(issues, names):
                 rendered["issues"] = issues
         # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
-        # its own session), never a second read of the same inventory on this request's connection.
-        async with view_of.timed("inventory-versions"):
-            running = await version_match.shared_for_case(case)
-        # The asset count agrees with the running versions this read serves (#2225).
-        version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
+        # its own session), never a second read of the same inventory on this request's connection. It runs
+        # while this connection reads the affected assets, which need nothing of its answer.
+        running_read = asyncio.create_task(_running_versions_of(case))
         # Copies (a cached view is never changed in place) of the issue-named assets, enriched in the
         # same lookups as the affected assets (#6307: the agents' case read builds the same input).
         from app.services import ctem_case_asset_table
 
         assets = [dict(a) for a in rendered.get("assets") or []]
-        async with view_of.timed("inventory-affected"):
-            affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
+        try:
+            async with view_of.timed("inventory-affected"):
+                affected = await ctem_case_asset_table.affected_for_case(db, case, rendered, also=assets)
+            running = await running_read
+        finally:
+            running_read.cancel()
+        # The asset count agrees with the running versions this read serves (#2225).
+        version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
         # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
         not_held = await case_assets.drop_ambiguous_names(
             db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")

@@ -340,6 +340,13 @@ list shares (`ctem_version_match.shared_for_case`: kept per case version,
 `updated_at`, one read in flight per case on the worker, in a session of its
 own), never a second inventory read on the request's connection.
 
+A patch case reads its products together (`services/ctem_case_plan_reads.py`, #6303): the labels of one
+operating system family, or of none, are one statement over the union of their stored keys, and the rows go
+back to each label by the keys it stands for. The number of inventory statements does not follow the number of
+products: a new read of the products takes the labels together too, never one statement per label. A group that
+fails or reaches `MAX_INVENTORY_JOIN_ROWS` is read label by label. The page reads the running versions while it
+reads the affected assets.
+
 The findings of a case's signals (the asset table, `GET /ctem-cases/{id}/findings`, the
 open-at-source read) are matched with `exposure_findings.of_signals`: the source ids are bound
 by themselves beside the `(lower(provider), id)` pairs, so `ix_exposure_findings_org_external`
