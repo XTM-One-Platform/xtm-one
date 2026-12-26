@@ -145,43 +145,24 @@ def test_a_contradicted_signal_is_discarded():
     assert own.outcome == "discarded"
 
 
-def test_a_policy_exclusion_discards_and_an_accepted_risk_goes_to_the_watchlist():
+def test_a_policy_exclusion_discards():
     excluded = gate.decide(
         _profile(exclusions=[{"kind": "tag", "value": "lab", "reason": "test"}], scope_min_criticality="low"),
         _facts(ref="wiki.example.com"),
         today=TODAY,
     )
     assert excluded.outcome == "discarded" and "tag lab" in excluded.reason
-    accepted = gate.decide(
-        _profile(accepted_risks=[{"subject": "CVE-2026-12345", "owner": "CISO", "expires_on": "2027-01-31"}]),
-        _facts(path="new_vulnerability", lens="world", kind="software", ref="nginx", cve="CVE-2026-12345"),
-        today=TODAY,
-    )
-    assert accepted.outcome == "watchlist" and "CISO" in accepted.reason
-    expired = gate.decide(
-        _profile(accepted_risks=[{"subject": "CVE-2026-12345", "owner": "CISO", "expires_on": "2026-01-01"}]),
-        _facts(path="new_vulnerability", lens="world", kind="software", ref="nginx", cve="CVE-2026-12345"),
-        today=TODAY,
-    )
-    assert expired.outcome == "case"
 
 
-@pytest.mark.parametrize("device", ["shop.example.com", "wiki.example.com"])
-def test_a_policy_acceptance_with_no_scope_holds_every_device(device):
-    """#6703: how a flaw is accepted on every known device; a case acceptance covers the devices its case held."""
-    decision = gate.decide(
-        _profile(accepted_risks=[{"subject": "CVE-2026-12345", "owner": "CISO", "expires_on": "2027-01-31"}]),
-        _facts(
-            path="new_vulnerability",
-            lens="inside",
-            kind="vulnerability",
-            ref="CVE-2026-12345",
-            hostnames=[device],
-            kev=True,
-        ),
-        today=TODAY,
-    )
-    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "accepted_risk")
+@pytest.mark.parametrize("kev", [False, True])
+def test_a_signal_the_accepted_risks_cover_goes_to_the_watchlist(kev):
+    """#6744: the ledger says what is covered (``ctem_accepted_risks.covering``); the gate records its reason."""
+    held = ("accepted as a risk", "accepted_no_new_fact", {"owner": "CISO", "until": "2027-01-31"})
+    facts = _facts(path="new_vulnerability", lens="world", kind="software", ref="nginx", cve="CVE-2026-12345", kev=kev)
+    accepted = gate.decide(_profile(), facts, today=TODAY, accepted=held)
+    assert (accepted.outcome, accepted.record["reason_code"]) == ("watchlist", "accepted_no_new_fact")
+    assert accepted.record["reason_params"] == held[2]
+    assert gate.decide(_profile(), facts, today=TODAY).outcome == "case"
 
 
 def test_software_resolves_through_the_tech_stack_and_a_cpe():

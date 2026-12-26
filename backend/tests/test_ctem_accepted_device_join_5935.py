@@ -155,7 +155,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     async def in_force(_db: object, _org: object, _vertical: str, *, now: datetime) -> tuple[ledger.Entry, ...]:
         held = [c for c in state["accepted"] if c.accepted_until > now]
-        return tuple(_entry(c, [(Member(("asset", DEVICE), frozenset({CVE_A}), Devices((DEVICE,)), {}), "")]) for c in held)
+        return tuple(
+            _entry(c, [(Member(("asset", DEVICE), frozenset({CVE_A}), Devices((DEVICE,)), {}), "")]) for c in held
+        )
 
     async def nothing_owed(*_a: object, **_k: object) -> bool:
         return False

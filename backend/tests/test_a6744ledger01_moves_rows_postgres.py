@@ -82,9 +82,10 @@ async def test_the_revision_moves_the_accepted_risks_of_the_policy_and_writes_th
             await conn.execute(text("DROP INDEX ix_ctem_signals_accepted_hold"))
 
         entries = (
-            "SELECT title, covers, owner_name, reason, accepted_via, to_char(expires_at AT TIME ZONE 'UTC',"
-            " 'YYYY-MM-DD HH24:MI:SS'), recheck_at = expires_at FROM ctem_accepted_risks"
-            f" WHERE organization_id = '{one}' ORDER BY title"
+            "SELECT r.title, r.covers, r.owner_name, r.reason, r.accepted_via,"
+            " to_char(r.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), r.recheck_at = r.expires_at"
+            " FROM ctem_accepted_risks r JOIN organizations o ON o.id = r.organization_id"
+            " WHERE o.name = 'One' ORDER BY r.title"
         )
         for _ in range(2):  # The second run writes nothing twice.
             await _run(db.engine, revision.upgrade)

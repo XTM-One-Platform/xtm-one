@@ -16,6 +16,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.domain_settings import ExposurePolicySettings
 from app.models.user import User
+from app.models.work_item import WorkItem
 from app.services import ctem_accepted_risk_edit as edits
 from app.services import ctem_accepted_risk_fill as fill
 from app.services import ctem_accepted_risk_view as views
@@ -318,6 +319,50 @@ async def test_the_fill_says_who_accepted_and_whose_words_the_reason_is(world: A
     assert (counts["written"], counts["no_person"], counts["no_reason_source"]) == (3, 1, 1)
     read = {e.case_id: (e.accepted_by_user_id, e.accepted_via, e.reason_source) for e in await _entries(world)}
     assert read == {unknown: (None, None, None), by_page: (user.id, None, "person"), by_card: (user.id, "card", "none")}
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["decision kept", "decision gone"])
+async def test_an_answer_that_is_no_accept_is_nobody_s_acceptance(world: Any, stored: bool) -> None:
+    """#6752: the accept-risk card recorded a close as an accept; the entry is for a person to confirm."""
+    case_id = await _unfilled(world, "srv-a")
+    async with world.sessions() as session:
+        user, item = await _person(session), uuid.uuid4()
+        if stored:
+            answer = {"option": "close_not_relevant", "text": "old device"}
+            session.add(WorkItem(id=item, user_id=user.id, title="Accept", payload={"answer": answer}))
+        evidence = answers.ANSWERED_ACCEPT_EVIDENCE.format(agent="the platform", person=user.id, item=item)
+        said = {"case_id": case_id, "actor": str(user.id), "at": NOW - timedelta(days=2)}
+        gate = {"kind": "gate", "from_value": "ctem.accept_risk", "to_value": "answered"}
+        session.add(CtemCaseEvent(**said, **gate, evidence="close_not_relevant"))
+        session.add(CtemCaseEvent(**said, kind="state", to_value="accepted_risk", evidence=evidence))
+        await session.commit()
+    counts = await _fill(world)
+    assert (counts["written"], counts["to_confirm"], counts["no_person"]) == (1, 1, 1)
+    [entry] = await _entries(world)
+    assert (entry.accepted_by_user_id, entry.accepted_at, entry.accepted_via, entry.reason) == (None, None, None, "")
+    assert entry.to_confirm == [
+        {"code": fill.NOT_ACCEPTED, "option": "close_not_relevant", "decision_item_id": str(item)}
+    ]
+    # The fill opens nothing: the case keeps holding what it held.
+    assert await world.open(world.signal("srv-a")) is None
+
+
+@pytest.mark.parametrize(
+    ("option", "label", "accepts"),
+    [
+        ("accept", "", True),
+        ("accept_90d", "", True),
+        ("set_now", "Set it now", True),
+        ("B", "Close as accepted risk", True),
+        ("B", "Close the case and accept the risk", True),
+        ("close_not_relevant", "", False),
+        ("dismiss", "Dismiss the case", False),
+        ("B", "Close without accepting the risk", False),
+        ("A", "Patch now", False),
+    ],
+)
+def test_the_fill_reads_an_accept_only_where_the_option_says_it(option: str, label: str, accepts: bool) -> None:
+    assert fill.option_accepts(option, label) is accepts
 
 
 async def test_a_case_whose_history_cannot_be_read_gets_an_entry_all_the_same(

@@ -104,10 +104,10 @@ def test_the_keyword_matcher_misses_what_a_person_means() -> None:
 async def test_a_free_text_accept_read_by_the_agent_is_applied_as_the_person(words: str) -> None:
     case = _case()
     item, decision = _decision(f"ctem:remediation:{case.id}", said={"text": words})
-    person, reason, until, found = await answer.answered_acceptance(
+    reason, until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and found is item
+    assert str(accepted.by) == PERSON and accepted.item == item.id
     # The acceptor's own words are the reason, the default horizon the review date (from the answer).
     assert reason == words
     assert until == datetime(2026, 12, 19, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
@@ -120,7 +120,7 @@ async def test_a_date_the_answer_carries_is_the_review_date() -> None:
     item, decision = _decision(
         f"ctem:remediation:{case.id}", said={"text": MISSPELT, "accepted_until": review.isoformat()}
     )
-    _person, _reason, until, _found = await answer.answered_acceptance(
+    _reason, until, _accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
     assert until == review
@@ -166,10 +166,10 @@ async def test_an_accept_option_keeps_the_option_rule() -> None:
     item, decision = _decision(
         f"ctem:remediation:{case.id}", said={"option": "accept_risk", "label": "Accept the risk", "text": MISSPELT}
     )
-    person, reason, _until, _found = await answer.answered_acceptance(
+    reason, _until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and reason == MISSPELT
+    assert str(accepted.by) == PERSON and reason == MISSPELT
 
 
 @pytest.mark.asyncio

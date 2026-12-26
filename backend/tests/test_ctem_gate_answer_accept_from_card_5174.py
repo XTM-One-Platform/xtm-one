@@ -247,10 +247,11 @@ async def test_accept_without_reason_or_date_is_refused_and_nothing_changes(
 
 
 @pytest.mark.asyncio
-async def test_a_date_past_the_horizon_is_refused_by_the_case_rules(writes: list[dict[str, Any]]) -> None:
-    with pytest.raises(rules.CaseRuleError, match="at most"):
-        await _answer("accept_risk", reason="Later", until=NOW + timedelta(days=200))
-    assert not writes
+async def test_a_date_past_the_default_one_is_the_person_s_to_give(writes: list[dict[str, Any]]) -> None:
+    """#6744: 90 days is the default, no longer a limit."""
+    far = NOW + timedelta(days=200)
+    await _answer("accept_risk", reason="Later", until=far)
+    assert [write["accepted_until"] for write in writes] == [far]
 
 
 @pytest.mark.asyncio

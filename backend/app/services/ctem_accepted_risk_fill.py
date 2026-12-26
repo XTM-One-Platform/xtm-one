@@ -42,15 +42,37 @@ logger = logging.getLogger(__name__)
 BATCH = 50
 
 
-async def _acceptance(db: AsyncSession, case: Any, events: Sequence[Any]) -> ledger.Acceptance:
-    """Who accepted *case*, when and how, as its history says; what it does not say is ``None``."""
+def option_accepts(option: str, label: str = "") -> bool:
+    """Whether the option a person chose says it accepts the risk (pure).
+
+    Until #6752 the accept-risk card recorded nearly any option as an accept, a close included. Here an option that
+    does not say it is left for a person to confirm.
+    """
+    from app.services.ctem_gate_answer import text_accepts_risk
+
+    for value in (option, label):
+        words = " ".join(value.replace("_", " ").replace("-", " ").casefold().split())
+        if words.startswith(("accept", "approve", "set now")):
+            return True
+        if text_accepts_risk(words) and "without" not in words:
+            return True
+    return False
+
+
+async def _acceptance(
+    db: AsyncSession, case: Any, events: Sequence[Any]
+) -> tuple[ledger.Acceptance, dict[str, Any] | None]:
+    """Who accepted *case*, when and how, as its history says; what it does not say is ``None``.
+
+    With the doubt (:data:`NOT_ACCEPTED`) when the person chose an option that is no accept: nobody accepted then.
+    """
     from app.models.work_item import WorkItem
     from app.services.ctem_cases_store import ACCEPTED_REASON_KIND
     from app.services.ctem_gate_answer import accepted_evidence, says_no_reason
 
     moves = [e for e in events if e.kind == "state" and e.to_value == "accepted_risk"]
     if not moves:
-        return ledger.Acceptance()
+        return ledger.Acceptance(), None
     move = moves[-1]
     by = ledger.person_id(move.actor)
     applied = accepted_evidence(move.evidence)
@@ -61,6 +83,13 @@ async def _acceptance(db: AsyncSession, case: Any, events: Sequence[Any]) -> led
         via = VIA_CARD if platform else VIA_AGENT
         payload = await db.scalar(select(WorkItem.payload).where(WorkItem.id == item))
         answer = (payload or {}).get("answer") if isinstance(payload, dict) else None
+        option, label = _chosen(answer, events, move.at)
+        if option and not option_accepts(option, label):
+            return ledger.Acceptance(item=item), {
+                "code": NOT_ACCEPTED,
+                "option": label or option,
+                "decision_item_id": str(item),
+            }
         if isinstance(answer, dict):
             source = REASON_PERSON if str(answer.get("text") or "").strip() else REASON_CARD
     elif by is not None:
@@ -69,12 +98,21 @@ async def _acceptance(db: AsyncSession, case: Any, events: Sequence[Any]) -> led
         source = REASON_PERSON
     elif says_no_reason(case.accepted_reason):
         source = REASON_NONE
-    return ledger.Acceptance(by=by, at=move.at, via=via, item=item, reason_source=source)
+    return ledger.Acceptance(by=by, at=move.at, via=via, item=item, reason_source=source), None
+
+
+def _chosen(answer: Any, events: Sequence[Any], at: datetime) -> tuple[str, str]:
+    """The key and label of the option chosen, from the decision, else from the last gate answered by then (pure)."""
+    if isinstance(answer, dict):
+        return str(answer.get("option") or "").strip(), str(answer.get("label") or "").strip()
+    answered = [e for e in events if e.kind == "gate" and e.to_value == "answered" and e.at <= at]
+    return (str(answered[-1].evidence or "").strip() if answered else ""), ""
 
 
 #: What :func:`fill_case` could not establish (``CtemAcceptedRisk.to_confirm``): what came with a case merged after the
-#: acceptance, a device count of the title the entry does not reach, and a history that could not be read.
-MERGED_LATER, DEVICE_COUNT, UNREAD = "merged_later", "device_count", "unread"
+#: acceptance, a device count of the title the entry does not reach, a history that could not be read, and an answer
+#: that chose something else than to accept.
+MERGED_LATER, DEVICE_COUNT, UNREAD, NOT_ACCEPTED = "merged_later", "device_count", "unread", "not_accepted"
 #: The names one doubt lists at most.
 NAMED_MAX = 50
 
@@ -150,6 +188,7 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
         known = {issue for _, issue in members}
         doubtful += [ref for ref in issues if ref not in known]
         issues = [ref for ref in issues if ref in known]
+    accepted, refused = await _acceptance(db, case, events)
     entry = await ledger.write_for_case(
         db,
         case,
@@ -160,10 +199,15 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
         cves=[] if merged else loop.recorded_cves([row for row in events if not later(row)])["cve_ids"],
         keys=keys,
         fix_keys=set() if merged else {fix.key for s in signals if (fix := loop.device_fix_of(s))},
-        accepted=await _acceptance(db, case, events),
+        accepted=accepted,
     )
     entry.created_at = since
     entry.to_confirm = _doubts(case, entry, list(dict.fromkeys(doubtful)))
+    if refused is not None:
+        # The case stays held as it is, so nothing opens; no word of the person is shown as an acceptance.
+        entry.reason = ""
+        entry.history = [{**line, "reason": ""} for line in entry.history]
+        entry.to_confirm = [refused, *entry.to_confirm]
     return entry
 
 
