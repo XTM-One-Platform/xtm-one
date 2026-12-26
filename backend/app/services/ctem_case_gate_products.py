@@ -15,6 +15,11 @@ scope gate had opened the case on that very row. This module reads the members u
   only when it is known which one applies (:func:`fix_of`). A distribution's own build
   (:func:`is_distribution_build`) never is: distributions backport fixes under their own numbering, so its
   number says neither below nor on the upstream fix. It is ``not_comparable``.
+- A product with no fix of the case that applies to it says nothing against the products that have one (#6757): it
+  is listed on the member and decides only when nothing else does (``defers``). Unless a hop proved its installed
+  version affected (:data:`_AFFECTED_VERSION`): the member is then never on the fix, and the row names the product.
+- A hop whose reference is an operating system proved that system, whatever installed product it cites: a device's
+  OS build is no version of an application whose name holds the word (:func:`_proved`).
 - A member a kept hop cites, on which nothing is found, is a disagreement between the two reads: it is
   ``not_comparable`` too, unless a software reading of the asset newer than the decision no longer lists the
   product. It is then gone.
@@ -44,6 +49,9 @@ FIX_NOT_KNOWN_FOR_PRODUCT = "fix not known for this product"
 GATE_DISAGREES = "verified by the scope gate, not found by the inventory read"
 #: ``version_basis`` of a hop verified against the CVE's own fix.
 _BELOW_FIX = "below_fix"
+#: The bases that compared the installed version with the CVE's fix, affected version or affected range. A label that
+#: names the release (``release_named``) or a version nobody read (``unread``) compared nothing.
+_AFFECTED_VERSION = frozenset({_BELOW_FIX, "exact", "range"})
 
 _DISTRIBUTION_VENDORS = re.compile(
     r"^(red ?hat|canonical|ubuntu|debian|(open)?suse|fedora|centos|rocky|alma ?linux|alpine|arch ?linux"
@@ -65,6 +73,8 @@ class GateProducts:
     labels: Mapping[str, bool] = field(default_factory=dict)
     #: Asset key -> the labels kept hops verified on it, each with the time of its newest decision.
     cited: Mapping[str, Mapping[str, datetime | None]] = field(default_factory=dict)
+    #: The labels a hop proved at an affected version (#6757).
+    affected: frozenset[str] = frozenset()
 
 
 def _key(value: Any) -> str:
@@ -95,8 +105,21 @@ def _hops(decision: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [hop for hop in kept if isinstance(hop, Mapping)]
 
 
+def _proved(hop: Mapping[str, Any]) -> str:
+    """The product *hop* verified: its ``software``, or the operating system its reference names when it cites another."""
+    from app.services.ctem_case_versions import os_family_of
+    from app.services.ctem_primary_assets import software_family
+
+    label = str(hop.get("software") or "").strip()
+    system = software_family(str(hop.get("reference") or ""))
+    if label and os_family_of(system) and not os_family_of(software_family(label)):
+        return system
+    return label
+
+
 def verified_products(decisions: Iterable[Any]) -> GateProducts:
     """The products and assets the version-verified hops of *decisions* name (pure)."""
+    affected: set[str] = set()
     labels: dict[str, bool] = {}
     cited: dict[str, dict[str, datetime | None]] = {}
     for decision in decisions:
@@ -104,15 +127,16 @@ def verified_products(decisions: Iterable[Any]) -> GateProducts:
             continue
         at = _aware(decision.get("decided_at"))
         for hop in _hops(decision):
-            label = str(hop.get("software") or "").strip()
-            if hop.get("version_verified") is not True or not label:
+            if hop.get("version_verified") is not True or not (label := _proved(hop)):
                 continue
+            if hop.get("version_basis") in _AFFECTED_VERSION:
+                affected.add(label)
             labels[label] = labels.get(label, False) or hop.get("version_basis") == _BELOW_FIX
             if asset := _key(hop.get("asset")):
                 held = cited.setdefault(asset, {})
                 known = held.get(label)
                 held[label] = max(known, at) if known and at else at or known
-    return GateProducts(labels, cited)
+    return GateProducts(labels, cited, frozenset(affected))
 
 
 async def of_case(db: AsyncSession, case: Any) -> GateProducts:
@@ -149,8 +173,14 @@ def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list
     return pairs[0][1] if below_fix and len(pairs) == 1 else None
 
 
-def member_states(label: str, fixed: str | list[str] | None, rows: Iterable[Mapping[str, Any]]) -> dict[str, State]:
-    """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure)."""
+def member_states(
+    label: str, fixed: str | list[str] | None, rows: Iterable[Mapping[str, Any]], *, affected: bool = False
+) -> dict[str, State]:
+    """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure).
+
+    #6757: with no fix known, the state ``defers`` to the member's other products, unless the gate proved the product
+    at an *affected* version: it then carries ``affected_no_fix``.
+    """
     from app.services import ctem_case_versions as versions
 
     matching = [r for r in rows if versions.row_matches(label, r)]
@@ -166,6 +196,7 @@ def member_states(label: str, fixed: str | list[str] | None, rows: Iterable[Mapp
             seen["status"], seen["status_reason"] = "not_comparable", DISTRIBUTION_BUILD
         elif not seen.get("status"):
             seen["status"], seen["status_reason"] = "not_comparable", FIX_NOT_KNOWN_FOR_PRODUCT
+            seen["affected_no_fix" if affected else "defers"] = True
     return states
 
 
@@ -283,8 +314,10 @@ async def read_on_members(
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
         fixed = fix_of(label, gate.labels[label], pairs)
-        if states := await asyncio.to_thread(member_states, label, fixed, kept):
+        if states := await asyncio.to_thread(member_states, label, fixed, kept, affected=label in gate.affected):
             out.append((label, fixed, states))
+    # #6757: the products that have a fix first, so one that only defers never dates nor decides before them.
+    out.sort(key=lambda read_one: read_one[1] is None)
     already |= {str(state["seen"]["asset_id"]) for _label, _fixed, states in out for state in states.values()}
     lost: dict[str, dict[str, datetime | None]] = {}
     for name, hit in held.items():
@@ -326,7 +359,7 @@ def as_answer(states: Mapping[str, State]) -> dict[str, Any]:
     for state in states.values():
         seen = state["seen"]
         asset = str(seen["asset_id"])
-        devices[asset] = {k: seen.get(k) for k in ("versions", "status", "sources", "also_reported")}
+        devices[asset] = {k: seen.get(k) for k in ("versions", "status", "sources", "also_reported", "defers")}
         for version in seen["versions"]:
             row = rows.setdefault(
                 (version, seen.get("platform"), seen["status"]),
