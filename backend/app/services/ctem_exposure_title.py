@@ -8,8 +8,11 @@ internet-facing host ... seen by OpenAEV``. Here the title is built from the ass
 - nothing read open: ``Check new host <name>: no open port seen yet``;
 - a port an active check read open: ``Close the exposure of <name>: 443/tcp open``;
 - an exposure a check proved, no port named: ``Close the exposure of <name>``;
-- a port or an exposure only a passive source reported: ``Check new host <name>: 443/tcp reported, not confirmed by
-  an active check``.
+- a port only a passive source reported, or an exposure no conclusive check proved: ``Check new host <name>: 443/tcp
+  reported, not confirmed by an active check``.
+
+A check proves the exposure by the rule the case page reads (``ctem_case_check_evidence.proves_exposure``): a
+conclusive one does, passive or not.
 
 "Nothing read open" is the scope gate's own answer (``awaits_open_port`` and ``records_no_exposure``). A case follows
 what is read later: :func:`retitle_drift_case` when a check is recorded on it, :func:`retitle_open_drift_cases` once
@@ -88,11 +91,11 @@ class Reading:
 
     #: Ports an active check read open.
     open_ports: tuple[str, ...] = ()
-    #: A conclusive check that was not passive proved the exposure.
+    #: A conclusive check proved the exposure, passive or not.
     proven: bool = False
     #: Ports only a passive source named.
     reported_ports: tuple[str, ...] = ()
-    #: An exposure only a passive or inconclusive check reported.
+    #: An exposure only an inconclusive check reported.
     reported: bool = False
 
 
@@ -181,6 +184,9 @@ def reading_of(
     of the active OpenAEV findings on the asset, as ``ctem_exposure_hold.finding_ports`` gives them. The ports on an
     asset OpenAEV listed come from its active scans; the ports on any other surface signal from a passive source.
     """
+    from app.services.ctem_case_check_evidence import proves_exposure
+    from app.services.ctem_case_loop import VALIDATION_EVIDENCE
+
     listed = _is_listed(signal)
     active: dict[str, Any] = {read.PORTS: read.named_ports(_evidence(signal))} if listed else {read.PORTS: []}
     proven = listed and _evidence(signal).get(read.OPEN_PORT_UNNAMED) is True
@@ -189,8 +195,9 @@ def reading_of(
     for entry in validations:
         if not isinstance(entry, Mapping) or entry.get("result") != "failed":
             continue
-        if entry.get("source_mode") == "passive" or entry.get("conclusive") is False:
-            reported = True
+        if not proves_exposure(entry):
+            # A failed detection test says a control missed, never that the asset is exposed.
+            reported = reported or entry.get("evidence_type") != VALIDATION_EVIDENCE
             continue
         proven = True
         if entry.get("source_mode") == "active":

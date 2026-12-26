@@ -1125,8 +1125,8 @@ explained. A single-platform answer draws the card as before.
   |---|---|
   | nothing open (`awaits_open_port` or `records_no_exposure`) | `Check new host <name>: no open port seen yet` |
   | a port an active check read open | `Close the exposure of <name>: 443/tcp open` |
-  | an exposure a check proved, no port named | `Close the exposure of <name>` |
-  | a port or an exposure only a passive or inconclusive check reported | `Check new host <name>: 443/tcp reported, not confirmed by an active check` |
+  | an exposure a conclusive check proved, passive or not (`proves_exposure`, the rule of the case page), no port an active check read | `Close the exposure of <name>` |
+  | a port only a passive source reported, or an exposure only an inconclusive check reported | `Check new host <name>: 443/tcp reported, not confirmed by an active check` |
 
   A host a source saw answering, a new port and a TLS change keep the general title.
   `record_validation` retitles on a `failed` check (`open_ports` on the entry: the

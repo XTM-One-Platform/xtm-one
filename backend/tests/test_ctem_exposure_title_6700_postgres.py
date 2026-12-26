@@ -19,6 +19,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_case_loop as loop
 from app.services import ctem_exposure_title as titles
+from app.services.ctem_exposure_hold import flag_listed
 from app.services.ctem_patch_case_title import set_case_title
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -165,8 +166,12 @@ async def test_a_title_someone_set_is_never_replaced() -> None:
 async def test_the_title_follows_the_check_that_reads_a_port_open() -> None:
     async with _world() as world:
         case = await world.case(NEW)
-        await world.check(case, "passive-1", source_mode="passive")
+        passive = {"source_mode": "passive", "evidence_type": "exposure", "open_ports": ["443/tcp"]}
+        # Too old to prove anything, then recent enough: the title says what the page says.
+        await world.check(case, "passive-1", **passive, observed_at="2026-06-01T00:00:00+00:00")
         assert (await world.title(case)).endswith("exposure reported, not confirmed by an active check")
+        await world.check(case, "passive-2", **passive, observed_at="2026-12-26T09:00:00+00:00")
+        assert await world.title(case) == "Close the exposure of app.example.com"
         await world.check(case, "scan-1", open_ports=["443/tcp"])
         assert await world.title(case) == "Close the exposure of app.example.com: 443/tcp open"
         assert await world.sweep() == 0
@@ -185,6 +190,11 @@ async def test_a_port_finding_on_the_asset_reaches_the_title() -> None:
             )
         assert await world.sweep() == 1
         assert await world.title(case) == "Close the exposure of app.example.com: 443/tcp open"
+        # The row of the asset agrees: a port was read on it, so it is not only listed.
+        row = {"source_provider": "openaev", "trigger_path": "surface_drift", "external_id": ASSET}
+        async with world.sessions() as db:
+            await flag_listed(db, world.org, [row])
+        assert not row.get("listed_only")
 
 
 @pytest.mark.parametrize(

@@ -101,9 +101,16 @@ def test_a_case_opens_on_what_the_signal_records(signal: Any, title: str) -> Non
         ([_check()], "Close the exposure of app.example.com"),
         ([_check(source_mode=None, open_ports=["8443/tcp"])], "Close the exposure of app.example.com"),
         (
-            [_check(source_mode="passive", open_ports=["8443/tcp"])],
+            # A conclusive passive check proves the exposure, as the page says; its port is still not said open.
+            [_check(source_mode="passive", open_ports=["8443/tcp"], evidence_type="exposure")],
+            "Close the exposure of app.example.com",
+        ),
+        (
+            [_check(source_mode="passive", conclusive=False, evidence_type="exposure")],
             "Check new host app.example.com: exposure reported, not confirmed by an active check",
         ),
+        # A failed detection test says a control missed, never that the asset is exposed.
+        ([_check(evidence_type="validation")], NEW),
         (
             [_check(conclusive=False)],
             "Check new host app.example.com: exposure reported, not confirmed by an active check",

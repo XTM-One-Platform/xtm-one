@@ -75,6 +75,11 @@ const REPORTED_INCONCLUSIVE_LABEL = {
   not_exposed: "Not exposed, not conclusive",
 } as const;
 
+/** The result a validation reference is drawn with: an exposure proof that is not conclusive confirms nothing (#6700). */
+function shownResult<V extends { result: string; conclusive?: boolean | null; evidence_type?: string }>(v: V): V["result"] | "inconclusive" {
+  return isExposureProof(v) && v.result === "failed" && v.conclusive === false ? "inconclusive" : v.result;
+}
+
 /** The badge word of a validation reference: the reported result kept on an inconclusive pass (#2466). */
 function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string }): string | null {
   if (isExposureProof(v) && v.result in EXPOSURE_RESULT_LABEL) return EXPOSURE_RESULT_LABEL[v.result as keyof typeof EXPOSURE_RESULT_LABEL];
@@ -296,7 +301,8 @@ export function CaseValidation({
         {rows.length > 0 && (
           <ul className="space-y-2" aria-label={t_i18n("Validation runs")}>
             {rows.map((v, index) => {
-              const label = resultLabel(v);
+              const result = shownResult(v);
+              const label = resultLabel({ ...v, result });
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
               const scopeLine = validationScopeLine(v, t_i18n);
@@ -317,8 +323,8 @@ export function CaseValidation({
                     )}
                     {label ? (
                       <ToneBadge
-                        tone={RESULT_TONE[v.result as keyof typeof RESULT_LABEL]}
-                        icon={<CaseIcon name={RESULT_ICON[v.result as keyof typeof RESULT_LABEL]} />}
+                        tone={RESULT_TONE[result as keyof typeof RESULT_LABEL]}
+                        icon={<CaseIcon name={RESULT_ICON[result as keyof typeof RESULT_LABEL]} />}
                         data-testid="ctem-case-validation-result"
                       >
                         {t_i18n(label)}
