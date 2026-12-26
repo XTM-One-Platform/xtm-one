@@ -44,6 +44,7 @@ from app.services.ctem_fixed_version import (
     macos_status,
     names_macos,
     smallest_fixing_every,
+    windows_build_line,
 )
 
 #: Actor of the transitions recompute and the expiry sweep make.
@@ -644,6 +645,8 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
         return all(macos_status(version, fixes) == MACOS_FIXED for version in running)
     for fixed in fixes:
         for version in running:
+            if windows_build_line(fixed) is not None and windows_build_line(version) != windows_build_line(fixed):
+                return False  # #6721: a Windows build is the fix of its own release line only
             cmp = compare_versions(version, fixed)
             if cmp is None or cmp < 0:
                 return False

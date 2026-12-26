@@ -16,6 +16,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import type { CtemCaseAssetCheck, CtemCaseAssetRow, CtemCaseAssetSource } from "@/hooks/api/useCtemCasesApi";
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CHECK_RESULT_LABEL, ROW_STATE_LABEL, ROW_STATE_TONE, SOURCE_STATE_TONE, sourceStateLabel, sourcesByState, stateReason } from "./case-asset-rows";
 import { safeHref } from "./finding-detail";
@@ -107,7 +108,9 @@ function CheckEvidence({ check }: { check: CtemCaseAssetCheck }) {
 
 export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow | null; onClose: () => void }) {
   const { t_i18n, intl } = useFormatter();
-  const reason = row ? stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" })) : null;
+  const reason = row
+    ? stateReason(row, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }), (items) => formatList(items, intl.locale))
+    : null;
   const deviceHref = row?.in_inventory && row.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(row.asset_id)}` : null;
   return (
     <SlideOver open={!!row} onClose={onClose} label={row?.by_check ? t_i18n("Check of this device") : t_i18n("Finding on this device")} width="w-full sm:w-[min(640px,90vw)]">

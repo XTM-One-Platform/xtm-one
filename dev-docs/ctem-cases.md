@@ -405,8 +405,9 @@ the list, the case page and the agents:
 - a reading answers a mark on the same device for the same product: another
   member (a closed one included), an OpenCTI outcome, a conclusive validation, a
   source finding, or the inventory (#4827; a reading whose sources are only
-  `validation` or `signal` is not the inventory's). One device read never clears
-  another. A validation that names no machine answers only a one-device case;
+  `validation` or `signal` is not the inventory's; an OS build on no release line
+  of the case is read, only its fix is not known: `with_builds_off_line`, #6721).
+  One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
   (`ctem_case_asset_table.is_case_product`) only when both sides give one;
 - the inventory asset decides which device it is. A name several assets carry
@@ -2035,6 +2036,31 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
   per CVE, its fixes under `fixes`. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule.
+- Release lines of Windows (#6721): the line of a Windows build is its first
+  three parts (`ctem_fixed_version.windows_build_line`: `10.0.26200`), read from
+  its shape, so `10.0.4` of another product is no build. A fix, even the only one
+  known, applies to its own build line; a device on another line, or whose version
+  is no build (`22H2`), is `not_comparable`: neither fixed nor below. Several
+  fixes under one name (`Windows 11`) are kept, one per line. On the table the fix
+  of a device is found by its build under any name of the same Windows
+  (`same_windows`: `Windows` is every release, `Windows 11` is its versions, a
+  server is never a client), and `windows_11` is then the case's product.
+  With no fix for the line, a finding its source closed settles the device only
+  when the device runs a higher build of the same line than the one the finding
+  names (`moved_past`), on the table and in the close pass
+  (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
+  `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
+  all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
+  fixes of those lines do not settle.
+- Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
+  product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
+  Windows releases the organization's devices run (`builds_past_bound`) come
+  first, then what the case holds; what is left out is logged. The OpenCTI fixes
+  of a CVE are read page by page (`PRODUCT_FIX_PAGES`). `update_ctem_case` answers
+  `fixes_not_stored` (`{product, fixed_version, reason}`) for each fix it did not
+  store. Several Windows releases are said once, `Windows`, in the label and the
+  title. A history note whose two maps do not fit the column counts the fixes
+  instead of cutting the JSON (`fixes_change`).
 - Title and fix (#6694): when the title names a version right after the case's
   product and no recorded fix is that version, the case read carries
   `title_version_gap` (`{product, named, fixes}`), `update_ctem_case` answers a
