@@ -173,9 +173,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6703: the selects of the valid acceptances of a flaw, of their signals and of the CVEs and fix each covers; "
         "reads only"
     ),
-    r"depth limit at _records in app\.services\.ctem_decision_devices\.case_members": (
-        "#6703: one select of the covered_devices events of the closed cases; a read only"
-    ),
     r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
         "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
         "asset), inside begin_nested; past the depth since a patch case reads the gate's products on its members "

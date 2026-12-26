@@ -254,7 +254,8 @@ async def test_a_later_sighting_does_not_widen_the_decision(world: Any, close: A
         await session.commit()
     for host in ("lap-b", "lap-c"):
         again = await record(host)
-        assert again.id == member.id and again.evidence["assets"] == [host]
+        # #6728: the member keeps its device; the new one is on a signal of its own.
+        assert again.id != member.id and again.evidence["assets"] == [host]
     assert await _events(world, case, COVERED_KIND) == 1
     assert await world.open(world.signal("srv-a")) is None
     assert await world.open(world.signal("lap-b")) is not None

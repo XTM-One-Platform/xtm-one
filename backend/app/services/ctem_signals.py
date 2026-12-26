@@ -1186,6 +1186,9 @@ async def record_signal(
     new row; the row answered carries ``gate_fields_changed`` (not stored), true when the
     sighting changed a field the gate reads (:data:`GATE_EVIDENCE_KEYS`), so
     ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
+
+    #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
+    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`).
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -1278,21 +1281,19 @@ async def record_signal(
     insert = pg_insert(CtemSignal).values(**values)
     row = CtemSignal.__table__.c
     known = (
-        select(CtemSignal.evidence, CtemSignal.subject_label)
-        .where(
-            CtemSignal.organization_id == organization_id,
-            CtemSignal.recorded_by == values["recorded_by"],
-            CtemSignal.dedupe_key == clean.dedupe_key,
-        )
+        select(CtemSignal.evidence, CtemSignal.subject_label, CtemSignal.id, CtemSignal.case_id)
+        .where(CtemSignal.organization_id == organization_id, CtemSignal.recorded_by == values["recorded_by"])
         .with_for_update()
     )
     found: Any = None
     changed = False
     before: Any = None
     claim: tuple[str, str] | None = None
-    for _attempt in range(2):
+    attempts = 2
+    while attempts:
+        attempts -= 1
         # #2543: the stored evidence is read under a row lock and merged, never replaced.
-        stored = (await db.execute(known)).first()
+        stored = (await db.execute(known.where(CtemSignal.dedupe_key == clean.dedupe_key))).first()
         if stored is None:
             # A first sighting; a writer that inserts the same key meanwhile sends this one to the merge.
             found = (
@@ -1311,6 +1312,19 @@ async def record_signal(
         merged = merge_evidence(
             stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
         )
+        if stored[3] is not None and claim is None:
+            from app.services import ctem_member_devices
+
+            # #6728: the member of a closed case keeps its devices; one its case did not hold has its own signal.
+            placed = await ctem_member_devices.place(db, stored[2], stored[3], stored[0], clean, at=at)
+            if placed is not None and placed.own is not None:
+                clean, attempts = placed.own, 2
+                insert = pg_insert(CtemSignal).values(
+                    **{**values, "evidence": clean.evidence, "dedupe_key": clean.dedupe_key}
+                )
+                continue
+            if placed is not None:
+                merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = gate_fields_changed(stored[0], merged)
         statement = insert.on_conflict_do_update(
