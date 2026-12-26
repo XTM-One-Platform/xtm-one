@@ -707,12 +707,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ]
         if web_url:
             parts.append(f"Message link: {web_url}")
-        if mime.startswith("image/"):
-            parts.append("Its pixels are attached to this result.")
+        attached = "Its pixels are attached to this result." if mime.startswith("image/") else ""
+        if attached:
+            parts.append(attached)
         return ToolResult(
             tool_call_id="",
             content="\n".join(parts),
-            files=[file_ref] if mime.startswith("image/") else [],
+            files=[file_ref] if attached else [],
+            attachment_sentence=attached,
         )
 
     async def download_microsoft_chat_message_image(
