@@ -10,7 +10,9 @@ rows and 561 history rows for one CVE on one production case.
 
 The identity of a member is :func:`member_identity`: its source, the CVEs it names and the inventory
 assets its decision matched (``ctem_primary_assets.decision_assets``). Two members with one identity
-are one issue of the case.
+are one issue of the case. #6688: a signal whose source names its device by id is compared by the inventory asset of
+that id, never by a name two devices may share: the two records of one computer are one issue, two computers of one
+name are two. An id the inventory does not hold is compared as it is: two issues rather than a guess.
 
 - **At the join** (:func:`open_member_like`, :func:`fold_into_member`, called by
   ``ctem_case_loop._link``): a signal whose identity an open member of the case already has folds into
@@ -29,6 +31,8 @@ are one issue of the case.
   kept ``signal`` history row says how many signals joined. The member signals stay linked to the case
   (they are its provenance), nothing a person wrote is touched, a pinned member is re-pointed to the
   kept one. Dry run by default; idempotent (a folded case has one row per identity).
+- **Then the folds of two devices are undone** (:func:`split_devices`, #6688): on the open cases, a signal folded into
+  the issue of another device gets its own, open or closed as its finding is.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ import logging
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -57,6 +62,8 @@ MEMBER_SCAN_LIMIT = 2000
 MEMBER_EVENT_KINDS: tuple[str, ...] = ("signal", "issue_closed", "issue_reopened")
 #: The decision key naming the member a joining signal folded into.
 FOLDED_INTO = "folded_into_member"
+#: What the history of a case says of an issue :func:`split_devices` added.
+SPLIT_REASON = "its own device, listed until now under another of the same name"
 #: The evidence key of the source's own id of the entry (repository, branch, image) a finding sits on (#6580).
 SOURCE_ENTRY_EVIDENCE = "source_entry"
 #: The decision key set (ISO 8601) on a case signal its source closed, removed when the source reopens it (#6580).
@@ -64,7 +71,7 @@ CLOSED_AT_SOURCE = "closed_at_source"
 _GHSA_ID = re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
 #: The evidence keys a source names an advisory id in.
 _ADVISORY_KEYS: tuple[str, ...] = ("ghsa_id", "cve", "cve_id", "cves")
-UPGRADE_REPAIR_VERSION = "6301b"
+UPGRADE_REPAIR_VERSION = "6688a"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-issue-fold"
@@ -73,21 +80,43 @@ UPGRADE_ATTEMPT_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}:attempt"
 UPGRADE_RETRY_SECONDS = 6 * 3600
 
 
-def member_identity(signal: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]] | None:
+#: ``(source, CVEs, assets)`` of a member signal (:func:`member_identity`).
+Identity = tuple[str, tuple[str, ...], tuple[str, ...]]
+
+
+def member_identity(signal: Any, devices: Mapping[str, str] | None = None) -> Identity | None:
     """``(source, CVEs, assets)`` of a member signal; ``None`` when it names no CVE (pure).
 
     The source is the signal's provider (lower case), the CVEs every CVE id it names
     (``ctem_case_loop.signal_cves``), the assets the inventory names its decision matched, case folded.
+    *devices* (:func:`_devices_of`, #6688) maps the device ids the inventory holds to their asset: a signal that
+    carries one is on that asset, else on that id. Without it, names alone are compared.
     """
     from app.services.ctem_case_loop import signal_cves
+    from app.services.ctem_case_signal_devices import device_of
     from app.services.ctem_primary_assets import decision_assets
 
     cves = tuple(sorted(signal_cves(signal)))
     if not cves:
         return None
-    assets = tuple(sorted({a.casefold() for a in decision_assets(getattr(signal, "decision", None))}))
     provider = str(getattr(signal, "source_provider", "") or "").strip().lower()
+    if devices is not None and (device := device_of(signal)):
+        return provider, cves, (f"asset:{devices[device]}" if device in devices else f"device:{device}",)
+    assets = tuple(sorted({a.casefold() for a in decision_assets(getattr(signal, "decision", None))}))
     return provider, cves, assets
+
+
+async def _devices_of(db: AsyncSession, organization_id: uuid.UUID, signals: Iterable[Any]) -> dict[str, str]:
+    """Per device id the *signals* carry, its inventory asset (#6688); an id the inventory lacks is left out."""
+    from app.services.ctem_case_signal_devices import assets_by_device, device_of
+
+    wanted = {device for s in signals if (device := device_of(s))}
+    return {d: asset.id for d, asset in (await assets_by_device(db, organization_id, wanted)).items()} if wanted else {}
+
+
+def _alike(left: Identity | None, right: Identity | None) -> bool:
+    """Whether two identities are of one source and the same CVEs, whatever their assets (pure)."""
+    return left is not None and right is not None and left[:2] == right[:2]
 
 
 def advisory_ids(signal: Any) -> set[str]:
@@ -136,23 +165,6 @@ def join_identity(signal: Any) -> tuple[Any, ...] | None:
     return member_identity(signal) or advisory_identity(signal)
 
 
-def unmatched_devices(signal: Any) -> frozenset[str]:
-    """The devices *signal* names that its decision matched to no inventory asset, case folded (#6739, pure).
-
-    :func:`member_identity` compares the matched assets alone: two signals on two devices the inventory lacks have the
-    same one, and folding them would take one device from the case. A decision that recorded no match reads the evidence.
-    """
-    from app.services.ctem_primary_assets import decision_unmatched_assets
-    from app.services.ctem_settled_devices import named_devices
-
-    held = getattr(signal, "decision", None)
-    decision: dict[str, Any] = held if isinstance(held, dict) else {}
-    if isinstance(decision.get("reconcile"), dict):
-        return frozenset(a.casefold() for a in decision_unmatched_assets(decision, signal))
-    kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
-    return frozenset(named_devices(kind, ref, getattr(signal, "evidence", None)).names)
-
-
 def _member_join(case_id: Any, *, open_only: bool) -> Any:
     clause = (
         (CtemCaseIssue.case_id == case_id)
@@ -179,10 +191,16 @@ async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.U
     )
     if signal.id is not None:
         query = query.where(CtemSignal.id != signal.id)
-    for row in (await db.execute(query)).scalars():
-        if join_identity(row) == identity and unmatched_devices(row) == unmatched_devices(signal):
-            return row
-    return None
+    rows = list((await db.execute(query)).scalars())
+    names = member_identity(signal)
+    if names is None:
+        return next((row for row in rows if join_identity(row) == identity), None)
+    rows = [row for row in rows if _alike(member_identity(row), names)]
+    if not rows:
+        return None
+    devices = await _devices_of(db, signal.organization_id, [signal, *rows])
+    own = member_identity(signal, devices)
+    return next((row for row in rows if member_identity(row, devices) == own), None)
 
 
 def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None) -> None:
@@ -233,7 +251,12 @@ async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | Non
         .order_by(CtemSignal.first_seen_at, CtemSignal.id)
         .limit(MEMBER_SCAN_LIMIT)
     )
-    return next((issue for issue, other in found.all() if member_identity(other) == identity), None)
+    rows = [(issue, other) for issue, other in found.all() if _alike(member_identity(other), identity)]
+    if not rows:
+        return None
+    devices = await _devices_of(db, signal.organization_id, [signal, *(other for _issue, other in rows)])
+    own = member_identity(signal, devices)
+    return next((issue for issue, other in rows if member_identity(other, devices) == own), None)
 
 
 async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
@@ -254,13 +277,18 @@ async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
         ).scalars()
     )
     own = next((row for row in rows if str(row.id) == member.external_id), None)
-    identity = member_identity(own) if own is not None else None
+    names = member_identity(own) if own is not None else None
+    alike = [row for row in rows if _alike(member_identity(row), names)]
+    devices = await _devices_of(db, own.organization_id, alike) if own is not None and alike else {}
+    identity = member_identity(own, devices) if own is not None else None
     ref = f"{SIGNAL_SOURCE}:{member.external_id}"
     count = 0
     unrecorded: list[CtemSignal] = []
     for row in rows:
         decision = row.decision if isinstance(row.decision, dict) else {}
-        same = row is own or decision.get(FOLDED_INTO) == ref or (identity and member_identity(row) == identity)
+        same = (
+            row is own or decision.get(FOLDED_INTO) == ref or (identity and member_identity(row, devices) == identity)
+        )
         if not same or decision.get(CLOSED_AT_SOURCE):
             continue
         count += 1
@@ -356,11 +384,12 @@ async def repair_duplicate_members(
                 .where(CtemSignal.organization_id == organization_id)
             )
         ).all()
-        groups: dict[tuple[Any, ...], list[tuple[CtemCaseIssue, CtemSignal]]] = defaultdict(list)
+        groups: dict[Identity, list[tuple[CtemCaseIssue, CtemSignal]]] = defaultdict(list)
+        devices = await _devices_of(db, organization_id, (signal for _issue, signal in found))
         for issue, signal in found:
-            identity = member_identity(signal)
+            identity = member_identity(signal, devices)
             if identity is not None:
-                groups[(*identity, unmatched_devices(signal))].append((issue, signal))
+                groups[identity].append((issue, signal))
         removed: list[tuple[CtemCaseIssue, CtemSignal, int]] = []
         for group in groups.values():
             if len(group) < 2:
@@ -429,6 +458,132 @@ async def repair_duplicate_members(
     return out
 
 
+async def split_devices(db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True) -> dict[str, Any]:
+    """Undo, on the open cases, the folds of one device's signal into the issue of another (#6688); dry run unless told.
+
+    Only a signal whose device the inventory knows, folded into the issue of another device it knows, is moved: into
+    the issue its own device has on the case, else into one of its own, open unless its source closed the finding. An
+    issue a person closed stays that person's word: the one taken out of it is closed too. A closed case is never
+    read. Answers ``cases_split``, ``issues_added`` and ``signals_moved``; a second run writes nothing. The caller
+    commits.
+    """
+    from app.models.ctem_case import OPEN_STATES
+
+    out: dict[str, Any] = {"dry_run": dry_run, "cases_split": 0, "issues_added": 0, "signals_moved": 0}
+    signal_id = cast(CtemSignal.id, String)
+    own_row = select(CtemCaseIssue.id).where(
+        CtemCaseIssue.case_id == CtemSignal.case_id,
+        CtemCaseIssue.source == SIGNAL_SOURCE,
+        CtemCaseIssue.external_id == signal_id,
+    )
+    cases = (
+        await db.execute(
+            select(CtemSignal.case_id)
+            .join(CtemCase, CtemCase.id == CtemSignal.case_id)
+            .where(
+                CtemSignal.organization_id == organization_id,
+                CtemCase.organization_id == organization_id,
+                CtemCase.state.in_(OPEN_STATES),
+                ~own_row.exists(),
+            )
+            .distinct()
+        )
+    ).scalars()
+    for case_id in sorted((c for c in cases if c is not None), key=str):
+        added, moved = await _split_case(db, organization_id, case_id, dry_run=dry_run)
+        out["cases_split"] += bool(added or moved)
+        out["issues_added"] += added
+        out["signals_moved"] += moved
+    logger.info("CTEM #6688 case issues split by device: %s", out)
+    return out
+
+
+async def _split_case(
+    db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID, *, dry_run: bool
+) -> tuple[int, int]:
+    """:func:`split_devices` on one case: ``(issues added, signals moved to an issue)``."""
+    from app.services.ctem_case_signal_devices import device_of
+
+    signals = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(CtemSignal.organization_id == organization_id, CtemSignal.case_id == case_id)
+                .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+            )
+        ).scalars()
+    )
+    rows = {
+        row.external_id: row
+        for row in (
+            await db.execute(
+                select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.source == SIGNAL_SOURCE)
+            )
+        ).scalars()
+    }
+    devices = await _devices_of(db, organization_id, signals)
+    members = [s for s in signals if str(s.id) in rows]
+    by_id = {str(s.id): s for s in members}
+    of_device: dict[Identity, str] = {}
+    of_names: dict[Identity, CtemSignal] = {}
+    for member in members:
+        if (identity := member_identity(member, devices)) is not None:
+            of_device.setdefault(identity, str(member.id))
+        if (names := member_identity(member)) is not None:
+            of_names.setdefault(names, member)
+    added = moved = 0
+    now = datetime.now(UTC)
+    for signal in signals:
+        identity, names = member_identity(signal, devices), member_identity(signal)
+        if str(signal.id) in rows or identity is None or names is None or device_of(signal) not in devices:
+            continue
+        decision = signal.decision if isinstance(signal.decision, dict) else {}
+        ref = str(decision.get(FOLDED_INTO) or "")
+        # A signal the first boot repair folded names no member: the one of the same names is the one it took.
+        into = by_id.get(ref.partition(":")[2]) if ref else of_names.get(names)
+        if into is None or device_of(into) not in devices or member_identity(into, devices) == identity:
+            continue
+        target = of_device.get(identity)
+        added, moved = added + (target is None), moved + 1
+        of_device.setdefault(identity, str(signal.id))
+        if dry_run:
+            continue
+        if target is not None:
+            signal.decision = {**decision, FOLDED_INTO: f"{SIGNAL_SOURCE}:{target}"}
+            continue
+        signal.decision = {k: v for k, v in decision.items() if k != FOLDED_INTO}
+        is_open = await _open_on_its_own(db, signal, rows[str(into.id)])
+        db.add(CtemCaseIssue(case_id=case_id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=is_open))
+        event = {"case_id": case_id, "actor": "system", "at": now, "issue": f"{SIGNAL_SOURCE}:{signal.id}"}
+        # Never ``signal``: this one joined the case long ago (#6714), only its issue is new.
+        db.add(CtemCaseEvent(**event, kind="issue_added", reason=SPLIT_REASON))
+    if not dry_run and moved:
+        await db.flush()
+    return added, moved
+
+
+async def _open_on_its_own(db: AsyncSession, signal: CtemSignal, member: CtemCaseIssue) -> bool:
+    """Whether the issue taken out of *member* for *signal* is open: its finding is, and no person closed *member*."""
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    if decision.get(CLOSED_AT_SOURCE):
+        return False
+    if CLOSED_AT_SOURCE not in decision and await _fixed_findings(db, [signal]):
+        return False
+    if member.open:
+        return True
+    closer = await db.scalar(
+        select(CtemCaseEvent.actor)
+        .where(
+            CtemCaseEvent.case_id == member.case_id,
+            CtemCaseEvent.issue == f"{SIGNAL_SOURCE}:{member.external_id}",
+            CtemCaseEvent.kind == "issue_closed",
+        )
+        .order_by(CtemCaseEvent.at.desc())
+        .limit(1)
+    )
+    return closer in (None, "system")
+
+
 async def _upgrade_done() -> bool | None:
     """Whether the boot repair already ran for this version; ``None`` when Redis cannot say."""
     try:
@@ -475,7 +630,7 @@ async def run_upgrade_repair() -> dict[str, int]:
     from app.core.database import maintenance_session as async_session
     from app.models.organization import Organization
 
-    names = ("cases", "members_removed", "events_removed")
+    names = ("cases", "members_removed", "events_removed", "cases_split", "issues_added", "signals_moved")
     totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(names, 0)}
     try:
         if await _upgrade_done():
@@ -497,6 +652,8 @@ async def run_upgrade_repair() -> dict[str, int]:
                         async with async_session() as db:
                             await repair_duplicate_members(db, org_id, dry_run=True)
                             out = await repair_duplicate_members(db, org_id, dry_run=False)
+                            await split_devices(db, org_id, dry_run=True)
+                            out |= await split_devices(db, org_id, dry_run=False)
                             await db.commit()
                     except Exception as exc:
                         failed += 1
@@ -546,4 +703,5 @@ __all__ = [
     "open_member_like",
     "repair_duplicate_members",
     "run_upgrade_repair",
+    "split_devices",
 ]

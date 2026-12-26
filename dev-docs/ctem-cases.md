@@ -145,6 +145,22 @@ stored duplicates into the oldest member once, removes their member history rows
 kept join row how many signals joined, and logs the signal member and history counts before and
 after per organization.
 
+**A signal's device id wins over its name (#6688).** `ctem_case_signal_devices` is the one rule: the device id of a
+signal is the head of an EDR finding's `source_external_id` when `evidence.assets` lists it, else
+`evidence.device_id`, and its device is the one inventory asset whose source record carries that id, even when the
+name matches exactly one other asset. `member_identity` compares that asset, never the raw id: two records of one
+computer are one issue, two computers of one name are two. An id the inventory does not hold is compared as it is
+and its ambiguous name is never settled. When the inventory cannot be read, the page falls back to the names and the
+close pass closes nothing. The assets of a case that share a name are listed as `name (first 8 of the asset id)`;
+an issue carries `asset_ids` (name to asset) and each row of the asset table a unique `key`. In the table, a finding
+that has an asset never joins, by its name, the row of another asset nor an ambiguous one. The open cases of an
+asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
+carries none. The `asset` filter takes a name, so it answers for every device of that name.
+
+`split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
+cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
+open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
+
 ### 4.2 Remediation key
 
 The key is computed per issue, first rule that answers wins:
@@ -1513,7 +1529,9 @@ then the existing AI assessment and facts grid unchanged.
   (`ctem_cases_store.member_cases`). An ambiguous host counts for an owner only when all its owned candidates have
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
-  row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
+  row, so they count as one. A device its signal names by id is its inventory asset (#6688, section 4.1), so two
+  devices of one name count as two. A new routing version (11 with #6688) re-routes and re-titles the open cases
+  once.
 - **An OpenAEV reference is never a device (#6699)**: the signal of an OpenAEV object keeps `openaev <kind> <id>` as its
   subject, its dedupe key and its case key. `ctem_object_references` is the one rule that tells such a reference from a
   name (`object_reference`) and what it adds to the assets of a case (`subject_assets`): nothing when the gate decision
@@ -2039,7 +2057,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   With no fix for the line, a finding its source closed settles the device only
   when the device runs a higher build of the same line than the one the finding
   names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
+  (`ctem_case_unaffected_close`); devices that share a name are each read on their
+  own findings there too (#6688). Else the row stays `fix_unknown`, its
   `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
   all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
   fixes of those lines do not settle.
@@ -2474,26 +2493,9 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
   - the inventory cannot be read: nothing is decided. The member names the new devices beside its own until the settled recheck reads the sighting again.
 - The inventory is read only for a name not compared before. The `covered_devices` event of the case keeps what the signal said at the decision and what each later name was found to be (`same`, `apart`); its `to_value` is `compared` once nothing is left to compare. The event is served to no reader. `note_covered` still writes it when a signal leaves its case for a changed claim (#6416).
 - The settled recheck also reads the events not compared yet, those written before #6728 included (`ix_ctem_case_events_covered_waiting`, same bounds, each marked once): the member gets its devices back and a new device goes to the gate. A close whose members changed before #6703 covers what they name now: nothing recorded what they said.
-- A threat and a blind spot are updated in place.
-- A member of an open case about a flaw or its fix (`ctem_open_devices`, #6739) loses a device only when its source sends its whole list without it, or when the device is checked:
-  - `SignalInput.whole_device_list` says the sighting names every device the source has for this finding. The reader of a finding the source keeps under an id of its own sets it. The list replaces the stored one. A device it leaves out, whatever name it went by, leaves the evidence and the gate decision, and the case history says so (a `note`). When the inventory cannot be read both lists are kept until a later one can be compared;
-  - any other sighting speaks for the devices it names. A device the signal does not hold gets a signal of its own (the same `<path>:member:<signal id>` chain), which the gate decides and which joins the case. A sighting of some of the devices never changes the running version read for the others: the version and the date of a signal hold for every device it names, and the unaffected close reads them;
-  - who sends what, for a signal whose subject is a flaw or a software:
-
-    | Caller of `record_signal` | List |
-    | --- | --- |
-    | the OpenAEV and OpenCTI case readers (`ctem_source_signals`) | whole (an OpenCTI vulnerability names no device) |
-    | the findings of an asset sync (`ctem_code_findings`: Defender, scanners, Snyk) | whole: one finding, one device |
-    | the Wiz findings (`ctem_wiz_findings`), the dependency matches (`ctem_dependency_matches`) | whole: one finding, one resource or repository |
-    | a webhook delivery under the id of its finding (`ctem_signal_listeners`: Dependabot, Wiz, Aikido issue) | whole |
-    | a delivery keyed on a CVE (OpenCTI `has`) or on an issue group (Aikido) | one part per sighting |
-    | an agent's tool, the API, a side finding of a case | one part per sighting |
-    | a refused signal replayed | as it was sent |
-    | the custom webhook sources | names no device |
-
-  - every other caller records a signal whose subject is the asset, the identity, the supplier or the threat: it never changes device.
-- A signal joining a case folds into an open member only when both name the same devices, those the inventory lacks included (`ctem_case_issue_fold.unmatched_devices`, #6739).
+- A threat, a blind spot and a member of an open case are updated in place (an open case can lose a device this way: #6739).
 - On the case that a signal naming an accepted device and a new one opens, `accepted_names` marks the accepted device `accepted` in the asset table, so it is not asked about again. An acceptance that did not weigh a fact of that case marks nothing there.
+  - A row the case settled on an inventory asset is compared by that asset, never by the name the case gives it (`devices_covered(pinned=)`, #6688): `macbook-pro (aaaa1111)` is no inventory name, and the name of a renamed device may be another asset's.
 
 **A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
 

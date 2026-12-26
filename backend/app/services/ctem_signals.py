@@ -511,9 +511,6 @@ class SignalInput:
     #: #6416: the key this sighting had before the finding discriminator (``None`` when the same): a signal
     #: recorded under it for the same finding is met there, never doubled.
     legacy_dedupe_key: str | None = None
-    #: #6739: the evidence names every device the source has for this finding, so one it leaves out is gone. Only the
-    #: reader of a finding the source keeps under an id of its own sets it; any other sighting takes no device away.
-    whole_device_list: bool = False
 
 
 def _clean(value: object, limit: int) -> str:
@@ -793,7 +790,6 @@ def normalize(inp: SignalInput, *, claimed: bool = False) -> SignalInput:
         evidence=evidence,
         dedupe_key=key,
         legacy_dedupe_key=legacy if legacy != key else None,
-        whole_device_list=inp.whole_device_list,
     )
 
 
@@ -1192,8 +1188,7 @@ async def record_signal(
     ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
 
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
-    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
-    member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
+    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`).
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -1317,22 +1312,18 @@ async def record_signal(
         merged = merge_evidence(
             stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
         )
-        if stored[3] is not None:
-            from app.services import ctem_member_devices, ctem_open_devices
+        if stored[3] is not None and claim is None:
+            from app.services import ctem_member_devices
 
-            # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.
-            placed = await ctem_member_devices.place(
-                db, stored[2], stored[3], stored[0], clean, at=at, claims=claim is not None
-            )
+            # #6728: the member of a closed case keeps its devices; one its case did not hold has its own signal.
+            placed = await ctem_member_devices.place(db, stored[2], stored[3], stored[0], clean, at=at)
             if placed is not None and placed.own is not None:
-                clean, attempts, claim = placed.own, 2, None
+                clean, attempts = placed.own, 2
                 insert = pg_insert(CtemSignal).values(
                     **{**values, "evidence": clean.evidence, "dedupe_key": clean.dedupe_key}
                 )
                 continue
             if placed is not None:
-                if placed.some:
-                    merged = ctem_open_devices.keep_running_versions(stored[0] or {}, merged)
                 merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = gate_fields_changed(stored[0], merged)
@@ -1586,6 +1577,21 @@ async def signal_case_state(db: AsyncSession, signal: CtemSignal) -> str | None:
 
     state = (await db.execute(select(CtemCase.state).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
     return CASE_STATE_OPEN if state in OPEN_STATES else CASE_STATE_CLOSED
+
+
+async def page_case_states(db: AsyncSession, page: list[CtemSignal]) -> dict[uuid.UUID, str]:
+    """``open`` or ``closed`` per case the signals of a page are in, by :func:`signal_case_state`'s rule (#6741).
+
+    One read for the whole page, none when no signal of it is in a case.
+    """
+    ids = {signal.case_id for signal in page if signal.case_id is not None}
+    if not ids:
+        return {}
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    found = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(ids), CtemCase.state.in_(OPEN_STATES)))
+    still_open = set(found.scalars())
+    return {case_id: CASE_STATE_OPEN if case_id in still_open else CASE_STATE_CLOSED for case_id in ids}
 
 
 #: The loop stage (``frontend/src/pages/xtm-one/ctem/loop/loop-stages.ts``) an open case status waits at (#4447).
@@ -1892,7 +1898,7 @@ async def list_signals(
         ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
         # #4241 (UX r1 B1 on #4262): the row says whether its case is still open, so a closed case's
         # signal reads "Case closed", never "Case opened".
-        columns = _COMPACT_SUMMARY if bulk else {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        columns = {**(_COMPACT_SUMMARY if bulk else _ROW_SUMMARY), "case_state": _case_state_column()}
         shape = to_compact if bulk else to_row_dict
         summary = [expression.label(name) for name, expression in columns.items()]
         statement = (
@@ -2609,7 +2615,8 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     }
 
 
-#: #4225: the top-level keys of :func:`to_dict`, the ``fields`` a list may keep.
+#: #4225: the ``fields`` a full list may keep: the top-level keys of :func:`to_dict`, and the
+#: ``case_state`` the agent tool adds to each row (#6741).
 SIGNAL_KEYS: tuple[str, ...] = (
     "id",
     "trigger_path",
@@ -2629,6 +2636,7 @@ SIGNAL_KEYS: tuple[str, ...] = (
     "recorded_via",
     "recorded_by",
     "created_at",
+    "case_state",
 )
 #: #4225: the keys of :func:`to_compact`, one short row per signal for a bulk read.
 COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
@@ -2637,6 +2645,7 @@ COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
     "state",
     "decision",
     "case_id",
+    "case_state",
     "subject_label",
     "last_seen_at",
     "seen_count",
@@ -2730,7 +2739,8 @@ def _compact_software(summary: dict[str, Any]) -> dict[str, Any] | None:
 def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     """One short row of a signal (#4225): the short decision, the routing facts and the first software.
 
-    *summary* holds the values of :data:`_COMPACT_SUMMARY`; the evidence and the whole decision never
+    *summary* holds the values of :data:`_COMPACT_SUMMARY` and ``case_state`` (#6741: ``open`` or ``closed``
+    by the state of the signal's case, ``None`` in no case); the evidence and the whole decision never
     travel (``inputs``, the ``reconcile`` lists, ``scope``): they are read with ``signal_id``.
     """
     return {
@@ -2739,6 +2749,7 @@ def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "state": signal.state,
         "decision": _compact_decision(summary),
         "case_id": str(signal.case_id) if signal.case_id else None,
+        "case_state": summary.get("case_state"),
         "subject_label": signal.subject_label,
         "last_seen_at": _iso(signal.last_seen_at),
         "seen_count": signal.seen_count,
