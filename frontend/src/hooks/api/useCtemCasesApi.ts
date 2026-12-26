@@ -940,6 +940,8 @@ export interface CtemCaseAssetRow {
   by_check?: boolean;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
+  /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
+  second_copy?: { name: string; where: string | null } | null;
 }
 
 export interface CtemCaseAssetTable {

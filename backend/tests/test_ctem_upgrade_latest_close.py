@@ -217,11 +217,13 @@ def test_no_running_asset_leaves_the_issues_as_they_are() -> None:
 
 @pytest.mark.asyncio
 async def test_running_asset_names_reads_the_inventory_of_an_upgrade_case(monkeypatch):
-    async def rows(_db, _org, _keys):
-        return [("mac-02", "Meta", "WhatsApp"), ("mac-01", "Meta", "WhatsApp"), ("srv", "Other", "Thing")]
+    async def rows(*_args: object) -> list[tuple[str, dict[str, str]]]:
+        return [
+            (name, {"vendor": vendor}) for name, vendor in (("mac-02", "Meta"), ("mac-01", "Meta"), ("srv", "Other"))
+        ]
 
     monkeypatch.setattr(versions, "_read_running_names", rows)
-    monkeypatch.setattr(versions, "matches_case", lambda _label, vendor, _product: vendor == "Meta")
+    monkeypatch.setattr(versions, "matches_case", lambda _label, vendor, _product, package: vendor == "Meta")
 
     class _Db:
         def begin_nested(self):

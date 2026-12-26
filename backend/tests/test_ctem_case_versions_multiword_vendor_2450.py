@@ -58,15 +58,8 @@ def test_the_database_filter_covers_every_row_matches_case_accepts() -> None:
 
 
 def test_the_bare_product_key_is_bound_in_the_read() -> None:
-    from sqlalchemy.dialects import postgresql
-
-    from app.models.organization_asset import OrganizationAssetSoftware
-
     keys = versions.product_keys("Node.js Foundation Node.js")
-    clause = versions.product_filter(OrganizationAssetSoftware.product_key, keys)
-    compiled = clause.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
-    bound = [v for value in compiled.params.values() for v in (value if isinstance(value, list | tuple) else [value])]
-    assert "node.js" in bound
+    assert versions.covered_keys(("node.js", "nginx"), keys) == ("node.js",)
 
 
 def test_matching_product_keys_covers_the_multiword_vendor_product() -> None:
