@@ -328,12 +328,14 @@ function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): str
  * taken while OpenCTI did not answer is not final and says so (UX r1 B1 on #2548):
  * "Waiting for OpenCTI" while a retry is scheduled (#6237: retries never stop). A signal the case
  * step parked after the gate matched it (#6328 UX round 1 B1) reads "Waiting for a case", never "Unmatched".
+ * An asset OpenAEV listed matched too: it waits for a port scan (#6698).
  */
 export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDecisionRecord | null | undefined): string {
   if (parkedAfterGate(state, decision)) return "Waiting for a case";
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
+    if (decision?.reason_code === "exposure_not_confirmed") return "Waiting for a port scan";
   }
   return SIGNAL_STATE_LABEL[state] ?? state;
 }

@@ -33,6 +33,7 @@ import { PolicyFunnel } from "./PolicyFunnel";
 import { PrimaryAssetCards } from "./PrimaryAssetCards";
 import { EVIDENCE_HEALTH_ROW_KEYS, EVIDENCE_STATE_LABEL, evidenceHealthFacts, type EvidenceHealthFact } from "./evidence-health";
 import { signalLoop, type LoopStageView } from "./loop-stages";
+import { PORT_SCAN_INTERNAL_KEYS, PORT_SCAN_ROW_KEYS, portScanFacts } from "./port-scan-facts";
 import { isPlaceholderSoftware } from "./signal-row-subject";
 import { caseDetailPath } from "../cases-kanban";
 
@@ -69,7 +70,7 @@ const SOURCE_LINK_KEYS = ["link", "platform_url"] as const;
 const SOURCE_ID_KEYS = ["opencti_id"] as const;
 
 /** Machine provenance of a signal raised again from the stored baseline (#2815): kept for the audit, never a fact on screen. */
-const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at"] as const;
+const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at", ...PORT_SCAN_INTERNAL_KEYS] as const;
 
 /** The link to the source object a signal's evidence carries, if any. */
 export function signalSourceLink(evidence: Record<string, unknown> | null | undefined): string | undefined {
@@ -621,7 +622,9 @@ function useSignalFacts(signal: CtemSignal) {
   const surface = surfaceFacts(signal.evidence);
   const staleFacts = freshnessFacts(signal.source.provider, signal.evidence);
   const sensor = sensorFacts(signal.evidence);
+  const portScans = portScanFacts(signal.evidence);
   const shownKeys: string[] = [
+    ...(portScans.length > 0 ? PORT_SCAN_ROW_KEYS : []),
     ...(sensor ? SENSOR_ROW_KEYS : []),
     ...ruleFacts.map((fact) => fact.key),
     ...(findingFacts.length > 0 ? AIKIDO_ROW_KEYS : []),
@@ -675,6 +678,7 @@ function useSignalFacts(signal: CtemSignal) {
       { id: "subject", title: t_i18n("Subject details"), rows: identityFacts.map((fact) => subjectFactRow(fact, t_i18n)) },
       { id: "health", title: t_i18n("Evidence coverage"), rows: health ? evidenceHealthRows(health, t_i18n, day) : [] },
       { id: "surface", title: t_i18n("Surface change"), rows: surface ? surfaceFactRows(surface, t_i18n, day) : [] },
+      { id: "port-scans", title: t_i18n("Port scans read"), rows: portScans.map((fact) => ({ label: when(fact.at), value: t_i18n(fact.id, fact.params) })) },
       { id: "freshness", title: t_i18n("Inventory freshness"), rows: staleFacts.map(() => freshnessFactRow(t_i18n)) },
       { id: "sensor", title: t_i18n("Sensor coverage"), rows: sensor ? sensorFactRows(sensor, t_i18n, (iso) => formatShortDateTimeIntl(intl, iso)) : [] },
     ] as { id: string; title: string; rows: FactRow[] }[],

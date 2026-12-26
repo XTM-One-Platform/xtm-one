@@ -25276,5 +25276,10 @@
   "Becomes a case if OpenAEV finds a port open on it": "Becomes a case if OpenAEV finds a port open on it",
   "Becomes a case once OpenAEV finds a port open on it": "Becomes a case once OpenAEV finds a port open on it",
   "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet",
-  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open"
+  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open",
+  "No conclusive answer: the host did not respond or was not scanned": "No conclusive answer: the host did not respond or was not scanned",
+  "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}": "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}",
+  "Port open": "Port open",
+  "Port scans read": "Port scans read",
+  "Waiting for a port scan": "Waiting for a port scan"
 }
