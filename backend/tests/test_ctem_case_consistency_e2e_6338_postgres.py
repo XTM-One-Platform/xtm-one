@@ -414,7 +414,8 @@ async def test_the_report_reads_a_case_its_checks_close_with_the_asset_its_signa
 
         answer = await _table(session, case, ["srv-10"])
         row = _rows(answer)["srv-10"]
-        assert row["state"] == "exposed" and row["last_seen"] == scan["observed_at"]
+        # #6688: the last contact the inventory holds, not the date of the scan.
+        assert row["state"] == "exposed" and datetime.fromisoformat(row["last_seen"]) == NOW
         assert answer["state_counts"]["exposed"] == 1 and answer["state_counts"]["no_data"] == 0
 
         report = await consistency.report(session, organization_id=org)

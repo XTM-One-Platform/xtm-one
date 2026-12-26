@@ -2791,14 +2791,25 @@ decisions for <organization>" (tag `ctem-operator-decisions`), bound pinned to
 every CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a
 seeded one or a fork whose `forked_from` names one, read by `is_ctem_fleet`;
 never a tag or a tool group a person can set on an agent they own), so the member that ranks or words an action reads what the
-orchestrator was told. It has its own 12,000-character budget, apart from each
-agent's learned skill, where harness workarounds live. Precedence: recorded
+orchestrator was told. It has its own limit, `OPERATOR_DECISIONS_MAX_CHARS`
+(24,000 characters, 6,000 per section), apart from each agent's learned skill,
+where harness workarounds live. A decision leaves it only because a person
+withdrew or changed it, never to make room (#6718): at the limit the new
+decision is not written, no answer asks to shorten or remove another one, and
+the agent reports it with its full text and who gave it (to the person when one
+is present, otherwise on the case, and in the run result) while the run's
+friction stays open for the owner. A `revise` or `remove` answers the replaced
+text whole as `previous_text`. Concurrent writers, an administrator's save
+included, are serialised on the skill row before the new body is built.
+Precedence: recorded
 decisions and the organization context win over persona defaults for judgment
 choices only (the recommended scope, the measurement order of choice, the
 route); the gates, the autonomy level, the honesty rules, OpenAEV scenario
 integrity, the re-test before close and the card quality rules stay locked. A
 copied agent of a fork keeps learning: it is offered the lesson tool and gets
-its own learned skill. Pinned by `tests/test_ctem_operator_learning_5190.py`.
+its own learned skill. Pinned by `tests/test_ctem_operator_learning_5190.py`,
+`tests/test_operator_decisions_kept_6718.py` and
+`tests/test_operator_decisions_concurrency_6718_postgres.py`.
 
 ### 14.1 Upgrade of an instance seeded with the eight former fleets
 

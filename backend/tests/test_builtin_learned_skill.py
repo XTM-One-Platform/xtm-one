@@ -124,6 +124,11 @@ async def test_tool_answers_size_on_success_and_records_a_friction_on_the_cap(mo
         return SimpleNamespace(version_number=2)
 
     noted: list = []
+
+    async def _nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("app.services.skill_versioning.lock_skill_for_edit", _nothing)
     monkeypatch.setattr(database, "async_session", _session)
     monkeypatch.setattr(learned, "ensure_learned_skill", _ensure)
     monkeypatch.setattr("app.services.skill_versioning.create_skill_version", _version)
@@ -195,6 +200,7 @@ async def test_learned_skill_is_owned_by_the_company_owner_not_the_author(monkey
         versions.append(author_id)
 
     monkeypatch.setattr(learned, "find_learned_skill", _none)
+    monkeypatch.setattr(learned, "_serialize_writers", _none)
     monkeypatch.setattr(organizations, "get_primary", _none)
     monkeypatch.setattr(helpers, "resolve_company_managed_owner_id", _owner)
     monkeypatch.setattr(skill_versioning, "create_skill_version", _version)

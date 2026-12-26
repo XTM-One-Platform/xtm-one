@@ -93,7 +93,9 @@ async def test_the_ctem_one_shape_gives_six_rows_with_the_live_state_per_source_
         [
             _Result(signals),
             _Result(_defender_findings(ids)),
+            _Result([]),
             _Result([(ids[n], n) for n in LAPTOPS]),
+            _Result([]),
         ]
     )
     out = await table.read(cast(AsyncSession, db), _case("resolved"), _affected(ids))
@@ -118,7 +120,8 @@ async def test_the_ctem_one_shape_gives_six_rows_with_the_live_state_per_source_
         "by_source": [{"provider": "defender", "count": 6}, {"provider": "opencti", "count": 1}],
         "total": 7,
     }
-    assert len(db.sql) == 3
+    # Signals, findings, their replaced records and the last contacts (#6688), asset names.
+    assert len(db.sql) == 5
     assert f"ctem_signals.organization_id = '{ORG}'" in db.sql[0]
 
 
@@ -142,12 +145,13 @@ async def test_an_open_finding_keeps_an_asset_the_inventory_set_apart_affected()
 async def test_173_signals_on_six_assets_give_six_rows_and_the_same_statement_count() -> None:
     ids = {name: uuid.uuid4() for name in LAPTOPS}
     signals = [("opencti", f"rel-{i}") for i in range(173)]
-    db = _Db([_Result(signals), _Result([])])
+    db = _Db([_Result(signals), _Result([]), _Result([])])
     out = await table.read(cast(AsyncSession, db), _case("needs_attention"), _affected(ids))
     assert out["asset_table"]["total"] == 6
     assert out["provenance"] == {"by_source": [{"provider": "opencti", "count": 173}], "total": 173}
-    # One signals read and one findings batch; no asset name read when no finding sits on an asset.
-    assert len(db.sql) == 2
+    # One signals read, one findings batch, one read of the last contacts (#6688); no asset name read when no
+    # finding sits on an asset.
+    assert len(db.sql) == 3
     assert out["asset_table"]["state_conflict"] is False
 
 

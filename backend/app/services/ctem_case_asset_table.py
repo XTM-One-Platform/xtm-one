@@ -132,6 +132,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "version_status": "not_read",
         "sources": [],
         "last_seen": None,
+        # #6688: when a source last listed a finding on it, said only while no last contact is known.
+        "last_listed": None,
         "severity": None,
         "cvss": None,
         "cvss_version": None,
@@ -264,7 +266,7 @@ _SOURCE_RANK = {"open": 0, "not_proven": 1, "fixed": 2}
 def _source_state(finding: Mapping[str, Any]) -> str:
     if finding.get("state") != "open":
         return "fixed"
-    return "not_proven" if finding.get("held_at") else "open"
+    return "not_proven" if finding.get("held_at") or finding.get("not_assessed") else "open"
 
 
 def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, Any]:
@@ -274,6 +276,14 @@ def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, 
         # #6632: on a finding not proven fixed, since when the device is silent, or when it came back.
         "silent_since": finding.get("silent_since"),
         "returned_at": finding.get("returned_at"),
+        # #6688: the finding is on a record its EDR replaced, and the new one is not assessed yet.
+        "not_assessed": bool(finding.get("not_assessed")),
+        # #6688: the computer runs a version below the fix, read since the replaced record's last contact.
+        "below_fix": bool(finding.get("below_fix")),
+        # #6688: our rule settled the finding of a replaced record (by "version" or "assessment"), and the date of
+        # that evidence. The source never said it fixed, and ``last_seen`` stays the finding's own last listing.
+        "settled_by": finding.get("settled_by"),
+        "proven_at": finding.get("proven_at"),
         "last_seen": finding.get("last_seen_at"),
         "first_seen": finding.get("first_seen_at"),
         "fixed_at": finding.get("fixed_at"),
@@ -298,9 +308,13 @@ def _merge_source(sources: list[dict[str, Any]], entry: dict[str, Any]) -> None:
     if _SOURCE_RANK[entry["state"]] < _SOURCE_RANK[found["state"]]:
         for k in (
             *("state", "finding_id", "source_link", "title", "installed_version", "fixed_version"),
-            *("silent_since", "returned_at", "fixed_at"),
+            *("silent_since", "returned_at", "not_assessed", "below_fix", "settled_by", "proven_at", "fixed_at"),
         ):
             found[k] = entry[k]
+    elif entry["state"] == found["state"] == "fixed" and (entry["settled_by"] or found["settled_by"]):
+        # One of the findings is settled by our rule: the entry never says the source reported them all fixed.
+        found["proven_at"] = max((p for p in (_proof_at(found), _proof_at(entry)) if p), default=None)
+        found["settled_by"], found["fixed_at"] = found["settled_by"] or entry["settled_by"], None
     seen = entry["last_seen"]
     if seen and (found["last_seen"] is None or str(seen) > str(found["last_seen"])):
         found["last_seen"] = seen
@@ -338,7 +352,13 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
     version = entry["installed_version"]
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
-        if not _has_label(row["running_versions"], version) and not _has_label(row["running_versions"], label):
+        # #6688: a version the inventory read is on the row already, under the inventory's product name.
+        repeated = finding.get("inventory_version") and any(v.endswith(f" {version}") for v in row["running_versions"])
+        if (
+            not repeated
+            and not _has_label(row["running_versions"], version)
+            and not _has_label(row["running_versions"], label)
+        ):
             row["running_versions"].append(label)
             row["_readings"].append((label, version))
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
@@ -362,23 +382,38 @@ def _newest(sources: Iterable[Mapping[str, Any]]) -> str | None:
     return max((str(s["last_seen"]) for s in sources if s.get("last_seen")), default=None)
 
 
-def device_seen(row: Mapping[str, Any]) -> str | None:
-    """When the sources of a row last saw the device (pure).
+def _proof_at(source: Mapping[str, Any]) -> str | None:
+    """The date a fixed *source* rests on: the evidence of our rule (#6688), else the source's last word (pure)."""
+    at = source.get("proven_at") or source.get("last_seen")
+    return str(at) if at else None
 
-    The last listing of a finding is a sighting, except once its source stopped listing one of the device's findings
-    with no proof of a fix (#6632): that source lists a silent device for weeks, so only the device's last contact
-    counts, and nothing when it is not known.
+
+def _fixed_reason(source: Mapping[str, Any]) -> str:
+    """Why a fixed *source* reads fixed (pure): a finding our rule settled is never said reported fixed (#6688)."""
+    if source.get("settled_by") == "version":
+        return "runs a version at or above the fix"
+    if source.get("settled_by"):
+        return f"{source['provider']} no longer finds it on the current record of the device"
+    return f"{source['provider']} reports it fixed"
+
+
+def _every_source(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [*(row.get("sources") or ()), *(s for o in row.get("other_products") or () for s in o.get("sources") or ())]
+
+
+def device_seen(row: Mapping[str, Any]) -> str | None:
+    """The device's last contact as its findings give it, ``None`` when none does (pure).
+
+    The last listing of a finding is never one (#6688): a source lists a silent device for weeks, and its date is the
+    one of our read (:func:`last_listed`). Only a held finding (#6632) carries the device's own date.
     """
-    sources = [*(row.get("sources") or ())]
-    for other in row.get("other_products") or ():
-        sources.extend(other.get("sources") or ())
-    contacts: dict[str, str] = {}
-    for source in sources:
-        if source["state"] == "not_proven":
-            contact = str(source.get("returned_at") or source.get("silent_since") or "")
-            contacts[source["provider"]] = max(contact, contacts.get(source["provider"], ""))
-    listed = [str(s["last_seen"]) for s in sources if s.get("last_seen") and s["provider"] not in contacts]
-    return max([*listed, *(c for c in contacts.values() if c)], default=None)
+    contacts = (s.get("returned_at") or s.get("silent_since") for s in _every_source(row) if s["state"] == "not_proven")
+    return max((str(c) for c in contacts if c), default=None)
+
+
+def last_listed(row: Mapping[str, Any]) -> str | None:
+    """When a source last listed a finding on the device (pure): shown under its own label, never as a contact."""
+    return _newest(_every_source(row))
 
 
 def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
@@ -393,6 +428,10 @@ def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
                 continue
             what = f"{product} no longer listed" if product else "no longer listed"
             back, silent = source.get("returned_at"), source.get("silent_since")
+            if source.get("not_assessed"):
+                about = f"{product}: " if product else ""
+                why = f"{about}{source['provider']} replaced the record of this device, the new one is not assessed yet"
+                return "not_proven", why, None
             if back:
                 why = f"device back since {str(back)[:10]}, not assessed yet"
             elif silent:
@@ -473,7 +512,8 @@ def row_state(
     - ``exposed``: a source reports the case product open and no newer reading proves it fixed; or the
       newest reading runs it below the fix; or another product on the device is still reported open.
     - ``not_proven`` (#6632): a source stopped listing the case product, or another one, while the device sent it
-      no newer data (:func:`unproven`), and no version at or above the fix was read since its last listing.
+      no newer data (:func:`unproven`), and no version at or above the fix was read since its last listing. On a
+      record its EDR replaced (#6688), a version below the fix read since then makes the row ``exposed``.
     - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
     - ``not_affected``: the inventory reads the device and the product is not on it.
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform.
@@ -517,10 +557,13 @@ def row_state(
         return "exposed", f"{first['provider']} reports it open", first.get("last_seen")
     status = row.get("version_status")
     fixed_sources = [s for s in row.get("sources") or () if s["state"] == "fixed"]
-    newest_fixed = _newest(fixed_sources)
+    newest_fixed = max((at for s in fixed_sources if (at := _proof_at(s))), default=None)
     held = unproven({"sources": held_sources})
     # #6632: only a version at or above the fix, read after the source's last listing, proves it fixed. A version
     # below it says nothing new: the inventory's date is its sync's, on a silent device too.
+    if status == "below_fixed" and any(s.get("below_fix") for s in held_sources):
+        # #6688: a computer enrolled again is not silent: its version was read since, and it is below the fix.
+        return "exposed", "runs a version below the fix", row.get("reading_at")
     if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
         return other_open or held
     # #6694: a retest read a version no known fix can be compared with (a release line the case holds no fix for).
@@ -533,7 +576,7 @@ def row_state(
         # An undated inventory reading is never newer than a dated source.
         fixed_since = newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed))
         if fixed_since:
-            return kept_open or ("fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed)
+            return kept_open or ("fixed", _fixed_reason(fixed_sources[0]), newest_fixed)
         return "exposed", "runs a version below the fix", row.get("reading_at")
     if kept_open:
         return kept_open
@@ -543,7 +586,7 @@ def row_state(
     if status == "fixed":
         return "fixed", "runs a version at or above the fix", row.get("reading_at")
     if fixed_sources:
-        return "fixed", f"{fixed_sources[0]['provider']} reports it fixed", newest_fixed
+        return "fixed", _fixed_reason(fixed_sources[0]), newest_fixed
     if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
@@ -724,7 +767,7 @@ def closing(
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
     held = counts["not_proven"]
     if held:
-        blockers.append(f"{_devices(held)} not proven fixed (no longer listed by the source, no newer data)")
+        blockers.append(f"{_devices(held)} not proven fixed (the source gave no newer assessment)")
     if past_cap:
         blockers.append(past_cap_blocker)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
@@ -918,6 +961,7 @@ def fold(
     accepted_until: Any = None,
     now: datetime | None = None,
     remediation_kind: str | None = None,
+    contacts: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The case's assets, one row each (pure).
 
@@ -936,6 +980,8 @@ def fold(
     #6581: *remediation_kind* says whether a version can close the case at all
     (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
     speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``.
+
+    #6688: *contacts* is each inventory asset's last contact, replaced records left out: the row's ``last_seen``.
     """
     from app.services import ctem_case_check_evidence as evidence
     from app.services import ctem_fixed_version as fixed_versions
@@ -1050,6 +1096,9 @@ def fold(
             rows[key]["added_by"] = ADDED_BY_FINDING
             _index(key, [name])
         _with_source(rows[key], finding, product_names)
+        if finding.get("reading_at") and not rows[key]["reading_at"]:
+            # #6688: what the computer runs today, read with the finding of its replaced record.
+            rows[key]["reading_at"] = finding["reading_at"]
 
     # #6414: a case whose issues, validations and findings name no device (a software-subject signal) keeps the
     # devices the scope gate matched for its signals, each flagged inferred, never an empty table read as fixed.
@@ -1133,9 +1182,8 @@ def fold(
         # does one that stopped listing it with no proof of a fix (#6632).
         if any(s["state"] != "fixed" for s in row["sources"]):
             row["affected"], row["apart_reason"] = True, None
-        sighting = device_seen(row)
-        if sighting and (row["last_seen"] is None or sighting > str(row["last_seen"])):
-            row["last_seen"] = sighting
+        row["last_seen"] = (contacts or {}).get(str(row["asset_id"])) or row["last_seen"] or device_seen(row)
+        row["last_listed"] = None if row["last_seen"] else last_listed(row)
         checked = None
         if led_by_checks:
             row["aliases"] = sorted({n for n in names if n != _key(row["name"])})
@@ -1148,7 +1196,7 @@ def fold(
             # The check read the asset itself: its date is a sighting, unless it names no asset.
             sighted = bool(row["check"]) and row["check"]["result"] != evidence.UNNAMED
             if sighted and (not row["last_seen"] or evidence.is_before(row["last_seen"], seen)):
-                row["last_seen"] = seen
+                row["last_seen"], row["last_listed"] = seen, None
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
             row, now=now, led_by_checks=led_by_checks
         )
@@ -1269,11 +1317,38 @@ async def _signals_of(db: AsyncSession, organization_id: uuid.UUID, case_id: uui
     return [(str(p or ""), str(e or "")) for p, e in found.all()]
 
 
+def as_current(finding: Mapping[str, Any], judgement: Any) -> dict[str, Any]:
+    """A rendered *finding* of a replaced record as the computer's current record makes it (pure, #6688).
+
+    The version it runs is today's, never the one the old record ran; ``None`` when the inventory reads none. The date
+    of the evidence is ``proven_at``: the finding keeps its own last listing, and no date its source reported it fixed.
+    """
+    out = {
+        **finding,
+        "asset_id": str(judgement.asset_id) if judgement.asset_id else finding.get("asset_id"),
+        "installed_version": ", ".join(judgement.reading.versions) or None,
+        "inventory_version": True,
+    }
+    if judgement.settled:
+        out |= {"state": "fixed", "held_at": None, "silent_since": None, "returned_at": None}
+        out |= {"settled_by": judgement.why, "proven_at": _stamp(judgement.at), "fixed_at": None}
+        out["reading_at"] = _stamp(judgement.reading.read_at)
+    elif finding.get("state") == "open":
+        out |= {"not_assessed": True, "silent_since": None, "returned_at": None}
+        if judgement.reading.below_fix:
+            out |= {"below_fix": True, "reading_at": _stamp(judgement.reading.read_at)}
+    return out
+
+
 async def _findings_of(
-    db: AsyncSession, organization_id: uuid.UUID, signals: list[tuple[str, str]]
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    signals: list[tuple[str, str]],
+    products: Iterable[tuple[str, str | list[str]]] = (),
 ) -> list[dict[str, Any]]:
     from app.models.exposure_finding import ExposureFinding as F
     from app.services import exposure_findings as ef
+    from app.services import exposure_replaced_records as replaced
 
     keys = list(dict.fromkeys((p, e) for p, e in signals if p and e))
     rows: list[Any] = []
@@ -1292,8 +1367,41 @@ async def _findings_of(
             .scalars()
             .all()
         )
-    names = await ef.asset_names(db, organization_id, rows)
-    return [ef.with_asset(r, names) for r in rows]
+    # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
+    current = await replaced.current_findings(db, organization_id, rows, list(products))
+    unique = list({id(c.row): c for c in current}.values())
+    names = await ef.asset_names(db, organization_id, [c.row for c in unique])
+    return [
+        as_current(ef.with_asset(c.row, names), c.judgement) if c.judgement else ef.with_asset(c.row, names)
+        for c in unique
+    ]
+
+
+async def _contacts_of(
+    db: AsyncSession, affected: Mapping[str, Any] | None, findings: Iterable[Mapping[str, Any]]
+) -> dict[str, str]:
+    """Per inventory asset of the table, its last contact over its sources, a replaced record left out (#6688)."""
+    from app.models.organization_asset import OrganizationAssetSource as Src
+    from app.services.inventory.asset_store import REPLACED
+
+    body = affected or {}
+    named = [*(body.get("assets") or ()), *(body.get("inferred_assets") or ()), *findings]
+    ids = {i for row in named if (i := _uuid(row.get("asset_id"))) is not None}
+    if not ids:
+        return {}
+    found = await db.execute(
+        select(Src.asset_id, func.max(Src.last_seen_at))
+        .where(Src.asset_id.in_(sorted(ids)), ~Src.fields.has_key(REPLACED))
+        .group_by(Src.asset_id)
+    )
+    return {str(asset_id): stamp for asset_id, at in found.all() if (stamp := _stamp(at))}
+
+
+def _uuid(value: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value)) if value else None
+    except ValueError:
+        return None
 
 
 def known_fix(case: Any) -> str | None:
@@ -1423,6 +1531,8 @@ async def read(
     A findings store that cannot be read answers the inventory rows with ``findings_unread`` true, never
     rows silently stripped of their sources.
     """
+    from app.services.ctem_case_versions import patch_products
+
     unread = list(sources_unread)
     signals: list[tuple[str, str]] = []
     findings: list[dict[str, Any]] = []
@@ -1431,7 +1541,7 @@ async def read(
     try:
         async with db.begin_nested():
             signals = await _signals_of(db, case.organization_id, case.id)
-            findings = await _findings_of(db, case.organization_id, signals)
+            findings = await _findings_of(db, case.organization_id, signals, patch_products(case))
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table: findings unread for case %s", getattr(case, "id", None), exc_info=True)
         findings_unread = True
@@ -1449,6 +1559,12 @@ async def read(
             logger.warning(
                 "CTEM case asset table: references unread for case %s", getattr(case, "id", None), exc_info=True
             )
+    contacts: dict[str, str] = {}
+    try:
+        async with db.begin_nested():
+            contacts = await _contacts_of(db, affected, findings)
+    except Exception:  # an unread contact never hides a row: the date of the last listing is shown as such
+        logger.info("CTEM case asset table: last contacts unread for case %s", getattr(case, "id", None), exc_info=True)
     state = getattr(case, "state", None)
     table = fold(
         affected=affected,
@@ -1465,6 +1581,7 @@ async def read(
         # was never said silent on a live read.
         now=datetime.now(UTC),
         remediation_kind=getattr(case, "remediation_kind", None),
+        contacts=contacts,
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}

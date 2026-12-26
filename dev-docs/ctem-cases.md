@@ -1383,10 +1383,14 @@ then the existing AI assessment and facts grid unchanged.
   what (#4309): `next_check` on each list row and on the case read,
   `{kind: "time", due_at, action, after_sla}` from its earliest armed loop
   reminder (`ctem-loop-reminder:<case>` and the legacy prefixes,
-  `ctem_case_stall.with_next_check`; `action` is the payload's `action`, else
-  `note` or `reason`, capped at 200 characters). The Kanban card, the board
+  `ctem_case_stall.with_next_check`; `action` is the payload's `waiting_for`,
+  the sentence written for the person (#6700), else the agent's own `action`,
+  else `note` or `reason`: the first one that reads as plain words, capped at
+  200 characters at the end of a sentence, else of a word). Every prompt that arms
+  the timer asks for `waiting_for`, written again at each re-arm
+  (`builtin_agents.CTEM_WAITING_FOR_RULE`). The Kanban card, the board
   and the case page draw "Next check {date}: {action}" with a clock on any open
-  state, in warning tone when `after_sla` (due after `sla_due_at`), with an
+  state (one line on a card, wrapped whole on the case page), in warning tone when `after_sla` (due after `sla_due_at`), with an
   "after SLA" marker outside the truncation so the cue never relies on colour
   alone. The list's "Waits on" column reads "Next check {day month}" in the
   column's own style (8 rem cap), the time, step and after-SLA wording in its
@@ -1877,8 +1881,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `provenance` counts the case's signals per source, largest first
   (`{by_source: [{provider, count}], total}`). The read runs a fixed number of
   statements whatever the case holds: the signals (1), their findings (1 per
-  500 keys) and the asset names (1, none without a linked finding); never one
-  per signal or asset.
+  500 keys), the asset names (1, none without a linked finding), the last
+  contacts (1) and, for an EDR's findings, the replaced records among them (1,
+  then a fixed number when there is one); never one per signal or asset.
 - One state per row (#6338): each row carries `state`, `state_reason` (the
   sentence the page shows) and `state_at` (the date of the reading it rests
   on), set by the one pure rule `ctem_case_asset_table.row_state`, worst first:
@@ -1889,11 +1894,12 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `exposure-findings.md`: its source entry reads `not_proven` with
   `silent_since` or `returned_at`, never open nor fixed; only a version at or
   above the fix read since its last listing settles it, and the case is not
-  closable; the row's `last_seen` is then the device's last contact, or empty
-  when it is not known, never that source's last listing), `fix_unknown` (a version is read, no fix
-  is known for that product or platform), `no_data` (no source reads the
-  product on the device: not in the inventory, silent past `SILENT_DAYS`, or no
-  source reports it), `accepted` (a valid per-device acceptance of the case's
+  closable; also a finding on a record its EDR replaced while the new record is
+  not assessed yet, `not_assessed` on the source entry, #6688; a version below
+  the fix read since the old record went silent makes that row `exposed`),
+  `fix_unknown` (a version is read, no fix is known for that product or
+  platform), `no_data` (no source reads the product on the device: not in the
+  inventory, silent past `SILENT_DAYS`, or no source reports it), `accepted` (a valid per-device acceptance of the case's
   CVE, or the case itself accepted), `fixed`, `not_affected`. The latest dated
   reading wins: a conclusive retest (`validations[].running_versions`) newer
   than an open finding makes the row `fixed`; a source's `fixed` newer than the
@@ -1910,7 +1916,15 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   manual case with no fix on the case takes the newest `fixed_version` a
   validation recorded (`known_fix`). Each source entry carries what the
   drill-down shows: `source_link`, `title`, `product`, `installed_version`,
-  `fixed_version`, `first_seen`, `last_seen`, `fixed_at`. The table adds
+  `fixed_version`, `first_seen`, `last_seen`, `fixed_at`. A finding of a
+  replaced EDR record is read on the computer's current record
+  (`exposure-findings.md`, #6688): its state and its running version are
+  today's. When our rule settles it, `settled_by` (`version` or `assessment`)
+  and `proven_at` say on what evidence, `last_seen` stays the finding's own last
+  listing and `fixed_at` is null: the source never reported it fixed. The row's
+  `last_seen` is the asset's last contact over its inventory records, a replaced
+  one left out, never a source's last listing; with no contact known (a code repository) `last_listed` holds that listing's date and
+  the page shows it under its own label. The table adds
   `state_counts` and `closing` (`counts`, `closable`, `text`: "Closes when ...",
   `blockers`, `decision`: what a person decides when no path closes it).
   `open_at_source` counts the rows a source still reports open (accepted rows
@@ -1952,6 +1966,15 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
   per CVE, its fixes under `fixes`. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule.
+- Title and fix (#6694): when the title names a version right after the case's
+  product and no recorded fix is that version, the case read carries
+  `title_version_gap` (`{product, named, fixes}`), `update_ctem_case` answers a
+  `title_note`, and an open case's asset card says both values and names the
+  product, since a case of several products may hold the title's version as the
+  fix of another one. The title is never refused nor rewritten. In doubt
+  nothing is said: several versions in the title, a version that begins a known
+  fix, or one the devices run. With no recorded fix only the read and the
+  answer say so.
 - No device is never "fixed" (#6414): a table with no row, no device known by
   id only and none past the cap gets `closable` false, the blocker "no device
   on the case" and a `decision`; it never says "Every device is fixed". When
@@ -2121,9 +2144,9 @@ block and the conversation goes on as an ordinary chat. No tool is added.
 | `decide_ctem_case_remediation` | the remediation decision (CTEM-17, gate B, key `ctem.remediation.decision`): options with figures and the recommendation; rules in `services/ctem_remediation_decision.py` (see 9ter) |
 | `merge_ctem_cases` | #2037: folds duplicate cases of one fix (`case_ids`) into `target_id` through `ctem_cases_store.merge_cases`, the rules of `POST /ctem-cases/merge`: every case named must be one the acting person sees and acts on (a view right is refused), the agent is the actor of each `merge` event; the survivor keeps its state, owner and scoping verdict and takes the keys, members, history and signals, and the most urgent priority with its earliest SLA except from a case scoped `proven not affected` (#5690, #6450), so a recompute maps them to it and no case reopens. The seeded loop orchestrators merge a duplicate into the case a person holds, else the oldest, and never delete it: `delete_ctem_cases` frees the fix key, so a case whose signals still match reopens at the next reconcile with a new SLA |
 | `list_ctem_case_header_texts` | #5284: the texts each case header draws, for every case the acting person sees, open and closed: `product_label`, `threat_package_name` (newest `threat_package` event), `evidence_read` (the open agent read) and `next_check_action` (the armed loop reminder's step), with `needs_rewrite` (the fields holding a UUID, an 8+ hex id, a `CTEM <id>:` or `CTEM threat package -` lead, a tool name or an internal loop step such as "collect the task result"); `only_needing` (default true), paging by `offset` / `next_offset` (max 50) (`services/ctem_case_header_rewrite.py`) |
-| `rewrite_ctem_case_header_texts` | #5284: rewrites those four texts on ONE case, nothing else; each value is clean header text of at most 200 characters (`ctem_case_header_text.rewrite_refusal`, else refused, nothing written). Each change is a `note` event "Header text rewritten: <field>" (old value in `from`, new in `to`), the audit. The label is the case column; the package name a new `threat_package` event repeating the newest one; the agent read is answered `reworded (#5284)` and reopened with the new text, its reader kept; the next-check step is the reminder payload's `action`. Refused on a case the person sees through a view right only |
+| `rewrite_ctem_case_header_texts` | #5284: rewrites those four texts on ONE case, nothing else; each value is clean header text of at most 200 characters (`ctem_case_header_text.rewrite_refusal`, else refused, nothing written). Each change is a `note` event "Header text rewritten: <field>" (old value in `from`, new in `to`), the audit. The label is the case column; the package name a new `threat_package` event repeating the newest one; the agent read is answered `reworded (#5284)` and reopened with the new text, its reader kept; the next-check text is the reminder payload's `waiting_for`, its `action` (the step the agent carries out) untouched (#6700). Refused on a case the person sees through a view right only |
 
-Header texts are clean where they are served too (#5284, `services/ctem_case_header_text.py`): `threat_package_of` serves the package name without an id or internal lead, `case_position` serves `evidence_read.what` and `.agent` cleaned (an internal step reads `what: null`), `ctem_case_stall.with_next_check` serves `next_check.action` cleaned (an internal step reads `null`). The frontend draws them through the same guard (`case-header-text.ts`), cuts a list of more than three names to two and "N more", and the why card always says why now (`case-why.ts` `caseWhyNowReasons`: exploited from KEV, likely exploited from EPSS 10% or more, exposure proven, relevant above the bar, primary assets, SLA past or within 3 days, never an indicative SLA; with none, the reason the case type stands for). Existing cases are fixed by the CTEM orchestrator with the two tools above, never by a data migration.
+Header texts are clean where they are served too (#5284, `services/ctem_case_header_text.py`): `threat_package_of` serves the package name without an id or internal lead, `case_position` serves `evidence_read.what` and `.agent` cleaned (an internal step reads `what: null`), `ctem_case_stall.with_next_check` serves `next_check.action` cleaned (an internal step reads `null`). A stored value (`VALUE_WORDS`: `not_exposed`, `waiting_decision`) is written in words; any other snake_case word is a tool or a field, and its sentence is dropped whole with what follows it, never cut inside, since the rest could say the opposite (#6700). One list of texts holds both guards: `frontend/tests_e2e/fixtures/case-header-texts.json`. The frontend draws them through the same guard (`case-header-text.ts`), cuts a list of more than three names to two and "N more", and the why card always says why now (`case-why.ts` `caseWhyNowReasons`: exploited from KEV, likely exploited from EPSS 10% or more, exposure proven, relevant above the bar, primary assets, SLA past or within 3 days, never an indicative SLA; with none, the reason the case type stands for). Existing cases are fixed by the CTEM orchestrator with the two tools above, never by a data migration.
 
 Product spelling (#2037): an upgrade key of the same version whose product matches an open case's key once the vendor is set apart (`upgrade:-/minio@latest` and `upgrade:minio/minio@latest`, `upgrade:-/microsoft windows@latest` and `upgrade:microsoft/windows@latest`) joins that open case and adds its key there, in the recompute (`ctem_cases.same_product_key`, `_alias_owner`) and when a signal looks for its case (`ctem_case_loop._open_case_for_key`). Two known vendors that differ, two vendor-less names that differ, or another version never match; a closed case never takes an alias.
 
@@ -2335,9 +2358,18 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 **A case accepted as a risk on its CVE or fix key holds a member's signal with no new fact (#5971).** A case accepted for its whole set of devices holds `patch:vulnerability/<cve>` (or a fix key), never `patch:asset/<device>`, so the #5935 device read never finds it. When that read holds nothing, `hold_on_accepted` also reads `ctem_accepted_device.accepted_cases_of_key`: the non-demo `accepted_risk` cases with `accepted_until` still ahead joinable through the signal's fix key (`fix.key`, `canonical_key(fix.key)`, `fix.aliases`). When the signal's subject is a member of one of them and brings no new fact (`ctem_decided_hold.new_decision_fact`: KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest), the signal is held as the device hold does: watchlist, reason code `accepted_risk` with owner and end date, one `signal` event on the accepted case (`MEMBER_SIGHTING_NOTE`), no state change, no member added. A subject that is not a member, an expired acceptance or a new fact goes on as before. A fixed version is not a new fact here (#6407: `new_decision_fact(..., weigh_fixed_version=False)`): the risk was accepted with the fix known, and the EDR sync never records a fixed version, so a source that names one (OpenCTI) opened a twin P1 case on the accepted key. The #5961 hold of a case closed by decision still weighs a fixed version no member recorded.
 
-**A fix key settled below the relevance bar opens no case per signal (#5902).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
+**A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `ctem_settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
 
-A device signal naming several CVEs is keyed on its device or on the shared fix, not on its flaws, so `settled_cases` looks each CVE up (#6438): the newest resolved case of the CVE key, else the settled case of the signal's own key when one of its members names that CVE. The signal is held only when every CVE is settled and none of the settled cases meets a new fact; each of them records the `signal` event, and `reason_params` carries the first one's figures. One CVE that is not settled, or that an open case works, opens a case as before. `evidence.found_on_case` never holds a signal by itself: a side finding can name another flaw.
+What the close holds follows `below_bar_settled` (#6685; a record without it takes the flag of an earlier record with the same score and bar):
+
+- `true`, or no flag: the key, whatever the device, because the score stays below the bar even when the software is exposed. The reason the person closed the case for (its device was deleted, for example) changes nothing. One more new fact counts for a known exploited flaw: an affected version proven on a device no close covered. The proof is a hop with `version_verified` on that device, or a version the evidence states (`ctem_scope_gate.has_version_fact`, not at or above the fix beside it), which counts for every device the evidence names.
+- `false`: the devices the close covered, nothing else, with reason code `not_relevant_same_devices`. A signal that names any other device opens a case. A signal that names no device is held only when a member about the same subject named none either.
+
+The devices covered are those of every `not_relevant` close of the key, back to the last case resolved another way (`closes_for_key`). `ctem_settled_devices` reads the names of a signal from its subject when it is an asset, its evidence and its decision, and compares the inventory asset each resolves to (`ctem_case_owner.affected_hosts`): a short and a full name are one device, two devices that share a name are two. When the inventory cannot be read, nothing is decided: the signal stays `confirmed` with no case and the next sweep takes it again.
+
+Every hold names its rule in `decision.hold_rule`. The holds decided before #6685 name none: the `settled_recheck` background pass (`ctem_settled_recheck`) reads each of them once, through `ix_ctem_signals_settled_hold`. A signal held for a device no close covered goes back through the scope gate, at most `OPEN_MAX` (10) a run, one run every `REST_SECONDS` (10 minutes); the others get their rule, and the closed case no event.
+
+A device signal naming several CVEs is keyed on its device or on the shared fix, not on its flaws, so `settled_cases` looks each CVE up (#6438): the newest resolved case of the CVE key, else the settled case of the signal's own key when one of its members names that CVE. The signal is held only when every CVE is settled and none of the settled cases meets a new fact; each of them records the `signal` event. When one holds on its settled score and another on its devices (#6685), the reason code is `not_relevant_several_cases` and the reason names which case holds for what. One CVE that is not settled, or that an open case works, opens a case as before. `evidence.found_on_case` never holds a signal by itself: a side finding can name another flaw.
 
 **A fix key a person closed by decision opens no case on a member's signal with no new fact (#5961).** When no open case holds a fix key and neither the #5618 passive hold nor the #5902 settled hold applied, `open_from_signal` reads `ctem_decided_hold.hold_on_decided`: when the newest resolved case of the key closed `closed_by_decision`, the signal's subject (kind and normalized ref) is a member of that case, and the signal brings no new fact, it opens nothing, active or passive (the decision is about the remediation, not about exposure). It goes to the watchlist with reason code `decided_no_new_fact` (`reason_params`: `case_id`, `resolved`, `cvss_step`, `epss_step`) and the decided case records it as a `signal` event, no state change, no member added, no gate, no SLA. A new fact is what `ctem_settled_relevance.new_relevance_fact` counts against the members' facts (KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest from any source, a score never held) or a fixed version none of the members recorded. A subject that is not a member of the decided case, or a key the decided case does not hold, opens as before.
 

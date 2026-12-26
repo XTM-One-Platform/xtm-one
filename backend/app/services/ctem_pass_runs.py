@@ -57,6 +57,8 @@ PASS_NAMES: tuple[str, ...] = (
     "parked_recheck",
     # #6320: the signals held for a score read nowhere, their scores read again.
     "score_recheck",
+    # #6685: the signals held on a settled case before the devices were compared, read again once.
+    "settled_recheck",
     "signal_inbox",
 )
 #: What started a pass.
@@ -313,7 +315,13 @@ async def history(
 
 
 #: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
-DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry", "score_recheck", "parked_recheck")
+DECIDE_PASSES: tuple[str, ...] = (
+    "new_signal_recheck",
+    "lookup_retry",
+    "score_recheck",
+    "parked_recheck",
+    "settled_recheck",
+)
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
@@ -436,6 +444,20 @@ def parked_recheck_settings() -> dict[str, Any]:
     }
 
 
+def settled_recheck_settings() -> dict[str, Any]:
+    """#6685: what the settled recheck runs with."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_settled_recheck as recheck
+
+    return {
+        "batch": recheck.READ_BATCH,
+        "open_max": recheck.OPEN_MAX,
+        "retry_seconds": int(recheck.RETRY_SECONDS),
+        "rest_seconds": int(recheck.REST_SECONDS),
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+    }
+
+
 def new_signal_recheck_settings() -> dict[str, Any]:
     from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
@@ -506,6 +528,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return score_recheck_settings()
     if name == "parked_recheck":
         return parked_recheck_settings()
+    if name == "settled_recheck":
+        return settled_recheck_settings()
     if name == "signal_inbox":
         return signal_inbox_settings()
     if name == "case_sweep":

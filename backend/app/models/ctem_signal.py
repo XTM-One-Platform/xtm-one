@@ -83,6 +83,16 @@ PARKED_WHERE = (
 PARKED_PROOF = "(coalesce(decision ->> 'profile_read_at', decision ->> 'decided_at', '') COLLATE \"C\")"
 
 
+#: #6685: the decision key naming the rule a settled hold was decided on (``ctem_settled_relevance.HOLD_RULE``).
+HOLD_RULE_KEY = "hold_rule"
+#: #6685: the rows of ``ix_ctem_signals_settled_hold``: the settled holds decided before the devices were compared.
+#: Every hold written since names its rule, so the index only empties.
+SETTLED_HOLD_WHERE = (
+    "(state = 'watchlist' AND (decision ->> 'reason_code') = 'settled_not_relevant'"
+    f" AND (decision ->> '{HOLD_RULE_KEY}') IS NULL)"
+)
+
+
 class CtemSignal(Base):
     __tablename__ = "ctem_signals"
     __table_args__ = (
@@ -123,6 +133,13 @@ class CtemSignal(Base):
             text("coalesce(gate_attempted_at, updated_at)"),
             text(PARKED_PROOF),
             postgresql_where=text(PARKED_WHERE),
+        ),
+        # #6685: the settled holds read again once, without reading the decision of every watchlist row
+        # (migration s6685settled1).
+        Index(
+            "ix_ctem_signals_settled_hold",
+            text("coalesce(gate_attempted_at, updated_at)"),
+            postgresql_where=text(SETTLED_HOLD_WHERE),
         ),
     )
 

@@ -104,8 +104,9 @@ async def test_a_cut_read_or_a_delivery_closes_nothing(monkeypatch: Any) -> None
 
 
 def test_no_time_based_close_moves_a_finding_to_fixed() -> None:
-    # Only a read (record, and settle_device for a source that drops the findings of a silent device, #6632) and the
-    # source's own close (mark_fixed_at_source) write the fixed state.
+    # Only a read (record, once more for the findings of a replaced record the current one settles, #6688, and
+    # settle_device for a source that drops the findings of a silent device, #6632) and the source's own close
+    # (mark_fixed_at_source) write the fixed state.
     source = inspect.getsource(ef)
     writers = [
         name
@@ -114,7 +115,7 @@ def test_no_time_based_close_moves_a_finding_to_fixed() -> None:
     ]
     assert sorted(writers) == ["mark_fixed_at_source", "record", "settle_device"]
     assert source.count("settle_device(") == inspect.getsource(ef.record).count("settle_device(") == 1
-    assert source.count('state="fixed"') == 2
+    assert source.count('state="fixed"') == 3
 
 
 def test_the_source_table_sorts_its_state_open_first() -> None:
