@@ -306,7 +306,11 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
         label = f"{product} {version}" if product and not version.startswith(product) else version
         # #6688: a version the inventory read is on the row already, under the inventory's product name.
         repeated = finding.get("inventory_version") and any(v.endswith(f" {version}") for v in row["running_versions"])
-        if not repeated and not _has_label(row["running_versions"], version) and not _has_label(row["running_versions"], label):
+        if (
+            not repeated
+            and not _has_label(row["running_versions"], version)
+            and not _has_label(row["running_versions"], label)
+        ):
             row["running_versions"].append(label)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):

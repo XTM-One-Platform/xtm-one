@@ -159,14 +159,25 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
         return set()
 
     class _Rows:
-        def __init__(self, rows: list[tuple[str, str, str]]) -> None:
+        def __init__(self, rows: list[Any]) -> None:
             self._rows = rows
 
-        def all(self) -> list[tuple[str, str, str]]:
+        def scalars(self) -> _Rows:
+            return self
+
+        def all(self) -> list[Any]:
             return self._rows
 
-    async def execute(_query: Any) -> _Rows:
-        return _Rows([("defender", f"{n}:CVE-2026-145705", "Defender") for n in OPEN])
+    def _open(name: str) -> SimpleNamespace:
+        key = f"{name}:CVE-2026-145705"
+        about = {"software_vendor": "microsoft", "software_product": "windows"}
+        return SimpleNamespace(
+            source_provider="Defender", external_id=key, asset_key=name, finding_key=key, state="open", **about
+        )
+
+    async def execute(query: Any) -> _Rows:
+        # The findings behind the signals, then the replaced EDR records among them (#6688): none.
+        return _Rows([_open(n) for n in OPEN] if "FROM exposure_findings" in str(query) else [])
 
     monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
     monkeypatch.setattr(versions, "assets_for_case", assets_for_case)

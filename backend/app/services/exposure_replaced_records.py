@@ -339,7 +339,8 @@ async def _judge_all(
     """:func:`judge` for each of the *findings* that sit on a replaced record.
 
     *listed* (a read): per record read whole, the finding keys it lists now; it wins over what is stored, and a stored
-    finding it no longer lists counts as held until *activity* proves it gone, as ``exposure_finding_holds`` says. *show_versions*: the caller shows what the computer runs.
+    finding it no longer lists counts as held until *activity* proves it gone, as ``exposure_finding_holds`` says.
+    *show_versions*: the caller shows what the computer runs.
     """
     old = [f for f in findings if (f.ref.provider, f.ref.asset_key) in records.replaced]
     if not old:
@@ -563,7 +564,9 @@ async def current_findings(
         OldFinding(_ref(r), str(r.external_id or ""), str(r.software_vendor or ""), str(r.software_product or ""))
         for r in rows
     ]
-    judged = await _judge_all(db, organization_id, asked, records, products_of=lambda _f: (products,), show_versions=True)
+    judged = await _judge_all(
+        db, organization_id, asked, records, products_of=lambda _f: (products,), show_versions=True
+    )
     held = {(j.held_by, f.ref.finding_key): f.ref.provider for f, j in judged.items() if j.held_by}
     twins: dict[tuple[str, str], Any] = {}
     if held:

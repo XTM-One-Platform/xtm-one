@@ -100,7 +100,7 @@ async def _case(world: World, fixes: dict[str, Any] | None = None) -> CtemCase:
     await world.session.execute(update(CtemSignal).where(CtemSignal.case_id == case_id).values(decision=decision))
     await world.session.commit()
     world.session.expire_all()
-    case = await world.session.get(CtemCase, case_id)
+    case: CtemCase | None = await world.session.get(CtemCase, case_id)
     assert case is not None
     return case
 
