@@ -492,6 +492,7 @@ class GitHubIssuesAdapter:
             url=str(issue.get("html_url") or ""),
             status=status,
             external_status=external,
+            title=str(issue.get("title") or ""),
         )
 
     def _issue_path(self, key: str) -> str:
@@ -558,6 +559,10 @@ class GitHubIssuesAdapter:
     async def rewrite_body(self, key: str, draft: Any) -> None:
         """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
         await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
+
+    async def rewrite_title(self, key: str, title: str) -> None:
+        """#6695: the issue title alone."""
+        await self._call("patch", self._issue_path(key), f"rename {key}", json={"title": title})
 
     async def read_body(self, key: str) -> RemoteBody:
         """#6448: the issue body as it is now, and whether the issue carries a correlation label of the sync."""
