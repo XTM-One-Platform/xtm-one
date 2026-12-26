@@ -63,6 +63,8 @@ def _entry(run: Any, parsed: dict[str, Any], is_stale: Any) -> dict[str, Any]:
 
 def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The stage assessment read, acting for *user_id* on their own runs, re-read at each call."""
+    from app.services.ctem_scoring import STAGE_KEYS
+
     scope = _uuid(user_id)
 
     async def _read(stage: str = "", vertical: str = "", history: int = 1) -> str:
@@ -70,7 +72,6 @@ def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinit
         from app.api.v1 import ctem_metrics as metrics
         from app.core.database import async_session
         from app.models.user import User
-        from app.services.ctem_scoring import STAGE_KEYS
 
         key = (stage or "").strip().lower()
         if key not in STAGE_KEYS:
@@ -136,11 +137,14 @@ def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinit
     definitions = [
         ToolDefinition(
             name=STAGE_ASSESSMENT_TOOL,
-            description="Your CTEM stage assessments, newest first; history>1 adds older ones (trend).",
+            description=(
+                "Your CTEM stage assessments, newest first; history>1 adds older ones (trend). "
+                "remediation is the Mobilization Analyst's stage."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "stage": {"type": "string"},
+                    "stage": {"type": "string", "enum": list(STAGE_KEYS)},
                     "vertical": {"type": "string"},
                     "history": {"type": "integer", "maximum": MAX_HISTORY},
                 },
