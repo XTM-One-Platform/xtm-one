@@ -101,8 +101,7 @@ FROM_KEPT = "fallback: kept, no owner found"
 #    inventory assets once (#5924)
 # 9: names are one host only on a certain match, an ambiguous name never joins two devices and counts for an owner
 #    only when its candidates share that owner; every signal of the case is read (#6596)
-# 10: an OpenAEV reference is the host it stands for, never a second host of the ratio (#6699)
-ROUTE_VERSION = 10
+ROUTE_VERSION = 9
 #: An asset criticality, ranked: the tie between owners holding as many assets goes to the most critical one.
 CRITICALITY_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 #: The routing mark of a case routed to an asset or asset group owner: never routed again by this version.
@@ -265,20 +264,11 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
 
 
 def asset_names(signal: Any) -> list[str]:
-    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure).
-
-    A subject that is an OpenAEV reference is the host it stands for (#6699): the assets the gate decision
-    matched, else the one its evidence names.
-    """
-    from app.services.ctem_object_references import object_reference, subject_assets
-    from app.services.ctem_primary_assets import decision_assets
-
-    kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
-    decision = getattr(signal, "decision", None)
-    names = list(subject_assets(kind, ref, decision, getattr(signal, "evidence", None)))
-    if kind == "asset" and object_reference(ref):
-        names.extend(decision_assets(decision))
-    names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_reference(n))
+    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure)."""
+    names: list[str] = []
+    if getattr(signal, "subject_kind", None) == "asset":
+        names.append(getattr(signal, "subject_ref", None) or "")
+    names.extend(_scope_names(signal, ASSET_SOURCES))
     keys = [_key(n) for n in names]
     return list(dict.fromkeys(k for k in keys if k))[:MAX_ASSETS]
 
@@ -914,19 +904,6 @@ async def host_candidates(
     return {name: tuple(asset_id for asset_id, _label in hits) for name, hits in found.items()}
 
 
-async def case_hosts(db: AsyncSession, organization_id: uuid.UUID | None, names: Sequence[str]) -> list[str]:
-    """One name per distinct host of the affected *names* (#5924), for a title's device count and name.
-
-    The hosts of :func:`affected_hosts`, each named as first given. The names as given when the inventory
-    cannot be read.
-    """
-    listed = list(dict.fromkeys(n for n in names if n))
-    if organization_id is None or len(listed) < 2:
-        return listed
-    hosts = affected_hosts(listed, await host_candidates(db, organization_id, listed))
-    return [host.names[0] for host in hosts.hosts]
-
-
 def host_assets(hosts: AffectedHosts, by_name: AssetsByName, assets: Iterable[uuid.UUID]) -> list[HostAssets]:
     """Each host's :data:`HostAssets` among the case's *assets*, the records of its names included (pure, #6596)."""
     ids = {str(a): a for a in assets}
@@ -1235,7 +1212,7 @@ async def route_open_cases(
             # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
             from app.services.ctem_patch_case_title import retitle_patch_case
 
-            await retitle_patch_case(db, case)
+            await retitle_patch_case(db, case, now=now)
         if route.empty:  # nobody to route to: the current owner stays (none included).
             case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
             continue
@@ -1262,9 +1239,8 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
     Every signal, as the title reads them: a capped read gave the owner ratio another device count.
     """
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem_object_references import reference_evidence
 
-    query = select(S.subject_kind, S.subject_ref, S.decision, reference_evidence()).where(S.case_id == case_id)
+    query = select(S.subject_kind, S.subject_ref, S.decision).where(S.case_id == case_id)
     return (await db.execute(query.order_by(S.created_at.asc(), S.id.asc()))).all()
 
 

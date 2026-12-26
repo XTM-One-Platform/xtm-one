@@ -1070,10 +1070,27 @@ explained. A single-platform answer draws the card as before.
   `Patch <N> CVEs`) is retitled from what it holds
   (`ctem_patch_case_title.retitle_patch_case`): up to three CVEs listed
   (`Patch CVE-A and CVE-B`), past that counted with the product, then
-  `on <host>` for one device or `on <N> devices`; its open decisions follow
-  (`ctem_decision_retitle.refresh_open_decisions`). A title set by hand is
-  kept. `update_ctem_case` `title` (with a `reason`) sets one: a `title`
-  event, old to new, and the open decisions retitled.
+  `on <host>` for one device or `on <N> devices`; one `title` event by
+  `system`, and its open decisions follow
+  (`ctem_decision_retitle.refresh_open_decisions`). `update_ctem_case` `title`
+  (with a `reason`) sets a title: a `title` event, old to new, and the open
+  decisions retitled. Its words are kept.
+- Device count of any title (#6683, `ctem_case_title_count`): a final
+  `on <N> devices` follows the case, whoever wrote the title and whatever the
+  remediation kind: `asset_count`, or `open_asset_count` on a coverage case.
+  `follow_devices` runs on a join, a merge and a split; the sweep's last step
+  `titles` (`recount_open_titles`, 200 cases per pass, resumed by a cursor)
+  picks up what the inventory changed since. Only the number is written
+  (`on 1 device`, `on 2 devices`), with one `title` event by `system`. Kept: a
+  title that ends another way (`on 11 laptops` may name a part of the case), a
+  case with no device, and any title while the inventory or the assets of a
+  product's member could not be read (`CaseDevices.countable`).
+- `update_ctem_case` refuses a `title` that counts more devices than the case can
+  hold (#6683, `too_many_devices`): a number right after `on`, `across` or `for`
+  with a device noun within three words. The case is given every device an
+  ambiguous name may stand for and the hosts its evidence names outside the
+  inventory; nothing is refused when it lists no device or could not all be read.
+  The answer of an accepted title says what the case holds (`case_devices`).
 - Manual merge: the surviving case lists the merged keys; recompute maps all
   of them to it. The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
@@ -1432,23 +1449,15 @@ then the existing AI assessment and facts grid unchanged.
   that owner; else it stays in the denominator alone. The basis names the ambiguous names (`unreconciled`) and says
   what they are (`unreconciled_note`, always in today's words): several devices that share one ambiguous name are one
   row, so they count as one. Routing version 9 re-routes and re-titles the open cases once.
-- **An OpenAEV reference is never a device (#6699)**: the signal of an OpenAEV object keeps `openaev <kind> <id>` as its
-  subject, its dedupe key and its case key. `ctem_object_references` is the one rule that tells such a reference from a
-  name (`object_reference`) and what it adds to the assets of a case (`subject_assets`): nothing when the gate decision
-  matched the inventory; else, for an asset, one name of its evidence (hostname, else name, else address) or the
-  sentence `UNNAMED_ASSET`; for a degraded scenario, the hosts its injects target (#5318); for a simulation, nothing.
-  Use it in any reader that takes an asset subject for a host name. The case key (`fix_of`) and the finding repair keep
-  `finding_ref_id`: they key on the reference. The other names of the asset's evidence are not listed as "not in the
-  inventory", and the asset table reads its finding under the name the case lists (`with_subject_names`). Routing
-  version 10 routes the open cases once more; `ctem_object_reference_views` retires the cached views once.
 - **A coverage title gives `open_asset_count` (#6682)**: `ctem_case_devices.case_devices` reads every member of a case
   and folds its names as the page does, whoever looks, and `CaseDevices.open_count` counts the open ones. Use it for any
   stored text that carries the devices of a case. `read` is false when the inventory did not answer (`name_candidates`
   with `strict`): keep what is stored, since names counted as given would go up and back. A roll-up of
   `restore_coverage:cause/...` reads `Restore EDR coverage: no sensor reports on N devices` while its open members share
   one cause, `Restore coverage on N devices` when they have several (a control never measured included). Only a title in
-  those words is rewritten (`is_coverage_title`), with one `title` event by `system`; any other was set by someone and is
-  kept. A member of another product is read with a viewer's credentials, so the title does not count it.
+  those words is rewritten (`is_coverage_title`), with one `title` event by `system`; any other was set by someone and
+  keeps its words, its final device count following the same number (#6683). A member of another product counts with
+  the assets its source reader recorded on its signal (`evidence.source_issue`, `evidence.assets`).
 - **An earlier coverage reading closes on a certain match only (#6682)**: `replace_earlier_readings` keeps one open
   member per device and cause. The device is the source's own asset ids, else the inventory asset the signal is about
   (`CaseDevices.asset_of`: the asset it was raised on while the inventory holds it, else the only one its name matches);
@@ -1919,6 +1928,21 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `joined` from the inventory below the fix, `joined_from` inventory) apart from
   `member_count` (the devices the case's signals name, the scope its running
   versions count).
+- Release lines and names of macOS (#6694): a product fixed on several release
+  lines keeps one fix per line in the table (never a joined text), and a retest
+  or a finding's `installed_version` is compared with the fix of its own line by
+  `ctem_case_versions.status_on_own_line`, the rule of the inventory reads
+  (`FixResolver`). macOS follows `macos_status`: a version on a line no fix
+  names, or an incomplete one (`Tahoe 26.7`), is never `fixed`; the version is
+  the one the source gave, not the displayed label. The row's `fixed_version`
+  is the fix of its own line, empty when none is known. `macOS`, `mac_os` and
+  `Apple Mac OS X` are one product (`names_macos_alone`) in the inventory read,
+  in `matches_case`, and when fixes are merged or a stored map is read
+  (`product_fixes`), so stored cases need no edit. A label naming a release
+  (`macOS 26`) keeps to that line; `macOS Server` is another product. Every
+  fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
+  per CVE, its fixes under `fixes`. An issue settles on a fix below the running
+  versions (`ctem_cases.fixed_below_running`) under the same rule.
 - No device is never "fixed" (#6414): a table with no row, no device known by
   id only and none past the cap gets `closable` false, the blocker "no device
   on the case" and a `decision`; it never says "Every device is fixed". When
@@ -2392,7 +2416,7 @@ The refusal names what holds the close, the answer read and why it does not lift
 
 **OpenAEV results move the case (CTEM-15, #918).** The seeded assignment "OpenAEV results into cases" of the vulnerability fleet provisions the OpenAEV triggers `simulation_finished`, `atomic_test_finished`, `finding_updated`, `finding_deleted`, `scenario_score_degraded` and `critical_asset_reached` (optional: an OpenAEV that refuses it keeps the others, its state lists it under `unsupported_events` and the next check retries); its filter drops every delivery, so it never runs. On a verified delivery, the webhook route (`services/ctem_openaev_events.py`) finds the cases that wait on the delivered object (an `openaev` validation reference whose `ref` names it, or an `openaev` member with that id; states `needs_attention`, `in_progress`, `mitigated_watching`, `resolved`), writes one `source_event` history entry per case and raises `ctem_case.validation_finished` once per case and occurrence, with `openaev {event, resource_type, resource_id, platform_url}` on top of the case routing; like the other case events it is in `VIEWER_CHECKED_EVENTS`, so only a run whose user reads the case hears it (#933). Both loop fleets hear it (routed by `trigger_path`), read the result in OpenAEV and write it with `record_ctem_case_validation`, which resolves or reopens the case. No poll, no model call before the run. A `scenario_score_degraded` delivery records a path 8 (`mitigation_regression`) signal through the signal table; an `asset_stale` delivery (an `ASSET` update trigger filtered on `asset_status` = `STALE`, raised once by OpenAEV's freshness job when an asset stays unseen past the tenant's `asset_stale_after_days`, CTEM-27) records a path 6 (`stale_asset`) signal, outside lens, the asset as subject. OpenAEV sends it only to readers of the asset in the trigger's tenant; XTM One records it as a `system` signal, which only administrators read. A `critical_asset_reached` delivery (CTEM-13: a finished simulation's attack path reached a high or very high criticality asset) records a path 4 (`proven_exploitable`) signal with the simulation as subject and its OpenAEV link, and moves the cases waiting on that simulation like `simulation_finished`; the case history names it "Critical asset reached". OpenAEV names no asset in it: the reached assets are read in its attack path with the reader's own rights. A one-off validation of one inject with no recurrence, on an injector contract with atomic testing, runs as an OpenAEV atomic test, never a new scenario and simulation (#4628, `CTEM_ONE_OFF_ATOMIC_RULE` in the validation steps of the loop prompts): the loop records it on the case with `ref` = the atomic test's inject id, and `atomic_test_finished` (an `INJECT` update with `inject_status` `EXECUTED`, `PARTIAL` or `ERROR`) moves that case like `simulation_finished`, once per inject and `inject_status.tracking_end_date` (`ONCE_PER_OCCURRENCE`), the history naming it "Atomic test finished".
 
-**An exposure case waits on the scan that covers its host (#4301).** The CTEM background pass "exposure rescan plans" (`services/ctem_exposure_rescan.attach_rescan_plans`) reads each open `close_exposure` case that names no OpenAEV scenario yet (a bounded batch per cycle, stopped at the pass deadline): the host of its `close_exposure:asset/<host>` key, the matching OpenAEV asset (`/api/endpoints/search` on name, hostname and IPs; a key `openaev asset <id>` is read by that id with no search, `case_asset_id`, #6699), the injects played against it, and the scenarios behind them. A recurring scenario whose inject is a port or service scan (Nmap, port or service scan in its title or contract) is written on the case as one pending validation `{provider: openaev, kind: rescan, ref: scenario:<id>}` with a `note` history entry, and `validation_plan` turns on, so the case resolves only on a passing reference, never on absence at source. On `simulation_finished`, `ctem_openaev_events.route` reads the simulation's scenario with the delivering integration's owner credential (`simulation_scenario`) and matches the exact `scenario:<id>` reference, so each run of the recurring scan (a new simulation id) raises `ctem_case.validation_finished` on the case, with `openaev.scenario_id`. The fleet writes the answer on that reference with `record_ctem_case_validation`: not exposed (port closed or filtered, host reached) resolves, still open keeps or reopens, host unreachable is inconclusive.
+**An exposure case waits on the scan that covers its host (#4301).** The CTEM background pass "exposure rescan plans" (`services/ctem_exposure_rescan.attach_rescan_plans`) reads each open `close_exposure` case that names no OpenAEV scenario yet (a bounded batch per cycle, stopped at the pass deadline): the host of its `close_exposure:asset/<host>` key, the matching OpenAEV asset (`/api/endpoints/search` on name, hostname and IPs), the injects played against it, and the scenarios behind them. A recurring scenario whose inject is a port or service scan (Nmap, port or service scan in its title or contract) is written on the case as one pending validation `{provider: openaev, kind: rescan, ref: scenario:<id>}` with a `note` history entry, and `validation_plan` turns on, so the case resolves only on a passing reference, never on absence at source. On `simulation_finished`, `ctem_openaev_events.route` reads the simulation's scenario with the delivering integration's owner credential (`simulation_scenario`) and matches the exact `scenario:<id>` reference, so each run of the recurring scan (a new simulation id) raises `ctem_case.validation_finished` on the case, with `openaev.scenario_id`. The fleet writes the answer on that reference with `record_ctem_case_validation`: not exposed (port closed or filtered, host reached) resolves, still open keeps or reopens, host unreachable is inconclusive.
 
 **A launch declares its window (#3620).** `manage_openaev_scenario(action="launch")`, once OpenAEV answers a simulation id, calls `services/ctem_validation_window.declare`: it reads the launched scenario's injects (the sampled assets for a sample launch, else every asset of an enabled inject, at most 50) and each asset's name, hostname and OpenAEV agent ids, plans the end as the longest enabled inject delay plus 30 minutes, keeps the window 7 days in Redis (`ctem:validation-window:<simulation id>`), writes one `validation_window` history entry (from the start, to the planned end, issue `openaev:<simulation id>`, evidence the window as JSON) on every case waiting on the requested scenario, the launched copy or the simulation, and raises `ctem_case.validation_started` once per such case (owner stamped), else once with `case_id` null and `object_type` `openaev_simulation` (heard by holders of a CTEM right). Payload: `simulation_id`, `scenario_id`, `platform_url`, `assets [{id, name, hostname, agent_ids}]`, `agent_ids`, `started_at`, `planned_end`, `launched_by {agent_id, run_id}`. A refused launch, or one with no simulation id, declares nothing; a declaration that fails never fails the launch. On `simulation_finished` the kept window adds `simulation_id`, `scenario_id`, `assets`, `started_at` and `finished_at` to `ctem_case.validation_finished`, raised with `case_id` null for a caseless launch, so a SOC triage listener closes what it opened; the seeded "Case opened or reopened" listeners of both case fleets require a `case_id` (`builtin_agents.CTEM_CASE_PRESENT_FILTER`, #5481), so a caseless close never starts a case loop run. EDR tagging is out of scope.
 

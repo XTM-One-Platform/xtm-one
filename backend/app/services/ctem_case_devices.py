@@ -5,18 +5,18 @@
 A coverage title counted the signals of its case while the page counted devices, so one case said
 730 devices in its title and 529 in its list. The count is the page's own: the asset names each signal
 gives (:func:`listed_assets`), folded by inventory identity over the names of the whole case
-(``ctem_case_assets.fold_found``), counted over the open members (``open_asset_count``). It reads every
-signal of the case, never what one viewer may see.
+(``ctem_case_assets.fold_found``), counted over the open members (``open_asset_count``) or over all of them
+(``asset_count``, #6683). It reads every member of the case, never what one viewer may see.
 
 Two things the page does not need, and a stored number does:
 
-- *read*: whether the inventory answered. Unread, two names of one device count as two, so a stored
-  title would go up and back; its writer keeps the title it has.
+- *countable*: whether the inventory answered (*read*) and the assets of every member are known
+  (*members_read*). Otherwise the count would go up and back; the writer of a title keeps the one it has.
 - :meth:`CaseDevices.asset_of`: the one inventory asset a signal is about, only when that is certain.
   Devices that share an ambiguous name are one row of the list, yet they are never taken for one device.
 
-A member that is not a signal (an issue of another product) is read with a viewer's own credentials: it
-is not counted here.
+A member that is not a signal (an issue of another product) is read on the page with a viewer's own credentials.
+Here its assets are those its source reader recorded with it (``evidence.source_issue``, ``evidence.assets``, #1529).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -39,23 +39,36 @@ logger = logging.getLogger(__name__)
 
 #: The member source of a signal attached to a case.
 SIGNAL_SOURCE = "signal"
-#: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids.
-_EVIDENCE_KEYS: tuple[str, ...] = ("event", "state", "detail", "opencrq_asset_ids")
+#: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
+#: what tells the identifiers of an Aikido finding from its hosts (``ctem_aikido_subject.subject_of``, #6672).
+_EVIDENCE_KEYS: tuple[str, ...] = (
+    "event",
+    "state",
+    "detail",
+    "opencrq_asset_ids",
+    "code_repo_name",
+    "linked_code_repo_name",
+    "container_repo_name",
+    "assets",
+    "source_entry",
+    "unresolved_source_ids",
+)
+#: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
+_NAMES_NO_ASSET = frozenset({"opencti"})
 #: What an inventory pass raised a signal on, at the end of its dedupe key: a canonical asset or a source record.
 _RAISED_ON = re.compile(r":(asset|record):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
 
 
-def listed_assets(subject_kind: object, subject_ref: object, decision: object, evidence: object) -> tuple[str, ...]:
+def listed_assets(subject_kind: object, subject_ref: object, decision: object) -> tuple[str, ...]:
     """The asset names a signal gives its case, as the case page lists them (pure).
 
     Its subject when it is an asset, then the inventory assets its gate decision matched (#2635),
-    read at each count: nothing is stored. An OpenAEV reference is never an affected asset (#4418): the host
-    it stands for is (:func:`~app.services.ctem_object_references.subject_assets`, #6699).
+    read at each count: nothing is stored. An OpenAEV finding id is never an affected asset (#4418).
     """
-    from app.services.ctem_object_references import subject_assets
     from app.services.ctem_primary_assets import decision_assets
+    from app.services.ctem_signals import finding_ref_id
 
-    own = subject_assets(subject_kind, subject_ref, decision, evidence)
+    own = (str(subject_ref),) if subject_kind == "asset" and subject_ref and not finding_ref_id(subject_ref) else ()
     return tuple(dict.fromkeys([*own, *decision_assets(decision or {})]))
 
 
@@ -82,10 +95,13 @@ class CaseDevices:
     members: tuple[Any, ...]
     #: Signal id to signal, for the members that are signals.
     signals: Mapping[str, CaseSignal]
-    #: Signal id to the ``SourceIssue`` the page renders, folded by inventory identity when *read*.
+    #: Signal id (``source:external_id`` for the member of a product) to the ``SourceIssue`` the page renders,
+    #: folded by inventory identity when *read*.
     issues: Mapping[str, rules.SourceIssue]
     #: Whether the inventory answered; when not, the names are counted as given.
     read: bool
+    #: Whether the assets of every member are known; false when no reader recorded those of a product's member.
+    members_read: bool = True
     #: Name to the inventory assets it matches.
     candidates: Mapping[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: The assets the signals were raised on that the inventory still holds.
@@ -95,10 +111,36 @@ class CaseDevices:
         """``(member, signal)`` of each open signal member, as the rows stand now."""
         return [(m, s) for m in self.members if m.open and m.source == SIGNAL_SOURCE and (s := self._signal(m))]
 
+    @property
+    def countable(self) -> bool:
+        """Whether a count may be stored: the inventory answered and no member's assets are unknown."""
+        return self.read and self.members_read
+
+    def names(self, *, open_only: bool = False) -> list[str]:
+        """One name per device of the case, sorted; the same spelling at each read."""
+        found: dict[str, str] = {}
+        for name in sorted({name for issue in self._issues(open_only=open_only) for name in issue.assets}):
+            found.setdefault(ctem_case_assets.asset_key(name), name)
+        found.pop("", None)
+        return list(found.values())
+
     def open_count(self) -> int:
         """How many devices the open members name: the ``open_asset_count`` of the case page."""
-        issues = [self.issues[signal.id] for _member, signal in self.open_signals()]
-        return len({ctem_case_assets.asset_key(name) for issue in issues for name in issue.assets} - {""})
+        return len(self.names(open_only=True))
+
+    def count(self) -> int:
+        """How many devices the members name, closed at source included: the ``asset_count`` of the case page (#6683)."""
+        return len(self.names())
+
+    def at_most(self) -> int:
+        """The most devices the case can hold (#6683): :meth:`count`, every device an ambiguous name may stand for,
+        and the hosts its evidence names that the inventory lacks."""
+        names = self.names()
+        listed = {ctem_case_assets.asset_key(name) for name in names}
+        shared = sum(max(len(self.candidates.get(name.strip(), ())) - 1, 0) for name in names)
+        issues = self._issues()
+        missing = {ctem_case_assets.asset_key(n) for i in issues for n in i.assets_not_in_inventory} - listed - {""}
+        return len(names) + shared + len(missing) + sum(i.assets_not_in_inventory_more for i in issues)
 
     def asset_of(self, signal_id: str) -> str | None:
         """The one inventory asset a signal is about, ``None`` when that is not certain.
@@ -121,13 +163,24 @@ class CaseDevices:
     def _signal(self, member: Any) -> CaseSignal | None:
         return self.signals.get(str(member.external_id))
 
+    def _issues(self, *, open_only: bool = False) -> list[rules.SourceIssue]:
+        members = [m for m in self.members if m.open or not open_only]
+        return [issue for m in members if (issue := self.issues.get(_issue_key(m))) is not None]
 
-async def case_devices(db: AsyncSession, case: Any) -> CaseDevices:
-    """The members of *case* and the devices they name, over one inventory lookup. Pending changes are flushed."""
+
+def _issue_key(member: Any) -> str:
+    """The key of a member in :attr:`CaseDevices.issues`."""
+    return str(member.external_id) if member.source == SIGNAL_SOURCE else f"{member.source}:{member.external_id}"
+
+
+async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> CaseDevices:
+    """The members of *case* and the devices they name, over one inventory lookup. Pending changes are flushed.
+
+    *index* is the inventory's identifier index when the caller already read it (:func:`inventory_index`).
+    """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_object_references import is_asset_reference, reference_evidence
-    from app.services.ctem_primary_assets import decision_unmatched_assets
+    from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 
     await db.flush()
     members = (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars().all()
@@ -144,7 +197,6 @@ async def case_devices(db: AsyncSession, case: Any) -> CaseDevices:
                 CtemSignal.last_seen_at,
                 CtemSignal.first_seen_at,
                 *(CtemSignal.evidence[key].label(f"evidence_{key}") for key in _EVIDENCE_KEYS),
-                reference_evidence(),
             )
             .join(CtemCaseIssue, CtemCaseIssue.external_id == cast(CtemSignal.id, String))
             .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
@@ -154,7 +206,7 @@ async def case_devices(db: AsyncSession, case: Any) -> CaseDevices:
     issues: dict[str, rules.SourceIssue] = {}
     for row in rows:
         signal_id = str(row.id)
-        signals[signal_id] = CaseSignal(
+        signal = signals[signal_id] = CaseSignal(
             id=signal_id,
             trigger_path=row.trigger_path,
             source_provider=row.source_provider,
@@ -169,18 +221,67 @@ async def case_devices(db: AsyncSession, case: Any) -> CaseDevices:
             source=SIGNAL_SOURCE,
             external_id=signal_id,
             name=str(row.subject_ref or ""),
-            assets=listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
-            # #6699: the other names of an OpenAEV asset are the row above, never further hosts.
-            assets_not_in_inventory=()
-            if is_asset_reference(row.subject_kind, row.subject_ref)
-            else tuple(decision_unmatched_assets(row.decision or {})),
+            assets=listed_assets(row.subject_kind, row.subject_ref, row.decision),
+            assets_not_in_inventory=tuple(decision_unmatched_assets(row.decision or {}, signal)),
+            assets_not_in_inventory_more=decision_unmatched_assets_more(row.decision or {}, signal),
         )
-    answer = await _inventory(db, case.organization_id, signals, issues)
+    members_read = await _product_members(db, case, members, issues)
+    answer = await _inventory(db, case.organization_id, signals, issues, index)
     if answer is None:
-        return CaseDevices(tuple(members), signals, issues, read=False)
+        return CaseDevices(tuple(members), signals, issues, read=False, members_read=members_read)
     candidates, held = answer
     ctem_case_assets.fold_found(issues, candidates)
-    return CaseDevices(tuple(members), signals, issues, read=True, candidates=candidates, held=held)
+    return CaseDevices(
+        tuple(members), signals, issues, read=True, members_read=members_read, candidates=candidates, held=held
+    )
+
+
+async def _product_members(
+    db: AsyncSession, case: Any, members: Sequence[Any], issues: dict[str, rules.SourceIssue]
+) -> bool:
+    """Add the members another product reports to *issues*; whether the assets of each are known (#6683).
+
+    Its source reader recorded one signal per fix with the assets of the issue; a merge and a split move that
+    signal with its case.
+    """
+    from app.models.ctem_signal import CtemSignal
+
+    products = {_issue_key(m): m for m in members if m.source != SIGNAL_SOURCE and m.source not in _NAMES_NO_ASSET}
+    if not products:
+        return True
+    source_issue = CtemSignal.evidence["source_issue"].as_string()
+    rows = await db.execute(
+        select(source_issue, CtemSignal.evidence["assets"]).where(
+            CtemSignal.organization_id == case.organization_id,
+            CtemSignal.case_id == case.id,
+            source_issue.in_(sorted(products)),
+        )
+    )
+    named: dict[str, list[str]] = {}
+    for key, assets in rows.all():
+        named.setdefault(str(key), []).extend(str(a) for a in (assets if isinstance(assets, list) else []) if a)
+    for key, assets in named.items():
+        member = products[key]
+        issues[key] = rules.SourceIssue(
+            source=member.source, external_id=member.external_id, name=key, assets=tuple(dict.fromkeys(assets))
+        )
+    return len(named) == len(products)
+
+
+async def inventory_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
+    """The identifier index of *organization_id*, for several :func:`case_devices`; ``None`` when it cannot be read."""
+    from app.services.ctem_cases_source import held_identifier_index
+    from app.services.inventory import asset_store
+
+    try:
+        index = await held_identifier_index(organization_id)
+        if index is None:
+            async with db.begin_nested():
+                index = await asset_store.identifier_index(db, organization_id)
+        return index
+    except Exception:  # the inventory never breaks a pass
+        logger.warning("CTEM case devices: the inventory index could not be read", exc_info=True)
+        return None
 
 
 async def _inventory(
@@ -188,6 +289,7 @@ async def _inventory(
     organization_id: uuid.UUID,
     signals: Mapping[str, CaseSignal],
     issues: Mapping[str, rules.SourceIssue],
+    index: Any = None,
 ) -> tuple[dict[str, list[tuple[str, str]]], frozenset[str]] | None:
     """What each name matches and which raised assets are still held; ``None`` when the inventory cannot be read.
 
@@ -196,8 +298,6 @@ async def _inventory(
     held index, which may be minutes old: they decide whether a member closes.
     """
     from app.models.organization_asset import OrganizationAsset
-    from app.services.ctem_cases_source import held_identifier_index
-    from app.services.inventory import asset_store
 
     names = [name for issue in issues.values() for name in issue.assets]
     recorded = [name for issue in issues.values() for name in issue.assets_not_in_inventory]
@@ -206,11 +306,11 @@ async def _inventory(
     }
     if not names and not recorded:
         return {}, frozenset()
+    index = index if index is not None else await inventory_index(db, organization_id)
+    if index is None:
+        return None
     try:
-        index = await held_identifier_index(organization_id)
         async with db.begin_nested():
-            if index is None:
-                index = await asset_store.identifier_index(db, organization_id)
             candidates = await ctem_case_assets.name_candidates(
                 db, organization_id, names, recorded=recorded, index=index, strict=True
             )
