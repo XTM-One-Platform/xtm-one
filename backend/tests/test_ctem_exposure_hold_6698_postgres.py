@@ -324,3 +324,23 @@ async def test_a_scan_of_other_assets_or_an_unread_one_changes_nothing(monkeypat
         later = NOW + timedelta(hours=1)
         assert await hold.settle_held(now=later, reader=silent) == {"waiting": 1}
         assert read.due_scans((await _signal(sessions)).evidence) == [SCAN]
+
+
+async def test_the_row_of_a_listed_asset_follows_what_was_read_on_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = {"source_provider": "openaev", "trigger_path": "surface_drift", "external_id": ASSET}
+
+    async def flagged(sessions: Any, org: uuid.UUID) -> bool:
+        findings = [dict(listing), {"source_provider": "shodan", "trigger_path": "new_exposure", "external_id": "x"}]
+        async with sessions() as db:
+            await hold.flag_listed(db, org, findings)
+        assert "listed_only" not in findings[1]
+        return bool(findings[0].get("listed_only"))
+
+    async with _database(monkeypatch) as (sessions, org):
+        await _list_asset(sessions, org)
+        assert await flagged(sessions, org) is True
+        await _record(sessions, org, "new_exposure", "finding-1", _port(asset_id=OTHER))
+        assert await flagged(sessions, org) is True
+        # The port finding alone is enough: the signal of an open case is not written again.
+        await _record(sessions, org, "new_exposure", "finding-2", _port())
+        assert await flagged(sessions, org) is False
