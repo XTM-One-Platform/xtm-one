@@ -128,7 +128,8 @@ async def reopen_wrong_unaffected_closes(
                     continue
                 stale_days = await close._stale_days(db, case.organization_id, cache)
                 verdicts = await close.decide_case(db, case, signals, now=now, stale_days=stale_days)
-                exposed = [v for v in verdicts if v.verdict == close.EXPOSED]
+                # #6772: a case closed over a device with no software listed is left for a person, never reopened here.
+                exposed = [v for v in verdicts if v.verdict == close.EXPOSED and not v.never_read]
                 why = MEMBER_EXPOSED if exposed else await close.close_hold(db, case, rows, verdicts, now=now)
         except Exception:  # one case never stops the pass
             logger.warning("CTEM unaffected-close repair: case %s not re-read", case_id, exc_info=True)
