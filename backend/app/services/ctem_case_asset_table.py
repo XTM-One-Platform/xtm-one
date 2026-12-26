@@ -148,6 +148,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # #6720: beside a copy on the fix, the older one that keeps the device open: ``{name, where}``.
         "second_copy": None,
         "_second_copy": None,
+        # #6705: a name several assets carry, the ones read on the fix and one not read; dropped before it is served.
+        "_in_part": False,
         "sources": [],
         "last_seen": None,
         # #6688: when a source last listed a finding on it, said only while no last contact is known.
@@ -643,7 +645,8 @@ def row_state(
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
       runs, beside a copy on the fix, an older one whose release line has no known fix (#6720).
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
-      inventory, silent since a date, no software listed on it (#6772), no source reports it).
+      inventory, silent since a date, no software listed on it (#6772), no source reports it), or several assets
+      carry its name and one is not read while the others are on the fix (#6705).
     - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, one a source only
       lists with nothing read open on it included (#6698), and the states :func:`check_state` reads from a
       check, asked before this rule.
@@ -681,6 +684,7 @@ def row_state(
         validated
         and validated.get("status") == "fixed"
         and not same_copy
+        and not row.get("_in_part")
         and (not listed or _older(_newest(listed), validated["at"]))
     ):
         if kept_open:
@@ -702,6 +706,9 @@ def row_state(
     below = f"runs {named}, below its fix" if named else "runs a version below the fix"
     if copy:
         below = f"{_other_copy(copy)}, below the fix"
+    shared = bool(row.get("ambiguous")) and not row.get("asset_id")
+    if shared:
+        below = f"name carried by {_carriers(row.get('inventory_matches'))}, one of them {below}"
     if open_sources:
         first = open_sources[0]
         # #6720: the older copy the source reports is what a person updates, so it is named first.
@@ -733,6 +740,9 @@ def row_state(
         return "exposed", below, row.get("reading_at")
     if kept_open:
         return kept_open
+    if row.get("_in_part"):
+        # #6705: the assets read are on the fix, another of that name is not read: nothing says which the case is about.
+        return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if copy and status == "not_comparable" and not _copy_closed(copy, fixed_sources, row.get("reading_at")):
         # #6720: one copy on the fix never hides another whose release line has no known fix.
         return "fix_unknown", f"{_other_copy(copy)}, no fix known for its release line", row.get("reading_at")
@@ -740,7 +750,8 @@ def row_state(
         read_by = f"{unplaced['provider'] or 'retest'} read {unplaced['version']}"
         return "fix_unknown", f"{read_by}: {unplaced['status_reason']}", unplaced["at"]
     if status == "fixed":
-        return "fixed", "runs a version at or above the fix", row.get("reading_at")
+        each = "every inventory asset of this name " if shared else ""
+        return "fixed", f"{each}runs a version at or above the fix", row.get("reading_at")
     # #6721: with no fix known for its Windows build, a closed finding settles the row only when the device moved past
     # the build it was found on (:func:`_windows_gap`).
     if fixed_sources and not row.get("_unproven"):
@@ -755,7 +766,7 @@ def row_state(
         return "fix_unknown", no_line_reason(row["missing_fix_lines"]), row.get("reading_at")
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
-    if row.get("ambiguous") and not row.get("asset_id"):
+    if shared:
         # #6386: tested before "not in the inventory": the name is in the inventory, carried by several records.
         return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if not row.get("in_inventory"):
@@ -795,11 +806,14 @@ NO_DEVICE_DECISION = (
 )
 
 
+def _carriers(matches: Any) -> str:
+    count = _num(matches)
+    return f"{int(count)} inventory assets" if count and count > 1 else "several inventory assets"
+
+
 def ambiguous_reason(matches: Any) -> str:
     """The reason of a row whose name several inventory assets carry (#6386, pure): never a guessed device."""
-    count = _num(matches)
-    carried = f"{int(count)} inventory assets" if count and count > 1 else "several inventory assets"
-    return f"name carried by {carried}: a person picks the device"
+    return f"name carried by {_carriers(matches)}: a person picks the device"
 
 
 def _is_ambiguous(row: Mapping[str, Any]) -> bool:
@@ -1424,6 +1438,7 @@ def fold(
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
             row["version_status"] = status
+        row["_in_part"] = asset.get("status_reason") == case_versions.SHARED_NAME_IN_PART
         if copy := asset.get("second_copy"):
             row["_second_copy"] = {**copy, "product": copy.get("product") or label}
         reading = asset.get("version_reading") or {}
@@ -1634,6 +1649,7 @@ def fold(
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
+        row.pop("_in_part")
         if row["state"] != "fix_unknown":
             row["missing_fix_lines"], row["affected_no_fix"] = [], []
         elif unfixed := row["affected_no_fix"]:

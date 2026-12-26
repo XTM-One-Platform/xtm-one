@@ -692,7 +692,9 @@ The case read also carries `affected_assets` (`ctem_case_versions.assets_for_cas
 `asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it; #4417: a
 name several inventory assets carry gets `ambiguous: true` and `inventory_matches` (the count), no `asset_id`
 and no guess, reads "Several matches" (the count in its tooltip), never "Not in the inventory", and is left off the
-case-level `assets_not_in_inventory`, computed at read time):
+case-level `assets_not_in_inventory`, computed at read time; #6705: on an upgrade or patch case such a row keeps
+the versions read on its assets, with the worst status: never `fixed` while one asset of that name is not read. A
+name the case settles, by the device id of a signal or by another of its names, stays one row on that asset):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,
 `open_issue_count`, `kev` and `max_cvss`, the most exposed first, at most 500

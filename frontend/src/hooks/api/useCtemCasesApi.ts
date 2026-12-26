@@ -914,6 +914,9 @@ export interface CtemCaseAssetRow {
   name: string;
   asset_id: string | null;
   in_inventory: boolean;
+  /** #6386: several inventory assets carry the name, `inventory_matches` of them, and none is picked. */
+  ambiguous?: boolean;
+  inventory_matches?: number | null;
   running_versions: string[];
   fixed_version: string | null;
   version_status: "below_fixed" | "fixed" | "not_comparable" | "not_read" | null;

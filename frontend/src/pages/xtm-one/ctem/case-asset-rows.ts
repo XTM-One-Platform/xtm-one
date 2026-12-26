@@ -256,6 +256,7 @@ export const STATE_REASON = {
   noLineAndProductFix:
     "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   notInInventory: "Not in the inventory, and no source reports it",
+  severalAssets: "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}",
   silent: "No source has read the device since {date}",
   noSoftware: "The inventory lists no software on this device, so it cannot say whether the product is on it",
   noSource: "No source reports this product on the device",
@@ -275,6 +276,11 @@ export const STATE_REASON = {
 export interface StateReason {
   key: string;
   values?: Record<string, string | number>;
+}
+
+/** Whether several inventory assets carry the row's name and none is picked: what is read is not one computer's (#6705). */
+function severalAssets(row: CtemCaseAssetRow): boolean {
+  return Boolean(row.ambiguous) && !row.asset_id;
 }
 
 /** The sentence of a row whose state rests on a check of the case (#6581). */
@@ -317,6 +323,7 @@ export function stateReason(
   const otherOpen = exposingProduct(row);
   const retest = settledRetest(row);
   const retestBy = retest?.provider ? source(retest.provider) : null;
+  const several: StateReason = { key: STATE_REASON.severalAssets, values: { count: row.inventory_matches ?? 2 } };
   switch (row.state) {
     case "accepted":
       return { key: STATE_REASON.accepted };
@@ -329,6 +336,7 @@ export function stateReason(
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
+      if (severalAssets(row)) return several;
       // The reading below its own fix is named when the device runs other products at theirs (#6757).
       return row.below_fix?.length ? { key: STATE_REASON.belowFixOf, values: { versions: list(row.below_fix) } } : { key: STATE_REASON.belowFix };
     case "not_proven": {
@@ -372,6 +380,7 @@ export function stateReason(
         : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
+      if (severalAssets(row)) return several;
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       if (row.state_at) return { key: STATE_REASON.silent, values: { date: date(row.state_at) } };
       return { key: row.unread_reason === "no_software_listed" ? STATE_REASON.noSoftware : STATE_REASON.noSource };
@@ -393,8 +402,9 @@ const TO_CHECK_SHORT = {
   test_failed: "Test failed (to check reason)",
 } as const;
 
-/** The short reason a "No data" badge carries beside it (#6338: "No data" never stands alone). @i18n-keys */
+/** The short reason a "No data" badge carries beside it (#6338: "No data" never stands alone), or a row whose name several assets carry (#6705). @i18n-keys */
 export const NO_DATA_SHORT = {
+  several_assets: "Several matches",
   not_in_inventory: "Not in inventory (no data reason)",
   silent: "Silent (no data reason)",
   // #6772: the inventory holds the device without any software, so a product missing from it proves nothing.
@@ -403,13 +413,14 @@ export const NO_DATA_SHORT = {
 } as const;
 
 export function noDataShort(row: CtemCaseAssetRow): keyof typeof NO_DATA_SHORT | null {
+  if (severalAssets(row) && (row.state === "no_data" || (row.state === "exposed" && row.version_status === "below_fixed"))) return "several_assets";
   if (row.state !== "no_data") return null;
   if (!row.in_inventory) return "not_in_inventory";
   if (row.state_at) return "silent";
   return row.unread_reason === "no_software_listed" ? "no_software" : "no_source";
 }
 
-/** The catalog key of the short reason drawn beside a "To check" or "No data" badge, null on any other state. */
+/** The catalog key of the short reason drawn beside a "To check" or "No data" badge, or a name several assets carry; else null. */
 export function shortReason(row: CtemCaseAssetRow): string | null {
   if (row.state === "to_check") {
     const result = row.by_check ? row.check?.result : undefined;
