@@ -802,7 +802,7 @@ export interface CtemCaseDetectionRule {
 }
 
 /** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven";
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed";
 
 export interface CtemCaseAssetSource {
   provider: string;

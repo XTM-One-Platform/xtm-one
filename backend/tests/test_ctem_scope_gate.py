@@ -166,6 +166,24 @@ def test_a_policy_exclusion_discards_and_an_accepted_risk_goes_to_the_watchlist(
     assert expired.outcome == "case"
 
 
+@pytest.mark.parametrize("device", ["shop.example.com", "wiki.example.com"])
+def test_a_policy_acceptance_with_no_scope_holds_every_device(device):
+    """#6703: how a flaw is accepted on every known device; a case acceptance covers the devices its case held."""
+    decision = gate.decide(
+        _profile(accepted_risks=[{"subject": "CVE-2026-12345", "owner": "CISO", "expires_on": "2027-01-31"}]),
+        _facts(
+            path="new_vulnerability",
+            lens="inside",
+            kind="vulnerability",
+            ref="CVE-2026-12345",
+            hostnames=[device],
+            kev=True,
+        ),
+        today=TODAY,
+    )
+    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "accepted_risk")
+
+
 def test_software_resolves_through_the_tech_stack_and_a_cpe():
     decision = gate.decide(
         _profile(),

@@ -164,9 +164,17 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
-    r"depth limit at name_candidates in app\.services\.ctem_settled_devices\._candidates": (
-        "#6685: the inventory assets each device name of a signal matches, read inside begin_nested before a case "
-        "closed as not relevant holds the signal; a read only, nothing written through the session"
+    r"depth limit at _candidates in app\.services\.ctem_settled_devices\.devices_covered": (
+        "#6685, #6703: the inventory assets each device name of a signal matches, read inside begin_nested before a "
+        "closed or accepted case holds the signal; a read only, nothing written through the session"
+    ),
+    r"depth limit at (_valid_on|decided_members|_device_patch_case_reads) in "
+    r"app\.services\.ctem_accepted_device\.acceptances_on": (
+        "#6703: the selects of the valid acceptances of a flaw, of their signals and of the CVEs and fix each covers; "
+        "reads only"
+    ),
+    r"depth limit at _records in app\.services\.ctem_decision_devices\.case_members": (
+        "#6703: one select of the covered_devices events of the closed cases; a read only"
     ),
     r"depth limit at assets_by_device in app\.services\.ctem_case_signal_devices\.signal_names": (
         "#6688: the inventory asset of each device id the case's signals carry, one SELECT per batch inside "

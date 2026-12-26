@@ -24514,6 +24514,7 @@
   "No finding matches this search": "Aucun constat ne correspond à cette recherche",
   "Open (finding)": "Ouvert",
   "No longer listed (finding)": "Plus signalé",
+  "Listed only (finding)": "Recensé uniquement",
   "On a replaced record (finding)": "Sur un enregistrement remplacé",
   "Fixed (finding)": "Corrigé",
   "Finding state": "État du constat",
@@ -25249,6 +25250,7 @@
   "No device is proven exposed, but {blockers}: a person decides.": "Aucun appareil n’est prouvé exposé, mais {blockers} : une personne décide.",
   "Not checked yet (to check reason)": "pas encore vérifié",
   "Not checked yet: no conclusive check covers this asset": "Pas encore vérifié : aucune vérification concluante ne couvre cet actif",
+  "{source} lists it, no open port read on it yet": "{source} le recense, aucun port ouvert relevé pour l'instant",
   "Not exposed (asset check)": "Non exposé",
   "Not exposed (asset state)": "Non exposé",
   "Passed (asset check)": "Réussite",
@@ -25368,5 +25370,14 @@
   "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "Exposition non confirmée : un scan de ports a trouvé un port ouvert, OpenAEV ne l'a pas encore nommé",
   "No port open among the ports scanned": "Aucun port ouvert parmi les ports scannés",
   "Port open, not named by OpenAEV yet": "Port ouvert, pas encore nommé par OpenAEV",
-  "Waiting for port name": "En attente du port"
+  "Waiting for port name": "En attente du port",
+  "Accepted risk on the same devices, owned by {owner} until {until}": "Risque accepté sur les mêmes appareils par {owner} jusqu’au {until}",
+  "Becomes a case if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas s'il est signalé sur un autre appareil, est connu comme exploité, correspond à un PIR, est prouvé exploitable, nomme une nouvelle version corrective, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas s'il est signalé sur un autre appareil, correspond à un PIR, est prouvé exploitable, nomme une nouvelle version corrective, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case if it matches a PIR, is proven exploitable, names a new fixed version, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas s'il correspond à un PIR, est prouvé exploitable, nomme une nouvelle version corrective, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case when the accepted risk ends on {until}, or before if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas à la fin du risque accepté, le {until}, ou avant s'il est connu comme exploité, correspond à un PIR, est prouvé exploitable, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas à la fin du risque accepté, le {until}, ou avant s'il est signalé sur un autre appareil, est connu comme exploité, correspond à un PIR, est prouvé exploitable, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas à la fin du risque accepté, le {until}, ou avant s'il est signalé sur un autre appareil, correspond à un PIR, est prouvé exploitable, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Devient un cas à la fin du risque accepté, le {until}, ou avant s'il correspond à un PIR, est prouvé exploitable, si son CVSS augmente de {cvss_step, number, ::.0} ou plus, ou si son EPSS augmente de {epss_step, number, ::.0} ou plus",
+  "Seen again on the same devices with nothing new since a person closed its case by decision": "Revu sur les mêmes appareils sans rien de nouveau depuis qu'une personne a clôturé son cas par décision"
 }
