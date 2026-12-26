@@ -240,14 +240,16 @@ def _record(msg: str, *args, exc: BaseException | None = None) -> logging.LogRec
     )
 
 
-def test_cancel_tasks_line_is_demoted_to_warning():
+def test_cancel_tasks_line_is_demoted_to_warning(caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.WARNING, logger="uvicorn.error")
     record = _record("Cancel %s running task(s), timeout graceful shutdown exceeded", 16)
     assert DemoteRoutineShutdownDrainLogs().filter(record) is True
     assert record.levelno == logging.WARNING
     assert record.levelname == "WARNING"
 
 
-def test_asgi_exception_with_drain_cancel_is_demoted():
+def test_asgi_exception_with_drain_cancel_is_demoted(caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.WARNING, logger="uvicorn.error")
     record = _record(
         "Exception in ASGI application\n",
         exc=asyncio.CancelledError(UVICORN_DRAIN_CANCEL_MSG),
