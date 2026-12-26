@@ -3580,20 +3580,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "decision_key is the correlation key of the gap's decision item (your gap key)."
         if action == "answer" and not str(outcome or "").strip():
             return "outcome is the answer the person gave (done, declined, deferred)."
-        if action == "propose" and str(validation_provider or "openaev").strip().lower() == "openaev":
+        if action == "propose":
             # #6665: a control no registered security platform can score expired unmeasured: never a gap.
-            from app.services.ctem_validation_window import control_measurability
+            from app.services.ctem_validation_window import measured_gap
 
-            measurable, unmeasurable = await control_measurability(user_id, inject)
-            left = [c for c in controls if c not in unmeasurable]
-            if unmeasurable and not (left if controls else measurable):
-                return (
-                    f"Not a gap: this inject's {', '.join(sorted(unmeasurable))} expectations name only security "
-                    "platform types this OpenAEV has not registered, so they expired unmeasured and prove nothing "
-                    "about the asset. Nothing was written on the case. It is a configuration gap of the tenant "
-                    "(no_platform); read the inject's findings for what it found."
-                )
-            controls = left
+            controls, unmeasured = await measured_gap(user_id, validation_provider, inject, controls)
+            if unmeasured:
+                return unmeasured
         wanted: uuid.UUID | None = None
         filed: dict[str, Any] | None = None
         try:

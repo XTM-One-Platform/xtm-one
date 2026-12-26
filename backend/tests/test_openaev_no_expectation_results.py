@@ -9,6 +9,8 @@ which case applies.
 
 from __future__ import annotations
 
+import pytest
+
 from app.integrations.providers.openaev import build_tools, expectations, injects, simulations
 from app.integrations.providers.openaev._common import (
     _fmt_expectation_results_by_type,
@@ -108,7 +110,7 @@ async def test_expectation_simulation_results_same_answer(monkeypatch) -> None:
     assert "executed and declare" not in content
 
 
-async def test_non_empty_results_never_read_the_inject_statuses(monkeypatch) -> None:
+async def test_non_empty_results_never_read_the_inject_statuses(monkeypatch: pytest.MonkeyPatch) -> None:
     results = [{"type": "DETECTION", "avgResult": "SUCCESS", "distribution": [{"id": "SUCCESS", "value": 1}]}]
     api = _Api(results, [_EXECUTED])
     monkeypatch.setattr(simulations, "_api", api)

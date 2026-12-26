@@ -246,6 +246,26 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
     return measurable, unmeasurable - measurable
 
 
+async def measured_gap(user_id: str, provider: object, inject_id: str, controls: list[str]) -> tuple[list[str], str]:
+    """#6665: ``(controls, refusal)`` of a gap: its missing *controls* without those nothing registered can score.
+
+    The refusal is the answer of a gap no measured control is left on, else ``""``. Another validation
+    provider than OpenAEV (the default), or an inject that could not be read, leaves the gap as given.
+    """
+    if str(provider or "openaev").strip().lower() != "openaev":
+        return controls, ""
+    measurable, unmeasurable = await control_measurability(user_id, inject_id)
+    left = [c for c in controls if c not in unmeasurable]
+    if not unmeasurable or (left if controls else measurable):
+        return left, ""
+    return left, (
+        f"Not a gap: this inject's {', '.join(sorted(unmeasurable))} expectations name only security platform types "
+        "this OpenAEV has not registered, so they expired unmeasured and prove nothing about the asset. Nothing was "
+        "written on the case. It is a configuration gap of the tenant (no_platform); read the inject's findings for "
+        "what it found."
+    )
+
+
 async def _inject_facts(read: Read, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``{id, techniques}`` of each inject row, its ATT&CK ids upper-cased; a contract given by id is read once."""
     from app.integrations.providers.openaev._common import inject_technique_ids
