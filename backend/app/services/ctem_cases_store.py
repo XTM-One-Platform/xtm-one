@@ -383,7 +383,13 @@ async def apply_recompute(
             continue
         case = by_id[plan.case_id]
         left, waiting = await _leave_acceptance(
-            db, case, members[case.id], {m: seen[m] for m in plan.leave}, room=room, now=now, checkpoint=checkpoint
+            db,
+            case,
+            members[case.id],
+            {m: seen[m] for m in plan.leave if m in seen},
+            room=room,
+            now=now,
+            checkpoint=checkpoint,
         )
         room -= left
         kept |= waiting
@@ -688,7 +694,7 @@ async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
 #: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
 LEAVE_MAX = 25
 #: The note the accepted case's history gets for each of them.
-LEFT_NOTE = "not among the flaws accepted on this case: decided on its own, the acceptance is unchanged (#6726)"
+LEFT_NOTE = "not among the flaws accepted on this case: decided on its own, the acceptance is unchanged"
 
 
 async def _leave_acceptance(
