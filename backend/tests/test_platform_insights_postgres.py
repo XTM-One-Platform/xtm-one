@@ -324,9 +324,23 @@ async def test_a_non_admin_reads_their_own_slice_and_is_told_so():
     async with _platform() as (_sessions, people, _groups):
         alice = people["alice"]
         mine = await _call(alice, "query_platform_analytics", metric="cost", group_by="user", period="90d")
+        assert isinstance(mine, dict)
         assert mine["scope"] == "self" and "own slice" in mine["scope_note"]
-        assert [row["dimension"] for row in mine["rows"]] == ["alice@example.test"]
-        assert mine["totals"]["total_cost"] == pytest.approx(_expected_cost("alice"))
+        # Her own usage, and the whole usage of the agent she owns: carol used agent B (#6650).
+        assert {row["dimension"]: row["value"] for row in mine["rows"]} == {
+            "alice@example.test": pytest.approx(_expected_cost("alice")),
+            "carol@example.test": pytest.approx(_expected_cost("carol")),
+        }
+        assert mine["totals"]["total_cost"] == pytest.approx(_expected_cost("alice", "carol"))
+        assert "agents you own" in mine["scope_note"]
+        own = await _call(alice, "query_platform_analytics", user_ids=["alice@example.test"], period="90d")
+        assert isinstance(own, dict)
+        assert own["totals"]["total_cost"] == pytest.approx(_expected_cost("alice"))
+        # Bob owns no agent: his own usage only.
+        bobs = await _call(people["bob"], "query_platform_analytics", metric="cost", group_by="user", period="90d")
+        assert isinstance(bobs, dict)
+        assert [row["dimension"] for row in bobs["rows"]] == ["bob@example.test"]
+        assert bobs["totals"]["total_cost"] == pytest.approx(_expected_cost("bob"))
 
         assert "only name yourself" in await _call(alice, "query_platform_analytics", user_ids=["bob@example.test"])
         # Bob is not in Sales: outside the administrator scope only one's own groups can be named.
