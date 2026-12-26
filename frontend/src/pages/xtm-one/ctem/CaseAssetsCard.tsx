@@ -171,7 +171,8 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
       ? old.sources[0]
       : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
   const shortKey = shortReason(row);
-  const short = old ? t_i18n("Below the fix, {date}", { date: intl.formatDate(old.at, { dateStyle: "medium" }) }) : shortKey ? t_i18n(shortKey) : null;
+  const readAt = old ? intl.formatDate(old.at, { dateStyle: "medium" }) : null;
+  const short = readAt ?? (shortKey ? t_i18n(shortKey) : null);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
     <Tip content={<StateTipBody row={row} />}>
@@ -182,7 +183,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
         data-testid="ctem-case-asset-state"
         data-state={row.state}
         data-source={lead ?? undefined}
-        aria-label={short ? `${label}: ${short}` : label}
+        aria-label={readAt ? `${label}: ${t_i18n(STATE_REASON.oldReading, { date: readAt })}` : short ? `${label}: ${short}` : label}
         aria-haspopup="dialog"
       >
         <ToneBadge tone={ROW_STATE_TONE[row.state]} icon={lead ? <SourceLogo source={lead} /> : undefined}>
