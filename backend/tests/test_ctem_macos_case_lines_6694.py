@@ -191,6 +191,8 @@ def test_a_stored_map_with_two_names_reads_as_one_product() -> None:
     row, _out = _fold(case, findings=[_finding("27.1")])
     assert (row["version_status"], row["fixed_version"]) == ("below_fixed", "27.2.1")
     assert loop.merged_product_fixes({"mac_os": "26.7.3"}, {"macOS": "27.2.1"}) == {"mac_os": TWO_LINES}
+    assert fixed_versions.product_fixes(case.fixed_versions) == {"mac_os": TWO_LINES}
+    assert fixed_versions.product_fixes({"Windows 11": "10.0.1", "": "1"}) == {"Windows 11": ["10.0.1"]}
     # The higher fix of a line wins, a recorded fix is never lowered.
     assert loop.merged_product_fixes({"macOS": ["26.7.3", "27.2.1"]}, {"mac_os": "26.7.1"}) == {"macOS": TWO_LINES}
 

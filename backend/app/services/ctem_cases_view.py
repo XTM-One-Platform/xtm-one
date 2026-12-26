@@ -51,6 +51,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
+from app.services.ctem_fixed_version import product_fixes
 
 logger = logging.getLogger(__name__)
 
@@ -1618,6 +1619,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # Kept and marked, never discarded (#2004): the running version is to validate first.
     # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
     unverified = version_match.unverified_reason(details, case.validations)
+    # #6694: a map stored under two names of macOS is served as the one product it is.
+    fixes_of = product_fixes(getattr(case, "fixed_versions", None))
     return {
         "id": str(case.id),
         "title": case.title,
@@ -1626,13 +1629,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "fixed_version": case.fixed_version,
         # The fix of each platform when the remediation names it (#1572), else {}; a product fixed on
         # several release lines is one text of its fixes, and fixed_lines lists them (#3954).
-        "fixed_versions": {
-            str(p): ", ".join(v) if isinstance(v, list) else v
-            for p, v in dict(getattr(case, "fixed_versions", None) or {}).items()
-        },
-        "fixed_lines": {
-            str(p): list(v) for p, v in dict(getattr(case, "fixed_versions", None) or {}).items() if isinstance(v, list)
-        },
+        "fixed_versions": {p: ", ".join(v) for p, v in fixes_of.items()},
+        "fixed_lines": {p: v for p, v in fixes_of.items() if len(v) > 1},
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
