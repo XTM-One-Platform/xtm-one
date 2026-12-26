@@ -25305,7 +25305,7 @@
   "Today or earlier, that day included.": "今日以前の日。その日も含まれます。",
   "The first day whose cost counts for this person, in UTC. Example: the first of the month. A choice made after that day is replaced by this one.": "この人に費用が計上される最初の日 (UTC) です。例: 月の初日。その日より後に行われた選択は、この選択に置き換えられます。",
   "Charge this person": "この人に計上",
-  "Not applied: the person charged above carries the whole cost, with their department.": "適用されません: 上で選択された人が、その部署で費用をすべて負担します。",
+  "Not applied: the person charged for the quota and cost carries it all, with their department.": "適用されません: クォータと費用の計上先の人が、その部署ですべて負担します。",
   "Nothing matches": "一致なし",
   "About the people list": "ユーザー一覧について",
   "The department each active person counts for in LLM analytics, and what decided it. A main department you set here decides first, then the directory and the group rules. It applies to new usage.": "有効な各ユーザーが LLM 分析で計上される部署と、その決定元です。ここで設定した主な部署が最初に適用され、次にディレクトリとグループルールが適用されます。新しい利用に適用されます。",
