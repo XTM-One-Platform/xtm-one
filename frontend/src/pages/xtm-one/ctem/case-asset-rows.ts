@@ -231,9 +231,11 @@ export const STATE_REASON = {
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
   belowFix: "Runs a version below the fix",
-  oldReading: "Last read below the fix on {date}",
+  oldReading: "Last read below the fix on {date}: the device needs a new reading",
   oldReadingSeen: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
-  oldReadingGone: "Last read below the fix on {date}. {source} has not returned the device since {gone}",
+  oldReadingGone: "Last read below the fix on {date}. {source} has not returned the device since {gone}: it needs a new reading",
+  oldReadingAside:
+    "Last read below the fix on {date}. {source} has not returned the device since {gone}, only the inventory names it and no source has seen it for over {days, plural, one {# day} other {# days}}: the case does not wait for it",
   oldReadingGoneSeen: "Last read below the fix on {date}. {source} has not returned the device since {gone}, but {seenBy} saw it on {seen}: it needs a new reading",
   retestFixed: "{source} read {version}, at or above the fix",
   retestFixedAnon: "A retest read {version}, at or above the fix",
@@ -320,16 +322,18 @@ export function stateReason(
       if (silent) return { key: held?.product ? STATE_REASON.notProvenOtherSilent : STATE_REASON.notProvenSilent, values: { ...by, date: date(silent) } };
       return { key: held?.product ? STATE_REASON.notProvenOther : STATE_REASON.notProven, values: by };
     }
-    // The reading is no proof of a fix, and no longer a current exposure (#6723): the sentence gives its date.
+    // The reading is no proof of a fix, and no longer a current exposure (#6723): the sentence gives its date, and says
+    // whether the case waits for the device.
     case "old_reading": {
       const old = row.old_reading;
       if (!old) return { key: STATE_REASON.belowFix };
-      const values: Record<string, string> = { date: date(old.at) };
+      const values: Record<string, string | number> = { date: date(old.at) };
       const seen = old.seen_since;
       if (seen) Object.assign(values, { seenBy: source(seen.source), seen: date(seen.at) });
       // A record with no known source cannot be marked: its sentence keeps to the date.
       if (!old.missing_since || !old.sources[0]) return { key: seen ? STATE_REASON.oldReadingSeen : STATE_REASON.oldReading, values };
       Object.assign(values, { source: source(old.sources[0]), gone: date(old.missing_since) });
+      if (!old.holds_close) return { key: STATE_REASON.oldReadingAside, values: { ...values, days: old.stale_after_days } };
       return { key: seen ? STATE_REASON.oldReadingGoneSeen : STATE_REASON.oldReadingGone, values };
     }
     case "fixed":
@@ -397,12 +401,12 @@ export function shortReason(row: CtemCaseAssetRow): string | null {
  * (`ctem_case_asset_table._check_parts`); the counts are the server's. @i18n-keys
  */
 export const CHECK_CONDITION = {
-  checked: "{count, plural, one {a new check no longer finds the exposure on # device} other {a new check no longer finds the exposure on # devices}}",
-  tested: "{count, plural, one {a new test passes on # device} other {a new test passes on # devices}}",
+  checked: "{count, plural, one {a new check no longer finds the exposure on {shown} device} other {a new check no longer finds the exposure on {shown} devices}}",
+  tested: "{count, plural, one {a new test passes on {shown} device} other {a new test passes on {shown} devices}}",
   unnamed:
-    "{count, plural, one {a new check clears # device (the last one failed without naming which is exposed)} other {a new check clears # devices (the last one failed without naming which is exposed)}}",
-  to_check: "{count, plural, one {a check clears # device still to check} other {a check clears # devices still to check}}",
-  mitigated: "{count, plural, one {the permanent fix is proven on # device, only mitigated today} other {the permanent fix is proven on # devices, only mitigated today}}",
+    "{count, plural, one {a new check clears {shown} device (the last one failed without naming which is exposed)} other {a new check clears {shown} devices (the last one failed without naming which is exposed)}}",
+  to_check: "{count, plural, one {a check clears {shown} device still to check} other {a check clears {shown} devices still to check}}",
+  mitigated: "{count, plural, one {the permanent fix is proven on {shown} device, only mitigated today} other {the permanent fix is proven on {shown} devices, only mitigated today}}",
 } as const satisfies Record<Exclude<keyof CtemCaseAssetClosingChecks, "closed" | "unproven">, string>;
 
 /** What closes the case, counted from its rows (#6338), the counts the closing line writes. */

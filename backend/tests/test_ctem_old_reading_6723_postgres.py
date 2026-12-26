@@ -178,7 +178,8 @@ async def test_the_page_and_the_close_pass_judge_an_old_reading_alike() -> None:
             _host("quiet", "lap-quiet", 0.1, ON_FIX),
         )
         table = await _table(session, case, "ws-1")
-        assert table["closing"]["closable"] is True and table["closing"]["old_reading"] == {"holding": 0, "released": 1}
+        assert table["closing"]["closable"] is True
+        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 14}
         assert await _settle(session, case, NOW) is True and case.resolution_kind == close.RESOLUTION
 
 

@@ -67,8 +67,8 @@ def judge(
     *reading* is the row's ``version_reading`` (``{sources, synced_at}``), *contacts* every source record of the
     device. *named*: an issue or a signal of the case names it, or a validation ran on it. *live*: another record of the
     same device was seen within the threshold. The answer is ``{at, sources, missing_since, seen_since,
-    holds_close}``; ``seen_since`` is ``{source, at}`` of the newest contact on a later day than the reading, the day
-    being what the row shows.
+    holds_close, stale_after_days}``; ``seen_since`` is ``{source, at}`` of the newest contact on a later day than the
+    reading, the day being what the row shows.
     """
     at = _aware((reading or {}).get("synced_at"))
     if reading is None or at is None:
@@ -92,18 +92,29 @@ def judge(
         "missing_since": missing.isoformat() if missing else None,
         "seen_since": {"source": later[1], "at": later[0].isoformat()} if later else None,
         "holds_close": named or live or missing is None or later is not None or not silent,
+        "stale_after_days": stale_days,
     }
 
 
 def reason(old: Mapping[str, Any]) -> str:
-    """The sentence of an old reading, as the agents read it (pure)."""
+    """The sentence of an old reading, as the agents read it: its dates, and whether the case waits for it (pure)."""
     by = f" by {', '.join(old['sources'])}" if old.get("sources") else ""
     text = f"last read below the fix on {str(old['at'])[:10]}{by}"
     if old.get("missing_since"):
         text += f", which no longer returns this device since {str(old['missing_since'])[:10]}"
     if later := old.get("seen_since"):
-        text += f"; seen by {later['source']} on {str(later['at'])[:10]}, needs a new reading"
-    return text
+        return f"{text}; seen by {later['source']} on {str(later['at'])[:10]}, needs a new reading"
+    if old["holds_close"]:
+        return f"{text}; needs a new reading"
+    return f"{text}; {left_aside(old['stale_after_days'])}, the case does not wait for it"
+
+
+def left_aside(stale_days: int, *, one: bool = True) -> str:
+    """Why an old reading does not hold the close, beside its source's silence: true of no reading that holds it (pure)."""
+    it = "it" if one else "them"
+    return (
+        f"only the inventory names {it} and no source has seen {it} for over {stale_days} day{'s' * (stale_days != 1)}"
+    )
 
 
 def _uuid(value: Any) -> uuid.UUID | None:

@@ -901,6 +901,8 @@ interface CtemCaseAssetOldReading {
   seen_since: { source: string; at: string } | null;
   /** false: nothing can read the device again and no issue names it, so the case does not wait for it. */
   holds_close: boolean;
+  /** The days of silence past which a device its source no longer returns stops holding the close. */
+  stale_after_days: number;
 }
 
 /** #6338: what closes the case, from its rows. */
@@ -914,7 +916,7 @@ interface CtemCaseAssetClosing {
   /** #6721: the Fix unknown devices the fixes of those lines do not settle, the rows past the cap included. */
   fix_unknown_without_line?: number;
   /** #6723: the old readings that hold the close and the ones that do not; absent on an older API. */
-  old_reading?: { holding: number; released: number };
+  old_reading?: { holding: number; released: number; stale_after_days: number | null };
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */

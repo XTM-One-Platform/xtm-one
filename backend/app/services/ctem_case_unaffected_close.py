@@ -167,15 +167,15 @@ def member_verdict(
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
     old = row.get("old_reading") if status == "below_fixed" else None
     if old and not old["holds_close"] and not signal_version:
-        return Verdict(name, LEFT_ASIDE, f"{name}: {old_reading.reason(old)}, named by no issue; {seen_text}", asset_id)
+        return Verdict(name, LEFT_ASIDE, f"{name}: {old_reading.reason(old)}; {seen_text}", asset_id)
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
     if unread and last is not None and last[1] < limit and asset_id not in set(live):
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
     read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
-    if old:
-        read = old_reading.reason(old)
+    if old:  # judged exposed here, so the case waits for it whatever the reading alone says
+        read = old_reading.reason({**old, "holds_close": True})
     return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
 
 

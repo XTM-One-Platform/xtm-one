@@ -2025,7 +2025,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (`organization_asset_records.missing_since`, `asset-model.md`) or when it is
   past `attack_surface.stale_after_days`. The row then carries
   `old_reading`: `at`, `sources`, `missing_since`, `seen_since` (the newest source
-  that saw the device on a later day) and `holds_close`. It is never settled: it
+  that saw the device on a later day), `holds_close` and `stale_after_days`. Its
+  sentence says whether the case waits for the device. It is never settled: it
   stays in the default view, is counted apart (`state_counts.old_reading`), and a
   finding still open at a source keeps the row `exposed`. It holds the close,
   whatever its age: the stale rule never closes a case on a last reading below the
@@ -2035,8 +2036,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   marked, no source saw it on a later day, it is silent past the threshold, and no
   other record of the device is live. The close pass sets such a device aside
   (`left_aside`): it neither holds the close nor settles anything, so a case left
-  with those devices alone stays open. `closing.old_reading` serves the two counts
-  (`holding`, `released`).
+  with those devices alone stays open, and its rows then say `holds_close`
+  (`hold_when_alone`). `closing.old_reading` serves the two counts (`holding`,
+  `released`) and the threshold.
 - Per-product fix (#6338 S5): a case whose map products carry different fixes
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names

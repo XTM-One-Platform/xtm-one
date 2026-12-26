@@ -76,6 +76,16 @@ def test_the_reason_gives_the_dates() -> None:
     )
 
 
+def test_the_reason_says_whether_the_case_waits_for_the_device() -> None:
+    held, released = _judge(GONE, named=True), _judge(GONE)
+    assert held is not None and released is not None
+    mark = "last read below the fix on 2026-11-10 by intune, which no longer returns this device since 2026-12-18; "
+    assert old_reading.reason(held) == mark + "needs a new reading"
+    assert old_reading.reason(released) == (
+        mark + "only the inventory names it and no source has seen it for over 30 days, the case does not wait for it"
+    )
+
+
 # --- the case's table
 
 
@@ -93,6 +103,7 @@ def _asset(name: str, old: dict[str, Any] | None, **over: Any) -> dict[str, Any]
     }
 
 
+COUNTS = {"stale_after_days": 30}
 FIXED = {"versions": ["Windows 10.0.26200.9000"], "status": "fixed", "affected": False}
 
 
@@ -115,7 +126,7 @@ def test_the_table_counts_an_old_reading_apart_from_the_exposed() -> None:
     assert states["lap-3"][0] == "exposed" and states["ws-1"][0] == "fixed"
     assert (out["state_counts"]["exposed"], out["state_counts"]["old_reading"]) == (1, 2)
     closing = out["closing"]
-    assert closing["closable"] is False and closing["old_reading"] == {"holding": 1, "released": 1}
+    assert closing["closable"] is False and closing["old_reading"] == COUNTS | {"holding": 1, "released": 1}
     assert "1 device last read below the fix, waiting for a new reading" in closing["blockers"]
     assert [consistency.row_contradictions(r) for r in out["rows"]] == [[], [], [], []]
 
@@ -126,10 +137,19 @@ def test_the_closing_line_and_the_close_pass_agree() -> None:
     assert out["closing"]["closable"] is True
     assert out["closing"]["text"] == (
         "Every other device is fixed, not affected or accepted: the case closes at its next check. "
-        "1 device last read below the fix and no longer returned by its source does not hold the close."
+        "1 device last read below the fix does not hold the close: its source no longer returns it, "
+        "only the inventory names it and no source has seen it for over 30 days."
     )
-    alone = _fold(_asset("lap-2", gone))["closing"]
-    assert alone["closable"] is False and alone["old_reading"] == {"holding": 1, "released": 0}
+    # Alone, they settle nothing: the rows say what the closing line says.
+    alone = _fold(_asset("lap-2", gone), _asset("lap-4", gone))
+    assert alone["closing"]["closable"] is False
+    assert alone["closing"]["old_reading"] == COUNTS | {"holding": 2, "released": 0}
+    assert all(r["old_reading"]["holds_close"] for r in alone["rows"])
+    assert all(r["state_reason"].endswith("; needs a new reading") for r in alone["rows"])
+    # Beside a device the case waits for, the one set aside stays aside.
+    beside = _fold(_asset("lap-1", _judge(GONE, named=True)), _asset("lap-2", gone))
+    assert beside["closing"]["old_reading"] == COUNTS | {"holding": 1, "released": 1}
+    assert {r["name"]: r["old_reading"]["holds_close"] for r in beside["rows"]} == {"lap-1": True, "lap-2": False}
     aside = close.Verdict("lap-2", close.LEFT_ASIDE, "")
     assert close.settles([aside]) is False
     assert close.settles([aside, close.Verdict("ws-1", close.NOT_AFFECTED, "")]) is True
@@ -165,7 +185,8 @@ def test_a_last_reading_below_the_fix_is_never_closed_by_the_stale_rule() -> Non
     assert _verdict(_judge(Contact("intune", _at(40)))).verdict == close.EXPOSED
     assert _verdict(_judge(GONE)).verdict == close.LEFT_ASIDE
     assert _verdict(_judge(GONE), open_at_source="defender").verdict == close.EXPOSED
-    assert _verdict(_judge(GONE), signal_version="10.0.26200.7000").verdict == close.EXPOSED
+    signalled = _verdict(_judge(GONE), signal_version="10.0.26200.7000")
+    assert signalled.verdict == close.EXPOSED and "needs a new reading" in signalled.line
 
 
 # --- the mark

@@ -737,17 +737,26 @@ def _check_parts(counts: Mapping[str, int]) -> list[str]:
     return parts
 
 
-def old_reading_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
-    """The ``old_reading`` rows that hold the close and the ones that do not (#6723, pure).
+def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
+    """Make the old readings hold the close when the case has nothing else (#6723).
 
-    A case left with nothing else to settle it is not closed on them (``ctem_case_unaffected_close.settles``): they hold.
+    A device set aside settles nothing (``ctem_case_unaffected_close.settles``): a case left with those alone stays
+    open, so each of its rows says it needs a new reading, as the closing line does.
     """
     rows = list(rows)
+    if any(r["state"] != "old_reading" or r["old_reading"]["holds_close"] for r in rows):
+        return
+    for row in rows:
+        row["old_reading"] = {**row["old_reading"], "holds_close": True}
+        row["state_reason"] = old_reading.reason(row["old_reading"])
+
+
+def old_reading_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int | None]:
+    """The ``old_reading`` rows that hold the close and the ones that do not, with the staleness threshold (#6723, pure)."""
     old = [r.get("old_reading") or {} for r in rows if r["state"] == "old_reading"]
     holding = sum(1 for o in old if o.get("holds_close", True))
-    if len(old) == len(rows):
-        holding = len(old)
-    return {"holding": holding, "released": len(old) - holding}
+    days = next((o["stale_after_days"] for o in old if "stale_after_days" in o), None)
+    return {"holding": holding, "released": len(old) - holding, "stale_after_days": days}
 
 
 def closing(
@@ -888,11 +897,13 @@ def closing(
     else:
         lead = "No device left to fix" if checks is None else "No device is proven exposed"
         text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
-    if old["released"] and not (checks or {}).get("closed"):
+    silence = old["stale_after_days"]
+    if old["released"] and silence is not None and not (checks or {}).get("closed"):
         one = old["released"] == 1
         text += (
-            f" {_devices(old['released'])} last read below the fix and no longer returned by "
-            f"{'its' if one else 'their'} source {'does' if one else 'do'} not hold the close."
+            f" {_devices(old['released'])} last read below the fix {'does' if one else 'do'} not hold the close: "
+            f"{'its' if one else 'their'} source no longer returns {'it' if one else 'them'}, "
+            f"{old_reading.left_aside(silence, one=one)}."
         )
     decision = None
     if counts["fix_unknown"]:
@@ -1448,6 +1459,7 @@ def fold(
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
             row["version_status"] = "not_comparable"
+    hold_when_alone(rows.values())
 
     ordered = sorted(
         rows.values(),
