@@ -1464,15 +1464,17 @@ def known_fix(case: Any) -> str | None:
     return None
 
 
-async def _accepted_assets_of(db: AsyncSession, case: Any, names: Iterable[str]) -> list[str]:
+async def _accepted_assets_of(
+    db: AsyncSession, case: Any, names: Iterable[str], assets: Mapping[str, str] | None = None
+) -> list[str]:
     """The devices a person accepted as a risk for this case's CVE (#6338, #6703), by name.
 
     A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
-    named. *names* are the devices the table lists.
+    named. *names* are the devices the table lists, *assets* the inventory asset of those the case settled.
     """
     from app.services.ctem_accepted_device import accepted_names
 
-    return await accepted_names(db, case, names, now=datetime.now(UTC))
+    return await accepted_names(db, case, names, now=datetime.now(UTC), assets=assets)
 
 
 #: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
@@ -1565,9 +1567,10 @@ async def read(
         findings_unread = True
     try:
         async with db.begin_nested():
-            listed = [a.get("name") for a in (affected or {}).get("assets") or [] if isinstance(a, Mapping)]
-            listed += [f.get("asset_name") for f in findings]
-            accepted = await _accepted_assets_of(db, case, [n for n in listed if isinstance(n, str)])
+            members = [a for a in (affected or {}).get("assets") or [] if isinstance(a, Mapping)]
+            listed = [a.get("name") for a in members] + [f.get("asset_name") for f in findings]
+            settled = {str(a["name"]): str(a["asset_id"]) for a in members if a.get("name") and a.get("asset_id")}
+            accepted = await _accepted_assets_of(db, case, [n for n in listed if isinstance(n, str)], settled)
     except Exception:  # an unread acceptance never hides a row: it shows its own state
         logger.info("CTEM case asset table: accepted devices unread for case %s", getattr(case, "id", None))
     if _names_a_reference(findings, accepted):

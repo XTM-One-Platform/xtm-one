@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -44,6 +44,8 @@ __all__ = ["_alone"]
 pytestmark = pytest.mark.integration
 
 HOST = "macbook-pro"
+#: Two device ids as Defender writes them.
+DEVICE, OTHER_DEVICE = "a1" * 20, "b2" * 20
 
 
 class World:
@@ -291,6 +293,45 @@ async def test_a_renamed_device_is_its_own_record_even_when_its_name_is_unique(w
     assert page["asset_count"] == page["owner_basis"]["affected"] == page["owner_basis"]["assets"] == 1
     case = await world.session.get(CtemCase, world.case_id)
     assert case.owner_user_id == world.admin, "never the owner of the other asset of that name"
+
+
+async def _accept(world: World, device: str, host: str) -> None:
+    """Another case on the same flaw, accepted as a risk, whose one signal is about *device*."""
+    case = _case(world.org, world.admin, f"Patch {CVE} on 1 device")
+    case.state, case.state_since = "accepted_risk", NOW
+    case.accepted_until, case.accepted_reason = datetime.now(UTC) + timedelta(days=90), "compensating control"
+    case.keys = world.case.keys = [f"patch:vulnerability/{CVE.lower()}"]
+    world.session.add(case)
+    await world.session.flush()
+    signal = await world.signal(device, host)
+    signal.evidence = {**signal.evidence, "event": "defender_device_vulnerability"}
+    signal.case_id, signal.state = case.id, "case_opened"
+    await world.session.commit()
+
+
+async def test_a_risk_accepted_on_one_device_of_a_shared_name_is_its_row_alone(world: World) -> None:
+    """#6703 lists the accepted devices by name: the row's own asset says which of the two it is."""
+    first, second = await world.asset(HOST, DEVICE), await world.asset(HOST, OTHER_DEVICE)
+    await _accept(world, DEVICE, HOST)
+    for device in (DEVICE, OTHER_DEVICE):
+        await world.finding(device)
+        await world.join(device)
+    rows = _rows(await world.page())
+    assert {a: r["state"] for a, r in rows.items()} == {first: "accepted", second: "exposed"}
+
+
+@pytest.mark.parametrize(("device", "state"), [(DEVICE, "accepted"), (OTHER_DEVICE, "exposed")])
+async def test_a_risk_accepted_on_a_renamed_device_is_not_that_of_its_namesake(
+    world: World, device: str, state: str
+) -> None:
+    """``new-name`` is the case's name for the asset ``old-name``, and the inventory's for another one."""
+    held = await world.asset("old-name", DEVICE)
+    await world.asset("new-name", OTHER_DEVICE)
+    await _accept(world, device, "new-name")
+    await world.finding(DEVICE, "new-name")
+    await world.join(DEVICE, "new-name")
+    rows = _rows(await world.page())
+    assert {a: r["state"] for a, r in rows.items()} == {held: state}
 
 
 async def test_a_device_the_inventory_does_not_hold_is_never_guessed(world: World) -> None:
