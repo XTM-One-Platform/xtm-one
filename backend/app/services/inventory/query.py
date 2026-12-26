@@ -718,17 +718,29 @@ async def _software_named(
     return [
         (sid, str(name or ""))
         for sid, name, row_vendor, product_key, name_key, row_ecosystem, row_purl in rows
-        if (name_key == key or _product_named(key, folded, publisher_key(row_vendor), str(product_key or "")))
+        if (
+            name_key == key
+            or _product_named(
+                key,
+                folded,
+                publisher_key(row_vendor),
+                str(product_key or ""),
+                package=bool(ecosystem or row_ecosystem or row_purl),
+            )
+        )
         and (packages or not _language_package(row_ecosystem, row_purl))
     ]
 
 
-def _product_named(key: str, folded: str, vendor_key: str, product_key: str) -> bool:
-    """Whether a stored product is the name asked: as stored (#2748), or both in search form (#5408)."""
-    if product_key == key or keys_match(key, vendor_key, product_key):
+def _product_named(key: str, folded: str, vendor_key: str, product_key: str, *, package: bool) -> bool:
+    """Whether a stored product is the name asked: as stored (#2748), or both in search form (#5408).
+
+    #6720: the name of a *package* is never compared without its separators.
+    """
+    if product_key == key or keys_match(key, vendor_key, product_key, package=package):
         return True
     search_key = software_store.search_key
-    return bool(folded) and keys_match(folded, search_key(vendor_key), search_key(product_key))
+    return bool(folded) and keys_match(folded, search_key(vendor_key), search_key(product_key), package=package)
 
 
 async def _similar_products(

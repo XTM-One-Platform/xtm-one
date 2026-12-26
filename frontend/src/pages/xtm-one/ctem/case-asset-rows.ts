@@ -228,6 +228,10 @@ export const STATE_REASON = {
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
   belowFix: "Runs a version below the fix",
+  copyBelowFix: "Also has {copy}, below the fix",
+  copyBelowFixIn: "Also has {copy} (in {place}), below the fix",
+  copyNoFix: "Also has {copy}, no fix known for its release line",
+  copyNoFixIn: "Also has {copy} (in {place}), no fix known for its release line",
   retestFixed: "{source} read {version}, at or above the fix",
   retestFixedAnon: "A retest read {version}, at or above the fix",
   atFix: "Runs a version at or above the fix",
@@ -276,6 +280,11 @@ function checkReason(check: CtemCaseAssetCheck): string {
   }
 }
 
+/** The sentence naming the older copy that keeps a device open beside a fixed one, and where it is (#6720). */
+function copyReason(copy: { name: string; where: string | null }, plain: string, placed: string): StateReason {
+  return copy.where ? { key: placed, values: { copy: copy.name, place: copy.where } } : { key: plain, values: { copy: copy.name } };
+}
+
 /**
  * Why a row is in its state (#6338), from the row's own data: the source that reports it, the retest that read it, or
  * the reading against the fix. `source` names a provider as the page does; `date` and `list` write in its language.
@@ -302,6 +311,7 @@ export function stateReason(
         return retestBy
           ? { key: STATE_REASON.retestBelow, values: { source: retestBy, version: retest.version } }
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
+      if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
       return { key: STATE_REASON.belowFix };
     case "not_proven": {
@@ -325,6 +335,7 @@ export function stateReason(
     case "not_affected":
       return { key: STATE_REASON.notAffected };
     case "fix_unknown": {
+      if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
       return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
