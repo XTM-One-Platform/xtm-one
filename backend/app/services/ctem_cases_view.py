@@ -287,6 +287,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["scope_kinds"] = list(issue.scope_kinds)
     out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
     out["asset_aliases"] = [[name, list(aliases)] for name, aliases in issue.asset_aliases]
+    out["asset_ids"] = [list(pair) for pair in issue.asset_ids]
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -303,6 +304,11 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["asset_aliases"] = tuple(
         (str(pair[0]), tuple(str(a) for a in pair[1] or ()))
         for pair in data.get("asset_aliases") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
+    data["asset_ids"] = tuple(
+        (str(pair[0]), str(pair[1]))
+        for pair in data.get("asset_ids") or ()
         if isinstance(pair, list | tuple) and len(pair) == 2
     )
     seen = data.get("first_seen_at")
@@ -1381,6 +1387,8 @@ def _visible_issue(
             # #4295: the other names of each inventory asset, folded to its one row.
             if issue.asset_aliases:
                 out["asset_aliases"] = _aliases_json(issue)
+            if issue.asset_ids:
+                out["asset_ids"] = dict(issue.asset_ids)
             # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
             if issue.assets_not_in_inventory:
                 out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
@@ -1415,6 +1423,7 @@ def _visible_issue(
         "assets": list(issue.assets),
         # #4295: the other names of each inventory asset, folded to its one row.
         **({"asset_aliases": _aliases_json(issue)} if issue.asset_aliases else {}),
+        **({"asset_ids": dict(issue.asset_ids)} if issue.asset_ids else {}),
         "primary_assets": list(issue.primary_assets),
         # #2396: each primary asset with its link basis, proven (manual or OpenCRQ link) or inferred.
         "primary_asset_links": primary_asset_links(issue),

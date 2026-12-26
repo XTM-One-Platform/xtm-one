@@ -47,15 +47,18 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_signal_devices import SignalNames
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,8 @@ class Verdict:
     #: Whether the inventory reads every product of the case on the fix, and since when at the latest.
     on_fix: bool = False
     read_at: datetime | None = None
+    #: The other names the case gives it (#6688).
+    aliases: tuple[str, ...] = ()
 
 
 def _aware(value: Any) -> datetime | None:
@@ -167,7 +172,7 @@ def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[
     if not pending:
         return []
     still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
-    weighed = {asset_key(v.name) for v in verdicts}
+    weighed = {asset_key(n) for v in verdicts for n in (v.name, *v.aliases)}
     return [h for h in decision_hosts(still_open) if asset_key(h) not in weighed]
 
 
@@ -230,8 +235,9 @@ async def _read_times(db: AsyncSession, case: Any, verdicts: list[Verdict]) -> d
         builds = {str(asset_id): at for asset_id, seen in found.all() if (at := _aware(seen)) is not None}
     unseen = await software_read_at(db, case.organization_id, [v.asset_id for v in settled if not v.on_fix])
     return {
-        asset_key(v.name): (v.read_at or builds.get(v.asset_id)) if v.on_fix else unseen.get(v.asset_id)
+        asset_key(name): (v.read_at or builds.get(v.asset_id)) if v.on_fix else unseen.get(v.asset_id)
         for v in settled
+        for name in (*v.aliases, v.name)
     }
 
 
@@ -346,16 +352,21 @@ async def _live_assets(
     return {str(s.asset_id) for s in sources if staleness.live_twin(s, live, since) is not None}
 
 
-async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> list[dict[str, Any]]:
-    """The affected-asset rows of a patch case as its page reads them, from its open signals (#4331 path)."""
+async def read_case_rows(
+    db: AsyncSession, case: Any, signals: list[Any], named: SignalNames | None = None
+) -> list[dict[str, Any]]:
+    """The affected-asset rows of a patch case as its page reads them, from its open signals (#4331 path).
+
+    #6688: *named* are the names of the signals, a device its source names by id under its own name.
+    """
     from app.services import ctem_case_assets as case_assets
     from app.services import ctem_case_versions as versions
-    from app.services.ctem_case_owner import case_signal_asset_names
 
-    names = list(dict.fromkeys(n for s in signals for n in case_signal_asset_names(s)))
-    if not names:
+    named = named or await _names_of(db, case, signals)
+    issues = named.issues()
+    if not issues:
         return []
-    answer = await versions.assets_for_case(db, case, [{"assets": names, "open": True}])
+    answer = await versions.assets_for_case(db, case, issues)
     rows = answer.get("assets") or []
     await case_assets.resolve_named_rows(
         db,
@@ -366,21 +377,36 @@ async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> lis
     )
     case_assets.mark_inventory_rows(rows)
     # #6264: a member whose own signal reports a running version is never set apart.
-    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals))
+    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
     if int(answer.get("more_assets") or 0):
         # Rows past the cap are not read: one of them could be exposed.
         return [*answer["assets"], {"name": "more assets than read", "in_inventory": False}]
     return list(answer.get("assets") or [])
 
 
-def _signal_sightings(signals: list[Any]) -> dict[str, tuple[str, datetime | None, str]]:
+async def _names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNames:
+    """The names of the case's *signals* (#6688); raises when a device cannot be told: nothing closes on a guess."""
+    from app.services.ctem_case_signal_devices import signal_names
+
+    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True)
+
+
+def _given(signal: Any, named: SignalNames | None) -> Iterable[str]:
+    """The names *signal* gives its case, as *named* when the devices were read."""
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    return case_signal_asset_names(signal) if named is None else named.of(signal)
+
+
+def _signal_sightings(
+    signals: list[Any], named: SignalNames | None = None
+) -> dict[str, tuple[str, datetime | None, str]]:
     """Per asset key, the newest sighting the case's own signals give it (#6143, pure).
 
     ``(provider, newest observed_at / last_seen_at, running version)``: a signal that names a device
     proves its source saw that device then, whatever the inventory sync last wrote.
     """
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
     from app.services.ctem_cases_source import signal_running_version
 
     out: dict[str, tuple[str, datetime | None, str]] = {}
@@ -393,7 +419,7 @@ def _signal_sightings(signals: list[Any]) -> dict[str, tuple[str, datetime | Non
         at = max(stamps) if stamps else None
         version = signal_running_version(getattr(signal, "evidence", None)) or ""
         provider = str(getattr(signal, "source_provider", "") or "")
-        for name in case_signal_asset_names(signal):
+        for name in _given(signal, named):
             key = asset_key(name)
             best = out.get(key)
             if best is None:
@@ -429,7 +455,7 @@ def fold_sightings(
 
 
 async def _open_at_source(
-    db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = ()
+    db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = (), named: SignalNames | None = None
 ) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]]]:
     """#6302: per asset key, the source whose finding behind a case signal is still open there.
 
@@ -442,7 +468,6 @@ async def _open_at_source(
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
 
@@ -462,7 +487,7 @@ async def _open_at_source(
     for row, now in zip(rows, await current_findings(db, organization_id, rows, products), strict=True):
         provider = str(row.source_provider or "")
         for signal in by_pair.get((provider.lower(), str(row.external_id)), ()):
-            for name in map(asset_key, case_signal_asset_names(signal)):
+            for name in map(asset_key, _given(signal, named)):
                 if now.open:
                     out.setdefault(name, provider)
                 if now.judgement is None or not now.judgement.settled:
@@ -484,13 +509,12 @@ def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) 
     ]
 
 
-def _signal_of_name(signals: list[Any]) -> dict[str, str]:
+def _signal_of_name(signals: list[Any], named: SignalNames | None = None) -> dict[str, str]:
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
 
     out: dict[str, str] = {}
     for signal in signals:
-        for name in case_signal_asset_names(signal):
+        for name in _given(signal, named):
             out.setdefault(asset_key(name), str(signal.id))
     return out
 
@@ -502,25 +526,29 @@ async def decide_case(
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import patch_products
 
-    rows = await read_case_rows(db, case, signals)
+    named = await _names_of(db, case, signals)
+    rows = await read_case_rows(db, case, signals, named)
     ids = [str(r["asset_id"]) for r in rows if r.get("asset_id")]
     seen = await _last_seen(db, ids)
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
-    rows = fold_sightings(rows, seen, _signal_sightings(signals))
-    open_at, settled = await _open_at_source(db, getattr(case, "organization_id", None), signals, patch_products(case))
+    rows = fold_sightings(rows, seen, _signal_sightings(signals, named))
+    open_at, settled = await _open_at_source(
+        db, getattr(case, "organization_id", None), signals, patch_products(case), named
+    )
     rows = fold_open_at_source(rows, open_at)
     rows = [{**r, "settled_by_current": settled.get(asset_key(r.get("name")))} for r in rows]
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()
-    by_name = _signal_of_name(signals)
-    return [
+    by_name = _signal_of_name(signals, named)
+    verdicts = [
         member_verdict(
             r, now=now, stale_days=stale_days, seen=seen, live=live, signal_id=by_name.get(asset_key(r.get("name")), "")
         )
         for r in rows
     ]
+    return [replace(v, aliases=tuple(r.get("aliases") or ())) for v, r in zip(verdicts, rows, strict=True)]
 
 
 async def _stale_days(db: AsyncSession, organization_id: uuid.UUID, cache: dict[uuid.UUID, int]) -> int:

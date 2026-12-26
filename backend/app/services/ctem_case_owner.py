@@ -633,6 +633,7 @@ async def route_case(
     decider: tuple[Any, ...] | None = None,
     default: str | None = None,
     reads: OwnerReads | None = None,
+    pinned: Mapping[str, str] | None = None,
 ) -> Route:
     """The route of a case over its affected asset *names* (#5148): the majority owner, the default, the decider.
 
@@ -642,7 +643,8 @@ async def route_case(
     owner. One savepoint for the inventory reads: a failed read routes on the default and the decider
     only. *decider* is the decider already read by the caller (one read per sweep), *default* the
     default case owner text the caller read (:func:`default_owner`); ``None`` reads the environment
-    seed alone. *reads* are the organization's reads the cases of one pass share (#6596).
+    seed alone. *reads* are the organization's reads the cases of one pass share (#6596). *pinned* are the
+    names a device id decided, each with its one inventory asset (``ctem_case_signal_devices``, #6688).
     """
     from app.services.inventory.asset_owners import effective_owners
 
@@ -653,11 +655,15 @@ async def route_case(
         async with db.begin_nested():
             if organization_id is not None and names:
                 # One name is one host: nothing to join, no identifier lookup.
-                found = await host_candidates(db, organization_id, names) if len(set(names)) > 1 else {}
+                known = {n: (pinned[n],) for n in names if pinned and n in pinned}
+                asked = [n for n in names if n not in known]
+                found = await host_candidates(db, organization_id, asked) if asked and len(set(names)) > 1 else {}
+                found = {**found, **known}
                 also = [uuid.UUID(a) for a in dict.fromkeys(a for ids in found.values() for a in ids)]
                 shared: dict[str, Any] = {} if reads is None else {"reads": reads}
                 extra: dict[str, Any] = {**shared, "also": also} if also else shared
                 assets, rank, exclude, by_name = await _case_assets(db, organization_id, names, **extra)
+                by_name = {n: ids for n, ids in by_name.items() if n not in known}
                 owners = (
                     await effective_owners(db, organization_id, assets, exclude=exclude, **shared) if assets else {}
                 )
@@ -697,10 +703,14 @@ async def _default_route(db: AsyncSession, default: str) -> Route:
 
 async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> Route:
     """The :class:`Route` of a case opened from *signal* (#2560, its team #2577, references #5148)."""
-    names = await case_asset_names(db, signal, case)
+    from app.services.ctem_case_signal_devices import signal_names
+
     org = getattr(signal, "organization_id", None)
+    named = await signal_names(db, org, [signal]) if signal is not None else None
+    extra: dict[str, Any] = {"pinned": named.asset_ids} if named is not None and named.asset_ids else {}
+    names = named.every() if named is not None and extra else await case_asset_names(db, signal, case)
     default = await default_owner(db, org)
-    return await route_case(db, org, names, default=default)
+    return await route_case(db, org, names, default=default, **extra)
 
 
 def _team_rows(rows: Iterable[tuple[Any, Any, Any]]) -> dict[Any, Team]:
@@ -1212,11 +1222,11 @@ async def route_open_cases(
             still = still.with_for_update(skip_locked=True, key_share=True).execution_options(populate_existing=True)
             if (await db.execute(still)).scalar_one_or_none() is None:
                 continue
-        names = await _routing_names(db, case, await _asset_signals(db, case.id))
+        names, pinned = await _routing_names(db, case, await _asset_signals(db, case.id))
         org = case.organization_id
         if org not in defaults_by_org:
             defaults_by_org[org] = await default_owner(db, org)
-        route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org], reads=reads)
+        route = await route_case(db, org, names, decider=decider, default=defaults_by_org[org], reads=reads, **pinned)
         mark = marks.get(org)
         if getattr(case, "remediation_kind", None) == "patch":
             # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
@@ -1251,19 +1261,34 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
     from app.models.ctem_signal import CtemSignal as S
     from app.services.ctem_object_references import reference_evidence
 
-    query = select(S.subject_kind, S.subject_ref, S.decision, reference_evidence()).where(S.case_id == case_id)
+    query = select(
+        S.id,
+        S.source_provider,
+        S.source_external_id,
+        S.subject_kind,
+        S.subject_ref,
+        S.decision,
+        reference_evidence(),
+        # #6688: what names the device by the id its source gives it.
+        S.evidence["device_id"].label("device_id"),
+        S.evidence["assets"].label("device_assets"),
+    ).where(S.case_id == case_id)
     return (await db.execute(query.order_by(S.created_at.asc(), S.id.asc()))).all()
 
 
-async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) -> list[str]:
-    """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114)."""
-    names: list[str] = []
-    for signal in signals:
-        # #5145: the assets the case page shows, the gate decision's matched hosts included.
-        names += case_signal_asset_names(signal)
+async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) -> tuple[list[str], dict[str, Any]]:
+    """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114), and ``pinned``.
+
+    The names are those of the case page: a device its source names by id has a name of its own (#6688).
+    """
+    from app.services.ctem_case_signal_devices import signal_names
+
+    # #5145: the assets the case page shows, the gate decision's matched hosts included.
+    named = await signal_names(db, getattr(case, "organization_id", None), signals)
+    names = named.every()
     if not names:  # #5114: the signals' own assets first, the product's installs only without them
         names += await case_asset_names(db, None, case)
-    return list(dict.fromkeys(names))
+    return names, {"pinned": named.asset_ids} if named.asset_ids else {}
 
 
 async def newest_owner_event(db: AsyncSession, case_id: Any) -> Any:
@@ -1294,9 +1319,9 @@ async def merged_owner_event(db: AsyncSession, case: Any, kept: Any, *, now: Any
 
     current = owner_value(getattr(case, "owner_user_id", None), getattr(case, "owner_group_id", None))
     if kept is None or getattr(kept, "actor", None) == actor:
-        names = await _routing_names(db, case, await _asset_signals(db, case.id))
+        names, pinned = await _routing_names(db, case, await _asset_signals(db, case.id))
         org = getattr(case, "organization_id", None)
-        route = await route_case(db, org, names, default=await default_owner(db, org))
+        route = await route_case(db, org, names, default=await default_owner(db, org), **pinned)
         if (
             (kept is None or not route.fallback)
             and not route.empty

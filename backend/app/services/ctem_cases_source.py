@@ -3237,6 +3237,7 @@ async def _signal_members(
         db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
     )
     from app.services.ctem_case_devices import listed_assets
+    from app.services.ctem_case_signal_devices import device_of
     from app.services.ctem_primary_assets import (
         decision_primary_assets,
         decision_scope_kinds,
@@ -3268,6 +3269,8 @@ async def _signal_members(
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
             assets=listed_assets(s.subject_kind, s.subject_ref, s.decision, s.evidence),
+            # #6688: the device its source names by id, which decides over a name two devices may share.
+            device_id=device_of(s),
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
@@ -3297,6 +3300,7 @@ _SIGNAL_MEMBER_COLUMNS = (
     "id",
     "trigger_path",
     "source_provider",
+    "source_external_id",
     "subject_kind",
     "subject_ref",
     "subject_label",
