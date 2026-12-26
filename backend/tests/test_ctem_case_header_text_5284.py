@@ -185,7 +185,9 @@ async def test_rewrite_writes_each_field_with_its_audit(monkeypatch: pytest.Monk
     )
     assert out["changed"] == ["product_label", "threat_package_name", "evidence_read", "next_check_action"]
     assert case.product_label == "Classic Outlook NTLM hash leak"
-    assert timer.payload["action"] == "Re-read the Office build of 4 laptops in Defender"
+    # #6700: the person's sentence is written, the step the agent carries out stays.
+    assert timer.payload["waiting_for"] == "Re-read the Office build of 4 laptops in Defender"
+    assert timer.payload["action"] == "collect the task result and record it"
     notes = [r for r in db.added if r.kind == "note"]
     assert len(notes) == 4 and all(n.reason.startswith(header.REWRITE_NOTE) for n in notes)
     package = [r for r in db.added if r.kind == "threat_package"]
