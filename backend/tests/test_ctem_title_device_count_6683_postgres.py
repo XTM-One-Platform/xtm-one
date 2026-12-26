@@ -20,6 +20,7 @@ from sqlalchemy import select
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.models.organization_asset import OrganizationAssetSource
 from app.models.user import User
 from app.services import ctem_case_loop, ctem_cases_source
 from app.services import ctem_case_title_count as title_count
@@ -31,7 +32,6 @@ from app.services.inventory import asset_store
 from app.tools.base import ToolCall
 from tests.test_ctem_case_host_join_6596_postgres import _alone  # noqa: F401 - a fixture
 from tests.test_ctem_coverage_title_devices_6682_postgres import (
-    EDR,
     MERGED_AWAY,
     NOW,
     SERVER,
@@ -127,10 +127,8 @@ async def test_two_names_that_become_one_asset_lower_the_count_with_no_new_signa
         await world.join("the-old-name")
         assert await _sweep(world) == 0
         async with world.sessions() as session:
-            from app.models.organization_asset import OrganizationAsset
-
-            asset = (await session.execute(select(OrganizationAsset))).scalar_one()
-            asset.aliases = [*(asset.aliases or []), "the-old-name"]
+            source = (await session.execute(select(OrganizationAssetSource))).scalar_one()
+            source.identifiers = {"hostname": ["srv-1.corp.example", "the-old-name"]}
             await session.commit()
         ctem_cases_source._identifier_memo.clear()
         assert await _sweep(world) == 1
@@ -273,7 +271,7 @@ async def test_a_title_that_counts_more_devices_than_its_case_is_refused() -> No
         answer = await _update(world, "Check X on 19 Windows laptops using Y")
         assert answer.startswith("Refused: the title counts 19 devices and the case holds 1 (srv"), answer
         assert await _title(world) == "Check X"
-        assert await _card(world) == "Remediation decision: Opened"
+        assert await _card(world) == "Remediation decision: Check X"
         assert len(await world.events("title")) == 1
 
 
@@ -293,6 +291,12 @@ async def test_a_smaller_count_is_accepted_and_the_writer_is_told_what_the_case_
 
 async def test_a_case_that_lists_no_device_keeps_any_title() -> None:
     async with _open("Harden Y on 3 devices") as world:
+        threat = await world.join("a threat")
+        async with world.sessions() as session:
+            row = await session.get(CtemSignal, uuid.UUID(threat))
+            assert row is not None
+            row.subject_kind = "threat"
+            await session.commit()
         assert await _sweep(world) == 0
         held = json.loads(await _update(world, "Harden Y on 11 laptops"))["updated"]["case_devices"]
         assert held == {"count": 0, "note": "The case lists no device."}

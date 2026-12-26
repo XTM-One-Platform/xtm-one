@@ -904,19 +904,6 @@ async def host_candidates(
     return {name: tuple(asset_id for asset_id, _label in hits) for name, hits in found.items()}
 
 
-async def case_hosts(db: AsyncSession, organization_id: uuid.UUID | None, names: Sequence[str]) -> list[str]:
-    """One name per distinct host of the affected *names* (#5924), for a title's device count and name.
-
-    The hosts of :func:`affected_hosts`, each named as first given. The names as given when the inventory
-    cannot be read.
-    """
-    listed = list(dict.fromkeys(n for n in names if n))
-    if organization_id is None or len(listed) < 2:
-        return listed
-    hosts = affected_hosts(listed, await host_candidates(db, organization_id, listed))
-    return [host.names[0] for host in hosts.hosts]
-
-
 def host_assets(hosts: AffectedHosts, by_name: AssetsByName, assets: Iterable[uuid.UUID]) -> list[HostAssets]:
     """Each host's :data:`HostAssets` among the case's *assets*, the records of its names included (pure, #6596)."""
     ids = {str(a): a for a in assets}

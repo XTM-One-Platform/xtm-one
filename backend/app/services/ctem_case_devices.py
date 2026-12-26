@@ -117,11 +117,10 @@ class CaseDevices:
         return self.read and self.members_read
 
     def names(self, *, open_only: bool = False) -> list[str]:
-        """One name per device of the case, in the order of its members."""
+        """One name per device of the case, sorted; the same spelling at each read."""
         found: dict[str, str] = {}
-        for issue in self._issues(open_only=open_only):
-            for name in issue.assets:
-                found.setdefault(ctem_case_assets.asset_key(name), name)
+        for name in sorted({name for issue in self._issues(open_only=open_only) for name in issue.assets}):
+            found.setdefault(ctem_case_assets.asset_key(name), name)
         found.pop("", None)
         return list(found.values())
 

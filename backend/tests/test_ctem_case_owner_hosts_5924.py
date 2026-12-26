@@ -56,6 +56,12 @@ def _reads(
     _no_decider(monkeypatch)
 
 
+async def _hosts(session: Any, names: list[str]) -> list[str]:
+    """One name per distinct host of *names*, as the owner ratio counts them."""
+    found = await owner_of.host_candidates(cast("Any", session), uuid.uuid4(), names)
+    return [host.names[0] for host in owner_of.affected_hosts(names, found).hosts]
+
+
 @pytest.mark.asyncio
 async def test_one_host_under_its_name_and_its_fqdn_is_one_device_and_one_of_one(
     monkeypatch: pytest.MonkeyPatch,
@@ -71,7 +77,7 @@ async def test_one_host_under_its_name_and_its_fqdn_is_one_device_and_one_of_one
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names)
     assert route.owner == IT
     assert route.reason == "asset group: All endpoints (1 of 1 affected assets)"
-    hosts = await owner_of.case_hosts(cast("Any", Session()), uuid.uuid4(), names)
+    hosts = await _hosts(Session(), names)
     assert hosts == ["host-a"]
     assert titles.patch_case_title([CVE_A], hosts) == f"Patch {CVE_A} on host-a"
     # An existing case titled over the two names is re-stated.
@@ -108,7 +114,7 @@ async def test_two_spellings_reconciled_to_one_asset_are_one_host(monkeypatch: p
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names)
     assert route.reason == "asset owner (1 of 1 affected assets)"
     assert "unreconciled" not in json.loads(route.evidence())["basis"]
-    assert await owner_of.case_hosts(cast("Any", Session()), uuid.uuid4(), names) == ["name-with-hyphens"]
+    assert await _hosts(Session(), names) == ["name-with-hyphens"]
     # The case read's asset_count folds the two names to the one inventory asset (#4295).
     folded, aliases = case_assets.fold_names(names, {n: (str(device), "Name-With-Hyphens") for n in names})
     assert folded == ["Name-With-Hyphens"] and aliases == {"Name-With-Hyphens": ["name with spaces"]}
@@ -118,7 +124,7 @@ async def test_two_spellings_reconciled_to_one_asset_are_one_host(monkeypatch: p
 async def test_names_no_inventory_asset_answers_keep_one_device_each(monkeypatch: pytest.MonkeyPatch) -> None:
     _reads(monkeypatch, {})
     names = ["web-01", "web-02"]
-    assert await owner_of.case_hosts(cast("Any", Session()), uuid.uuid4(), names) == names
+    assert await _hosts(Session(), names) == names
     assert titles.patch_case_title([CVE_A], names) == f"Patch {CVE_A} on 2 devices"
     assert owner_of.affected_hosts(names, {}).count == 2
     # Nobody owns them: the routing falls back as before.
@@ -165,7 +171,7 @@ def test_the_numerator_never_exceeds_the_denominator() -> None:
 @pytest.mark.asyncio
 async def test_an_unreadable_inventory_keeps_the_names_as_given() -> None:
     names = ["web-01", "web-02"]
-    assert await owner_of.case_hosts(cast("Any", Session(fail=True)), uuid.uuid4(), names) == names
+    assert await _hosts(Session(fail=True), names) == names
 
 
 def test_a_one_device_rule_title_is_kept() -> None:

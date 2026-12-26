@@ -1281,7 +1281,7 @@ async def _title_devices(
     if not names:
         return {"count": 0, "note": "The case lists no device."}, None
     seen = {asset_key(name) for issue in rendered.get("issues") or [] for name in issue.get("assets") or []}
-    first = sorted(name for name in names if asset_key(name) in seen)[:_TITLE_DEVICES_NAMED]
+    first = [name for name in names if asset_key(name) in seen][:_TITLE_DEVICES_NAMED]
     if title_count.too_many_devices(title, devices):
         named = f" ({', '.join(first)}{', ...' if len(names) > len(first) else ''})" if first else ""
         return {}, (
