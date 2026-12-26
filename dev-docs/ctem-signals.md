@@ -241,7 +241,8 @@ default; `cursor`, `limit`) reads every stored one again in OpenAEV: an exposed 
 is relabelled, an unexposed one that holds no case is discarded `not_surface_drift`
 and re-keyed, an unexposed case member is flagged for the case re-scope
 (`POST /api/v1/ctem-cases/rescope`, reason `not_surface_drift`; a case another member
-holds stays open), an asset OpenAEV does not answer holds.
+holds stays open), an asset OpenAEV does not answer holds. Such a signal opens no
+case before a port was read open on its asset (#6698, `ctem-scope-gate.md` section 4).
 
 GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
 replaces alert N by alert M for the same GHSA), so a deleted alert's member would

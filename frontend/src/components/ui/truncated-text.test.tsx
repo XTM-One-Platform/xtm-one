@@ -148,4 +148,20 @@ describe("TruncatedText", () => {
     expect(tips[0].textContent).toContain(handle);
     expect(tips[0].textContent).toContain(description);
   });
+
+  it("a row with several cut texts names the full text of a shortened one on its focus (#6698 UX r1 B1)", async () => {
+    cutEverything();
+    render(
+      <button type="button">
+        <TruncatedText text={LONG} />
+        <TruncatedText text="65.5K ports scanned" full="65,535 ports scanned" />
+      </button>,
+    );
+    act(() => screen.getByRole("button").focus());
+    await nextFrame();
+    const tips = await screen.findAllByRole("tooltip");
+    expect(tips[0].textContent).toContain(LONG);
+    expect(tips[0].textContent).toContain("65,535 ports scanned");
+    expect(tips[0].textContent).not.toContain("65.5K");
+  });
 });

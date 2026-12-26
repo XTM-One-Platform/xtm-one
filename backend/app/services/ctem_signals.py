@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
+from app.services import ctem_exposure_read
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -1115,6 +1116,8 @@ def merge_evidence(
     if _is_relationship(incoming):
         # #6301: other signals keep the latest sighting's ``software`` (latest wins).
         _merge_products(before, incoming, merged)
+    # #6698: the ports and scan results read on a listed asset outlive a new delivery of it, which names none.
+    ctem_exposure_read.carry(before, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -1135,6 +1138,7 @@ def merge_evidence(
         merged[PIR_EVIDENCE] = kept
     if len(repr(merged)) > MAX_EVIDENCE_CHARS:
         merged = dict(incoming)
+        ctem_exposure_read.carry(before, merged)
         if PIR_FLOOR_EVIDENCE in before or PIR_FLOOR_EVIDENCE in incoming:
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True

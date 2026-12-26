@@ -25347,5 +25347,19 @@
   "Becomes a case if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Se convierte en caso si se notifica en otro dispositivo, coincide con un PIR, se demuestra explotable, su CVSS sube {cvss_step, number, ::.0} o más, o su EPSS sube {epss_step, number, ::.0} o más",
   "Becomes a case if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, its EPSS rises by {epss_step, number, ::.0} or more, or an affected version is verified on another device": "Se convierte en caso si coincide con un PIR, se demuestra explotable, su CVSS sube {cvss_step, number, ::.0} o más, su EPSS sube {epss_step, number, ::.0} o más, o se verifica una versión afectada en otro dispositivo",
   "Seen again on the same devices with nothing new since its case was closed as not relevant to your organization": "Visto de nuevo en los mismos dispositivos sin nada nuevo desde que su caso se cerró como no relevante para su organización",
-  "Seen again with nothing new since its cases were closed as not relevant to your organization": "Visto de nuevo sin nada nuevo desde que sus casos se cerraron como no relevantes para su organización"
+  "Seen again with nothing new since its cases were closed as not relevant to your organization": "Visto de nuevo sin nada nuevo desde que sus casos se cerraron como no relevantes para su organización",
+  "Becomes a case if OpenAEV finds a port open on it": "Se convierte en caso si OpenAEV encuentra un puerto abierto en él",
+  "Becomes a case once OpenAEV finds a port open on it": "Se convierte en caso en cuanto OpenAEV encuentre un puerto abierto en él",
+  "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposición no confirmada: OpenAEV registró este activo, aún no se ha leído ningún escaneo de puertos concluyente",
+  "Not exposed: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}, none open": "No expuesto: {count, plural, one {{shown} puerto escaneado} other {{shown} puertos escaneados}} por {protocols}, ninguno abierto",
+  "No conclusive answer: the host did not respond or was not scanned": "Sin respuesta concluyente: el host no respondió o no fue escaneado",
+  "No port open: {count, plural, one {{shown} port} other {{shown} ports}} scanned over {protocols}": "Ningún puerto abierto: {count, plural, one {{shown} puerto escaneado} other {{shown} puertos escaneados}} por {protocols}",
+  "Port open": "Puerto abierto",
+  "Port scans read": "Escaneos de puertos leídos",
+  "Waiting for a port scan": "Esperando escaneo",
+  "Becomes a case at the next read of this scan, even if the port has no name by then": "Se convierte en caso en la próxima lectura de este escaneo, aunque el puerto siga sin nombre",
+  "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet": "Exposición no confirmada: un escaneo de puertos encontró un puerto abierto, OpenAEV aún no lo ha nombrado",
+  "No port open among the ports scanned": "Ningún puerto abierto entre los puertos escaneados",
+  "Port open, not named by OpenAEV yet": "Puerto abierto, OpenAEV aún no lo ha nombrado",
+  "Waiting for port name": "Esperando puerto"
 }

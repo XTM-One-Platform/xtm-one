@@ -124,7 +124,8 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
 
     from app.core.config import settings
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem_signal_listeners import finding_label, finding_meta
+    from app.services.ctem_exposure_read import PORT_FINDING_TYPES
+    from app.services.ctem_signal_listeners import FINDING_PROTOCOL, finding_label, finding_meta
 
     meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
     if not verified or settings.is_copilot_like or event != "finding_created" or not isinstance(meta, dict):
@@ -138,9 +139,14 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
         body = None
     finding = parse_finding(body) if isinstance(body, dict) else None
-    if finding is not None:
+    protocol = ""
+    if finding is not None and finding.type in PORT_FINDING_TYPES:
+        finding, protocol = await with_port_scan(integration_id, finding)
+    elif finding is not None:
         finding = await with_inject_source(integration_id, finding)
     facts = finding_meta(finding) if finding is not None else {}
+    if facts and protocol:
+        facts[FINDING_PROTOCOL] = protocol
     if finding is None or not facts:
         meta["message"] = unread_finding_label(meta.get("message"), finding_id)
         return False
@@ -171,6 +177,33 @@ async def with_inject_source(integration_id: str, finding: Any) -> Any:
         logger.warning("OpenAEV inject %s not read for the source of its finding", inject_id, exc_info=True)
         return finding
     return finding_with_source(finding, inject_source(body))
+
+
+async def with_port_scan(integration_id: str, finding: Any) -> tuple[Any, str]:
+    """#6698: a port *finding* with the source of its inject, and the one protocol its scan read.
+
+    The protocol is empty when the inject was not read, is no port scan or reads both: OpenAEV names none on the
+    finding, and a port of a UDP scan is never written as TCP. Never raises.
+    """
+    from urllib.parse import quote
+
+    from app.integrations.providers.openaev._common import finding_with_source, inject_source
+    from app.services.ctem_exposure_rescan import is_exposure_scan, scan_protocols
+
+    inject_id = getattr(finding, "inject_id", None)
+    if not inject_id:
+        return finding, ""
+    try:
+        body = await _read_object(integration_id, f"/api/injects/{quote(str(inject_id), safe='')}")
+    except Exception:
+        logger.warning("OpenAEV inject %s not read for the protocol of its port", inject_id, exc_info=True)
+        return finding, ""
+    if not getattr(finding, "source", None):
+        finding = finding_with_source(finding, inject_source(body))
+    if not isinstance(body, dict) or not is_exposure_scan(body):
+        return finding, ""
+    protocols = scan_protocols(body)
+    return finding, next(iter(protocols)) if len(protocols) == 1 else ""
 
 
 def unread_finding_label(message: Any, finding_id: str) -> str:
@@ -897,9 +930,12 @@ async def note_event(
     if not verified or settings.is_copilot_like or event not in CASE_EVENT_KEYS:
         return 0
     from app.core.database import async_session
+    from app.services import ctem_exposure_hold
     from app.services.ctem_loop_stream import publish_case_updates
     from app.services.platform_events import publish
 
+    # #6698: a held signal has no case, so a finished scan is noted on it apart from the cases below.
+    await ctem_exposure_hold.note_finished_scan(event, payload, integration_id=integration_id)
     try:
         now = datetime.now(UTC)
         demo_ids: set[str] = set()
