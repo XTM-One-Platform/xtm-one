@@ -157,6 +157,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+**A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
+asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
+again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
+issues. The close pass and the ticket name them the same way (`signal_names(former=True)`). A shared name with no
+other clue stays ambiguous.
+
 `split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
 cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
 open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.

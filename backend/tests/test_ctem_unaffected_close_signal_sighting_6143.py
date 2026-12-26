@@ -97,7 +97,7 @@ async def test_decide_case_folds_the_member_signal_into_the_sighting(monkeypatch
     monkeypatch.setattr(close, "read_case_rows", rows)
     monkeypatch.setattr(close, "_last_seen", last_seen)
     monkeypatch.setattr(close, "_live_assets", live)
-    case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    case = SimpleNamespace(id=uuid.uuid4(), organization_id=None)  # no inventory to look the names up in
     signals = [_signal("desk-1", observed=NOW - timedelta(hours=2))]
     verdicts = await close.decide_case(None, case, signals, now=NOW, stale_days=STALE_DAYS)  # type: ignore[arg-type]
     assert [v.verdict for v in verdicts] == [close.EXPOSED]
