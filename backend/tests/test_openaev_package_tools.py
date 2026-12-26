@@ -5716,6 +5716,19 @@ async def test_export_neutralises_lab_targets_when_asked(monkeypatch):
     assert b"honey.scanme.sh" not in data
 
 
+async def test_export_with_nothing_to_neutralise_says_what_was_checked(monkeypatch):
+    original = _scenario_export_zip("host.example.com")
+    delivered = _export_with(monkeypatch, original)
+    executor, _ = _build()
+    result = await _run(executor, "export_openaev_scenario", {"scenario_id": "s1", "neutralise_targets": True})
+    assert delivered[0]["data"] == original
+    assert "No lab target value needed replacing." in result.content
+    assert "1 inject(s) and 0 chained step(s), 0 typed scope rule(s)" in result.content
+    # Never a claim over what was not read.
+    assert "only example hosts" not in result.content
+    assert "Not searched" in result.content
+
+
 @pytest.mark.parametrize("flag", [None, False, "false"])
 async def test_export_without_neutralise_targets_is_byte_identical(monkeypatch, flag):
     original = _scenario_export_zip("honey.scanme.sh")
