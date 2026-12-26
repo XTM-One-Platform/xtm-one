@@ -1892,7 +1892,7 @@ async def _run_public_agent_chat(
     from app.services.agent_chat import enforce_agentic_quota_ex
     from app.services.quota import quota_payer
 
-    payer = quota_payer(agent, None)
+    payer = await quota_payer(db, agent, None)
     refusal, metered = await enforce_agentic_quota_ex(db, payer, agent_id=str(agent.id), reader_id=None)
     if refusal:
         return refusal

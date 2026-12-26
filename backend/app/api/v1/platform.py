@@ -5644,8 +5644,8 @@ async def send_platform_chat_message(
         quota_refusal_text,
     )
 
-    # The payer of the turn: the agent's owner (#4093, #6650).
-    quota_payer_id = quota_payer(agent, user.id)
+    # The payer of the turn: the agent's carrier, else its owner (#6650, #6669).
+    quota_payer_id = await quota_payer(db, agent, user.id)
     try:
         await check_agentic_quota(db, quota_payer_id)
     except QuotaExceededError as exc:

@@ -42,10 +42,12 @@ _NAME_RE = re.compile(r'ToolDefinition\(\s*(?:source=[^,\n]+,\s*)?name="([a-z0-9
 def _constant_named_tools() -> set[str]:
     from app.services.builtin_tools.platform_admin import (
         DELETE_OAUTH_DEFAULT,
+        GET_COST_CARRIERS,
         GET_PLATFORM_AI_SETTINGS,
         GET_PLATFORM_STORAGE_REPORT,
         LIST_OAUTH_DEFAULTS,
         REATTRIBUTE_LLM_USAGE,
+        SET_COST_CARRIER,
         UPDATE_PLATFORM_AI_SETTINGS,
         UPSERT_OAUTH_DEFAULT,
     )
@@ -53,12 +55,20 @@ def _constant_named_tools() -> set[str]:
         APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
         CREATE_INTEGRATION_APP_SECRET,
     )
+    from app.services.builtin_tools.platform_admin_people import (
+        GET_DEPARTMENTS,
+        GET_USER_QUOTA,
+        SET_MAIN_DEPARTMENT,
+        SET_USER_QUOTA,
+        UPDATE_DEPARTMENTS,
+    )
     from app.services.builtin_tools.stix_extraction import TOOL_NAME as EXTRACT_STIX_FROM_DOCUMENT
     from app.tools.wait_policy import CHECK_TASK_STATUS_TOOL_NAME, WAIT_TOOL_NAME
 
     return {
         WAIT_TOOL_NAME,
         CHECK_TASK_STATUS_TOOL_NAME,
+        GET_COST_CARRIERS,
         GET_PLATFORM_AI_SETTINGS,
         GET_PLATFORM_STORAGE_REPORT,
         UPDATE_PLATFORM_AI_SETTINGS,
@@ -66,9 +76,15 @@ def _constant_named_tools() -> set[str]:
         UPSERT_OAUTH_DEFAULT,
         DELETE_OAUTH_DEFAULT,
         REATTRIBUTE_LLM_USAGE,
+        SET_COST_CARRIER,
         CREATE_INTEGRATION_APP_SECRET,
         APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
         EXTRACT_STIX_FROM_DOCUMENT,
+        GET_DEPARTMENTS,
+        UPDATE_DEPARTMENTS,
+        SET_MAIN_DEPARTMENT,
+        GET_USER_QUOTA,
+        SET_USER_QUOTA,
     }
 
 

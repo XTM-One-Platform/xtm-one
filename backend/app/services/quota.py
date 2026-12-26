@@ -246,10 +246,11 @@ QUOTA_EXCEEDED_MESSAGE = (
 ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE = "This service is at capacity right now. Please try again later."
 ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE = "This service is temporarily unavailable. Please try again later."
 
-# What the user of someone else's agent reads (#6650): the quota spent is the
-# agent owner's, never "yours", and the owner's figures stay the owner's.
+# What the user of someone else's agent reads (#6650, #6669): the quota spent is
+# the one the agent is charged to (its carrier's, else its owner's), never
+# "yours", and the payer's figures stay the payer's.
 OWNER_QUOTA_EXCEEDED_MESSAGE = (
-    "The owner of this agent has reached their agentic execution quota for the current period. "
+    "The agentic execution quota this agent is charged to is spent for the current period. "
     "Please contact the owner of the agent or your administrator, or wait for the quota to reset."
 )
 PLATFORM_QUOTA_EXCEEDED_MESSAGE = (
@@ -348,36 +349,38 @@ async def quota_store_out() -> bool:
     return await quota_store_outage() is not None
 
 
-def quota_payer(agent: Any, acting_user_id: Any) -> Any:
+async def quota_payer(db: AsyncSession, agent: Any, acting_user_id: Any) -> Any:
     """Who pays the agentic quota of a run of *agent* acted for *acting_user_id*.
 
-    The owner pays (#4093, #6650), whoever uses the agent and whatever the
-    path (chat turn, assignment run, delegated task, channel turn, public
-    widget, extension, A2A), a company-managed agent and a run with no account
-    behind it (``None``, ``"anonymous"``, a platform key) included. The user's
-    counters do not move, and the owner's group budgets are the ones that
-    hold. The cost counts for the same owner's department: one rule,
-    ``agent_ownership.accountable_owner``.
+    The carrier an administrator named for the agent or its home fleet pays
+    (#6669, ``agent_carriers``), else the owner (#4093, #6650), whoever uses
+    the agent and whatever the path (chat turn, assignment run, delegated
+    task, channel turn, public widget, extension, A2A), a company-managed
+    agent and a run with no account behind it (``None``, ``"anonymous"``, a
+    platform key) included. The user's counters do not move, and the payer's
+    group budgets are the ones that hold. The cost counts for the same
+    person's department: one rule, ``agent_carriers``.
 
-    A built-in agent, an agent with no owner and a call with no agent (the
-    General Assistant) charge the acting person, or the platform-wide tiers
-    alone when no account is behind the run. The value keeps the type it was
-    given (UUID or text; a UUID for ``None``).
+    With no carrier, a built-in agent and an agent with no owner charge the
+    acting person, as a call with no agent does (the General Assistant), or
+    the platform-wide tiers alone when no account is behind the run. The value
+    keeps the type it was given (UUID or text; a UUID for ``None``).
     """
+    from app.services.agent_carriers import current_carrier
     from app.services.agent_ownership import accountable_owner
 
-    owner = accountable_owner(agent)
-    if owner is None or str(acting_user_id) == str(owner):
+    payer = await current_carrier(db, agent) or accountable_owner(agent)
+    if payer is None or str(acting_user_id) == str(payer):
         return acting_user_id
-    return str(owner) if isinstance(acting_user_id, str) else owner
+    return str(payer) if isinstance(acting_user_id, str) else payer
 
 
 def quota_refusal_text(exc: QuotaExceededError | None, payer: Any, reader: Any, *, own: str | None = None) -> str:
     """What *reader* is told when *payer*'s quota refused the run.
 
     Their own quota: *own*, else the refusal with its figures. Someone else's
-    (the owner of the agent they use): whose it is and what to do, never the
-    owner's figures.
+    (the owner or the carrier of the agent they use): that it is not theirs
+    and what to do, never the payer's figures.
     """
     if payer is None or str(payer) == str(reader):
         return own if own is not None else str(exc)
@@ -1215,6 +1218,28 @@ def read_override_config(cfg: dict | None) -> dict | None:
         if read is not None:
             normalized[quota_type] = read
     return normalized or None
+
+
+async def apply_quota_override(db: AsyncSession, target: Any, raw: dict[str, Any] | None) -> None:
+    """Store *raw* as the quota override of the person *target*, in the caller's transaction.
+
+    The caller checked they administer the platform, audits the change, and
+    calls :func:`invalidate_quota_cache` once it has committed. An agentic
+    limit over the license's raises ``ValueError``.
+    """
+    # An emptied type inherits and is dropped; Unlimited is stored explicitly.
+    cfg = normalize_override_for_write(raw)
+    if cfg:
+        if settings.is_xtm_one:
+            cfg.pop("llm_proxy", None)
+        agentic = cfg.get("agentic")
+        if isinstance(agentic, dict) and agentic.get("default") is not None:
+            period = agentic.get("period", "monthly")
+            ceiling = (await get_xtm_agentic_ceilings(db) or {}).get(period)
+            if ceiling is not None and agentic["default"] > ceiling:
+                raise ValueError(f"Agentic execution quota cannot exceed license limit ({ceiling}/{period})")
+    target.quota_config = cfg or None
+    await db.flush()
 
 
 def _limit_generosity(cfg: dict) -> float:

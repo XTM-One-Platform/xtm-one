@@ -113,8 +113,8 @@ ROUTE_BATCH = 100
 #: What the ``unreconciled`` names of an owner basis are (#6596), for whoever reads the case.
 UNRECONCILED_NOTE = (
     "names matching several inventory records, not a list of extra devices: each counts as one device unless the "
-    "case names one of its records on its own, so two spellings of one device count as two until its records are "
-    "reconciled in the inventory"
+    "case names one of its records on its own, so two spellings of one device count as two, and several devices that "
+    "share one such name count as one, until its records are reconciled in the inventory"
 )
 
 
@@ -991,6 +991,9 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
                 if isinstance(c, Mapping) and (c.get("user_id") or c.get("group_id"))
             ]
             basis = value.get("basis") if isinstance(value.get("basis"), Mapping) else None
+            if basis is not None and basis.get("unreconciled"):
+                # #6682: the note says what the names are today, whenever the event was written.
+                basis = {**basis, "unreconciled_note": UNRECONCILED_NOTE}
         reason = getattr(event, "reason", None)
         if basis is None:
             basis = basis_of(reason)

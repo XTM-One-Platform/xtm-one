@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from app.core import database
+from app.services import agent_carriers, notify, quota
 from app.services import assignment_engine as engine
-from app.services import notify, quota
 from app.services import quota_exhausted_notice as notice
 
 NOW = datetime(2026, 11, 3, 10, 0, tzinfo=UTC)
@@ -81,7 +81,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Any:
 
         yield SimpleNamespace(commit=_commit)
 
-    async def _owned(_db: Any, user_id: uuid.UUID) -> Any:
+    async def _paid(_db: Any, user_id: uuid.UUID) -> Any:
         return state.agents if user_id == state.owner else {}
 
     async def _send(_db: Any, user_id: str, *, title: str, summary: str, source_label: str, extra_data: Any) -> None:
@@ -95,7 +95,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(quota, "resolve_quota_config", _config)
     monkeypatch.setattr(quota, "_utcnow", lambda: state.now)
     monkeypatch.setattr(database, "async_session", _session)
-    monkeypatch.setattr(notice, "_owned_agents", _owned)
+    monkeypatch.setattr(agent_carriers, "paid_agents", _paid)
     monkeypatch.setattr(notify, "notify_web_user", _send)
     return state
 
@@ -226,21 +226,22 @@ async def test_a_notice_that_fails_never_fails_the_charge_and_is_tried_again_lat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("platform_wide", "builtin", "owner_told"),
+    ("platform_wide", "builtin", "told_themselves"),
     [(False, False, True), (True, False, False), (False, True, False)],
     ids=["the owner's quota", "the platform's", "a built-in agent"],
 )
 async def test_the_stopped_agent_notice_leaves_the_owner_to_their_own(
-    monkeypatch: pytest.MonkeyPatch, platform_wide: bool, builtin: bool, owner_told: bool
+    monkeypatch: pytest.MonkeyPatch, platform_wide: bool, builtin: bool, told_themselves: bool
 ) -> None:
-    told: list[bool] = []
+    told: list[Any] = []
 
-    async def _once(_assignment: Any, _agent: Any, _error: str, *, where: str, owner_told: bool) -> bool:
-        told.append(owner_told)
+    async def _once(_assignment: Any, _agent: Any, _error: str, *, where: str, payer_told: Any) -> bool:
+        told.append(payer_told)
         return True
 
     monkeypatch.setattr(notice, "notify_quota_exhausted_once", _once)
     agent = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), is_builtin=builtin)
     refusal = quota.QuotaExceededError("agentic", 1, 1, "daily", platform_wide=platform_wide)
-    await engine._notify_quota_exhausted(SimpleNamespace(id=uuid.uuid4()), agent, refusal, where="delivery")
-    assert told == [owner_told]
+    db: Any = SimpleNamespace()
+    await engine._notify_quota_exhausted(db, SimpleNamespace(id=uuid.uuid4()), agent, refusal, where="delivery")
+    assert told == [agent.user_id if told_themselves else None]

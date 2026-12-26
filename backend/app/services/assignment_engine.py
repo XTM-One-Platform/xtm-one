@@ -5595,12 +5595,12 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
-        # The agentic charge of the run goes to the agent's owner (#4093,
-        # #6650, ``quota.quota_payer``); every charge, record and credit below
+        # The agentic charge of the run goes to the agent's carrier, else its
+        # owner (#6669, #6650, ``quota.quota_payer``); every charge, record and credit below
         # names that payer, the run itself still acts as ``effective_user_id``.
         from app.services.quota import quota_payer
 
-        quota_user_id = quota_payer(agent, effective_user_id)
+        quota_user_id = await quota_payer(db, agent, effective_user_id)
         # Every AI call of the run is for that person, those with no user of
         # their own included (memory, compaction, embeddings): their LLM
         # provider exclusions hold. The adapter scopes the binding.
@@ -5720,7 +5720,7 @@ async def execute_assignment_run(
                     run.error,
                     is_company=run.is_company_managed,
                 )
-                await _notify_quota_exhausted(assignment, agent, qe, where="dequeue")
+                await _notify_quota_exhausted(db, assignment, agent, qe, where="dequeue")
                 logger.info("Assignment run %s skipped: %s", run_id, run.error)
                 return
             except Exception as exc:
@@ -11696,18 +11696,22 @@ _QUOTA_DROP_LOG_KEY_PREFIX = "assignment:quota_drop_logged:"
 _QUOTA_DROP_LOG_SECONDS = 3600
 
 
-async def _notify_quota_exhausted(assignment: Any, agent: Any, refusal: QuotaExceededError, *, where: str) -> None:
+async def _notify_quota_exhausted(
+    db: AsyncSession, assignment: Any, agent: Any, refusal: QuotaExceededError, *, where: str
+) -> None:
     """The once-a-day notice of an agent that stopped; never raises.
 
-    To the administrators, and to the agent's owner unless the quota spent is
-    their own: ``quota.py`` tells them that one, once per window.
+    To the administrators and the agent's owner, except the person whose quota
+    was spent (its carrier, else its owner): ``quota.py`` tells them, once per
+    window.
     """
     try:
+        from app.services.agent_carriers import current_carrier
         from app.services.agent_ownership import accountable_owner
         from app.services.quota_exhausted_notice import notify_quota_exhausted_once
 
-        owner_told = not refusal.platform_wide and accountable_owner(agent) is not None
-        await notify_quota_exhausted_once(assignment, agent, refusal, where=where, owner_told=owner_told)
+        payer = None if refusal.platform_wide else await current_carrier(db, agent) or accountable_owner(agent)
+        await notify_quota_exhausted_once(assignment, agent, refusal, where=where, payer_told=payer)
     except Exception as exc:
         logger.debug("Quota exhausted notice skipped for assignment %s: %r", getattr(assignment, "id", None), exc)
 
@@ -11771,7 +11775,7 @@ async def _drop_delivery_over_quota(
     from app.services.quota import quota_payer
 
     try:
-        await check_agentic_quota(db, quota_payer(agent, user_id))
+        await check_agentic_quota(db, await quota_payer(db, agent, user_id))
         return False
     except QuotaExceededError as qe:
         refusal = qe
@@ -11782,7 +11786,7 @@ async def _drop_delivery_over_quota(
     await record_filtered_events(assignment.id, 1)
     await record_filter_reasons(assignment.id, {QUOTA_DROP_REASON: 1})
     await _log_quota_drop_once(assignment, str(refusal))
-    await _notify_quota_exhausted(assignment, agent, refusal, where="delivery")
+    await _notify_quota_exhausted(db, assignment, agent, refusal, where="delivery")
     return True
 
 

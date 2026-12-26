@@ -118,6 +118,12 @@ def test_the_department_chain_reads_its_sources_in_order():
     assert groups_first.resolve("Engineering", [finance_team]) == finance
     assert not DepartmentMap().configured
 
+    # The main department before any source; one deleted since is ignored.
+    assert mapping.decide("Engineering", [platform_team], finance) == (finance, "main")
+    assert mapping.decide("Engineering", [finance_team], uuid.uuid4()) == (engineering, "directory")
+    assert mapping.decide(None, [finance_team]) == (finance, "groups")
+    assert mapping.decide(None, []) == (None, None)
+
 
 def test_the_settings_keep_only_known_sources_once():
     from app.services.departments import normalize_settings

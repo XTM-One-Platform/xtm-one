@@ -187,13 +187,24 @@ async def test_an_agent_without_an_owner_notifies_the_admins_only(world):
     assert [item["user_id"] for item in world["sent"]] == [admin]
 
 
+async def test_a_carrier_told_of_their_own_quota_is_left_out_and_the_owner_is_told(world: dict[str, Any]) -> None:
+    assignment, agent, owner = _pair()
+    carrier, admin = uuid.uuid4(), str(uuid.uuid4())
+    world["admins"] = [str(carrier), admin]
+
+    assert await notice.notify_quota_exhausted_once(
+        assignment, agent, SPENT, where="delivery", payer_told=carrier, now=NOW
+    )
+    assert [item["user_id"] for item in world["sent"]] == [str(owner), admin]
+
+
 async def test_an_owner_told_of_their_own_quota_is_left_out(world: dict[str, Any]) -> None:
     assignment, agent, owner = _pair()
     admin = str(uuid.uuid4())
     world["admins"] = [str(owner), admin]
 
     assert await notice.notify_quota_exhausted_once(
-        assignment, agent, SPENT, where="delivery", owner_told=True, now=NOW
+        assignment, agent, SPENT, where="delivery", payer_told=uuid.UUID(str(owner)), now=NOW
     )
     assert [item["user_id"] for item in world["sent"]] == [admin]
-    assert world["sent"][0]["title"].startswith("The owner of agent 'Triage' has spent")
+    assert world["sent"][0]["title"].startswith("The person agent 'Triage' is charged to has spent")

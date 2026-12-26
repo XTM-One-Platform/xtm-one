@@ -52,8 +52,9 @@ attack surface pass, at most once per cadence window (Redis slot
    for the paced recheck. The `blind_spot` asset gaps of one cause
    (`version_unknown` or `no_source`, per source) join one
    `restore_coverage:cause/<source>/<state>` case with one open member per
-   device, the title counting the devices: a newer signal of the same device and
-   state closes the earlier member (`replace_earlier_readings`, on join), and
+   device and cause, the title counting the devices as the case page does (#6682):
+   a newer signal of the same device and
+   cause closes the earlier member (`settle_coverage_case`, on join), and
    the end of a pass does the same on the cases already open
    (`settle_coverage_members`); the sweep folds the per-device coverage cases opened
    before into it (`merge_coverage_cases`).

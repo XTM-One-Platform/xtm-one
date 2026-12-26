@@ -62,6 +62,8 @@ LIST_OAUTH_DEFAULTS = "list_oauth_defaults"
 UPSERT_OAUTH_DEFAULT = "upsert_oauth_default"
 DELETE_OAUTH_DEFAULT = "delete_oauth_default"
 REATTRIBUTE_LLM_USAGE = "reattribute_llm_usage"
+GET_COST_CARRIERS = "get_cost_carriers"
+SET_COST_CARRIER = "set_cost_carrier"
 
 _REASONING_EFFORTS = ("low", "medium", "high", "max")
 
@@ -72,6 +74,11 @@ _FORBIDDEN = (
 
 _FORBIDDEN_ANALYTICS = (
     "Error 403: only an administrator can re-attribute the stored LLM usage; the person this agent acts for is not one."
+)
+
+_FORBIDDEN_CARRIERS = (
+    "Error 403: only an administrator can read or change who carries the quota and cost of an agent or a fleet; "
+    "the person this agent acts for is not one."
 )
 
 _FORBIDDEN_OAUTH_DEFAULTS = (
@@ -724,6 +731,62 @@ def build_platform_admin_tools(
             logger.error("reattribute_llm_usage failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the re-attribution could not be started right now; nothing was changed."
 
+    async def _get_carriers(**args: Any) -> str:
+        from app.services import agent_carriers
+
+        kind = str(args.get("kind") or "").strip() or None
+        raw = str(args.get("id") or "").strip()
+        entity_id = safe_uuid(raw) if raw else None
+        if raw and (entity_id is None or kind is None):
+            return "Error: id is the UUID of an agent or a fleet, given with its kind."
+        try:
+            async with database.async_session() as db:
+                if await _admin(db, user_id) is None:
+                    return _FORBIDDEN_CARRIERS
+                views = await agent_carriers.describe_carriers(db, kind=kind, entity_id=entity_id)
+                return json.dumps({"carriers": views}, ensure_ascii=False)
+        except agent_carriers.CarrierError as exc:
+            return f"Error: {exc}"
+        except Exception as exc:
+            logger.error("get_cost_carriers failed: %s", format_exception_message(exc), exc_info=True)
+            return "Error: the carriers could not be read right now."
+
+    async def _set_carrier(**args: Any) -> str:
+        from datetime import date
+
+        from app.services import agent_carriers
+
+        entity_id = safe_uuid(str(args.get("id") or "").strip())
+        person = str(args.get("person") or "").strip()
+        if entity_id is None or not person:
+            return "Error: id (a UUID) and person (an email, a user id, or 'owner' to clear) are required."
+        raw = str(args.get("since") or "").strip()
+        try:
+            since = date.fromisoformat(raw) if raw else None
+        except ValueError:
+            return "Error: since is an ISO day (YYYY-MM-DD), or empty for now."
+        try:
+            async with database.async_session() as db:
+                admin = await _admin(db, user_id)
+                if admin is None:
+                    return _FORBIDDEN_CARRIERS
+                carrier = None if person.lower() == "owner" else await agent_carriers.find_person(db, person)
+                view = await agent_carriers.set_carrier(
+                    db,
+                    kind=str(args.get("kind") or "").strip(),
+                    entity_id=entity_id,
+                    user_id=carrier,
+                    admin=admin,
+                    since=since,
+                )
+                await db.commit()
+                return json.dumps(view, ensure_ascii=False)
+        except agent_carriers.CarrierError as exc:
+            return f"Error: {exc}"
+        except Exception as exc:
+            logger.error("set_cost_carrier failed: %s", format_exception_message(exc), exc_info=True)
+            return "Error: the carrier could not be set right now; nothing was changed."
+
     async def _list_oauth_defaults(**_args: Any) -> str:
         from app.api.v1.settings import list_oauth_defaults
 
@@ -927,6 +990,42 @@ def build_platform_admin_tools(
         ),
         ToolDefinition(
             source="builtin:platform_insights",
+            name=GET_COST_CARRIERS,
+            description=(
+                "Who carries the quota and cost of agents and fleets instead of their owner, since when, and whether "
+                "active (false: deactivated, the owner pays). Admins only."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"kind": {"type": "string", "enum": ["agent", "fleet"]}, "id": {"type": "string"}},
+                "additionalProperties": False,
+            },
+        ),
+        ToolDefinition(
+            source="builtin:platform_insights",
+            name=SET_COST_CARRIER,
+            description=(
+                "Charge the quota and whole cost of an agent, or of a fleet's home agents, to a person and their "
+                "department. The agent's carrier wins over its fleet's, then the owner. Ownership and access do not "
+                "change. Admins only, audited."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["agent", "fleet"]},
+                    "id": {"type": "string"},
+                    "person": {"type": "string", "description": "Email or user id; 'owner' clears it."},
+                    "since": {
+                        "type": "string",
+                        "description": "Past day YYYY-MM-DD: re-attributes cost from it on. Default: now.",
+                    },
+                },
+                "required": ["kind", "id", "person"],
+                "additionalProperties": False,
+            },
+        ),
+        ToolDefinition(
+            source="builtin:platform_insights",
             name=LIST_OAUTH_DEFAULTS,
             description=(
                 "List the admin OAuth defaults (Settings > Integrations > OAuth Defaults): per provider, whether a client id, a "
@@ -986,4 +1085,6 @@ def build_platform_admin_tools(
         UPSERT_OAUTH_DEFAULT: _upsert_oauth_default,
         DELETE_OAUTH_DEFAULT: _delete_oauth_default,
         REATTRIBUTE_LLM_USAGE: _reattribute,
+        GET_COST_CARRIERS: _get_carriers,
+        SET_COST_CARRIER: _set_carrier,
     }

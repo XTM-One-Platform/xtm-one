@@ -472,21 +472,7 @@ async def test_scenario_import_is_scoped_too(monkeypatch):
 async def test_scenario_export_is_scoped_too(monkeypatch):
     # The streamed export goes through fetch_file (not safe_request), so assert the
     # scoped URL it is handed and the privacy-safe query params.
-    from app.integrations.file_delivery import FetchedFile
-    from app.integrations.providers.openaev import simulations
-
-    seen: list[tuple[str, dict]] = []
-
-    async def fake_fetch(client, method, url, *, provider, action, max_bytes, **kwargs):
-        seen.append((url, kwargs.get("params", {})))
-        return FetchedFile(
-            data=b"PK\x03\x04-scenario-zip",
-            content_type="application/zip",
-            filename="whatever.zip",
-        )
-
-    _, executor = _install(monkeypatch, settings=MT)
-    monkeypatch.setattr(simulations, "fetch_file", fake_fetch)
+    executor, seen = _export_executor(monkeypatch, _fetched())
     result = await _run(executor, "export_openaev_scenario", {"scenario_id": "s1"})
     assert not result.is_error, result.content
     assert [u for u, _ in seen] == [f"{BASE}/api/tenants/t1/scenarios/s1/export"]
@@ -622,9 +608,17 @@ def _export_executor(monkeypatch, fetched):
     return executor, seen
 
 
-def _fetched(data=b"PK\x03\x04-zip", filename="whatever.zip"):
+def _fetched(data=None, filename="whatever.zip"):
+    import io
+    import zipfile
+
     from app.integrations.file_delivery import FetchedFile
 
+    if data is None:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr("scenario.json", "{}")
+        data = out.getvalue()
     return FetchedFile(data=data, content_type="application/zip", filename=filename)
 
 
