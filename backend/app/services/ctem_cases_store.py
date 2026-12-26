@@ -2256,7 +2256,8 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     whole rows: for every case of a list page and of the overview that was each note's body, each
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
     loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
-    needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters.
+    needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters. ``asked_on`` is the evidence of an
+    ``evidence_request`` alone: the machine it asks about (#6705), ``None`` on every other event.
     """
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
     if not case_ids:
@@ -2270,8 +2271,9 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     reason = sql_case(
         (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
     ).label("reason")
+    asked_on = sql_case((event.kind == "evidence_request", event.evidence), else_=None).label("asked_on")
     rows = await db.execute(
-        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
+        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at, asked_on)
         .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
         .order_by(event.at.asc())
     )

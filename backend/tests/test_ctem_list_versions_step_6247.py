@@ -23,8 +23,13 @@ import pytest
 
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_version_match as match
+from app.services import ctem_version_missing as version_missing
 
-INVENTORY = {"versions": [{"version": "17.1.2", "asset_count": 3, "sources": ["intune"]}]}
+INVENTORY = {
+    "versions": [{"version": "17.1.2", "asset_count": 1, "sources": ["intune"]}],
+    "devices": {"asset-1": {"versions": ["17.1.2"], "sources": ["intune"]}},
+}
+SILENT = SimpleNamespace(source="opencti", cve="CVE-2026-0001", installed_version=None, version_outcomes=None)
 UPDATED = datetime(2026, 12, 19, 6, 0, tzinfo=UTC)
 
 
@@ -76,6 +81,8 @@ def _rows(n: int) -> tuple[list[dict[str, Any]], list[Any]]:
             "remediation_kind": "upgrade",
             "version_unverified": True,
             "version_unverified_reason": match.UNVERIFIED_NOT_REPORTED,
+            # #6705: what the row leaves to read; the issue names no device, so any reading of the product answers.
+            version_missing.MARKS: version_missing.marks_of([SILENT], [SILENT]),
         }
         for i in ids
     ]
