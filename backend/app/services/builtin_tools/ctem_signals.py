@@ -30,7 +30,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
+from app.models.ctem_signal import LENSES, SUBJECT_KINDS, TRIGGER_PATHS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
@@ -769,6 +769,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     executor.register("record_ctem_signals", _record_many)
     executor.register("list_ctem_signals", _list)
     executor.register("list_ctem_signal_sources", _list_sources)
+    from app.services.ctem_signals import SIGNAL_FILTER_STATES
+
     path_enum = {"type": "string", "enum": list(TRIGGER_PATHS)}
     lens_enum = {"type": "string", "enum": list(LENSES)}
     definitions = [
@@ -815,11 +817,14 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ),
         ToolDefinition(
             name="list_ctem_signals",
-            description="Your CTEM signals (admin: all), newest first, counts by state.",
+            description=(
+                "Your CTEM signals (admin: all), newest first, counts by state. state case_opened: case still "
+                "open; case_closed: case closed (rows show the stored state, no case_state)."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
+                    "state": {"type": "string", "enum": list(SIGNAL_FILTER_STATES)},
                     "trigger_path": path_enum,
                     "lens": lens_enum,
                     "limit": {"type": "integer"},

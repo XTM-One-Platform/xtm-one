@@ -871,8 +871,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the signal inbox could not be read right now. Say so; do not guess it."
         return _dump(answer)
 
-    from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
-    from app.services.ctem_signals import COUNT_DIMENSIONS
+    from app.models.ctem_signal import TRIGGER_PATHS
+    from app.services.ctem_signals import COUNT_DIMENSIONS, SIGNAL_FILTER_STATES
 
     executor = CallableToolExecutor()
     executor.register(PURGE_READ_TOOL, _purge_read)
@@ -950,7 +950,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 "type": "object",
                 "properties": {
                     "group_by": {"type": "array", "items": {"enum": list(COUNT_DIMENSIONS)}},
-                    "state": {"enum": list(SIGNAL_STATES)},
+                    "state": {"enum": list(SIGNAL_FILTER_STATES)},
                     "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
