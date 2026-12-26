@@ -57,6 +57,8 @@ def origin(tmp_path: Path) -> Path:
     (repo / "docs" / "PRD-0001.md").write_text("one\n")
     (repo / "src").mkdir()
     (repo / "src" / "app.py").write_text("print(1)\n")
+    # Committed executable; a checkout writes it without the bit (_checkout, as materialize_repository does).
+    (repo / "src" / "app.py").chmod(0o755)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "first")
     _git(repo, "tag", "v1")
@@ -92,7 +94,12 @@ async def _bundle_into(origin: Path, dest: Path, ref: str) -> history.Bundle:
 def _run(workspace: Path, cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in _ENV.items() if not k.startswith("GIT_CONFIG")}
     return subprocess.run(  # noqa: S603 - the prelude under test
-        list(with_history(argv, str(workspace))), cwd=cwd, env=env, capture_output=True, text=True, check=False
+        list(with_history(argv, str(workspace), str(workspace.parent / "note"))),
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -120,6 +127,10 @@ async def test_a_command_sees_the_whole_history_and_a_clean_status(origin: Path,
     assert _run(workspace, dest, "git", "show", "origin/prd-0002:docs/PRD-0002.md").stdout == "two\n"
     assert _run(workspace, dest, "git", "tag").stdout.split() == ["v1"]
     assert _run(workspace, dest, "git", "status", "--porcelain").stdout == ""
+
+    assert _git(origin, "ls-files", "-s", "src/app.py").startswith("100755")
+    assert not os.access(dest / "src" / "app.py", os.X_OK)
+    assert not (workspace.parent / "note").exists()
 
     (dest / "src" / "app.py").write_text("print(3)\n")
     assert _run(workspace, dest, "git", "status", "--porcelain").stdout.strip() == "M src/app.py"
@@ -174,13 +185,28 @@ def test_the_bundle_is_a_checkout_file_never_a_change() -> None:
     assert BUNDLE_NAME in CHECKOUT_FILES
     assert is_bundle_name(f"repo/{BUNDLE_NAME}") and not is_bundle_name("repo/x.bundle")
     assert holds_bundle(["a/b.py", f"a/{BUNDLE_NAME}"]) and not holds_bundle(["a/b.py"])
-    assert with_history(("pytest", "-q"), "/tmp/workspace")[:5] == (  # noqa: S108
+    assert with_history(("pytest", "-q"), "/tmp/workspace", "/tmp/run/note") == (  # noqa: S108
         "sh",
         "-c",
         HISTORY_PRELUDE,
         "xtm-history",
         "/tmp/workspace",  # noqa: S108
+        "/tmp/run/note",  # noqa: S108
+        "pytest",
+        "-q",
     )
+
+
+def test_a_history_that_could_not_be_built_is_noted_and_the_command_still_runs(tmp_path: Path) -> None:
+    dest = tmp_path / "ws" / "repo"
+    dest.mkdir(parents=True)
+    (dest / BUNDLE_NAME).write_bytes(b"not a bundle")
+    ran = _run(tmp_path / "ws", dest, "sh", "-c", "echo ran; test -e .git || echo no repository")
+    assert ran.stdout.split("\n")[:2] == ["ran", "no repository"]
+    note = (tmp_path / "note").read_text()
+    assert "could not read .xtm-history.bundle on the image 'x'" in history.not_built_words(note, "x")
+    assert "the image 'x' has no git" in history.not_built_words("no-git\n", "x")
+    assert history.not_built_words("", "x") == ""
 
 
 def test_a_rewrite_without_history_removes_the_bundle_an_earlier_checkout_left() -> None:

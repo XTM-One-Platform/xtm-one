@@ -86,7 +86,7 @@ from app.services.sandbox_workspace.checks import (
     parse_report,
     shown_argv,
 )
-from app.services.sandbox_workspace.history import holds_bundle, with_history
+from app.services.sandbox_workspace.history import holds_bundle, not_built_words, with_history
 from app.services.sandbox_workspace.manifest import QuotaExceededError as WorkspaceQuotaError
 from app.services.sandbox_workspace.paths import WorkspacePathError, display, is_under, normalize
 from app.services.sandbox_workspace.run import SESSION, WorkspaceCall, commit_scan
@@ -156,6 +156,8 @@ SAFE_ENV = {
     "PYTHONUNBUFFERED": "1",
     "HOME": "/tmp",  # noqa: S108 - the container's own writable directory
 }
+#: Where, in its run directory, the history prelude says why it built no ``.git`` (:func:`history.with_history`).
+HISTORY_NOTE_FILE = "history.txt"
 #: Seconds past the command's own timeout before a run with no end marker is
 #: given up (the runner ends the command at its timeout and writes the marker:
 #: no marker past this means the runner itself is gone) and the container discarded.
@@ -268,6 +270,11 @@ class ResolvedCommand:
     #: The memory the check declares (``"8Gi"``, #6128), ``""`` for the image key's default: the container is
     #: created with it, or the run is refused up front when the key's Pool gives less (:func:`_memory_refusal`).
     memory: str = ""
+    #: The images asked next, in order, when the program (``argv[0]``) does not exist on :attr:`image`
+    #: (:func:`_run_where_found`); ``None`` for a command whose image is declared: its program is not looked up.
+    program_images: tuple[str, ...] | None = None
+    #: The answer line naming the image that runs an argv whose program its own image lacks.
+    image_note: str = ""
 
     @property
     def label(self) -> str:
@@ -316,6 +323,8 @@ class CommandOutcome:
     lost: bool = False
     #: The lost run had itself been started after a loss of its container: it was not started a third time.
     repeated_loss: bool = False
+    #: The program does not exist on the command's image: nothing was sent or run there (:func:`_lacks_program`).
+    absent: bool = False
 
 
 #: pytest's names for a test file it could not collect: the section header and the short summary line.
@@ -1084,6 +1093,7 @@ async def _resolve(
             timeout=min(DEFAULT_TIMEOUT, max_timeout),
             image=DEFAULT_IMAGE_KEY,
             cwd_root=root,
+            program_images=detect.other_images(DEFAULT_IMAGE_KEY, known_images),
         )
     found = await checkout_checks(session, root, images=known_images)
     if check == SCRIPT_CHECK and SCRIPT_CHECK not in found.specs:
@@ -1440,6 +1450,54 @@ def _install_passed(command: ResolvedCommand, outcome: CommandOutcome) -> bool:
     return not (outcome.command is not None and is_install(outcome.command))
 
 
+async def _lacks_program(sandbox: Any, command: ResolvedCommand) -> bool:
+    """Whether *command*'s program does not exist in the container, asked before anything is sent or run there.
+
+    Asked of the container, never read from an exit code or an output: a command that ran and exited 127 by itself
+    (``sh -c "x; missing"``) looks the same afterwards. A path of the workspace is the checkout's own file, the same
+    on every image: not looked up. A lookup that fails says nothing: the command runs as asked.
+    """
+    from app.services.sandbox_workspace.registry_mirror import command_env
+    from app.services.sandbox_workspace.remote import REMOTE_WORKSPACE, has_program, install_tool
+
+    program = command.argv[0]
+    if "/" in program and (not program.startswith("/") or program.startswith(f"{REMOTE_WORKSPACE}/")):
+        return False
+    try:
+        await install_tool(sandbox)
+        return not await has_program(sandbox, program, {**command_env(), **SAFE_ENV, **dict(command.env)})
+    except Exception:
+        logger.debug("program lookup failed for %s", command.label, exc_info=True)
+        return False
+
+
+async def _run_where_found(command: ResolvedCommand, **call: Any) -> CommandOutcome:
+    """*command* on its own image or, when its program does not exist there, on the first of its
+    ``program_images`` that has it; the answer (this one or a poll's) then names the image that runs it."""
+    import dataclasses
+
+    program = command.argv[0]
+    lacking: list[str] = []
+    for image in (command.image, *(command.program_images or ())):
+        note = f"Runs on the image {image!r}: {program} does not exist on {', '.join(lacking)}." if lacking else ""
+        outcome = await run_command(dataclasses.replace(command, image=image, image_note=note), **call)
+        if not outcome.absent:
+            if note and (outcome.starting or outcome.refused or outcome.busy):
+                outcome.text = (
+                    f"{program} does not exist on {', '.join(lacking)}; asked {image!r} next.\n{outcome.text}"
+                )
+            return outcome
+        lacking.append(image)
+    return CommandOutcome(
+        text=(
+            f"{command.label}: nothing ran, {program} exists on none of the images configured for commands "
+            f"({', '.join(lacking)})."
+        ),
+        exit_code=127,
+        command=command,
+    )
+
+
 async def run_with_fallback(command: ResolvedCommand, **call: Any) -> CommandOutcome:
     """:func:`run_command`, then, when its install failed as its ``fallback`` declares, the same command on
     the fallback image in the same call, the answer opening with one line that names the cause.
@@ -1452,7 +1510,11 @@ async def run_with_fallback(command: ResolvedCommand, **call: Any) -> CommandOut
     install goes to the fallback image at once, the container that holds the install and what earlier checks
     built there (a ``dist`` a check reads), instead of failing the install on its own image again or starting
     on a container that never installed. A changed lockfile is a new key: the declared image is tried first.
+
+    An argv of the caller's own has no declared image: it runs where its program exists (:func:`_run_where_found`).
     """
+    if command.program_images is not None:
+        return await _run_where_found(command, **call)
     workspace = call["workspace"]
     key = await _fallback_key(command, workspace) if command.fallback_image and command.fallback_configured else None
     remembered = await _fallen_back(workspace, key)
@@ -2046,6 +2108,18 @@ async def _run_claimed(
         )
 
     held_run = await _held_run(workspace, command.image) if status == "reused" else None
+    if command.program_images is not None and await _lacks_program(sandbox, command):
+        if held_run is None:
+            await _release_to_idle(sandbox, command)
+        with contextlib.suppress(Exception):
+            await sandbox.close()
+        return CommandOutcome(
+            text=f"{command.argv[0]} does not exist on the image {command.image!r}: nothing ran.",
+            exit_code=127,
+            absent=True,
+            container=status,
+            command=command,
+        )
     held_ended = False
     if held_run is not None and not _reaped:
         # The held run's process may have exited while nobody polled it (its turn cut by a worker loss).
@@ -3033,6 +3107,9 @@ def _command_record(command: ResolvedCommand, *, rerun_install: ResolvedCommand 
     if command.memory:
         # Kept so a rerun after a container loss asks for the same memory (#6128).
         record["memory"] = command.memory
+    if command.image_note:
+        # Kept so a poll's answer names the image too.
+        record["image_note"] = command.image_note
     if command.on_change:
         # Kept so a run answered running first still counts as a pre-push guard's when a poll finishes it (#6442).
         record["on_change"] = True
@@ -3120,7 +3197,7 @@ async def _start(sandbox: Any, command: ResolvedCommand, run_id: str, entries: d
     argv = command.argv
     if holds_bundle(entries):
         # A history checkout (#4622): the command starts by building the nearest checkout's .git from its bundle.
-        argv = with_history(argv, REMOTE_WORKSPACE)
+        argv = with_history(argv, REMOTE_WORKSPACE, f"{rdir}/{HISTORY_NOTE_FILE}")
     await sandbox.files.write_file(f"{rdir}/argv.json", json.dumps(list(argv)).encode("utf-8"))
     if command.env:
         # The check's declared variables, over the container's own (the helper reads env.json when present).
@@ -3262,7 +3339,9 @@ async def _wait_and_finish(
                     text=(
                         f"{command.label}: running for {_since(run):.0f} s of its {command.timeout} s timeout "
                         f"(run_id {run_id}, container {status}); this call waited {time.monotonic() - waited:.0f} s. "
-                        "It keeps running in its container." + (f"\n{tail}" if tail else "")
+                        "It keeps running in its container."
+                        + (f" {command.image_note}" if command.image_note else "")
+                        + (f"\n{tail}" if tail else "")
                     ),
                     running=True,
                     run_id=run_id,
@@ -3282,6 +3361,7 @@ async def _wait_and_finish(
         call.mounted = True
         stdout = await _read_text(sandbox, f"{rdir}/stdout.txt")
         stderr = await _read_text(sandbox, f"{rdir}/stderr.txt")
+        history = await _read_text(sandbox, f"{rdir}/{HISTORY_NOTE_FILE}") if holds_bundle(entries) else ""
         if lost or ended is None:
             outcome.timed_out = True
             outcome.seconds = _since(run)
@@ -3413,7 +3493,7 @@ async def _wait_and_finish(
         # A check that passed answers with its totals (a script's or an argv's output is its answer, kept).
         green_summary=bool(command.check) and command.check != SCRIPT_CHECK,
     )
-    notes = [run["cache_note"]] if run.get("cache_note") else []
+    notes = [n for n in (run.get("cache_note"), command.image_note, not_built_words(history, command.image)) if n]
     if lost:
         notes.append(
             f"The command gave no end past its timeout ({command.timeout}s + {HARD_TIMEOUT_MARGIN}s, the runner is gone); "
