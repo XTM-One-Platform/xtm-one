@@ -2017,6 +2017,25 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   from it, and no proven-exposed device is offered to be set apart. The page
   leaves out the version, severity, CVSS, EPSS and KEV columns no row fills.
   The table never moves a case.
+- What the page opens on (#6693, `case-asset-rows.ts` `assetRowsView`): every
+  row whose state is not settled (`SETTLED_STATES`: `fixed`, `not_exposed`,
+  `not_affected`, `accepted`), so `to_check` and `mitigated` are in view and a
+  state added later is too until it is listed as settled. One switch, "Show
+  settled (N)", its tooltip naming the four states, adds the settled rows; it
+  keeps the URL key `at_apart` of the switch it replaces, and N is read from
+  `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
+  a search or a State filter is on, and when the Source filter names a source
+  only settled rows have: the switch is then on and locked, and says why. The
+  closing line and the total read every row, whatever is shown. When the
+  header's number of assets is `member_count` and other rows are listed, a
+  sentence says what added them, from `finding_only_count`, `joined_count` and
+  `validation_only_count` (translated; `count_note` is for agents). The numbers
+  of the switch and of the sentence are compact from 1,000 (`formatCount`), the
+  exact ones in their tooltips.
+- The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
+  #6693) take the larger of `kev_count` and the distinct CVEs of the visible
+  open KEV issues (`kev_cves` when the issue has them, else its `cve`), never
+  the number of issues; a KEV issue with no CVE counts for one.
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,

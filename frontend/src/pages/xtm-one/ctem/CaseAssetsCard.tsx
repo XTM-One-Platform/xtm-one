@@ -16,6 +16,10 @@
  * #6581: on a case no version closes (an exposed port, a control to restore) the rows rest on the case's own checks:
  * the badge, its tooltip, its panel, the Source filter and Last seen name the check, the columns no row can fill are
  * left out, and the closing line asks for a new check, never for a version.
+ *
+ * #6693: the table opens on the assets still to act on; one switch adds the settled ones (accepted, fixed, not exposed,
+ * not affected). A search and the State filter reach every asset, and a sentence says why the table lists more assets
+ * than the header counts.
  */
 import { useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -23,7 +27,7 @@ import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { InfoTip } from "@/components/ui/info-tip";
+import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
@@ -31,7 +35,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
-import { formatPercent } from "@/lib/number-format";
+import { exactCount, formatCount, formatPercent, isCompacted } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
 import {
@@ -42,13 +46,14 @@ import {
   ROW_STATE_RANK,
   ROW_STATE_TONE,
   STATE_REASON,
+  addedAssets,
   assetLine,
+  assetRowsView,
   closingCounts,
   exposingProduct,
   otherProductsByState,
   rowProviders,
   shortReason,
-  shownAssetRows,
   sourceStateLabel,
   sourcesByState,
   stateReason,
@@ -60,8 +65,11 @@ import { severityLabelKey } from "./ctem-viz";
 import { INVENTORY_PATH } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
 
-/** The URL key of the "Show assets not affected" switch, under the table's prefix. */
-const SHOW_NOT_AFFECTED_PARAM = "at_apart";
+/** The prefix of the table's URL keys. */
+const URL_PREFIX = "at_";
+
+/** The URL key of the switch that adds the settled assets: the name it had when it added the Not affected ones, so an old link still opens every row. */
+const SHOW_SETTLED_PARAM = `${URL_PREFIX}apart`;
 
 /** The reason whose sentence already carries its date. */
 const DATED_REASON = STATE_REASON.silent;
@@ -261,25 +269,63 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   );
 }
 
-/** `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed. */
-export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAssetTable; titleGap?: CtemCaseTitleVersionGap | null }) {
+/**
+ * `headerCount`: the number of assets the page's header shows, null when it shows none.
+ * `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed.
+ */
+export function CaseAssetsCard({
+  table,
+  headerCount = null,
+  titleGap = null,
+}: {
+  table: CtemCaseAssetTable;
+  headerCount?: number | null;
+  titleGap?: CtemCaseTitleVersionGap | null;
+}) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
-  const showNotAffected = searchParams.get(SHOW_NOT_AFFECTED_PARAM) === "1";
-  const setShowNotAffected = (on: boolean) =>
+  const showSettled = searchParams.get(SHOW_SETTLED_PARAM) === "1";
+  const setShowSettled = (on: boolean) =>
     setSearchParams(
       (prev) => {
         const params = new URLSearchParams(prev);
-        if (on) params.set(SHOW_NOT_AFFECTED_PARAM, "1");
-        else params.delete(SHOW_NOT_AFFECTED_PARAM);
-        params.delete("at_page");
+        if (on) params.set(SHOW_SETTLED_PARAM, "1");
+        else params.delete(SHOW_SETTLED_PARAM);
+        params.delete(`${URL_PREFIX}page`);
         return params;
       },
       { replace: true },
     );
-  const rows = shownAssetRows(table, showNotAffected);
-  const notAffectedListed = table.rows.filter((r) => r.state === "not_affected").length;
+  const view = assetRowsView(table, {
+    showSettled,
+    search: searchParams.get(`${URL_PREFIX}q`) ?? "",
+    states: searchParams.getAll(`${URL_PREFIX}f_state`).filter(Boolean),
+    providers: searchParams.getAll(`${URL_PREFIX}f_source`).filter(Boolean),
+  });
+  const switchLabel = t_i18n("Show settled ({count})", { count: formatCount(intl.locale, view.settled) });
+  /** The switch's explanation, with the exact number when its label draws it compact. */
+  const settledTip = (text: string) =>
+    isCompacted(view.settled) ? (
+      <span className="flex flex-col gap-1">
+        <span>{text}</span>
+        <span>{t_i18n("Exact number: {count}", { count: exactCount(intl.locale, view.settled) })}</span>
+      </span>
+    ) : (
+      text
+    );
+  const added = addedAssets(table, headerCount);
+  const members = table.member_count ?? 0;
+  /** The sentence of the added assets, its numbers drawn by `draw`: compact on the page, exact in its tooltip. */
+  const addedText = (draw: typeof formatCount) =>
+    t_i18n("{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}", {
+      count: members,
+      shown: draw(intl.locale, members),
+      added: formatList(
+        added.map((a) => t_i18n(a.key, { count: a.count, shown: draw(intl.locale, a.count) })),
+        intl.locale,
+      ),
+    });
   const reasonText = (r: CtemCaseAssetRow): string => {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }));
     return t_i18n(reason.key, reason.values);
@@ -472,6 +518,14 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
             })}
           </p>
         )}
+        {added.length > 0 && (
+          <p data-testid="ctem-case-asset-table-added" className="content-compact text-default-secondary">
+            {addedText(formatCount)}
+            {[members, ...added.map((a) => a.count)].some(isCompacted) && (
+              <InfoTip label={t_i18n("Exact numbers")} content={addedText(exactCount)} className="ml-1 align-text-bottom" />
+            )}
+          </p>
+        )}
         {table.ids_only && table.ids_only.count > 0 && (
           <p data-testid="ctem-case-asset-table-ids-only" className="content-compact text-default-secondary">
             {table.ids_only.providers.length > 0
@@ -490,31 +544,42 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
         <DataTable
           fill
           framed={false}
-          rows={rows}
+          rows={view.rows}
           columns={columns}
           filters={filters}
-          rowKey={(r) => r.key}
+          rowKey={(r) => r.asset_id ?? r.name}
           rowHref={assetHref}
           searchFields={(r) => [r.name, ...line(r).running]}
           searchPlaceholder={t_i18n("Search asset")}
+          compactSearch
           defaultSort={{ key: "state", direction: "asc" }}
           defaultPageSize={10}
           exportName="ctem-case-assets"
-          urlKey="at_"
-          totalAll={rows.length + table.more}
+          urlKey={URL_PREFIX}
+          totalAll={table.rows.length + table.more}
           toolbar={
-            notAffectedListed > 0 || table.more > 0 ? (
+            view.settled > 0 || table.more > 0 ? (
               <span className="flex items-center gap-3">
-                {notAffectedListed > 0 && (
-                  <label className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                    <span>{t_i18n("Show assets not affected (case asset table)")}</span>
-                    <Switch
-                      checked={showNotAffected}
-                      onCheckedChange={setShowNotAffected}
-                      aria-label={t_i18n("Show assets not affected (case asset table)")}
-                      data-testid="ctem-case-asset-table-show-not-affected"
-                    />
-                  </label>
+                {view.settled > 0 && (
+                  <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                    <label className="flex items-center gap-2">
+                      {view.everyRow ? (
+                        <span>{switchLabel}</span>
+                      ) : (
+                        <InfoLabel content={settledTip(t_i18n("Assets with nothing left to do: fixed, not exposed, not affected or accepted."))}>{switchLabel}</InfoLabel>
+                      )}
+                      <Switch
+                        checked={showSettled || view.everyRow}
+                        disabled={view.everyRow}
+                        onCheckedChange={setShowSettled}
+                        aria-label={switchLabel}
+                        data-testid="ctem-case-asset-table-show-settled"
+                      />
+                    </label>
+                    {view.everyRow && (
+                      <InfoTip label={t_i18n("Why this switch is on")} content={settledTip(t_i18n("The search or filter in use covers every asset, the settled ones included."))} />
+                    )}
+                  </span>
                 )}
                 {table.more > 0 && (
                   <InfoTip
