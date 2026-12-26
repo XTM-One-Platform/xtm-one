@@ -168,10 +168,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6685: the inventory assets each device name of a signal matches, read inside begin_nested before a case "
         "closed as not relevant holds the signal; a read only, nothing written through the session"
     ),
-    r"depth limit at assets_by_device in app\.services\.ctem_case_signal_devices\.signal_names": (
-        "#6688: the inventory asset of each device id the case's signals carry, one SELECT per batch inside "
-        "begin_nested; a read only, nothing written through the session"
-    ),
     r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
         "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
         "asset), inside begin_nested; past the depth since a patch case reads the gate's products on its members "
@@ -186,6 +182,12 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
+    ),
+    r"depth limit at (_covered|_read_asset_rows|_read_rows|_read_os_assets|_read_platforms) in "
+    r"app\.services\.ctem_case_plan_reads\.(asset_rows|_systems)": (
+        "#6303: the inventory rows of a patch case's products, read together: SELECTs on the asset and asset "
+        "software tables (and the distinct stored product keys), inside begin_nested; a read only, nothing "
+        "written through the session"
     ),
     r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
         "#6328: the upgrade-case join check reads which assets run the case's product "

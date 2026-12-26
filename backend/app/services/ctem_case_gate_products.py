@@ -33,7 +33,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organization_asset import OrganizationAsset
+from app.services import ctem_case_plan_reads as plan_reads
 
 #: Why a distribution's own build is not compared with an upstream fix.
 DISTRIBUTION_BUILD = "distribution build: fixes are backported under its own numbering"
@@ -212,15 +212,6 @@ async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: 
     return out
 
 
-async def _asset_names(db: AsyncSession, organization_id: uuid.UUID, asset_ids: Iterable[str]) -> dict[str, str]:
-    asset = OrganizationAsset
-    wanted = [uuid.UUID(a) for a in asset_ids]
-    found = await db.execute(
-        select(asset.id, asset.name).where(asset.organization_id == organization_id, asset.id.in_(wanted))
-    )
-    return {str(asset_id): str(name or "") for asset_id, name in found.all()}
-
-
 async def read_on_members(
     db: AsyncSession,
     case: Any,
@@ -230,13 +221,11 @@ async def read_on_members(
     products: Iterable[tuple[str, str | list[str]]],
     plan: Iterable[str],
     seen: Iterable[str],
-    pinned: Mapping[str, str] | None = None,
 ) -> list[tuple[str, str | list[str] | None, dict[str, State]]]:
     """``(label, fix, states)`` of each product of *gate* on the members *names* of *case*.
 
     *products* is the case's fix map, *plan* the labels it was read under and *seen* the ids of the member assets
-    that read found a product on. *pinned* are the members a device id decided, by name, each with its asset (#6688).
-    Raises when the inventory cannot be read.
+    that read found a product on. Raises when the inventory cannot be read.
     """
     from app.services import ctem_case_versions as versions
     from app.services.ctem_case_assets import lookup_names
@@ -249,12 +238,7 @@ async def read_on_members(
     if found is None:
         raise RuntimeError("the inventory names of the case's members could not be read")
     # A member is read under the name its asset has today; the answer keeps the name the case knows it by.
-    held: dict[str, Mapping[str, Any]] = {
-        name: hit for name in members if (hit := found[0].get(name[:300])) is not None
-    }
-    if pinned:
-        named = await _asset_names(db, case.organization_id, pinned.values())
-        held.update({n: {"asset_id": a, "name": named[a]} for n, a in pinned.items() if n in members and a in named})
+    held = {name: hit for name in members if (hit := found[0].get(name[:300])) is not None}
     if not held:
         return []
     # Two names of the case may be one asset: both get what is read on it.
@@ -266,14 +250,12 @@ async def read_on_members(
     #: Asset id -> the gate's labels the inventory lists on it.
     found_on: dict[str, set[str]] = {}
     out: list[tuple[str, str | list[str] | None, dict[str, State]]] = []
-    for label, below_fix in sorted(gate.labels.items()):
-        # An operating system is read on the assets' OS build, never as an installed product.
-        if versions.os_family_of(label):
-            continue
-        async with db.begin_nested():
-            rows = await versions._read_asset_rows(
-                db, case.organization_id, versions.product_keys(label), asset_names, None, case.id
-            )
+    # An operating system is read on the assets' OS build, never as an installed product.
+    installed = [label for label in sorted(gate.labels) if not versions.os_family_of(label)]
+    async with db.begin_nested():
+        read = await plan_reads.asset_rows(db, case.organization_id, installed, names=asset_names, case_id=case.id)
+    for label in installed:
+        rows = read[label]
         for row in rows:
             if versions.matches_case(label, row.get("vendor"), row.get("product")):
                 found_on.setdefault(str(row.get("asset_id")), set()).add(label)
@@ -286,7 +268,7 @@ async def read_on_members(
             )
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
-        fixed = fix_of(label, below_fix, pairs)
+        fixed = fix_of(label, gate.labels[label], pairs)
         if states := await asyncio.to_thread(member_states, label, fixed, kept):
             out.append((label, fixed, states))
     already |= {str(state["seen"]["asset_id"]) for _label, _fixed, states in out for state in states.values()}

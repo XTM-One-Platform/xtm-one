@@ -48,6 +48,10 @@ from app.services.ctem_fixed_version import (
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"
+#: The ``to`` of a ``signal`` event whose signal joined nothing: the case held it and stays closed (#6714).
+SIGNAL_HELD_CLOSED = "held_closed"
+#: The same on a case accepted as a risk: the risk stays accepted (#6714).
+SIGNAL_HELD_ACCEPTED = "held_accepted"
 #: Accepted risk lasts at most this long without a policy saying otherwise.
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
@@ -332,10 +336,6 @@ class SourceIssue:
     #: #4295: per name of ``assets`` that is an inventory asset, the other names the source gave that
     #: same asset (hostname, FQDN, IP), folded away from ``assets``: ``((name, (alias, ...)), ...)``.
     asset_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    #: A signal member (#6688): the id its source gives the one device it is about, ``""`` when it names none.
-    device_id: str = ""
-    #: #6688: per name of ``assets`` a device id decided against its name, the inventory asset it is.
-    asset_ids: tuple[tuple[str, str], ...] = ()
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
