@@ -122,7 +122,8 @@ async def test_a_company_managed_gate_reads_its_healthcheck_as_the_run_person(
     person = uuid.uuid4()
     reader = work_item_mod._case_reader(None, SimpleNamespace(run_person_id=person))
     ok, readers = await _gate(monkeypatch, reader, [{"type": "smtp", "status": "OK"}])
-    assert readers == [str(person)]
+    # The healthcheck and the scenario's injects (#6665), both read as the run's person.
+    assert readers == [str(person)] * 2
     assert ok["recommendation"] == "A"
     assert healthcheck.UNREAD_LEAD not in _full(ok)
     assert healthcheck.MOVED_LEAD not in _full(ok)
@@ -143,7 +144,7 @@ async def test_no_reader_keeps_the_recommendation_and_says_why(monkeypatch: pyte
 
 async def test_an_openaev_read_failure_still_moves_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     out, readers = await _gate(monkeypatch, "u-1", None)
-    assert readers == ["u-1"]
+    assert readers == ["u-1"] * 2
     assert healthcheck.UNREAD_LINE in str(out["context"])
     assert out["recommendation"] == "B"
     assert f"{healthcheck.MOVED_LEAD} from A to B" in _full(out)
