@@ -443,9 +443,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     );
   });
 
+  it("names the product a row rests on when the device runs several (#6757)", () => {
+    const below = row("a", "exposed", { sources: [], version_status: "below_fixed", below_fix: ["Editor 1.4"] });
+    expect(stateReason(below, String)).toEqual({ key: "Runs {versions}, below the fix", values: { versions: "Editor 1.4" } });
+    expect(stateReason({ ...below, below_fix: [] }, String)).toEqual({ key: "Runs a version below the fix" });
+    const unknown = row("b", "fix_unknown", { affected_no_fix: ["Acme Agent 1.0"], missing_fix_lines: [] });
+    expect(stateReason(unknown, String)).toEqual({
+      key: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
+      values: { count: 1, versions: "Acme Agent 1.0" },
+    });
+    // Both missing fixes are named: recording one of them does not settle the device.
+    expect(stateReason({ ...unknown, missing_fix_lines: ["10.0.28000"] }, String)).toEqual({
+      key: "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
+      values: { count: 1, lines: "10.0.28000", versions: "Acme Agent 1.0" },
+    });
+  });
+
   it.each([
-    [1, "1 other device stays without a known fix."],
-    [2, "2 other devices stay without a known fix."],
+    [1, "Once recorded, 1 device still has no known fix."],
+    [2, "Once recorded, 2 devices still have no known fix."],
   ])("says when the fix it names leaves %i Fix unknown device out (#6721)", (left, said) => {
     const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     const win = row("win-01", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] });
@@ -455,7 +471,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(decision()).toBe(`Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. ${said}`);
     unmount();
     draw(table([win], { closing: { ...closing, fix_unknown_without_line: 0 } }));
-    expect(decision()).not.toContain("without a known fix");
+    expect(decision()).not.toContain("no known fix");
   });
 
   it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {

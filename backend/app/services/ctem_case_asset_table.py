@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -139,6 +139,10 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
         "missing_fix_lines": [],
+        # #6757: the readings (``Acme Agent 1.2``) of a "Fix unknown" row the scope gate proved affected and the case
+        # holds no fix for, and those of an exposed row below their own fix, when it runs several products.
+        "affected_no_fix": [],
+        "below_fix": [],
         "fixed_version": None,
         "version_status": "not_read",
         # #6720: beside a copy on the fix, the older one that keeps the device open: ``{name, where}``.
@@ -662,6 +666,12 @@ def row_state(
     if others:
         other_open = ("exposed", f"{others[0]['product'] or 'another product'} still reported open", None)
     kept_open = other_open or unproven({"other_products": row.get("other_products")})
+    if not kept_open and row.get("affected_no_fix"):
+        # #6757: the gate proved this product affected and the case holds no fix for it: no word on another settles it.
+        why = no_product_fix_reason(row["affected_no_fix"])
+        if lines := row.get("missing_fix_lines"):
+            why = f"{no_line_reason(lines)}; {why}"
+        kept_open = ("fix_unknown", why, row.get("reading_at"))
     # #6720: a retest that read the copy on the fix says nothing of the older one beside it.
     copy = row.get("_second_copy")
     same_copy = bool(copy and validated and str(validated.get("version")) in copy["fixed"])
@@ -685,7 +695,11 @@ def row_state(
             validated["at"],
         )
     status = row.get("version_status")
-    below = f"{_other_copy(copy)}, below the fix" if copy else "runs a version below the fix"
+    # #6757: a device that runs several products names the one below its fix.
+    named = ", ".join(row.get("below_fix") or ())
+    below = f"runs {named}, below its fix" if named else "runs a version below the fix"
+    if copy:
+        below = f"{_other_copy(copy)}, below the fix"
     if open_sources:
         first = open_sources[0]
         # #6720: the older copy the source reports is what a person updates, so it is named first.
@@ -752,6 +766,12 @@ def row_state(
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+def no_product_fix_reason(readings: Sequence[str]) -> str:
+    """Why a device runs an affected product the case holds no fix for (#6757, pure); *readings* name it."""
+    affected = "an affected version" if len(readings) == 1 else "affected versions"
+    return f"runs {', '.join(readings)}, {affected} with no fix recorded on the case"
 
 
 def no_line_reason(lines: list[str]) -> str:
@@ -911,10 +931,17 @@ def closing(
     blockers: list[str] = []
     # #6721: the Windows build lines the case holds no fix for, the missing fact a person or a source must give.
     missing = sorted({line for r in rows for line in r.get("missing_fix_lines") or ()})
-    # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them.
-    no_line = sum(1 for r in rows if r["state"] == "fix_unknown" and not r.get("missing_fix_lines")) if missing else 0
+    # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them, or they also
+    # run an affected product (#6757) or an older copy (#6720) with no known fix.
+    no_line = sum(
+        1
+        for r in rows
+        if missing
+        and r["state"] == "fix_unknown"
+        and (not r.get("missing_fix_lines") or r.get("affected_no_fix") or r.get("second_copy"))
+    )
     if counts["fix_unknown"]:
-        others = f"; {no_line} other device{'s' if no_line != 1 else ''} not covered" if no_line else ""
+        others = f"; {_devices(no_line)} not settled by it" if no_line else ""
         what = f" ({no_line_reason(missing)}{others})" if missing else ""
         blockers.append(
             f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
@@ -1107,6 +1134,18 @@ def _name_of_reading(reading: str, names: Iterable[str]) -> str | None:
     )
 
 
+def _no_line_fix(reading: str, build: str, fix_keys: Mapping[str, Fix]) -> bool:
+    """Whether *reading* is of Windows at *build* and the case holds no fix for its build line (pure, #6757)."""
+    named = reading if build in reading else f"{reading} {build}"
+    return _is_windows(reading) and _windows_line_fix(named, fix_keys) is None
+
+
+def _below_own_fix(reading: str, fix_keys: Mapping[str, Fix]) -> bool:
+    """Whether the version a *reading* names is below the fix of the product it names (pure, #6757)."""
+    fix = fix_of_reading(reading, fix_keys)
+    return fix is not None and _status_of(reading, [reading], fix)[0] == "below_fixed"
+
+
 def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[str | None, str | None, str | None]:
     """``(status, reason, fix)`` of the *versions* one device runs against *fix* (pure, #6694).
 
@@ -1188,7 +1227,7 @@ def _statuses(labels: Iterable[str], fix_keys: Mapping[str, Fix]) -> set[str | N
 
 def _current_retest(
     row: Mapping[str, Any],
-    builds: Iterable[str],
+    builds: Sequence[str],
     *,
     reading: str | None,
     contact: str | None,
@@ -1371,6 +1410,7 @@ def fold(
             if windows:
                 row["_windows"] = True
                 row["_builds"] += [build] if build else []
+        row["affected_no_fix"] = list(asset.get("affected_no_fix") or ())
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
             row["version_status"] = status
@@ -1479,6 +1519,11 @@ def fold(
         by_source = key not in inventory_read
         readings = row.pop("_readings") if by_source else [(v, v, None) for v in row["running_versions"]]
         row.pop("_readings", None)
+        if per_product and not by_source and row["version_status"] == "below_fixed" and len(readings) > 1:
+            # #6757: the reading below its own fix leads the row, which names it.
+            row["below_fix"] = [v for v, _v, _of in readings if _below_own_fix(v, fix_keys)]
+            readings = sorted(readings, key=lambda r: r[0] not in row["below_fix"])
+            row["running_versions"] = [v for v, _v, _of in readings]
         given_readings = readings
         product, target = fix_product, fix
         if per_product:
@@ -1529,11 +1574,19 @@ def fold(
             windows = bool(builds)
         if windows and row["version_status"] not in {"below_fixed", "fixed"}:
             unproven = by_source or _windows_gap(row, builds)
-            lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
+            # #6757: only a line the case holds no fix for; another product may keep a patched Windows undecided.
+            unheld = [
+                b
+                for label, v, _of in given_readings
+                if (b := fixed_versions.windows_build(v)) and _no_line_fix(label, b, fix_keys)
+            ]
+            lines = sorted({line for b in unheld if (line := fixed_versions.windows_build_line(b))})
             row["missing_fix_lines"] = [".".join(map(str, line)) for line in lines]
         # #6749: what the inventory reads of the case, placed against its fix. A source's version is no reading of it.
         reading = row["version_status"] if row["version_status"] in _PLACED else None
-        if reading is None and (row["missing_fix_lines"] or reason == case_versions.FIX_NOT_KNOWN_FOR_LINE):
+        # #6757: a build line places Windows even when the case holds its fix and another product decides the row.
+        on_line = windows and any(fixed_versions.windows_build_line(b) for b in builds)
+        if reading is None and (on_line or reason == case_versions.FIX_NOT_KNOWN_FOR_LINE):
             reading = _NO_LINE
         row["validated"] = retest = _current_retest(
             row,
@@ -1571,7 +1624,13 @@ def fold(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
         if row["state"] != "fix_unknown":
-            row["missing_fix_lines"] = []
+            row["missing_fix_lines"], row["affected_no_fix"] = [], []
+        elif unfixed := row["affected_no_fix"]:
+            # #6757: the product that explains the state leads the row, and another product's fix is never beside it.
+            row["running_versions"] = sorted(row["running_versions"], key=lambda v: v not in unfixed)
+            row["fixed_version"] = None
+        if row["state"] != "exposed":
+            row["below_fix"] = []
         if (copy := row.pop("_second_copy")) and row["state_reason"].startswith(_ALSO_HAS):
             row["second_copy"] = {"name": _copy_name(copy), "where": copy["where"]}
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
