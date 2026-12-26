@@ -94,6 +94,29 @@ describe("caseNextCheckSentence host lists (UX r1 B1 on #5289)", () => {
   });
 });
 
+describe("CaseNextCheckLine on the case page (#6700)", () => {
+  const step = "The server has been scanned once with no clear result. The next scan is read then, and a person will be asked";
+
+  it("wraps and draws the whole sentence, no tooltip needed to read its end", () => {
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step }) }} />);
+    const line = screen.getByTestId("ctem-case-next-check");
+    expect(line.textContent).toContain("a person will be asked");
+    expect(line.querySelector("[data-cut-text]")).toBeNull();
+    expect(line.querySelector(".truncate")).toBeNull();
+  });
+
+  it("names every host of a long list", () => {
+    const hosts = "re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01";
+    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "analyzing", next_check: check({ action: hosts }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toContain("fs-nice-01");
+  });
+
+  it("stays on one line on a card", () => {
+    renderWithProviders(<CaseNextCheckLine c={{ state: "analyzing", next_check: check({ action: step }) }} />);
+    expect(screen.getByTestId("ctem-case-next-check").querySelector(".truncate")).not.toBeNull();
+  });
+});
+
 describe("CaseNextCheckCell (#4309, UX r1 B1 on #4323)", () => {
   it("reads the day and month alone in the list column, the step kept for the tooltip", () => {
     renderWithProviders(

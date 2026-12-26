@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE } from "./loop/signals-configuration";
 import { caseEvidenceReadSentence } from "./case-evidence-read";
-import { cleanHeaderText, headerText, isInternalStep, shortenNameLists } from "./case-header-text";
+import texts from "../../../../tests_e2e/fixtures/case-header-texts.json";
+import { cleanHeaderText, headerFullText, headerText, shortenNameLists, VALUE_WORDS } from "./case-header-text";
 
 const more = (count: number) => `and ${count} more`;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -35,14 +36,6 @@ describe("cleanHeaderText", () => {
   });
 });
 
-describe("isInternalStep", () => {
-  it("knows the loop's own steps and tool names", () => {
-    expect(isInternalStep("collect the task result and record it")).toBe(true);
-    expect(isInternalStep("call get_ctem_case then rescore")).toBe(true);
-    expect(isInternalStep("Re-read the Office build in Microsoft Defender XDR")).toBe(false);
-  });
-});
-
 describe("shortenNameLists", () => {
   it("cuts a host list of more than three names", () => {
     expect(shortenNameLists("Re-read lapt-fili-0085, desktop-365p30m, lapt-fili-9260, newksurf in Defender", more)).toBe(
@@ -62,6 +55,18 @@ describe("shortenNameLists", () => {
 describe("headerText", () => {
   it("is null for an internal step, so the line keeps its date alone", () => {
     expect(headerText("collect the task result and record it", more)).toBeNull();
+  });
+
+  it.each(texts.cases)("reads the shared list as the server does: $why (#6700)", ({ raw, text }) => {
+    expect(headerFullText(raw)).toBe(text);
+  });
+
+  it("draws a text the server already cleaned as it is (#6700)", () => {
+    for (const { text } of texts.cases) if (text !== null) expect(headerFullText(text)).toBe(text);
+  });
+
+  it("knows the same values as the server", () => {
+    expect(VALUE_WORDS).toEqual(texts.values);
   });
 });
 

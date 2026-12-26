@@ -910,7 +910,7 @@ export default function CtemCaseDetail() {
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
             <CaseEvidenceReadLine c={kase} />
-            <CaseNextCheckLine c={kase} />
+            <CaseNextCheckLine c={kase} wrap />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
         }

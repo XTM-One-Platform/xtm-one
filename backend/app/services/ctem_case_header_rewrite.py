@@ -13,7 +13,8 @@ landing so ensure right tools are available." Two tools back it:
   ``from``, the new one in ``to``), the audit of the rewrite. The product label is the case column;
   the threat package name is a new ``threat_package`` event repeating the newest one with the new
   name; the agent read is the open ``evidence_request`` answered as reworded then reopened with the
-  new text, its reader kept; the next check step is the armed reminder's payload ``action``.
+  new text, its reader kept; the next check step is the armed reminder's payload ``waiting_for``,
+  the sentence written for the person (#6700): its ``action``, the step the agent carries out, stays.
 
 Pure helpers here; the tool wrappers live in ``builtin_tools/ctem_cases.py``.
 """
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services.ctem_case_header_text import HEADER_FIELDS, needs_rewrite, rewrite_refusal
+from app.services.ctem_case_stall import NEXT_CHECK_ACTION_FIELDS, WAITING_FOR_FIELD
 
 #: The evidence an agent read answered by a rewrite carries (the request reopens with the new text).
 REWORDED_EVIDENCE_REQUEST = "reworded (#5284)"
@@ -59,6 +61,13 @@ def _open_agent_read(events: list[Any]) -> Any:
     return None
 
 
+def _next_check_text(payload: object) -> str | None:
+    """The stored next-check text: the first filled field the next check is read from, ``waiting_for`` first. Pure."""
+    if not isinstance(payload, dict):
+        return None
+    return next((v for f in NEXT_CHECK_ACTION_FIELDS if isinstance(v := payload.get(f), str) and v.strip()), None)
+
+
 def header_texts(case: CtemCase, events: list[Any], reminder_payload: dict[str, Any] | None) -> dict[str, Any]:
     """The stored header texts of *case* and whether each needs a rewrite. Pure."""
     package = _newest(events, "threat_package")
@@ -67,14 +76,8 @@ def header_texts(case: CtemCase, events: list[Any], reminder_payload: dict[str, 
         "product_label": case.product_label,
         "threat_package_name": package.reason if package is not None else None,
         "evidence_read": read.reason if read is not None else None,
-        "next_check_action": None,
+        "next_check_action": _next_check_text(reminder_payload),
     }
-    if isinstance(reminder_payload, dict):
-        from app.services.ctem_case_stall import NEXT_CHECK_ACTION_FIELDS
-
-        texts["next_check_action"] = next(
-            (v for f in NEXT_CHECK_ACTION_FIELDS if isinstance(v := reminder_payload.get(f), str) and v.strip()), None
-        )
     flagged = [f for f in HEADER_FIELDS if needs_rewrite(texts[f])]
     return {"texts": texts, "needs_rewrite": flagged}
 
@@ -202,14 +205,13 @@ async def rewrite(
                 skipped[field] = "the case has no armed loop reminder"
                 continue
             payload = dict(timer.payload or {})
-            if payload.get("action") == new:
+            old = _next_check_text(payload)
+            if old == new:
                 unchanged.append(field)
                 continue
-            from app.services.ctem_case_stall import NEXT_CHECK_ACTION_FIELDS
-
-            old = next((payload.get(f) for f in NEXT_CHECK_ACTION_FIELDS if payload.get(f)), None)
             db.add(_audit(case.id, actor, at, field, old, new))
-            payload["action"] = new
+            # The person's sentence only (#6700): ``action`` is the step the agent has to carry out.
+            payload[WAITING_FOR_FIELD] = new
             timer.payload = payload
         else:  # pragma: no cover - refused before
             continue

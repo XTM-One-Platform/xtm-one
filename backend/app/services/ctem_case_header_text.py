@@ -8,8 +8,10 @@ header". Every such text goes through :func:`clean_header_text` where it is serv
 orchestrator rewrites the stored ones with ``rewrite_ctem_case_header_texts`` (no data migration).
 
 The rules are the frontend guard's (``frontend/src/pages/xtm-one/ctem/case-header-text.ts``):
-no UUID, no 8+ hex id, no "(case <id>)", no "CTEM <hex>:" or "CTEM threat package - " lead; an
-internal step of the loop (a snake_case tool name, "collect the task result") is no text at all.
+no UUID, no 8+ hex id, no "(case <id>)", no "CTEM <hex>:" or "CTEM threat package - " lead; a value
+of the loop in words ("not exposed"); a sentence naming a tool or a field dropped whole, never cut
+inside (#6700); an internal step of the loop ("collect the task result") is no text at all. Both
+guards are held to one list of texts, ``frontend/tests_e2e/fixtures/case-header-texts.json``.
 Pure: no I/O.
 """
 
@@ -23,11 +25,39 @@ _EMPTY_BRACKET = re.compile(r"\s*[(\[]\s*(?:case|id|ref)?\s*:?\s*[)\]]", re.IGNO
 _INTERNAL_LEAD = re.compile(
     r"^\s*CTEM(?:\s+threat\s+package)?(?:\s+[0-9a-f]{6,})?\s*[:\-\u2013\u2014]\s*", re.IGNORECASE
 )
+#: A code word: a tool or field name (snake_case).
 _SNAKE = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")
+#: The snake_case VALUES of the loop, the one rule telling a value from a tool or a field (#6700): a verdict
+#: or a state is written in words ("not exposed"); every other code word is a tool or a field. Same list as
+#: the frontend guard; a test holds it against the case and signal models and the tool names.
+VALUE_WORDS: tuple[str, ...] = (
+    "accepted_risk",
+    "case_opened",
+    "closed_at_source",
+    "closed_by_decision",
+    "in_progress",
+    "mitigated_watching",
+    "not_affected",
+    "not_exposed",
+    "not_relevant",
+    "to_validate",
+    "waiting_decision",
+)
+_VALUE = re.compile(rf"`?\b({'|'.join(VALUE_WORDS)})\b`?", re.IGNORECASE)
 _INTERNAL_STEPS = (
     re.compile(r"^collect the task results?\b", re.IGNORECASE),
     re.compile(r"^record (?:it|the result)\b", re.IGNORECASE),
     re.compile(r"^re-?arm\b", re.IGNORECASE),
+)
+#: The end of a sentence: its mark, then a capital letter (checked by the caller) or a step number.
+_SENTENCE_END = re.compile(r"(?P<mark>[.!?][\"')\]]?)\s+(?=[\"'(\[]?(?P<letter>[^\W\d_])|\d{1,2}[.)]\s)")
+_ABBREVIATIONS = frozenset({"e.g", "i.e", "vs", "etc", "approx", "no", "inc", "ltd", "corp", "cf"})
+#: The words by which a sentence restricts another one (English, French, Spanish, German).
+_RESTRICTS = re.compile(
+    r"\b(?:unless|except|only|instead|but|however|not|no|never|cannot|don't|before|first|until|while"
+    r"|sauf|jamais|pas|seulement|uniquement|mais|avant|tant|salvo|nunca|solo|pero|antes|hasta"
+    r"|nicht|nie|nur|aber|bevor|erst|bis)\b",
+    re.IGNORECASE,
 )
 _EDGE = " ,:;.-\u2013\u2014"
 
@@ -49,26 +79,67 @@ def clean_header_text(value: object) -> str:
     return text.strip(_EDGE)
 
 
-def is_internal_step(value: str) -> bool:
-    """True when *value* is a step of the loop itself (a tool name, "collect the task result"): never drawn."""
-    text = value.strip()
-    return not text or bool(_SNAKE.search(text)) or any(step.match(text) for step in _INTERNAL_STEPS)
+def sentence_ends(text: str) -> list[int]:
+    """Where each sentence of *text* ends, the last one included. Pure.
+
+    A sentence ends on ``.``, ``!`` or ``?`` before a capital letter or a step number. When unsure (an
+    abbreviation, a lower-case follow-up) it goes on: a sentence too long is dropped whole, while a cut
+    inside one can reverse what it says (#6700).
+    """
+    ends: list[int] = []
+    start = 0
+    for mark in _SENTENCE_END.finditer(text):
+        if mark["letter"] and not mark["letter"].isupper():
+            continue
+        words = text[start : mark.start()].split()
+        last = words[-1].lstrip("([\"'").lower() if words else ""
+        if text[mark.start()] == "." and (last in _ABBREVIATIONS or (last.isdigit() and len(words) == 1)):
+            continue
+        ends.append(mark.end("mark"))
+        start = mark.end()
+    if text[start:].strip():
+        ends.append(len(text))
+    return ends
 
 
-def header_text(value: object) -> str | None:
-    """The text a header may draw: cleaned, ``None`` for nothing or an internal step."""
-    text = clean_header_text(value)
-    if not text or is_internal_step(text):
-        return None
+def _readable(text: str) -> str:
+    """The sentences of *text* a person can read, up to the first one naming a tool or a field.
+
+    That sentence goes whole, and so does what follows it: a later step may depend on its result ("Read the
+    verdict with <tool>. Close the case."). When it restricts what precedes it ("Close the case. Not while
+    <field> reads exposed."), nothing is left: a wrong instruction is worse than a missing one (#6700).
+    """
+    start = 0
+    for end in sentence_ends(text):
+        sentence = text[start:end]
+        if _SNAKE.search(sentence):
+            return "" if _RESTRICTS.search(sentence) else text[:start]
+        start = end
     return text
 
 
+def header_text(value: object) -> str | None:
+    """The text a header may draw, ``None`` for nothing readable (the date is then drawn alone).
+
+    Cleaned; a value of the loop (:data:`VALUE_WORDS`) written in words; a sentence naming a tool or a field
+    dropped whole (:func:`_readable`), never cut inside; an internal step of the loop is no text at all.
+    """
+    text = clean_header_text(value)
+    text = _VALUE.sub(lambda m: m.group(1).replace("_", " "), text)
+    if any(step.match(text) for step in _INTERNAL_STEPS):
+        return None
+    return _readable(text).strip(_EDGE) or None
+
+
 def needs_rewrite(value: object) -> bool:
-    """True when the stored *value* is not what the header draws (an id, a lead, an internal step)."""
+    """True when the stored *value* is not what the header draws (an id, a lead, a code word, an internal step).
+
+    A final period alone is no defect: a ``waiting_for`` is a sentence, the header only leaves its period out.
+    """
     raw = " ".join(str(value or "").split())
     if not raw:
         return False
-    return header_text(raw) != raw
+    return header_text(raw) != raw.rstrip(" .")
 
 
 def rewrite_refusal(field: str, value: object) -> str | None:

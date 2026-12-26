@@ -3795,12 +3795,22 @@ CTEM_DELEGATE_THEN_ARM_RULE = (
     "at most); when it is not finished, write on the case with update_ctem_case note that the "
     "read is running (the member, what it reads, the task id), arm the next "
     "`ctem-loop-reminder:CASE_ID` timer with arm_timer a few minutes ahead, its payload "
-    "carrying the task id as task_id and the action 'collect the task result and record it', "
+    "carrying the task id as task_id, the action 'collect the task result and record it' and waiting_for, "
     "and end the run: the armed timer keeps the task alive and its reminder collects it. A "
     "reminder whose payload names a task id reads it first with get_task_result: finished, "
     "record its result on the case and go on from that step; still running, arm the same "
     "reminder again naming the same task and end; failed or gone, delegate the read again "
     "once with a narrower scope, else write why on the case and go on."
+)
+
+#: #6700: the case page draws what the loop waits for from the reminder's payload. ``action`` is the step
+#: the agent carries out, in its own words; ``waiting_for`` is the sentence the person reads.
+CTEM_WAITING_FOR_RULE = (
+    "Every `ctem-loop-reminder:` payload carries waiting_for beside action: one or two short plain "
+    "sentences (200 characters at most) the case page shows to a person, saying what the case waits for "
+    "and what happens next, with no tool name, field name, id or code value ('not exposed', never the "
+    "stored value). Write it again each time you arm the reminder, true for the new wait. Say that a "
+    "person will be asked only when the reminder's own action says to ask one."
 )
 
 #: #4855: the coverage of a side finding is read where the closing summary is written. The
@@ -3954,6 +3964,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
+            + CTEM_WAITING_FOR_RULE
+            + " "
             + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End with the case id, its state and the next step."
         ),
@@ -4092,7 +4104,7 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
             "on your own initiative and never by asking the same person again. " + CTEM_ACCEPT_REFUSED_FALLBACK + " "
             "End with the case id, the gate, the decision, "
-            "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
+            "the state you set and the next step. " + CTEM_WAITING_FOR_RULE + " " + CTEM_GATE_LEARNING_SENTENCE
         ),
     )
 
@@ -4528,7 +4540,7 @@ CTEM_F1_ASSIGNMENTS.append(
             "next state, and add a note to the case's own work item keyed `ctem:f1:case:` followed by "
             "the case id; then continue the loop from that step. When the step cannot finish yet (the "
             "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
-            "with the same action. "
+            "with the same action and a waiting_for written again for this wait. "
             "A case waiting on its ticket (#5620): an indicative SLA or target date passing is never by "
             "itself a reason for a needs_human item, whatever its key (`ctem:progress:`, `ctem:f1:progress:`, "
             "`ctem:f1:ticket-status:`, `ctem:f1:ticket-overdue:` or any other `ctem:` key) or title. Each check "
@@ -4548,6 +4560,8 @@ CTEM_F1_ASSIGNMENTS.append(
             + CTEM_PRICE_OPTIONS_RULE
             + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
+            + CTEM_WAITING_FOR_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
             + " "

@@ -43,8 +43,18 @@ const DATE_ONLY = { day: "numeric", month: "short" } as const;
  * The next-check line of an open case: clock icon, date and step; warning tone past the SLA. Null when none.
  * The after-SLA cue is a marker outside the truncation, so it never hides past the ellipsis and the
  * meaning is never carried by colour alone (UX r1 B2 on #4323); the cut sentence opens its tooltip.
+ * `wrap` draws the whole sentence on as many lines as it takes: the case page, where the reader looks for
+ * what the loop waits for and what happens next (#6700). A card or a row keeps one line.
  */
-export function CaseNextCheckLine({ c, className }: { c: Pick<CtemCaseSummary, "state" | "next_check">; className?: string }) {
+export function CaseNextCheckLine({
+  c,
+  className,
+  wrap = false,
+}: {
+  c: Pick<CtemCaseSummary, "state" | "next_check">;
+  className?: string;
+  wrap?: boolean;
+}) {
   const { t_i18n, intl } = useFormatter();
   const check = caseNextCheck(c);
   if (!check) return null;
@@ -54,7 +64,8 @@ export function CaseNextCheckLine({ c, className }: { c: Pick<CtemCaseSummary, "
   return (
     <span
       className={cn(
-        "flex min-w-0 items-center gap-1 content-caption",
+        "flex min-w-0 gap-1 content-caption",
+        wrap ? "items-start" : "items-center",
         check.after_sla ? "text-feedback-warning-primary" : "text-default-secondary",
         className,
       )}
@@ -62,7 +73,7 @@ export function CaseNextCheckLine({ c, className }: { c: Pick<CtemCaseSummary, "
       data-after-sla={check.after_sla ? "true" : "false"}
     >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={sentence} full={full} />
+      {wrap ? <span className="min-w-0 break-words">{full}</span> : <TruncatedText text={sentence} full={full} />}
       {check.after_sla && (
         <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
           {t_i18n("after SLA (next check marker)")}

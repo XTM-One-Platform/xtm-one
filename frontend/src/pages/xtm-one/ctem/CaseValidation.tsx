@@ -222,7 +222,7 @@ export function CaseValidation({
         {showNext && (
           <div className="flex min-w-0" data-testid="ctem-case-validation-next">
             {nextCheck?.due_at ? (
-              <CaseNextCheckLine c={{ state: "validating", next_check: nextCheck }} className="content-base" />
+              <CaseNextCheckLine c={{ state: "validating", next_check: nextCheck }} className="content-base" wrap />
             ) : (
               <span className="inline-flex min-w-0 items-center gap-1.5 text-feedback-warning-primary" data-testid="ctem-case-validation-stalled">
                 <CaseIcon name="triangle-alert" />
