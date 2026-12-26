@@ -25305,7 +25305,7 @@
   "Today or earlier, that day included.": "Aujourd'hui ou avant, ce jour inclus.",
   "The first day whose cost counts for this person, in UTC. Example: the first of the month. A choice made after that day is replaced by this one.": "Le premier jour dont le coût compte pour cette personne, en UTC. Exemple : le premier du mois. Un choix fait après ce jour est remplacé par celui-ci.",
   "Charge this person": "Imputer à cette personne",
-  "Not applied: the person charged above carries the whole cost, with their department.": "Non appliqué : la personne choisie ci-dessus porte tout le coût, avec son département.",
+  "Not applied: the person charged for the quota and cost carries it all, with their department.": "Non appliqué : la personne à qui le quota et le coût sont imputés porte tout, avec son département.",
   "Nothing matches": "Aucune correspondance",
   "About the people list": "À propos de la liste des personnes",
   "The department each active person counts for in LLM analytics, and what decided it. A main department you set here decides first, then the directory and the group rules. It applies to new usage.": "Le département pour lequel chaque personne active compte dans l'analytique LLM, et ce qui l'a déterminé. Un département principal défini ici décide en premier, puis l'annuaire et les règles de groupe. Il s'applique à la nouvelle utilisation.",
