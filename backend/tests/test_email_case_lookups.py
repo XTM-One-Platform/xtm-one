@@ -148,7 +148,8 @@ _MOVED_OUT_OF_THE_MODELS = {"persona_improvements"}
 #: ``health_dataset_entry_sources``, ``health_cycle_runs`` (formerly ``concierge_*``) and
 #: ``organization_asset_owners.owner_user_id`` (#5150, a dangling owner is skipped by
 #: the reader) and ``builtin_assignment_overrides.updated_by_user_id`` (#5350, an audit
-#: stamp only, no foreign key so a deleted user never takes the override with it) were
+#: stamp only, no foreign key so a deleted user never takes the override with it) and
+#: ``cost_carriers.user_id`` (#6669, a carrier with no account carries nothing) were
 #: created after it.
 _HANDLED_ELSEWHERE = {
     ("llm_daily_stats", "user_id"),
@@ -158,6 +159,7 @@ _HANDLED_ELSEWHERE = {
     ("health_cycle_runs", "requested_by_user_id"),
     ("organization_asset_owners", "owner_user_id"),
     ("builtin_assignment_overrides", "updated_by_user_id"),
+    ("cost_carriers", "user_id"),
 }
 
 
