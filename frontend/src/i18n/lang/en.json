@@ -25272,5 +25272,9 @@
   "Runs of these agents, last 30 days": "Runs of these agents, last 30 days",
   "New owner's agentic quota, {period}": "New owner's agentic quota, {period}",
   "Agentic quota shared by the whole platform, {period}": "Agentic quota shared by the whole platform, {period}",
-  "{used} used, no limit": "{used} used, no limit"
+  "{used} used, no limit": "{used} used, no limit",
+  "Becomes a case if OpenAEV finds a port open on it": "Becomes a case if OpenAEV finds a port open on it",
+  "Becomes a case once OpenAEV finds a port open on it": "Becomes a case once OpenAEV finds a port open on it",
+  "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet": "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet",
+  "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open": "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open"
 }

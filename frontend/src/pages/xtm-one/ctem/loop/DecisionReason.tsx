@@ -88,6 +88,10 @@ const REASON_SENTENCE = {
   // #5777: a host no inventory source has seen past the stale threshold; the source is drawn by its product name (UX r1 B1).
   asset_not_seen:
     "Not relevant: {asset} not seen by {source} for {days, plural, one {# day} other {# days}} (threshold {stale_after_days, plural, one {# day} other {# days}})",
+  // #6698: an asset OpenAEV listed as exposed, before and after a port scan answered on it.
+  exposure_not_confirmed: "Exposure not confirmed: OpenAEV listed this asset, no conclusive port scan read yet",
+  no_open_port:
+    "Not exposed: {count, plural, one {# port} other {# ports}} scanned over {protocols}, none open",
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
@@ -159,6 +163,8 @@ const NEXT_STEP = {
   version_not_verified: "Becomes a case once an asset reports the affected product with its version",
   version_not_affected: "Becomes a case if an asset reports a version below the fix",
   asset_not_seen: "Decided again once an inventory source sees this host",
+  exposure_not_confirmed: "Becomes a case once OpenAEV finds a port open on it",
+  no_open_port: "Becomes a case if OpenAEV finds a port open on it",
   finding_note: "Becomes a case if OpenAEV reports a weakness on this host",
   finding_passive: "Becomes a case if an active test confirms it",
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
