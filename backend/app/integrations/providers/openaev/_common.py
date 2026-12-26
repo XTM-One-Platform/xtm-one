@@ -224,7 +224,7 @@ def inject_targets_line(
     content = inject.get("inject_content")
     if not isinstance(content, dict) or not content.get("target_selector"):
         return line
-    if content.get("target_selector") == "manual":
+    if target_selector(content) == "manual":
         manual = _manual_content_targets(content)
         if manual:
             return line + f" Manual targets (content.targets, read by the injector): {', '.join(manual)}."
@@ -268,6 +268,19 @@ def extra_target_ids(
             if g not in (asked_asset_group_ids or [])
         ]
     return out
+
+
+def target_selector(content: Any) -> str:
+    """The target type an inject content selects (``target_selector``), empty when it selects none.
+
+    An injector contract writes its default as a list, and an inject stored
+    before OpenAEV unwrapped single choices (openaev #10049) may still hold
+    ``["asset-groups"]``: a one-element list reads as its element.
+    """
+    value = content.get("target_selector") if isinstance(content, dict) else None
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    return value if isinstance(value, str) else ""
 
 
 def _manual_content_targets(content: dict[str, Any]) -> list[str]:
