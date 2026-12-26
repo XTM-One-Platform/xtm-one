@@ -694,7 +694,7 @@ async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
 #: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
 LEAVE_MAX = 25
 #: The note the accepted case's history gets for each of them.
-LEFT_NOTE = "not among the flaws accepted on this case: decided on its own, the acceptance is unchanged"
+LEFT_NOTE = "not among the flaws accepted on this case. It is decided on its own; the acceptance is unchanged."
 
 
 async def _leave_acceptance(

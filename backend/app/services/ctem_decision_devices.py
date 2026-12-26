@@ -466,21 +466,21 @@ async def merge_refusal(db: AsyncSession, target: Any, sources: Sequence[Any], *
         about = [m.devices for m in members_about(signal, decision, ())]
         covered = await devices_covered(db, target.organization_id, named, [about])
         if covered is None:
-            return "the surviving case is accepted as a risk and the inventory could not be read: try again later"
+            return "The case to keep is accepted as a risk, and the inventory could not be read. Try again later."
         devices += [name for name, by in covered.items() if not by]
     if not outside and not devices:
         return ""
-    what = " and ".join(
+    what = "; ".join(
         part
         for part in (
-            f"these open flaws: {_some(outside)}" if outside else "",
-            f"these devices: {_some(devices)}" if devices else "",
+            f"open flaws {_some(outside)}" if outside else "",
+            f"devices {_some(devices)}" if devices else "",
         )
         if part
     )
     return (
-        f"the surviving case is accepted as a risk, and the acceptance does not cover {what}. "
-        "Keep the cases apart, or merge into an open case"
+        f"The case to keep is accepted as a risk, and its acceptance does not cover: {what}. "
+        "Keep the cases apart, or keep an open case instead."
     )
 
 
