@@ -219,12 +219,15 @@ def logging_unanswered(
     return kept, left_out
 
 
-async def read_registered_types(base_url: str, headers: Any) -> set[str] | None:
-    """The security platform types registered in the tenant, ``None`` when they cannot be read (logged)."""
+async def read_registered_types(base_url: str, headers: Any, *, api: Any = None) -> set[str] | None:
+    """The security platform types registered in the tenant, ``None`` when they cannot be read (logged).
+
+    *api* is the caller's own ``_api`` when it has one.
+    """
     from ._common import _api, _search_body
 
     try:
-        resp, err = await _api(
+        resp, err = await (api or _api)(
             base_url,
             headers,
             "post",
@@ -254,17 +257,26 @@ async def read_registered_types(base_url: str, headers: Any) -> set[str] | None:
     }
 
 
-async def scoped_default_expectations(
-    base_url: str, headers: Any, content_json: str | None
-) -> tuple[list[dict[str, Any]], str]:
-    """The expectations an inject of this contract is created with when its caller names none, and a line.
+#: What an inject with no expectation costs, said on every create answer that leaves one without (#6665).
+NO_EXPECTATION_COST = "it measures nothing and a case launch leaves it out"
 
-    One rule for every inject creation path (#2378, #5163, #6171): the contract's default
+
+async def scoped_default_expectations(
+    base_url: str, headers: Any, content_json: str | None, *, seeded: bool = False
+) -> tuple[list[dict[str, Any]], str]:
+    """The expectations to WRITE on a created inject whose caller names none, and the line saying what is stored.
+
+    One rule for every inject creation path (#2378, #5163, #6171, #6665): the contract's default
     (``_contract_default_expectations``) when it has one; else its predefined set minus the PREVENTION,
     DETECTION and LOGGING expectations scoped to platform types the tenant has not registered, and minus a
-    LOGGING expectation no collector of the tenant declares (empty scope included). ``([], "")`` keeps
-    OpenAEV's own seeding: nothing to leave out, or the platforms could not be read. Nothing measurable left
-    keeps the set too (an empty list makes OpenAEV seed it again), and the line says why.
+    LOGGING expectation no collector of the tenant declares (empty scope included). Nothing measurable left
+    keeps the whole predefined set, so the inject still runs; platforms that cannot be read keep it too.
+
+    OpenAEV seeds a contract's defaults only on an inject whose WHOLE content is empty (``InjectService``), so
+    the set is always returned for the caller to write (#6665). *seeded* True says the content sent is empty:
+    OpenAEV then seeds the same set together with the contract's other default fields, which a written
+    ``expectations`` key would suppress, so an unreduced set is left to it (``[]``). An empty answer otherwise
+    means the inject carries no expectation, and the line says so.
     """
     from .core import (
         _PLATFORM_SCOPED_EXPECTATION_TYPES,
@@ -275,11 +287,32 @@ async def scoped_default_expectations(
     )
 
     if content_json is None:
-        return [], ""
+        if seeded:
+            return [], (
+                "Expectations not checked: the injector contract could not be read; OpenAEV stores the ones it "
+                "predefines, if any. Read the inject back before a launch."
+            )
+        return [], (
+            "No expectation stored: the injector contract could not be read, so its predefined ones could not be "
+            f"written. This inject carries none: {NO_EXPECTATION_COST}. Pass `expectations` explicitly."
+        )
+
+    def stored(expectations: list[dict[str, Any]], lines: list[str]) -> tuple[list[dict[str, Any]], str]:
+        names = ", ".join(str(e.get("expectation_type")) for e in expectations)
+        return expectations, " ".join([*lines, f"Expectations stored: {names}."])
+
+    def whole_set(lines: list[str]) -> tuple[list[dict[str, Any]], str]:
+        return ([], " ".join(lines)) if seeded else stored(predefined, lines)
+
     defaults = _contract_default_expectations(content_json)
     if defaults:
-        return defaults, ""
+        return stored(defaults, [])
     predefined = _contract_predefined_expectations(content_json)
+    if not predefined:
+        return [], (
+            f"No expectation stored: this injector contract predefines none. This inject carries none: "
+            f"{NO_EXPECTATION_COST}."
+        )
     scoped = any(
         e.get("expectation_type") in _PLATFORM_SCOPED_EXPECTATION_TYPES
         and e.get("expectation_expected_security_platform_types")
@@ -287,27 +320,108 @@ async def scoped_default_expectations(
     )
     has_logging = any(e.get("expectation_type") == "LOGGING" for e in predefined)
     if not scoped and not has_logging:
-        return [], ""
+        return whole_set([])
     registered = await read_registered_types(base_url, headers)
     if registered is None:
-        return [], ""
+        return whole_set(
+            [
+                "The security platforms of this OpenAEV could not be read, so the contract's whole predefined set "
+                "is kept; some of it may never be scored."
+            ]
+        )
     kept, left_out = _expectations_for_registered_platforms(content_json, registered)
     logging_out: list[dict[str, Any]] = []
     if any(e.get("expectation_type") == "LOGGING" for e in kept):
         kept, logging_out = logging_unanswered(kept, await read_tenant_coverage(base_url, headers))
     if not left_out and not logging_out:
-        return [], ""
+        return whole_set([])
     lines = [_left_out_line(left_out, registered, kept=bool(kept))] if left_out else []
     if logging_out:
         lines.append(
-            "LOGGING left out"
-            + (" (kept: nothing else is predefined)" if not kept else "")
+            ("LOGGING left out" if kept else "LOGGING cannot be met (kept: nothing else is predefined)")
             + ": no collector of this OpenAEV declares the LOGGING expectation type, so OpenAEV's healthcheck "
-            "would fail the scenario on it (security system collector)."
+            + ("would fail" if kept else "fails")
+            + " the scenario on it (security system collector)."
         )
-    if not kept:
-        return [], " ".join(lines)
-    return kept, " ".join(lines)
+    return stored(kept, lines) if kept else whole_set(lines)
+
+
+# ── Expectations nothing registered can score (#6665) ──
+
+#: The most injects one results answer names as not measurable.
+_MAX_UNMEASURABLE_ROWS = 20
+
+
+def split_measurable(row: object, registered: Iterable[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(measurable, unmeasurable)`` expectations of one inject row, from its stored content (pure, #6665).
+
+    Unmeasurable: a PREVENTION, DETECTION or LOGGING expectation scoped to security platform types none of
+    which is *registered*. It expires as missed whatever the defences do, so it proves nothing. An expectation
+    with no scope, or whose platform is registered and its collector silent, is measurable: that one is a fault
+    to repair.
+    """
+    from .core import _unmeetable_platform_types
+
+    content = row.get("inject_content") if isinstance(row, Mapping) else None
+    items = content.get("expectations") if isinstance(content, Mapping) else None
+    known = {str(t).upper() for t in registered}
+    measurable: list[dict[str, Any]] = []
+    unmeasurable: list[dict[str, Any]] = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, Mapping):
+            e = dict(item)
+            (unmeasurable if _unmeetable_platform_types(e, known) else measurable).append(e)
+    return measurable, unmeasurable
+
+
+def reads_findings_only(row: object, registered: Iterable[str]) -> bool:
+    """Whether an inject's ONLY expectations are unmeasurable, so its findings are all it answers (pure, #6665).
+
+    False when the tenant registers no security platform at all: the whole security stack is missing then, a
+    fault of the run and not of one step (#5302).
+    """
+    known = list(registered)
+    measurable, unmeasurable = split_measurable(row, known)
+    return bool(known) and bool(unmeasurable) and not measurable
+
+
+async def unmeasurable_results_line(api: Any, base_url: str, headers: Any, exercise_id: str) -> str:
+    """The line of a simulation's results naming the expectations nothing registered can score, or ``""`` (#6665).
+
+    They are listed by OpenAEV as failed once expired. The reader of the results writes the case's validation
+    and its detection gaps, so the answer says to leave them out. *api* is the calling module's ``_api``.
+    Never raises: an unreadable inject or platform list adds nothing.
+    """
+    try:
+        resp, err = await api(base_url, headers, "get", f"/api/exercises/{exercise_id}/injects", "inject expectations")
+        rows = _inject_rows(resp.json()) if not err and resp is not None else []
+        if not any(split_measurable(row, ())[1] for row in rows):
+            return ""
+        registered = await read_registered_types(base_url, headers, api=api)
+    except Exception:
+        logger.info("Unmeasurable expectations of simulation %s not read", exercise_id, exc_info=True)
+        return ""
+    if registered is None:
+        return ""
+    named: list[str] = []
+    for row in rows:
+        unmeasurable = split_measurable(row, registered)[1]
+        if unmeasurable:
+            kinds = "; ".join(
+                f"{e['expectation_type']} expects {', '.join(e['expectation_expected_security_platform_types'])}"
+                for e in unmeasurable
+            )
+            named.append(f"{row.get('inject_title') or row.get('inject_id') or 'unnamed inject'} ({kinds})")
+    if not named:
+        return ""
+    more = len(named) - _MAX_UNMEASURABLE_ROWS
+    shown = ", ".join(named[:_MAX_UNMEASURABLE_ROWS]) + (f" and {more} more" if more > 0 else "")
+    return (
+        f"Not measurable on this OpenAEV: {shown}. No security platform of those types is registered (registered: "
+        f"{', '.join(sorted(registered)) or 'none'}), so these expectations expire as failed whatever the defences "
+        "do. Leave them out of the verdict: never a failed validation, a proven exposure or a detection gap. What "
+        "these injects found stays usable (search_openaev_findings with inject_id)."
+    )
 
 
 async def read_tenant_coverage(base_url: str, headers: Any) -> TenantCoverage | None:

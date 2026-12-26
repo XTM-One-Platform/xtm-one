@@ -1803,7 +1803,8 @@ def inject_content_expectations_refusal(content: Any) -> str | None:
     deserialises ``expectations`` into ``Expectation`` objects only when the
     inject executes: a list of type names such as ``["VULNERABILITY"]`` is
     accepted, then the execution fails (#4782). This check runs before any
-    call. Absent ``expectations`` (the contract's predefined ones apply) and a
+    call. Absent ``expectations`` (the create tools write the contract's
+    predefined ones, #6665) and a
     content that is not a JSON object pass. Returns the refusal, or None.
     """
     if not isinstance(content, dict) or "expectations" not in content:
@@ -4134,7 +4135,12 @@ async def simulation_results_answer(api: Any, base_url: str, headers: dict[str, 
     subject = f"simulation {exercise_id}"
     results = resp.json()
     if isinstance(results, list) and results:
-        return _fmt_expectation_results_by_type(results, subject=subject)
+        from .expectation_coverage import unmeasurable_results_line
+
+        answer = _fmt_expectation_results_by_type(results, subject=subject)
+        # #6665: an expectation nothing registered can score expires as failed and proves nothing.
+        unmeasurable = await unmeasurable_results_line(api, base_url, headers, exercise_id)
+        return f"{answer}\n{unmeasurable}" if unmeasurable else answer
     rows_resp, rows_err = await api(
         base_url,
         headers,

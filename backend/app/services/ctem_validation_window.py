@@ -206,6 +206,46 @@ async def executions_at_record(db: Any, user_id: str, simulation_id: str | None)
     return executions, executions is None
 
 
+async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str], set[str]]:
+    """#6665: ``(measurable, unmeasurable)`` controls of an inject, lower case, read as *user_id* in OpenAEV.
+
+    An unmeasurable control's expectation names only security platform types this OpenAEV has not registered:
+    it expires as missed whatever the defences do, so it is never a gap of a case. Both sets are empty when
+    nothing could be read, or with the module off (the unit suite). Never raises.
+    """
+    if not ACTIVE or not inject_id:
+        return set(), set()
+    try:
+        from urllib.parse import quote
+
+        from app.core.database import async_session
+        from app.integrations.providers.openaev._common import _api
+        from app.integrations.providers.openaev.expectation_coverage import read_registered_types, split_measurable
+        from app.services.ctem_metrics_collector import _user_creds
+        from app.services.ctem_validation_healthcheck import _scope_like_the_tools
+
+        async with async_session() as db:
+            cred = await _user_creds(db, str(user_id), "openaev")
+            if cred is None:
+                return set(), set()
+            base_url, headers = cred
+            await _scope_like_the_tools(db, str(user_id), base_url, headers)
+        path = f"/api/injects/{quote(inject_id, safe='')}"
+        resp, err = await _api(base_url, headers, "get", path, "read a gap's expectations")
+        row = resp.json() if not err and resp is not None and resp.content else None
+        if not split_measurable(row, ())[1]:
+            return set(), set()  # no expectation names a platform type: nothing to tell apart
+        registered = await read_registered_types(base_url, headers)
+        if registered is None:
+            return set(), set()
+        sides = split_measurable(row, registered)
+    except Exception:
+        logger.warning("Expectations of inject %s not read for its gap", inject_id, exc_info=True)
+        return set(), set()
+    measurable, unmeasurable = ({str(e.get("expectation_type") or "").lower() for e in side} for side in sides)
+    return measurable, unmeasurable - measurable
+
+
 async def _inject_facts(read: Read, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``{id, techniques}`` of each inject row, its ATT&CK ids upper-cased; a contract given by id is read once."""
     from app.integrations.providers.openaev._common import inject_technique_ids

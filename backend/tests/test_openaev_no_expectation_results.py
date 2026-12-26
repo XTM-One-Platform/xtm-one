@@ -108,13 +108,18 @@ async def test_expectation_simulation_results_same_answer(monkeypatch) -> None:
     assert "executed and declare" not in content
 
 
-async def test_non_empty_results_make_one_call(monkeypatch) -> None:
+async def test_non_empty_results_never_read_the_inject_statuses(monkeypatch) -> None:
     results = [{"type": "DETECTION", "avgResult": "SUCCESS", "distribution": [{"id": "SUCCESS", "value": 1}]}]
     api = _Api(results, [_EXECUTED])
     monkeypatch.setattr(simulations, "_api", api)
     content = await _run("manage_openaev_simulation", {"action": "results", "exercise_id": "x-1"})
-    # #4933: the results read once, then the injects for the session-context check.
-    assert api.calls == [("get", "/api/exercises/x-1/results"), ("get", "/api/exercises/x-1/injects")]
+    # The results read once, then the injects for the unmeasurable expectations (#6665) and for the
+    # session-context check (#4933).
+    assert api.calls == [
+        ("get", "/api/exercises/x-1/results"),
+        ("get", "/api/exercises/x-1/injects"),
+        ("get", "/api/exercises/x-1/injects"),
+    ]
     assert "Expectation results for simulation x-1" in content
 
 
