@@ -165,11 +165,12 @@ def member_verdict(
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
     # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
-    if row.get("moved_past"):
+    if row.get("moved_past") and not row.get("affected_no_fix"):
         line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id)
-    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it.
-    settled = row.get("settled_by_current") if not windows_gap(row) else None
+    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it. #6757: never
+    # while a product the gate proved affected has no fix on the case.
+    settled = row.get("settled_by_current") if not (windows_gap(row) or row.get("affected_no_fix")) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))

@@ -942,6 +942,10 @@ export interface CtemCaseAssetRow {
   by_check?: boolean;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
+  /** #6757: the products of a Fix unknown row proven affected with no fix on the case (`Acme Agent 1.2`); absent on an older API. */
+  affected_no_fix?: string[];
+  /** #6757: the products of an Exposed row below their own fix, when it runs several; absent on an older API. */
+  below_fix?: string[];
   /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
   second_copy?: { name: string; where: string | null } | null;
 }
