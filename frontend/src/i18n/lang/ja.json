@@ -25190,6 +25190,8 @@
   "{product} is still reported open on this device": "このデバイスでは {product} がまだ未対応と報告されています",
   "Another product is still reported open on this device": "このデバイスでは別の製品がまだ未対応と報告されています",
   "Runs a version below the fix": "修正版未満のバージョンを実行しています",
+  "Runs {versions}, below the fix": "修正版未満の {versions} を実行しています",
+  "Runs {versions}, an affected version: no fix recorded on the case": "影響を受けるバージョン {versions} を実行しています。ケースに修正版が登録されていません",
   "{source} read {version}, at or above the fix": "{source} が {version} を読み取りました（修正版以上）",
   "A retest read {version}, at or above the fix": "再テストが {version} を読み取りました（修正版以上）",
   "Runs a version at or above the fix": "修正版以上のバージョンを実行しています",
