@@ -8,6 +8,7 @@ version both answered ``changed`` and the live skill kept only the second decisi
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import urllib.parse
@@ -167,7 +168,7 @@ async def test_two_runs_writing_at_once_both_keep_their_decision() -> None:
             versions = (await db.execute(query)).scalars().all()
         # Every version holds everything the one before it held.
         assert versions[-1].content == skill.content
-        for before, after in zip(versions, versions[1:], strict=False):
+        for before, after in itertools.pairwise(versions):
             assert before.content.rstrip() in after.content
 
 

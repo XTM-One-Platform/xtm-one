@@ -124,6 +124,7 @@ async def test_tool_answers_size_on_success_and_records_a_friction_on_the_cap(mo
         return SimpleNamespace(version_number=2)
 
     noted: list = []
+
     async def _nothing(*_a, **_k):
         return None
 

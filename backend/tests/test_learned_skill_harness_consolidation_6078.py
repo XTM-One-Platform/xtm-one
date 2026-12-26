@@ -182,7 +182,9 @@ async def test_d_a_frozen_skill_is_never_consolidated(monkeypatch) -> None:
 
 async def test_e_the_operator_decisions_are_never_consolidated(monkeypatch) -> None:
     # At the organization's own limit (#6718), where only an administrator makes room.
-    body = _multi_line_body(11857) + "\n## Long decision\n" + "d" * (learned.OPERATOR_DECISIONS_MAX_CHARS - 12000) + "\n"
+    body = (
+        _multi_line_body(11857) + "\n## Long decision\n" + "d" * (learned.OPERATOR_DECISIONS_MAX_CHARS - 12000) + "\n"
+    )
     own = SimpleNamespace(id=uuid.uuid4(), name="Own", content="", tags=[])
     decisions = SimpleNamespace(id=uuid.uuid4(), name="Decisions", content=body, tags=[])
     agent, versions, _, _ = _patch(monkeypatch, own)
