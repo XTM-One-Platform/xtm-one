@@ -39,8 +39,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_old_reading as old_reading
-
 logger = logging.getLogger(__name__)
 
 #: ``added_by`` of a row no member of the case names (#6596).
@@ -96,11 +94,9 @@ AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
 #: #6581: ``to_check``, ``mitigated`` and ``not_exposed`` are the states only a case led by its checks has.
 #: #6632: ``not_proven``: a source stopped listing the finding while the device sent it no newer data.
-#: #6723: ``old_reading``: the last version read is below the fix, and that reading is no longer current.
 STATES = (
     "exposed",
     "not_proven",
-    "old_reading",
     "fix_unknown",
     "to_check",
     "no_data",
@@ -163,6 +159,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "kev": False,
         "affected": True,
         "apart_reason": None,
+        # #6772: why no product is read on an asset the inventory holds: ``no_software_listed``.
+        "unread_reason": None,
         # #6338: the findings of another product than the case's (a bundled Brotli in Visual Studio, Edge
         # WebView2 on a Chrome case), each its own sub-line, never folded into the case product's columns.
         "other_products": [],
@@ -180,8 +178,6 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # owner), carried when nothing else names a device of the case: never a silent empty table.
         "inferred": False,
         "reading_at": None,
-        # #6723: what a reading below the fix that is no longer current says (``ctem_old_reading.judge``).
-        "old_reading": None,
         "state": None,
         "state_reason": None,
         "state_at": None,
@@ -642,14 +638,12 @@ def row_state(
       no newer data (:func:`unproven`), and no version at or above the fix was read since its last listing. On a
       record its EDR replaced (#6688), a version below the fix read since then makes the row ``exposed``. #6749: also a
       retest and an inventory reading that differ, when no date says which is newer (:func:`_current_retest`).
-    - ``old_reading`` (#6723): the newest reading runs it below the fix, but its source no longer returns the device
-      or the reading is past the staleness threshold (``ctem_old_reading``). No proof of a fix, no current exposure.
     - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
     - ``not_affected``: the inventory reads the device and the product is not on it.
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
       runs, beside a copy on the fix, an older one whose release line has no known fix (#6720).
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
-      inventory, silent since a date, no source reports it).
+      inventory, silent since a date, no software listed on it (#6772), no source reports it).
     - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, one a source only
       lists with nothing read open on it included (#6698), and the states :func:`check_state` reads from a
       check, asked before this rule.
@@ -718,14 +712,9 @@ def row_state(
     held = unproven({"sources": held_sources})
     # #6632: only a version at or above the fix, read after the source's last listing, proves it fixed. A version
     # below it says nothing new: the inventory's date is its sync's, on a silent device too.
-    old = row.get("old_reading") if status == "below_fixed" else None
     if status == "below_fixed" and any(s.get("below_fix") for s in held_sources):
         # #6688: a computer enrolled again is not silent: its version was read since, and it is below the fix.
-        if not old:
-            return "exposed", below, row.get("reading_at")
-        # #6723: that reading is old now. It still says more than a finding nobody assessed, and holds the close.
-        if old["holds_close"]:
-            return other_open or ("old_reading", old_reading.reason(old), old["at"])
+        return "exposed", below, row.get("reading_at")
     if unsettled:
         return other_open or ("not_proven", _unsettled_reason(unsettled), unsettled["at"])
     if held and not (status == "fixed" and _older(_newest(held_sources), row.get("reading_at"))):
@@ -741,8 +730,6 @@ def row_state(
         fixed_since = newest_fixed and (not row.get("reading_at") or _older(row.get("reading_at"), newest_fixed))
         if fixed_since:
             return kept_open or ("fixed", _fixed_reason(fixed_sources[0]), newest_fixed)
-        if old:
-            return other_open or ("old_reading", old_reading.reason(old), old["at"])
         return "exposed", below, row.get("reading_at")
     if kept_open:
         return kept_open
@@ -780,6 +767,8 @@ def row_state(
         return "no_data", f"no source has read the device since {silent[:10]}", silent
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
+    if row.get("unread_reason") == "no_software_listed":
+        return "no_data", NO_SOFTWARE_REASON, None
     return "no_data", "no source reports this product on the device", None
 
 
@@ -796,6 +785,8 @@ def no_line_reason(lines: list[str]) -> str:
 
 #: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
 INFERRED_REASON = "matched by name by the scope gate, not confirmed by an owner; no source reports it"
+#: #6772: the reason of a row whose asset the inventory holds without any software: absent there proves nothing.
+NO_SOFTWARE_REASON = "the inventory lists no software on the device, so it cannot say whether the product is on it"
 #: #6414: the blocker and the decision of a case whose table names no device at all.
 NO_DEVICE_BLOCKER = "no device on the case"
 NO_DEVICE_DECISION = (
@@ -854,28 +845,6 @@ def _check_parts(counts: Mapping[str, int]) -> list[str]:
     return parts
 
 
-def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
-    """Make the old readings hold the close when the case has nothing else (#6723).
-
-    A device set aside settles nothing (``ctem_case_unaffected_close.settles``): a case left with those alone stays
-    open, so each of its rows says it needs a new reading, as the closing line does.
-    """
-    rows = list(rows)
-    if any(r["state"] != "old_reading" or r["old_reading"]["holds_close"] for r in rows):
-        return
-    for row in rows:
-        row["old_reading"] = {**row["old_reading"], "holds_close": True}
-        row["state_reason"] = old_reading.reason(row["old_reading"])
-
-
-def old_reading_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int | None]:
-    """The ``old_reading`` rows that hold the close and the ones that do not, with the staleness threshold (#6723, pure)."""
-    old = [r.get("old_reading") or {} for r in rows if r["state"] == "old_reading"]
-    holding = sum(1 for o in old if o.get("holds_close", True))
-    days = next((o["stale_after_days"] for o in old if "stale_after_days" in o), None)
-    return {"holding": holding, "released": len(old) - holding, "stale_after_days": days}
-
-
 def closing(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -891,9 +860,7 @@ def closing(
 
     ``closable`` is false when no path closes it: a device whose fix is not known, or a device no
     source reads, keeps it open until a person decides; ``decision`` names that decision. A device not proven
-    fixed (#6632) keeps it open too, until it reports again or a person decides. #6723: so does a device last read
-    below the fix whose reading is old, unless nothing can read it again (``old_reading.holds_close`` false): those
-    are counted apart and the sentence says they do not hold the close. A case whose
+    fixed (#6632) keeps it open too, until it reports again or a person decides. A case whose
     risk a person accepted (*case_state* ``accepted_risk``) does not close at its next check: the sentence
     says until when the acceptance holds and that the case reopens then (``accepted`` true).
 
@@ -921,8 +888,7 @@ def closing(
             else "The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed."
         )
         # #6369: a device joined from the inventory below the fix is outside the decision: say so, never hide it.
-        # #6723: an old reading below the fix is outside it all the same.
-        outside = sum(1 for r in rows if r.get("joined") and r["state"] in ("exposed", "old_reading"))
+        outside = sum(1 for r in rows if r.get("joined") and r["state"] == "exposed")
         blockers: list[str] = []
         if outside:
             blocker = (
@@ -988,8 +954,10 @@ def closing(
         )
     if ambiguous:
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
+    unlisted = sum(1 for r in rows if r["state"] == "no_data" and r.get("state_reason") == NO_SOFTWARE_REASON)
     if no_data:
-        blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data")
+        why = f" (no software listed in the inventory on {unlisted})" if unlisted else ""
+        blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data{why}")
     held = counts["not_proven"]
     if held:
         # #6749: a retest and the inventory that differ with no date to order them, apart from a source gone quiet.
@@ -997,16 +965,13 @@ def closing(
         reasons = ["the source gave no newer assessment"] if held > undated else []
         reasons += ["no date says whether the check or the inventory is newer"] if undated else []
         blockers.append(f"{_devices(held)} not proven fixed ({', or '.join(reasons)})")
-    old = old_reading_counts(rows)
-    if old["holding"]:
-        blockers.append(f"{_devices(old['holding'])} last read below the fix, waiting for a new reading")
     if past_cap:
         blockers.append(past_cap_blocker)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
     empty = not rows and not no_data and not past_cap
     if empty:
         blockers.append(NO_DEVICE_BLOCKER)
-    closable = not (counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty)
+    closable = not (counts["fix_unknown"] or no_data or ambiguous or held or past_cap or empty)
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
     elif checks is not None and case_state in _CLOSED_STATES:
@@ -1018,38 +983,29 @@ def closing(
             else "Every device is fixed, not exposed or accepted: the case is closed."
         )
     elif not parts and not blockers:
-        every = "Every other device" if old["released"] else "Every device"
-        text = f"{every} is fixed, not affected or accepted: the case closes at its next check."
+        text = "Every device is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
         text = "Closes when " + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
     else:
         lead = "No device left to fix" if checks is None else "No device is proven exposed"
         text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
-    silence = old["stale_after_days"]
-    if old["released"] and silence is not None and not (checks or {}).get("closed"):
-        one = old["released"] == 1
-        text += (
-            f" {_devices(old['released'])} last read below the fix {'does' if one else 'do'} not hold the close: "
-            f"{'its' if one else 'their'} source no longer returns {'it' if one else 'them'}, "
-            f"{old_reading.left_aside(silence, one=one)}."
-        )
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
-    elif ambiguous or no_data or held or old["holding"]:
+    elif ambiguous or no_data or held:
         decisions = []
         if ambiguous:
             decisions.append(
                 "pick the device among the matching records, merge the same-name records, or set the row apart"
             )
         if no_data:
-            decisions.append("read those devices (inventory sync or a retest), or set them apart")
+            # #6772: an asset no source can list software on is never read by a sync: a retest or a person answers.
+            never = "; where no source lists software, check the product on the device itself" if unlisted else ""
+            decisions.append(f"read those devices (inventory sync or a retest), or set them apart{never}")
         if held:
             decisions.append(
                 "have the devices not proven fixed report again or retest them, else set them apart or accept the risk"
             )
-        if old["holding"]:
-            decisions.append("read the devices with an old reading again, or set them apart")
         decision = "; ".join(decisions)
     elif past_cap:
         decision = "review the devices past the cap (split the case or read them), or set them apart"
@@ -1062,8 +1018,6 @@ def closing(
         "blockers": blockers,
         "missing_fix_lines": missing,
         "fix_unknown_without_line": no_line,
-        # #6723: the old readings, the ones that hold the close apart from the ones that do not.
-        "old_reading": old,
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
@@ -1475,10 +1429,10 @@ def fold(
         reading = asset.get("version_reading") or {}
         row["reading_at"] = reading.get("synced_at") if isinstance(reading, Mapping) else None
         row["_read_since"] = asset.get("products_read_at", row["reading_at"])
-        row["old_reading"] = asset.get("old_reading")
         if asset.get("affected") is False:
             row["affected"] = False
             row["apart_reason"] = asset.get("apart_reason") or None
+        row["unread_reason"] = asset.get("unread_reason") or None
         if asset.get("accepted") or asset.get("apart_reason") == "accepted_risk":
             row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:
@@ -1697,7 +1651,6 @@ def fold(
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
             row["version_status"] = "not_comparable"
-    hold_when_alone(rows.values())
 
     ordered = sorted(
         rows.values(),
@@ -2120,8 +2073,6 @@ async def affected_for_case(
         # #6264: a member whose own signal reports the product running is never set apart.
         await case_versions.set_apart_with_signals(db, case, affected)
         await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
-        # #6723: how old each reading below the fix is, the rule the close pass reads too.
-        await old_reading.mark(db, case, affected.get("assets") or [])
         # #5772: the members still affected, so a header can say "N members, 0 affected".
         affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
     return affected

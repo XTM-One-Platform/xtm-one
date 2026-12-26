@@ -694,11 +694,10 @@ def os_rows(
 ) -> list[dict[str, Any]]:
     """Software-like rows of the case's OS from the assets' ``os_version`` (pure, #1430).
 
-    *assets* hold ``asset_id``, ``name``, ``os_version``, ``source`` (the source of the
-    asset's OS field) and ``seen_at`` (#6723: when the record that gave the build last saw the device).
-    An asset in *skip* (already counted by a software row of the product) is left out, so one asset never runs
-    the OS twice. #6694: a label naming a macOS release line (``macOS 26``) takes the assets of that line, and
-    those whose version cannot be read.
+    *assets* hold ``asset_id``, ``name``, ``os_version`` and ``source`` (the source of the
+    asset's OS field). An asset in *skip* (already counted by a software row of the
+    product) is left out, so one asset never runs the OS twice. #6694: a label naming a macOS release line
+    (``macOS 26``) takes the assets of that line, and those whose version cannot be read.
     """
     skipped = {str(a) for a in skip}
     named_line = fixed_versions.macos_named_line(product_label)
@@ -710,9 +709,6 @@ def os_rows(
         if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
-        build = str(asset.get("os_version") or "").strip()
-        # #6723: the date of the build; a device whose build is not read has no reading to date.
-        dated = {"last_seen": asset["seen_at"]} if build and asset.get("seen_at") else {}
         rows.append(
             {
                 "name": asset.get("name"),
@@ -721,10 +717,9 @@ def os_rows(
                 "asset_ids": [asset_id],
                 "vendor": "",
                 "product": product_label,
-                "version": build or UNKNOWN,
+                "version": str(asset.get("os_version") or "").strip() or UNKNOWN,
                 "platform": _platform(asset.get("os_family")) or os_family_of(product_label),
                 "sources": [source] if source else [],
-                **dated,
             }
         )
     return rows
@@ -3384,8 +3379,6 @@ def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[s
             "status": "not_comparable",
             "status_reason": FIX_NOT_KNOWN_FOR_LINE,
         }
-        if build != UNKNOWN and (read_at := _seen_at(asset.get("seen_at"))):
-            out[name]["version_reading"] = {"sources": [source] if source else [], "synced_at": read_at}
     return out
 
 
@@ -3454,6 +3447,59 @@ def older_readings(rows: Iterable[Mapping[str, Any]], newest: Mapping[str, Any] 
 
 #: #4331: why a member of a patch case is set apart: the inventory reads none of the case's products on it.
 APART_PRODUCT_NOT_SEEN = "product_not_seen"
+#: #6772: why a member no product is read on stays affected: the inventory lists no software on it at all.
+NO_SOFTWARE_LISTED = "no_software_listed"
+#: #6772: on a row, whether the inventory could have seen the case's product on the asset (:func:`mark_software_known`).
+_SOFTWARE_KNOWN = "_software_known"
+
+
+async def assets_with_known_software(db: AsyncSession, case: Any, asset_ids: Iterable[str]) -> set[str]:
+    """The *asset_ids* on which "product not seen" is an answer for *case*: something was read there (#6772).
+
+    The inventory lists software on the asset, whatever it is. A case about operating systems alone is read on the
+    asset's own OS, so there an asset whose OS family is known is answered too (#6302). Raises when the inventory
+    cannot be read.
+    """
+    ids = list(dict.fromkeys(str(a) for a in asset_ids if a))
+    organization_id = getattr(case, "organization_id", None)
+    async with db.begin_nested():
+        known = await gate_products.with_software_listed(db, organization_id, ids)
+        left = [uuid.UUID(a) for a in ids if a not in known]
+        products = patch_products(case)
+        if left and products and all(os_family_of(product) for product, _fixed in products):
+            asset = OrganizationAsset
+            family = func.lower(func.trim(asset.fields["os_family"]["value"].astext))
+            found = await db.execute(
+                select(asset.id).where(
+                    asset.organization_id == organization_id, asset.id.in_(left), family.not_in(("", UNKNOWN))
+                )
+            )
+            known |= {str(asset_id) for (asset_id,) in found.all()}
+    return known
+
+
+def _product_unseen(row: Any) -> bool:
+    """Whether the inventory holds the asset of *row* and reads none of the case's products on it (pure)."""
+    return isinstance(row, Mapping) and bool(row.get("in_inventory")) and row.get("product_read") is False
+
+
+async def mark_software_known(db: AsyncSession, case: Any, answer: dict[str, Any]) -> None:
+    """Tell :func:`set_apart_unaffected` which rows of *answer* it may set apart (#6772): one read, for those rows only.
+
+    A read that fails leaves the fact unknown on each of them: none is then set apart.
+    """
+    if answer.get("version_source") != "inventory":
+        return
+    rows = [r for r in answer.get("assets") or [] if _product_unseen(r)]
+    if not rows:
+        return
+    known: set[str] | None = None
+    try:
+        known = await assets_with_known_software(db, case, [str(r.get("asset_id") or "") for r in rows])
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM case software lists unread for case %s", getattr(case, "id", None), exc_info=True)
+    for row in rows:
+        row[_SOFTWARE_KNOWN] = None if known is None else str(row.get("asset_id") or "") in known
 
 
 def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -3470,6 +3516,10 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     case's own signals report. A member the inventory lists without the product but whose signal
     reports it running stays affected, its ``signal_version`` set: the inventory and the signal
     disagree, and doubt counts as exposure.
+
+    #6772: "product not seen" says nothing of an asset on which nothing was read. A row
+    :func:`mark_software_known` found without any software stays affected, its ``unread_reason``
+    :data:`NO_SOFTWARE_LISTED`; one whose software list could not be read stays affected too.
     """
     # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
     gate_not_read = answer.pop(GATE_NOT_READ, False)
@@ -3484,12 +3534,11 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
         version = reported.get(f"id:{row.get('asset_id')}") or reported.get(asset_key(row.get("name")))
         if version and not row.get("signal_version"):
             row["signal_version"] = version
-        unaffected = (
-            bool(row.get("in_inventory"))
-            and row.get("product_read") is False
-            and not row.get("signal_version")
-            and not gate_not_read
-        )
+        known = row.pop(_SOFTWARE_KNOWN, True)
+        unseen = _product_unseen(row) and not row.get("signal_version")
+        if unseen and known is False:
+            row["unread_reason"] = NO_SOFTWARE_LISTED
+        unaffected = unseen and known is True and not gate_not_read
         row["affected"] = not unaffected and row.get("status") != "fixed"
         if unaffected:
             row["apart_reason"] = APART_PRODUCT_NOT_SEEN
@@ -3534,9 +3583,8 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     """
     rows = answer.get("assets") or []
     case_id = getattr(case, "id", None)
-    could = answer.get("version_source") == "inventory" and any(
-        isinstance(r, Mapping) and r.get("in_inventory") and r.get("product_read") is False for r in rows
-    )
+    could = answer.get("version_source") == "inventory" and any(_product_unseen(r) for r in rows)
+    await mark_software_known(db, case, answer)
     if not could or case_id is None:
         return set_apart_unaffected(answer)
     from app.models.ctem_signal import CtemSignal
@@ -4416,22 +4464,6 @@ async def _read_platforms(
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
-def build_record() -> ColumnElement[bool]:
-    """The source record that gave an asset its OS build, joined to the asset (#6723): the build's date is its last contact.
-
-    An asset can hold two records of one source (a computer enrolled again): the field names its record by source
-    and external id, so the date is never the other record's.
-    """
-    from app.models.organization_asset import OrganizationAssetSource as Src
-
-    field = OrganizationAsset.fields["os_version"]
-    return and_(
-        Src.asset_id == OrganizationAsset.id,
-        Src.source == field["source"].astext,
-        Src.external_id == func.left(field["external_id"].astext, 200),
-    )
-
-
 async def _read_os_assets(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -4439,9 +4471,7 @@ async def _read_os_assets(
     names: list[str] | None = None,
     asset_ids: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """The assets whose ``os_family`` is *family*, with their ``os_version``, its source and its date (one read)."""
-    from app.models.organization_asset import OrganizationAssetSource
-
+    """The assets whose ``os_family`` is *family*, with their ``os_version`` and its source (one read)."""
     asset = OrganizationAsset
     fields = asset.fields
     where = [asset.organization_id == organization_id, fields["os_family"]["value"].astext == family]
@@ -4454,21 +4484,11 @@ async def _read_os_assets(
             fields["os_version"]["value"].astext,
             func.coalesce(fields["os_version"]["source"].astext, fields["os_family"]["source"].astext),
             asset.name,
-            OrganizationAssetSource.last_seen_at,
-        )
-        .outerjoin(OrganizationAssetSource, build_record())
-        .where(*where)
+        ).where(*where)
     )
     return [
-        {
-            "asset_id": asset_id,
-            "name": name,
-            "os_version": version,
-            "source": source,
-            "display": display,
-            "seen_at": seen_at,
-        }
-        for asset_id, name, version, source, display, seen_at in result.all()
+        {"asset_id": asset_id, "name": name, "os_version": version, "source": source, "display": display}
+        for asset_id, name, version, source, display in result.all()
     ]
 
 

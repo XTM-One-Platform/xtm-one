@@ -692,6 +692,8 @@ export interface CtemCaseAffectedAsset {
   affected?: boolean;
   /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
   apart_reason?: "product_not_seen";
+  /** Patch cases (#6772): why a member no product is read on stays affected: the inventory lists no software on it. */
+  unread_reason?: "no_software_listed";
   /** Patch cases (#4331): the older readings the newest one won over, newest first. */
   older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
   /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
@@ -837,8 +839,6 @@ export type CtemCaseAssetRowState =
   | "exposed"
   /** #6632: a source stopped listing the finding while the device sent it no newer data. */
   | "not_proven"
-  /** #6723: the last version read is below the fix, and that reading is no longer current. */
-  | "old_reading"
   | "fix_unknown"
   /** #6581: the three states only a case its checks close has: no check settles the asset, a mitigation is proven, a check found it not exposed. */
   | "to_check"
@@ -893,20 +893,6 @@ interface CtemCaseAssetValidated {
   unsettled_by?: string[];
 }
 
-/** #6723: a reading below the fix that is no longer current (`ctem_old_reading.judge`). */
-interface CtemCaseAssetOldReading {
-  at: string;
-  sources: string[];
-  /** Since when the source that gave it no longer returns the device; null while it does. */
-  missing_since: string | null;
-  /** The newest source that saw the device on a later day. */
-  seen_since: { source: string; at: string } | null;
-  /** false: nothing can read the device again and no issue names it, so the case does not wait for it. */
-  holds_close: boolean;
-  /** The days of silence past which a device its source no longer returns stops holding the close. */
-  stale_after_days: number;
-}
-
 /** #6338: what closes the case, from its rows. */
 interface CtemCaseAssetClosing {
   counts: Partial<Record<CtemCaseAssetRowState, number>>;
@@ -917,8 +903,6 @@ interface CtemCaseAssetClosing {
   missing_fix_lines?: string[];
   /** #6721: the Fix unknown devices the fixes of those lines do not settle, the rows past the cap included. */
   fix_unknown_without_line?: number;
-  /** #6723: the old readings that hold the close and the ones that do not; absent on an older API. */
-  old_reading?: { holding: number; released: number; stale_after_days: number | null };
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -946,6 +930,8 @@ export interface CtemCaseAssetRow {
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
+  /** #6772: why no product is read on an asset the inventory holds: it lists no software on it at all. Absent on an older API. */
+  unread_reason?: "no_software_listed" | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
   /** #6338: the row's one state, and the date of the reading it rests on. */
@@ -958,8 +944,6 @@ export interface CtemCaseAssetRow {
   /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
-  /** #6723: what an Old reading row rests on; null on a current reading, absent on an older API. */
-  old_reading?: CtemCaseAssetOldReading | null;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
   /** #6757: the products of a Fix unknown row proven affected with no fix on the case (`Acme Agent 1.2`); absent on an older API. */
