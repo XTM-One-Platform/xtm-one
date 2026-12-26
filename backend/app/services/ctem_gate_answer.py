@@ -149,6 +149,10 @@ _TEXT_REFUSES = re.compile(
     r"(?:\b(?:not|never|cannot|cant|dont|wont|isnt|arent|doesnt|didnt|wasnt|refuse to|decline to|unable to)|n't)\s+"
     r"(?:\w+\s+){0,3}accept|\bno\s+(?:\w+\s+){0,2}accept|\brisks?\s+(?:is|are)\s+not\s+accepted\b|\bunacceptable\b"
 )
+#: A close that leaves the acceptance out (#6752): "Close without accepting the risk", "Close instead of accepting it".
+_WITHOUT_ACCEPTING = re.compile(r"\b(?:without|instead of|rather than)\s+(?:(?:an?|any|the)\s+)?accept")
+#: The separators inside a key or a compound word (``close_accepted_risk``); a dash between two clauses stays.
+_WORD_JOINTS = re.compile(r"(?<=\w)[_-]+(?=\w)|_+")
 #: A question or a condition in the clause that accepts makes it no accept (#5483 review, #5514):
 #: "can we accept the risk?", "accept the risk if ...". A context clause after the accept is not read.
 _TEXT_UNSURE = re.compile(
@@ -315,12 +319,25 @@ def text_accepts_on_gate(gate: str, text: object) -> bool:
     return gate in ACCEPT_GATES or _RISK_WORD.search(str(text or "").casefold()) is not None
 
 
+def _names_the_acceptance(option: object, label: object = None) -> bool:
+    """Whether an option that closes the case closes it by accepting the risk (#6752). Pure.
+
+    The *label* is what the person read; the key counts when the card gave none. The words are read as a
+    typed answer is (:func:`text_accepts_risk`): "Close the case and accept the risk" accepts, "Close as not
+    relevant, no risk accepted" and "Close without accepting the risk" do not.
+    """
+    words = _WORD_JOINTS.sub(" ", str(label or "").strip() or str(option or ""))
+    return _WITHOUT_ACCEPTING.search(words.casefold()) is None and text_accepts_risk(words)
+
+
 def accepts_on_gate(gate: str, option: object, label: object = None) -> bool:
     """Whether an answer with *option* (its key, or its *label*) on *gate* accepts the risk (#5445). Pure.
 
     The dedicated :data:`ACCEPT_RISK_GATE` exists only to accept: every option there but a decline,
-    a park, a later, a refusal or a close is the accept (``set_now``, "Set it now"). On any other
-    gate the option must say it (:func:`accepts_risk`). A free-text answer (no option) accepts nothing.
+    a park, a later, a refusal or a close is the accept (``set_now``, "Set it now"). A close is read as
+    everywhere else (``ctem_cases.chooses_close``, #6752), unless it closes by accepting
+    (:func:`_names_the_acceptance`: "Close as accepted risk"). On any other gate the option must say it
+    (:func:`accepts_risk`). A free-text answer (no option) accepts nothing.
     """
     if gate != ACCEPT_RISK_GATE:
         return accepts_risk(option, label)
@@ -331,6 +348,8 @@ def accepts_on_gate(gate: str, option: object, label: object = None) -> bool:
     if not key or key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
         return False
     if rules.closes_case(key) or rules.closes_on_word(key):
+        return False
+    if rules.chooses_close(key, label) and not _names_the_acceptance(key, label):
         return False
     for value in (key, label):
         text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip() + " "
@@ -1296,7 +1315,8 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     """#5445, #5483, #6001: accept the risk a person's answer on a ``ctem.`` gate asked for; ``True`` when written.
 
     Any gate since #6001 (``ctem.mobilize`` included; before, only the :data:`ACCEPT_GATES`): the accept is
-    read with :func:`option_accepts` / :func:`text_accepts_on_gate`. The close the accept makes cancels the
+    read with :func:`option_accepts` (the option's key and the label the person read, #6752) /
+    :func:`text_accepts_on_gate`. The close the accept makes cancels the
     case's open work, a ``ctem:accept-risk:`` card asking the same person again included, with its result.
 
     Only on an open case (whatever status the old code left it in: an accept answered on the
@@ -1329,8 +1349,6 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     option = str(getattr(newest, "evidence", None) or "")
     if person is None:
         return False
-    if option and gate in ACCEPT_GATES and not accepts_on_gate(gate, option):
-        return False
     answered_at = _utc(newest.at)
     states = (
         (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state")))
@@ -1354,8 +1372,12 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
             ):
                 given = said
     text = str(given.get("text") or "") or None
-    if option and gate not in ACCEPT_GATES and not option_accepts(gate, option, given.get("label")):
-        # Off the accept gates the option or its label names the risk (#6001).
+    # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
+    ask, card_option = _card_option(await _decision_asks(db, keys), option)
+    # #6752: the option is read with the label the person saw, on every gate, as at the answer: the key alone
+    # ("B") does not say that they closed the case.
+    label = given.get("label") or (card_option or {}).get("label")
+    if option and not option_accepts(gate, option, label):
         return False
     if not option and not text_accepts_on_gate(gate, text):
         # A free-text answer accepts only when the person's words say so (#5483, #6001).
@@ -1363,9 +1385,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     if given.get("actor"):
         # Answered by a component on the person's behalf (a delegated agent): never an acceptance.
         return False
-    # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
-    ask, card_option = _card_option(await _decision_asks(db, keys), option)
-    chosen = card_option or {"key": option, "label": given.get("label")}
+    chosen = card_option or {"key": option, "label": label}
     proposed = proposed_reason(gate, ask, chosen)
     reason, until = option_acceptance(
         gate, chosen, text=text, accepted_until=None, now=answered_at, carried=True, proposed=proposed
