@@ -1548,6 +1548,8 @@ def with_component(
 
 #: #5928: why a patch case row blocks the inventory closure.
 UNVERIFIED_NOT_IN_INVENTORY = "not_in_inventory"
+#: #6672: the container image of a finding whose repository the inventory holds: no source read the image.
+UNVERIFIED_IMAGE_NOT_READ = "image_not_read"
 UNVERIFIED_AMBIGUOUS = "ambiguous"
 UNVERIFIED_PRODUCT_NOT_COMPARED = "product_not_compared"
 UNVERIFIED_PRODUCT_NOT_READ = "product_not_read_on_asset"
@@ -1574,11 +1576,12 @@ def patch_unverified(
 
     *answer* is the ``with_devices`` read of the case's products (:func:`patch_versions`), *products*
     the products the member signals name, *compared* the products the case holds a fix for, *rows*
-    the member rows ``{name, asset_id?, ambiguous?, asset_ids?}`` as the name lookup resolved them.
+    the member rows ``{name, asset_id?, ambiguous?, asset_ids?, image?}`` as the name lookup resolved them.
     A named product without a fix is ``product_not_compared``; a row with no inventory asset is
-    ``not_in_inventory``; a name several records carry is ``ambiguous`` unless exactly one of them
-    holds a reading of the case's products (then that record is used, ``chosen_asset_id``); an asset
-    absent from the product read is ``product_not_read_on_asset``. Installs of the product outside
+    ``not_in_inventory``, or ``image_not_read`` for a finding's container image (#6672); a name
+    several records carry is ``ambiguous`` unless exactly one of them holds a reading of the case's
+    products (then that record is used, ``chosen_asset_id``); an asset absent from the product read is
+    ``product_not_read_on_asset``. Installs of the product outside
     the members never decide alone: a case whose members all have an asset and none is in the read
     is unverified on every member. ``{count, assets, chosen}``; ``count`` 0 keeps today's closure.
     """
@@ -1602,7 +1605,8 @@ def patch_unverified(
                     {"name": name, "reason": UNVERIFIED_AMBIGUOUS, "asset_ids": list(row.get("asset_ids") or ())}
                 )
         elif not row.get("asset_id"):
-            out.append({"name": name, "reason": UNVERIFIED_NOT_IN_INVENTORY})
+            reason = UNVERIFIED_IMAGE_NOT_READ if row.get("image") else UNVERIFIED_NOT_IN_INVENTORY
+            out.append({"name": name, "reason": reason})
         elif str(row["asset_id"]) not in devices:
             out.append({"name": name, "reason": UNVERIFIED_PRODUCT_NOT_READ, "asset_id": str(row["asset_id"])})
     return {"count": len(out), "assets": out[:MAX_UNVERIFIED], "chosen": chosen[:MAX_UNVERIFIED]}
@@ -1614,11 +1618,14 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     The names are the case page's (:func:`ctem_case_owner.case_signal_asset_names`) plus the hosts the
     gate found missing from the inventory; each is looked up as :func:`ctem_case_assets.lookup_names`
     does. ``None`` when the signals or the inventory cannot be read: the caller never closes then.
+    #6672: the container image of an Aikido finding whose repository is held is a row too (``image``) until
+    the inventory reads it or its source closes the finding: it may still ship the old package.
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_assets, ctem_case_owner
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
     from app.services.ctem_case_loop import signal_products
-    from app.services.ctem_primary_assets import decision_unmatched_assets
+    from app.services.ctem_primary_assets import decision_images_not_read, decision_unmatched_assets
 
     case_id = getattr(case, "id", None)
     if case_id is None:
@@ -1631,11 +1638,15 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
         return None
     products = list(dict.fromkeys(p for s in signals for p in signal_products(s)))
     names: list[str] = []
+    images: list[str] = []
     for s in signals:
         names += ctem_case_owner.case_signal_asset_names(s)
         decision = getattr(s, "decision", None)
-        names += [ctem_case_assets.asset_key(n) for n in decision_unmatched_assets(decision)]
-    names = list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
+        names += [ctem_case_assets.asset_key(n) for n in decision_unmatched_assets(decision, s)]
+        if not (isinstance(decision, dict) and decision.get(CLOSED_AT_SOURCE)):
+            images += [ctem_case_assets.asset_key(n) for n in decision_images_not_read(decision, s)]
+    unread = set(images) - set(names)
+    names = list(dict.fromkeys(n for n in [*images, *names] if n))[:MAX_ASSETS]
     if not names:
         return products, []
     found = await ctem_case_assets.lookup_names(db, getattr(case, "organization_id", None), names)
@@ -1650,7 +1661,7 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
         elif key in ambiguous:
             rows.append({"name": name, "ambiguous": True, "asset_ids": ambiguous[key]["asset_ids"]})
         else:
-            rows.append({"name": name})
+            rows.append({"name": name, "image": True} if name in unread else {"name": name})
     return products, rows
 
 

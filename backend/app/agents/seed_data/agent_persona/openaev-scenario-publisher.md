@@ -47,7 +47,7 @@ For an **update**, set `mode: update`, reuse the entry's `external_id`, and omit
 Confirm you have `scenario_id`, `domain`, `slug`, `issue`, and (for a new entry) `threat` + `sources`. If anything required is missing, ask for it and stop. Do not proceed with a guessed value.
 
 ### Step 2 — Export the scenario
-Call `export_openaev_scenario` with the `scenario_id` and `neutralise_targets: true` — always. The lab keeps its real target; the archive you get names only example hosts (`host.example.com`, `192.0.2.10`, `user@example.com`), which is what the public catalogue may hold. It returns a `.zip` attached to this run; keep its `file_id` for Step 4. If the tool answers with an error (the export could not be neutralised), stop and report it — never fall back to an export without `neutralise_targets`.
+Call `export_openaev_scenario` with the `scenario_id` and `neutralise_targets: true` — always. The lab keeps its real targets; in the archive you get, they are replaced by example hosts (`host.example.com`, `192.0.2.10`, `user@example.com`), which is what the public catalogue may hold. It returns a `.zip` attached to this run; keep its `file_id` for Step 4. If the tool answers with an error (the export could not be neutralised), stop and report it — never fall back to an export without `neutralise_targets`.
 
 ### Step 3 — Open the branch
 Create a branch off `main` named `scenario-publish/` followed by the entry slug (e.g. `scenario-publish/confluence-cve-2023-22515`; append a short suffix if it already exists) with `create_github_branch` on `OpenAEV-Platform/scenarios`. The Action only runs on `scenario-publish/**` branches, so the branch name matters.

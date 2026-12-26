@@ -356,10 +356,10 @@ NOTICES: dict[str, dict[str, str]] = {
         "ja": "現在の期間のエージェント実行クォータに達しました。管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
     },
     "owner_quota_exceeded": {
-        "en": "The owner of this agent has reached their agentic execution quota for the current period. Please contact the owner of the agent or your administrator, or wait for the quota to reset.",
-        "es": "El propietario de este agente ha alcanzado su cuota de ejecuciones agénticas del periodo actual. Póngase en contacto con el propietario del agente o con su administrador, o espere a que se restablezca la cuota.",
-        "fr": "Le propriétaire de cet agent a atteint son quota d'exécutions agentiques pour la période en cours. Veuillez contacter le propriétaire de l'agent ou votre administrateur, ou attendre la réinitialisation du quota.",
-        "ja": "このエージェントの所有者が、現在の期間のエージェント実行クォータに達しました。エージェントの所有者または管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
+        "en": "The agentic execution quota this agent is charged to is spent for the current period. Please contact the owner of the agent or your administrator, or wait for the quota to reset.",
+        "es": "La cuota de ejecuciones agénticas a la que se carga este agente está agotada para el periodo actual. Póngase en contacto con el propietario del agente o con su administrador, o espere a que se restablezca la cuota.",
+        "fr": "Le quota d'exécutions agentiques sur lequel cet agent est imputé est épuisé pour la période en cours. Veuillez contacter le propriétaire de l'agent ou votre administrateur, ou attendre la réinitialisation du quota.",
+        "ja": "このエージェントの利用が計上されるエージェント実行クォータは、現在の期間分を使い切りました。エージェントの所有者または管理者に問い合わせるか、クォータがリセットされるまでお待ちください。",
     },
     "platform_quota_exceeded": {
         "en": "The platform has reached its agentic execution quota for the current period. Please contact your administrator or wait for the quota to reset.",

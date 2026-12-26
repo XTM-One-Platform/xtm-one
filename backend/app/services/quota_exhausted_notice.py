@@ -16,19 +16,19 @@
 Two notices, one mechanism (a Redis ``SET NX`` decides who sends, a bell entry
 is the message):
 
-* **The owner's quota** (:func:`notify_owner_quota_level`, #6650). The owner of
-  an agent pays for everybody who uses it, so they are told once per quota
-  window when their quota passes 80%, and once when it is spent, with the
-  agents of theirs that use most of it. The figures go to the owner alone.
-  Read after each charge and at each refusal (``quota.py``). An account that
-  owns no agent gets nothing: its composer shows its quota.
+* **The payer's quota** (:func:`notify_owner_quota_level`, #6650, #6669). The
+  carrier of an agent, else its owner, pays for everybody who uses it, so they
+  are told once per quota window when their quota passes 80%, and once when it
+  is spent, with the agents they pay for that use most of it. The figures go to
+  the payer alone. Read after each charge and at each refusal (``quota.py``).
+  An account that pays for no agent gets nothing: its composer shows its quota.
 * **An agent that stopped** (:func:`notify_quota_exhausted_once`). When a quota
   is exhausted, the agent's deliveries are dropped without a run
   (``assignment_engine._drop_delivery_over_quota``) and its queued runs end
   ``skipped`` at dequeue. Both are quiet by design: no run, no ``run.failed``.
   The first refusal of the day (UTC) for an agent tells every active platform
   administrator, naming the assignment that met the refusal, and the agent's
-  owner too unless the notice above is theirs.
+  owner too, except the person the notice above is for.
 
 A Redis that cannot answer sends nothing: a refusal storm must never become a
 notification storm. Delivery uses :func:`app.services.notify.notify_web_user`
@@ -141,16 +141,6 @@ def _recipients(owner_id: Any, admin_ids: list[str]) -> list[str]:
     return seen
 
 
-async def _owned_agents(db: Any, user_id: uuid.UUID) -> dict[uuid.UUID, str]:
-    """``id -> name`` of the agents *user_id* is accountable for (``agent_ownership.accountable_owner``)."""
-    from sqlalchemy import select
-
-    from app.models.agent import Agent
-
-    rows = await db.execute(select(Agent.id, Agent.name).where(Agent.user_id == user_id, Agent.is_builtin.is_not(True)))
-    return {row.id: row.name for row in rows.all()}
-
-
 async def _top_agents(
     redis: Any, names: dict[uuid.UUID, str], user_id: uuid.UUID, period_key: str
 ) -> list[tuple[str, int]]:
@@ -193,15 +183,16 @@ async def notify_owner_quota_level(
         if not await redis.set(key, "1", nx=True, ex=_CLAIM_SECONDS):
             return False
         from app.core.database import async_session
+        from app.services.agent_carriers import paid_agents
         from app.services.notify import notify_web_user
         from app.services.quota import _utcnow, seconds_until_period_reset
 
         owner = uuid.UUID(str(user_id))
         async with async_session() as db:
-            owned = await _owned_agents(db, owner)
-            if not owned:
+            paid = await paid_agents(db, owner)
+            if not paid:
                 return False
-            agents = await _top_agents(redis, owned, owner, period_key)
+            agents = await _top_agents(redis, paid, owner, period_key)
             now = _utcnow()
             left = seconds_until_period_reset(period, now)
             # Whole seconds, rounded down: one more lands on the day the quota is back, not the eve.
@@ -211,17 +202,19 @@ async def notify_owner_quota_level(
             spent = _used_of(used, limit, period)
             most = ", ".join(f"{name} ({_figure(count)})" for name, count in agents)
             lead = f"Most used by {most}. " if agents else ""
-            tail = "Every use of an agent you own counts, whoever uses it."
+            tail = "Every use of an agent charged to you counts, whoever uses it."
             if level == LEVEL_EXHAUSTED:
                 title = f"Quota spent: {spent}"
                 summary = (
-                    f"{lead}Your agents answer nobody until the quota resets on {resets} (UTC) "
+                    f"{lead}The agents charged to you answer nobody until the quota resets on {resets} (UTC) "
                     f"or an administrator raises it. {tail}"
                 )
                 extra = {"notification_source": NOTIFICATION_SOURCE, "path": "/profile/quotas"}
             else:
                 title = f"Quota {used * 100 // (limit or 1)}% spent: {spent}"
-                summary = f"{lead}Once it is spent, your agents answer nobody until {resets} (UTC). {tail}"
+                summary = (
+                    f"{lead}Once it is spent, the agents charged to you answer nobody until {resets} (UTC). {tail}"
+                )
                 extra = {"notification_source": WARNING_SOURCE, "path": "/profile/quotas"}
             await notify_web_user(
                 db, str(owner), title=title, summary=summary, source_label=SOURCE_LABEL, extra_data=extra
@@ -241,7 +234,7 @@ async def notify_quota_exhausted_once(
     refusal: QuotaExceededError,
     *,
     where: str,
-    owner_told: bool = False,
+    payer_told: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> bool:
     """Send the agent's quota notice of the day if this is its first refusal; whether it was sent.
@@ -249,9 +242,9 @@ async def notify_quota_exhausted_once(
     *where* says which path met the refusal (``"delivery"``: a webhook or
     integration event dropped before any run; ``"dequeue"``: a queued run
     skipped). *refusal* gives the figures, sandbox use included, never its
-    text, which is for logs and run errors. *owner_told*: the quota is the
-    owner's own, and :func:`notify_owner_quota_level` tells them once per
-    window; only the administrators are told here. Never raises.
+    text, which is for logs and run errors. *payer_told*: whose own quota it is
+    (the agent's carrier, else its owner); :func:`notify_owner_quota_level`
+    tells them once per window, so they are left out here. Never raises.
     """
     agent_id = getattr(agent, "id", None)
     if agent_id is None or not await _first_of_the_day(agent_id, now):
@@ -269,9 +262,9 @@ async def notify_quota_exhausted_once(
             else "queued runs are skipped before they start"
         )
         title = f"Agent '{agent_name}' has spent its agentic quota: assignment '{assignment_name}' stopped running"
-        if owner_told:
+        if payer_told is not None:
             title = (
-                f"The owner of agent '{agent_name}' has spent their agentic quota: assignment "
+                f"The person agent '{agent_name}' is charged to has spent their agentic quota: assignment "
                 f"'{assignment_name}' stopped running"
             )
         summary = (
@@ -281,11 +274,7 @@ async def notify_quota_exhausted_once(
         )
         async with async_session() as db:
             admins = await _admin_ids(db)
-            recipients = (
-                [user_id for user_id in admins if user_id != str(owner_id)]
-                if owner_told
-                else _recipients(owner_id, admins)
-            )
+            recipients = [user_id for user_id in _recipients(owner_id, admins) if user_id != str(payer_told)]
             for user_id in recipients:
                 await notify_web_user(
                     db,

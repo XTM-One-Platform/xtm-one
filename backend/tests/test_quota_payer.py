@@ -21,6 +21,8 @@ from app.services.quota import (
 
 OWNER = uuid.uuid4()
 USER = uuid.uuid4()
+CARRIER = uuid.uuid4()
+DB: Any = SimpleNamespace()
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
@@ -28,38 +30,54 @@ def _agent(owner: Any = OWNER, company: bool = False, builtin: bool = False) -> 
     return SimpleNamespace(user_id=owner, is_company_managed=company, is_builtin=builtin)
 
 
-def test_shared_agent_is_charged_to_its_owner() -> None:
-    assert quota_payer(_agent(), USER) == OWNER
+async def test_shared_agent_is_charged_to_its_owner() -> None:
+    assert await quota_payer(DB, _agent(), USER) == OWNER
 
 
-def test_owner_type_follows_the_acting_id() -> None:
-    assert quota_payer(_agent(), str(USER)) == str(OWNER)
-    assert isinstance(quota_payer(_agent(), USER), uuid.UUID)
+async def test_owner_type_follows_the_acting_id() -> None:
+    assert await quota_payer(DB, _agent(), str(USER)) == str(OWNER)
+    assert isinstance(await quota_payer(DB, _agent(), USER), uuid.UUID)
 
 
-def test_own_agent_charges_its_owner_unchanged() -> None:
-    assert quota_payer(_agent(), OWNER) is OWNER
-    assert quota_payer(_agent(), str(OWNER)) == str(OWNER)
+@pytest.mark.parametrize("builtin", [False, True], ids=["owned", "built-in"])
+async def test_a_carrier_pays_before_the_owner_and_the_user(monkeypatch: pytest.MonkeyPatch, builtin: bool) -> None:
+    from app.services import agent_carriers
+
+    async def carried(_db: Any, usage: Any) -> dict[Any, uuid.UUID]:
+        return dict.fromkeys(usage, CARRIER)
+
+    monkeypatch.setattr(agent_carriers, "carriers", carried)
+    agent = _agent(builtin=builtin)
+    agent.id = OWNER
+    assert await quota_payer(DB, agent, USER) == CARRIER
+    assert await quota_payer(DB, agent, "anonymous") == str(CARRIER)
+    # A call with no agent has no carrier.
+    assert await quota_payer(DB, None, USER) == USER
 
 
-def test_company_managed_agent_is_charged_to_its_owner() -> None:
-    assert quota_payer(_agent(company=True), USER) == OWNER
+async def test_own_agent_charges_its_owner_unchanged() -> None:
+    assert await quota_payer(DB, _agent(), OWNER) is OWNER
+    assert await quota_payer(DB, _agent(), str(OWNER)) == str(OWNER)
 
 
-def test_a_call_with_no_account_is_charged_to_the_owner() -> None:
-    assert quota_payer(_agent(), None) == OWNER
-    assert quota_payer(_agent(), "anonymous") == str(OWNER)
-    assert quota_payer(_agent(company=True), "mcp-global") == str(OWNER)
+async def test_company_managed_agent_is_charged_to_its_owner() -> None:
+    assert await quota_payer(DB, _agent(company=True), USER) == OWNER
+
+
+async def test_a_call_with_no_account_is_charged_to_the_owner() -> None:
+    assert await quota_payer(DB, _agent(), None) == OWNER
+    assert await quota_payer(DB, _agent(), "anonymous") == str(OWNER)
+    assert await quota_payer(DB, _agent(company=True), "mcp-global") == str(OWNER)
 
 
 @pytest.mark.parametrize("acting", [USER, str(USER), None, "anonymous"], ids=["uuid", "text", "none", "anonymous"])
-def test_a_built_in_agent_never_charges_the_seed_administrator(acting: Any) -> None:
-    assert quota_payer(_agent(builtin=True, company=True), acting) == acting
+async def test_a_built_in_agent_never_charges_the_seed_administrator(acting: Any) -> None:
+    assert await quota_payer(DB, _agent(builtin=True, company=True), acting) == acting
 
 
-def test_agent_without_owner_or_missing_agent() -> None:
-    assert quota_payer(_agent(owner=None), USER) == USER
-    assert quota_payer(None, USER) == USER
+async def test_agent_without_owner_or_missing_agent() -> None:
+    assert await quota_payer(DB, _agent(owner=None), USER) == USER
+    assert await quota_payer(DB, None, USER) == USER
 
 
 def test_the_refusal_says_whose_quota_it_is_without_its_figures() -> None:

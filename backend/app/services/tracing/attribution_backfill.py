@@ -43,8 +43,8 @@ administrator asks to apply the mapping to history (``restart_walk`` with
 department is set on an agent or a fleet, re-attribute the window since);
 otherwise a mapping change never rewrites history. A rewrite resolves the
 department of a stamped trace again by ``attribution.place_departments`` - the
-owner of its agent at the time of the trace, never the owner of today (#6650);
-its attribution stands -, the rollup of a day with traces by its rebuild, and a
+carrier or the owner of its agent at the time of the trace, never those of
+today (#6650, #6669); its attribution stands -, the rollup of a day with traces by its rebuild, and a
 purged day's rollup rows by the rule a rollup row can answer alone
 (:func:`_rollup_departments`). The last
 :data:`_RECHECK_DAYS` days are walked on every run: a replica still on the
@@ -70,9 +70,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.department import TraceAttributionBackfill
 from app.models.llm_trace import LLM_TRACE_SOURCES, LLMDailyStats, LLMTrace
+from app.services import agent_carriers
 from app.services.agent_ownership import accountable_owners
 from app.services.departments import DepartmentMap, load_department_map, resolve_user_departments
 from app.services.tracing.attribution import (
+    BASIS_CARRIER,
     BASIS_OWNER,
     BASIS_PERSON,
     TraceRefs,
@@ -149,11 +151,15 @@ async def restart_walk(db: AsyncSession, *, rewrite: bool = False, since: date |
 
     *since* bounds a rewrite to the days from that one on (the walk stops
     there); None rewrites every day. A walk that never reached the oldest day
-    is never bounded: the older days still wait for their first stamp.
+    is never bounded: the older days still wait for their first stamp. A
+    bounded rewrite still running had reached it, so another one asked
+    meanwhile stays bounded, to the earlier of the two days: one carrier set
+    after another never rewrites the days before them (#6669).
     """
     state = await _state(db, lock=True)
     if state.completed_at is None:
-        since = None
+        running = state.department_rewrite_from if state.department_rewrite_before is not None else None
+        since = min(since, running) if since is not None and running is not None else None
     state.cursor_date = None
     state.completed_at = None
     if rewrite:
@@ -449,26 +455,34 @@ async def _rollup_departments(
 
     By the rule a rollup row can answer alone: it names its agent, its source,
     its person and its attribution, not its run nor its time. A row counts for
-    the accountable owner of its agent (``agent_ownership``, the rule of the
-    trace stamp) as the day began: a transfer during the day leaves that day
-    with the former owner. A row of a built-in agent attributed to the row's
-    owner, or an assignment row whose person is that owner, counts for the
+    the carrier of its agent (``agent_carriers``), else its accountable owner
+    (``agent_ownership``, the rule of the trace stamp), as the day began: a
+    carrier set or a transfer during the day leaves that day as it was. A row
+    of a built-in agent nobody carries, attributed to the row's owner, or an assignment row whose person is that owner, counts for the
     cost department (``attribution.cost_departments``), and every other row
     for its person's. On a day the purge emptied, a run a person started by
     hand therefore reads as unattended.
     """
     start, _end = _day_bounds(day)
-    owners = await accountable_owners(db, {row.id: (row.agent_id, start) for row in rows if row.agent_id is not None})
+    usage = {row.id: (row.agent_id, start) for row in rows if row.agent_id is not None}
+    carried = await agent_carriers.carriers(db, usage)
+    owners = await accountable_owners(db, usage)
     cost = await cost_departments(db, sorted(agents, key=str))
     people = await resolve_user_departments(
         db,
-        [person for row in rows if (person := owners.get(row.id) or stamps[row.id].attributed_user_id) is not None],
+        [
+            person
+            for row in rows
+            if (person := carried.get(row.id) or owners.get(row.id) or stamps[row.id].attributed_user_id) is not None
+        ],
         mapping,
     )
     for row in rows:
         stamp = stamps[row.id]
         owner = owners.get(row.id)
-        if owner is not None:
+        if row.id in carried:
+            department_id, basis = people.get(carried[row.id]), BASIS_CARRIER
+        elif owner is not None:
             department_id, basis = people.get(owner), BASIS_OWNER
         elif stamp.attributed_user_id is None:
             continue

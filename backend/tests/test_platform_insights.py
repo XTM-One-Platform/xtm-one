@@ -43,6 +43,8 @@ TOOLS = {
     "list_oauth_defaults",
     # The object store counted per category and prefix (#3405).
     "get_platform_storage_report",
+    # Who carries the quota and cost of agents and fleets (#6669).
+    "get_cost_carriers",
 }
 #: The admin-only write served with the suite: gated like any write.
 WRITE_TOOLS = {
@@ -53,6 +55,7 @@ WRITE_TOOLS = {
     "create_integration_app_secret",
     "apply_oauth_default_to_integration",
     "reattribute_llm_usage",
+    "set_cost_carrier",
 }
 
 

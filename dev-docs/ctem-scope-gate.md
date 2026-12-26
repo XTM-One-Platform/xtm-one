@@ -140,6 +140,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   unreconciled records of one device hold it) folds as the alias of the one
   candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
   with none, or several, it stays unresolved, never guessed.
+- Aikido findings (#6672, `ctem_aikido_subject`): the repository name and id and
+  the image name and id of one finding are one subject. An Aikido id (of the
+  issue, the repository or the image) matches inventory rows of source `aikido`
+  only, never a row of another source whose `external_id` is the same number.
+  An id, and the bare name of a repository named `owner/name` on the same
+  signal, are never in `unmatched_assets`. Once the finding's own repository is
+  in the inventory, its image moves from that list to
+  `reconcile.images_not_read`; another matched asset (the package, the image)
+  never hides an unknown repository. Decisions stored before are read by the
+  same rule from their signal, with no backfill: an id no evidence key names is
+  the all-digit value of `evidence.assets` that is no name of the finding.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or

@@ -5716,6 +5716,19 @@ async def test_export_neutralises_lab_targets_when_asked(monkeypatch):
     assert b"honey.scanme.sh" not in data
 
 
+async def test_export_with_nothing_to_neutralise_says_what_was_checked(monkeypatch):
+    original = _scenario_export_zip("host.example.com")
+    delivered = _export_with(monkeypatch, original)
+    executor, _ = _build()
+    result = await _run(executor, "export_openaev_scenario", {"scenario_id": "s1", "neutralise_targets": True})
+    assert delivered[0]["data"] == original
+    assert "No lab target value needed replacing." in result.content
+    assert "1 inject(s) and 0 chained step(s), 0 typed scope rule(s)" in result.content
+    # Never a claim over what was not read.
+    assert "only example hosts" not in result.content
+    assert "Not searched" in result.content
+
+
 @pytest.mark.parametrize("flag", [None, False, "false"])
 async def test_export_without_neutralise_targets_is_byte_identical(monkeypatch, flag):
     original = _scenario_export_zip("honey.scanme.sh")
@@ -5730,13 +5743,46 @@ async def test_export_without_neutralise_targets_is_byte_identical(monkeypatch, 
     assert "Neutralised" not in result.content
 
 
-async def test_export_that_cannot_be_neutralised_is_not_delivered(monkeypatch):
+@pytest.mark.parametrize("neutralise", [False, True])
+async def test_an_export_of_a_chained_scenario_carries_no_person_and_no_variable_value(monkeypatch, neutralise):
+    import io
+    import zipfile
+
+    workflow = {
+        "workflow_scope_rules": [
+            {
+                "workflow_scope_rule_source": "PLAYER",
+                "workflow_scope_rule_value": "p1",
+                "workflow_scope_rule_value_label": "player-one@example.org",
+            }
+        ],
+        "workflow_scope_rule_team_members": [
+            {"workflow_scope_rule_team_member": [{"user_email": "player-two@example.org"}]}
+        ],
+        "workflow_scope_variables": [{"scope_variable_key": "k", "scope_variable_value": "lab-value"}],
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("Lab.json", json.dumps({"scenario_workflow": workflow}))
+    delivered = _export_with(monkeypatch, out.getvalue())
+    executor, _ = _build()
+    result = await _run(executor, "export_openaev_scenario", {"scenario_id": "s1", "neutralise_targets": neutralise})
+    assert not result.is_error, result.content
+    assert "1 team member(s), 1 player name(s) and 1 variable value(s)" in result.content
+    with zipfile.ZipFile(io.BytesIO(delivered[0]["data"])) as archive:
+        text = archive.read("Lab.json").decode()
+    assert "player-" not in text and "lab-value" not in text
+    assert '"p1"' in text
+
+
+@pytest.mark.parametrize("neutralise", [False, True])
+async def test_export_that_cannot_be_read_is_not_delivered(monkeypatch, neutralise):
     delivered = _export_with(monkeypatch, b"PK\x03\x04-not-a-zip")
     executor, _ = _build()
     result = await _run(
         executor,
         "export_openaev_scenario",
-        {"scenario_id": "s1", "neutralise_targets": True},
+        {"scenario_id": "s1", "neutralise_targets": neutralise},
     )
     assert result.is_error
     assert result.content.startswith("Error: ")

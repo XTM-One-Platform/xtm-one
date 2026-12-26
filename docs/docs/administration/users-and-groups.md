@@ -115,7 +115,8 @@ The `Quotas` tab sets limits for this person alone, above their groups' limits a
 
 **Who pays for an agent.** The owner of an agent is accountable for it: its quota and its whole cost count for the owner, whoever uses the agent and however it is started. A chat turn, an assignment run, a delegated task, a channel turn, a public widget turn, a browser extension task or an A2A task of an agent owned by A, started by B or by a visitor with no account, counts against A's quota and A's group budgets, and B's counters do not move. A company-managed agent follows the same rule. The cost counts for A's department in the analytics (see [Departments](../deployment/monitoring.md#departments)).
 
-- **Built-in agents and the General Assistant** have no owner to charge: the person who uses them pays, and a run with no account behind it counts against the platform-wide quota alone.
+- **An administrator can charge an agent or a fleet to another person**, who then carries its quota and its cost instead of the owner, while the owner keeps the agent (see [Departments](../deployment/monitoring.md#departments)).
+- **Built-in agents nobody was charged for, and the General Assistant,** have no owner to charge: the person who uses them pays, and a run with no account behind it counts against the platform-wide quota alone.
 - **A consulted agent.** One request counts one action, on the agent that was asked. The cost follows the work: what the consulted agent spent counts for its own owner.
 - **The owner is told in the notification bell**, once per quota period when their agentic quota passes 80% and once when it is spent, with the agents of theirs that use most of it. A person who owns no agent gets neither, and a limit everybody shares tells nobody.
 - **When the owner's quota is spent**, the people who use the agent read that its owner has reached their quota and whom to contact, without the owner's figures.

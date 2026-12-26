@@ -36,9 +36,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, exists, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
@@ -54,6 +54,9 @@ from app.models.ctem_case import (
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
+
+if TYPE_CHECKING:
+    from app.services.ctem_case_devices import CaseDevices, CaseSignal
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +220,10 @@ COVERED_BY_INVENTORY = "the XTM One inventory holds the OS version from another 
 VERSION_READ_BY_SOURCE = "OpenCRQ now reads the OS version"
 #: #6497: why an earlier coverage member closed: a newer signal says the same of the same device.
 REPLACED_BY_NEWER_READING = "replaced by a newer reading of the same device"
+#: #6682: why the platform rewrote a coverage title.
+COVERAGE_RETITLED = "the devices the open members name"
+#: #6682: the count that ends a coverage title.
+_COUNTED_TITLE = re.compile(r" on (\d{1,9}) [a-z]+$")
 #: #5600: who settles a waiting coverage signal on the decision record (never a person's name).
 COVERAGE_SETTLED_BY = "the platform"
 #: #5600: the gate states of a blind-spot signal still waiting for a case (no case id yet).
@@ -592,75 +599,51 @@ def _cause_of_key(keys: Iterable[Any]) -> tuple[str, str] | None:
     return None
 
 
-@dataclass(frozen=True)
-class _CoverageMember:
-    """One open member of a coverage roll-up: its row, the device it is about and the cause it names (#6497)."""
+def _coverage_reading(signal: CaseSignal, devices: CaseDevices) -> tuple[str, tuple[str, ...]] | None:
+    """The device and the cause a coverage member reports, ``None`` when either is not certain (#6497, #6682, pure).
 
-    issue: CtemCaseIssue
-    device: str
-    state: str
-
-
-async def _coverage_members(db: AsyncSession, case_id: uuid.UUID) -> list[_CoverageMember]:
-    """The open members of a coverage roll-up, the newest reading first (#6497).
-
-    A device is the source's asset ids its signal carries. A signal without any is a device of its own
-    (the sensor-coverage pass keys one signal per device), and so is a member that is not a signal.
+    The device is the source's own asset ids, else the one inventory asset the signal is about for certain: two
+    source records are two blind spots, each closed by its own id. The cause is :func:`coverage_cause`, else the
+    path, source and state of a member of another kind (a control never measured), so two causes of one device
+    never replace one another.
     """
-    issues = (
-        (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.open.is_(True))))
-        .scalars()
-        .all()
-    )
-    rows = (
-        await db.execute(
-            select(
-                CtemSignal.id,
-                CtemSignal.evidence["opencrq_asset_ids"],
-                CtemSignal.evidence["state"].astext,
-                CtemSignal.last_seen_at,
-                CtemSignal.first_seen_at,
-            )
-            .join(CtemCaseIssue, CtemCaseIssue.external_id == cast(CtemSignal.id, String))
-            .where(
-                CtemCaseIssue.case_id == case_id,
-                CtemCaseIssue.open.is_(True),
-                CtemCaseIssue.source == SIGNAL_SOURCE,
-            )
-        )
-    ).all()
-    oldest = datetime.min.replace(tzinfo=UTC)
-    read = {str(row[0]): row for row in rows}
-    found: list[tuple[tuple[datetime, datetime, str], _CoverageMember]] = []
-    for issue in issues:
-        row = read.get(issue.external_id) if issue.source == SIGNAL_SOURCE else None
-        ids = sorted({str(i) for i in row[1] if i}) if row is not None and isinstance(row[1], list) else []
-        device = f"asset:{'|'.join(ids)}" if ids else f"{issue.source}:{issue.external_id}"
-        seen = (rules.as_utc(row[3]) or oldest, rules.as_utc(row[4]) or oldest) if row is not None else (oldest, oldest)
-        member = _CoverageMember(issue, device, str(row[2] or "") if row is not None else "")
-        found.append(((*seen, issue.external_id), member))
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [member for _seen, member in found]
+    ids = signal.evidence.get("opencrq_asset_ids")
+    own = sorted({str(i) for i in ids if i}) if isinstance(ids, list) else []
+    asset = None if own else devices.asset_of(signal.id)
+    if not own and asset is None:
+        return None
+    cause: tuple[str, ...] | None = coverage_cause(signal)
+    if cause is None:
+        state = str(signal.evidence.get("state") or signal.evidence.get("detail") or "")
+        if not state:
+            return None
+        cause = (str(signal.trigger_path or ""), _norm(signal.source_provider or ""), state)
+    return f"source:{'|'.join(own)}" if own else f"inventory:{asset}", cause
 
 
-async def replace_earlier_readings(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
+def replace_earlier_readings(db: AsyncSession, case: CtemCase, devices: CaseDevices, *, now: datetime) -> int:
     """Close the earlier open members of each device and cause of a coverage roll-up (#6497); how many.
 
     A blind spot is keyed on the date of its last evidence, so one device raises a new signal each time
     that date moves. The newest reading stays the device's one open member; the earlier signals keep
-    their case and the history says why each member closed. Any other case is left as is.
+    their case and the history says why each member closed. A member whose device or cause is not certain
+    (:func:`_coverage_reading`) neither closes nor closes another.
     """
-    if _cause_of_key(case.keys or []) is None:
-        return 0
-    await db.flush()
-    held: set[tuple[str, str]] = set()
+    oldest = datetime.min.replace(tzinfo=UTC)
+    newest_first = sorted(
+        devices.open_signals(),
+        key=lambda m: (rules.as_utc(m[1].last_seen_at) or oldest, rules.as_utc(m[1].first_seen_at) or oldest, m[1].id),
+        reverse=True,
+    )
+    held: set[tuple[str, tuple[str, ...]]] = set()
     closed = 0
-    for member in await _coverage_members(db, case.id):
-        key = (member.device, member.state)
-        if key not in held:
-            held.add(key)
+    for issue, signal in newest_first:
+        reading = _coverage_reading(signal, devices)
+        if reading is None or reading not in held:
+            if reading is not None:
+                held.add(reading)
             continue
-        member.issue.open = False
+        issue.open = False
         closed += 1
         db.add(
             _event(
@@ -668,10 +651,25 @@ async def replace_earlier_readings(db: AsyncSession, case: CtemCase, *, now: dat
                 rules.SYSTEM_ACTOR,
                 "issue_closed",
                 now,
-                issue=f"{member.issue.source}:{member.issue.external_id}",
+                issue=f"{issue.source}:{issue.external_id}",
                 reason=REPLACED_BY_NEWER_READING,
             )
         )
+    return closed
+
+
+async def settle_coverage_case(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
+    """Bring one coverage roll-up to one open member per device and cause, and its title to its devices.
+
+    How many members closed (#6497, #6682). Any other case is left as is. The caller commits.
+    """
+    if _cause_of_key(case.keys or []) is None:
+        return 0
+    from app.services.ctem_case_devices import case_devices
+
+    devices = await case_devices(db, case)
+    closed = replace_earlier_readings(db, case, devices, now=now)
+    await retitle_coverage_cause(db, case, now=now, devices=devices)
     return closed
 
 
@@ -683,11 +681,10 @@ async def settle_coverage_members(
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> int:
-    """Bring *provider*'s open coverage roll-ups to one open member per device (#6497); how many members closed.
+    """Settle every open coverage roll-up of *provider* (:func:`settle_coverage_case`); how many members closed.
 
-    The repair of the cases that counted signals: earlier readings close (:func:`replace_earlier_readings`)
-    and the title counts the devices left. A case never loses its last member here. Idempotent. The caller
-    commits.
+    The repair of the cases that counted signals (#6497, #6682), with no new signal. A case never loses its last
+    member here. Idempotent. The caller commits.
     """
     now = now or datetime.now(UTC)
     rows = (
@@ -709,8 +706,7 @@ async def settle_coverage_members(
         if case is None or case.state not in OPEN_STATES:
             continue
         title = case.title
-        replaced = await replace_earlier_readings(db, case, now=now)
-        await retitle_coverage_cause(db, case)
+        replaced = await settle_coverage_case(db, case, now=now)
         closed += replaced
         if events is not None and (replaced or case.title != title):
             events.verticals.add(case.vertical)
@@ -718,20 +714,81 @@ async def settle_coverage_members(
     return closed
 
 
-async def retitle_coverage_cause(db: AsyncSession, case: CtemCase) -> None:
-    """Count the distinct devices a coverage roll-up holds open in its title (#5587, #6497); others are left as is."""
-    cause = _cause_of_key(case.keys or [])
-    if cause is None:
-        return
-    await db.flush()
-    count = len({member.device for member in await _coverage_members(db, case.id)})
-    title = coverage_cause_title(cause[0], cause[1], count)
-    if title != case.title:
-        old = case.title or ""
-        case.title = title
-        from app.services.ctem_decision_retitle import refresh_open_decisions
+def mixed_coverage_title(count: int) -> str:
+    """``Restore coverage on <N> devices``: the title of a roll-up whose open members have several causes (#6682, pure)."""
+    count = max(int(count), 1)
+    return f"Restore coverage on {count} {'device' if count == 1 else 'devices'}"
 
-        await refresh_open_decisions(db, case.id, old, title)
+
+def is_coverage_title(title: object, cause: tuple[str, str]) -> bool:
+    """Whether the platform wrote *title* on a coverage roll-up keyed on *cause* (#6682, pure).
+
+    The words of a cause (:func:`coverage_cause_title`) or of several (:func:`mixed_coverage_title`), with any
+    count. Any other title was set by someone and is never replaced.
+    """
+    text_ = str(title or "")
+    counted = _COUNTED_TITLE.search(text_)
+    if counted is None:
+        return False
+    count = int(counted[1])
+    return text_ == mixed_coverage_title(count) or any(
+        text_ == coverage_cause_title(provider, state, count)
+        for provider in {cause[0], *_COVERAGE_SOURCE_NAMES}
+        for state in {cause[1], *COVERAGE_CAUSES}
+    )
+
+
+async def _title_set_by_someone(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether the title *case* carries is one a person or an agent set (``update_ctem_case``), per its history."""
+    event = CtemCaseEvent
+    query = select(event.id).where(
+        event.case_id == case.id,
+        event.kind == "title",
+        event.actor != rules.SYSTEM_ACTOR,
+        event.to_value == case.title,
+    )
+    return (await db.execute(query.limit(1))).first() is not None
+
+
+async def retitle_coverage_cause(
+    db: AsyncSession,
+    case: CtemCase,
+    *,
+    now: datetime,
+    devices: CaseDevices | None = None,
+    rolled_up: bool = False,
+) -> None:
+    """Bring the title of a coverage roll-up to the devices of its open members (#5587, #6497, #6682).
+
+    The number is the ``open_asset_count`` of the case page (:mod:`app.services.ctem_case_devices`). The words name
+    the cause the open members share, none when they have several. Kept as it is: the title of any other case, a
+    title someone set, and any title while the inventory cannot be read (its count would go up and back). One
+    ``title`` event per change, and the open decisions follow.
+
+    *rolled_up*: the case has just become the roll-up of its cause, so its title still names one device. It is
+    replaced unless someone set it, on the names as given when the inventory cannot be read; the next pass
+    corrects the count.
+    """
+    keyed = _cause_of_key(case.keys or [])
+    if keyed is None:
+        return
+    if not is_coverage_title(case.title, keyed) and (not rolled_up or await _title_set_by_someone(db, case)):
+        return
+    if devices is None:
+        from app.services.ctem_case_devices import case_devices
+
+        devices = await case_devices(db, case)
+    if not devices.read and not rolled_up:
+        return
+    count = devices.open_count()
+    if not count:
+        return
+    causes = {coverage_cause(signal) for _issue, signal in devices.open_signals()}
+    shared = next(iter(causes)) if len(causes) == 1 else None
+    title = coverage_cause_title(*shared, count) if shared is not None else mixed_coverage_title(count)
+    from app.services.ctem_patch_case_title import set_case_title
+
+    await set_case_title(db, case, title, actor=rules.SYSTEM_ACTOR, reason=COVERAGE_RETITLED, now=now)
 
 
 #: #5584: the remediation kinds that never carry a version, in their title or anywhere else.
@@ -2249,10 +2306,6 @@ async def open_from_signal(
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
-    elif not created and fix.key.startswith(COVERAGE_CAUSE_PREFIX):
-        # #5587, #6497: the cause roll-up counts its devices; a newer reading of one replaces the earlier member.
-        await replace_earlier_readings(db, case, now=now)
-        await retitle_coverage_cause(db, case)
     elif not created and is_finding_family_key(fix.key):
         # #4557: a weakness family case counts the hosts the joining signal adds.
         await retitle_finding_family(db, case)
@@ -2261,6 +2314,10 @@ async def open_from_signal(
         from app.services.ctem_patch_case_title import retitle_patch_case
 
         await retitle_patch_case(db, case)
+    if not created:
+        # #5587, #6497: a cause roll-up counts its devices; a newer reading of one replaces the earlier member.
+        # #6682: a signal of another kind that joins it changes the count and the words too.
+        await settle_coverage_case(db, case, now=now)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -5144,7 +5201,7 @@ async def close_covered(
                 events.verticals.add(case.vertical)
                 events.frame(case, "state", now)
         else:
-            await retitle_coverage_cause(db, case)
+            await retitle_coverage_cause(db, case, now=now)
             if events is not None:
                 events.verticals.add(case.vertical)
                 events.frame(case, "issue_closed", now)
@@ -5296,6 +5353,7 @@ async def merge_coverage_cases(
             )
         )
         survivor = roll_ups.get((organization_id, cause))
+        rolled_up = survivor is None
         others = cases if survivor is not None else cases[1:]
         survivor = survivor or cases[0]
         others = others[:budget]
@@ -5320,7 +5378,7 @@ async def merge_coverage_cases(
                     if not str(k).startswith((PER_ASSET_COVERAGE_PREFIX, COVERAGE_CAUSE_PREFIX))
                 ]
                 survivor.keys = [key, *keys]
-                await retitle_coverage_cause(db, survivor)
+                await retitle_coverage_cause(db, survivor, now=now, rolled_up=rolled_up)
         except Exception:
             logger.warning("CTEM coverage cases of %s not rolled up; the next sweep retries", cause, exc_info=True)
             continue
