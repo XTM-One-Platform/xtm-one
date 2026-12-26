@@ -128,6 +128,13 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "running_versions": [],
         # #6694: the versions the row's sources gave, each beside its displayed label; dropped before it is served.
         "_readings": [],
+        # #6721: the Windows builds the inventory reads on the device, whether it reads Windows on it at all, and the
+        # builds a source closed its finding on; dropped before the row is served.
+        "_builds": [],
+        "_windows": False,
+        "_closed_on": [],
+        # #6721: the Windows build line of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
+        "missing_fix_line": None,
         "fixed_version": None,
         "version_status": "not_read",
         "sources": [],
@@ -228,20 +235,33 @@ def finding_product(finding: Mapping[str, Any]) -> str | None:
     return " ".join(p for p in parts if p) or None
 
 
+def _names_windows(finding: Mapping[str, Any]) -> str | None:
+    """The name a finding gives Windows itself (``windows_11``), ``None`` for any other product (pure, #6721)."""
+    from app.services.ctem_case_versions import windows_reading
+
+    vendor, product = (str(finding.get(k) or "").strip() for k in ("software_vendor", "software_product"))
+    names = (product, f"{vendor} {product}".strip(), str(finding.get("software") or "").strip())
+    return next((n for n in names if n and windows_reading(n)[0]), None)
+
+
 def is_case_product(finding: Mapping[str, Any], case_products: Iterable[str]) -> bool:
     """Whether *finding* is about one of the case's products (pure, #6338).
 
     A finding that names no software is read as the case's (nothing says otherwise); a case that names no
-    product takes every finding as its own.
+    product takes every finding as its own. #6721: a finding on Windows is the case's when the case is about Windows
+    or about that release of it (``ctem_case_versions.same_windows``), whatever name each gives it.
     """
     from app.services import ctem_fixed_version as fixed_versions
-    from app.services.ctem_case_versions import matches_case
+    from app.services.ctem_case_versions import matches_case, same_windows
 
     labels = [str(p) for p in case_products if str(p or "").strip()]
     vendor, product = finding.get("software_vendor"), finding.get("software_product")
     if not labels or not (str(vendor or "").strip() or str(product or "").strip()):
         return True
     macos = fixed_versions.names_macos(product) or fixed_versions.names_macos(finding.get("software"))
+    windows = _names_windows(finding)
+    if windows and any(same_windows(label, windows) for label in labels):
+        return True
     for label in labels:
         line = fixed_versions.macos_named_line(label) if macos else None
         if line is not None:
@@ -297,6 +317,12 @@ def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, 
     }
 
 
+def _is_windows(reading: str) -> bool:
+    from app.services.ctem_case_versions import windows_reading
+
+    return windows_reading(reading)[0]
+
+
 def _merge_source(sources: list[dict[str, Any]], entry: dict[str, Any]) -> None:
     """*entry* into *sources*, one per provider and product: open at the source wins, newest last seen kept."""
     found = next(
@@ -350,6 +376,10 @@ def _with_source(row: dict[str, Any], finding: Mapping[str, Any], case_products:
         return
     _merge_source(row["sources"], entry)
     version = entry["installed_version"]
+    if entry["state"] == "fixed":
+        row["_closed_on"].append(version)
+    if row["_builds"] and _names_windows(finding):
+        version = None  # #6721: a device runs one Windows, the build the inventory reads
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
         # #6688: a version the inventory read is on the row already, under the inventory's product name.
@@ -585,13 +615,17 @@ def row_state(
         return "fix_unknown", f"{read_by}: {unplaced['status_reason']}", unplaced["at"]
     if status == "fixed":
         return "fixed", "runs a version at or above the fix", row.get("reading_at")
-    if fixed_sources:
+    # #6721: with no fix known for its Windows build, a closed finding settles the row only when the device moved past
+    # the build it was found on (:func:`_windows_gap`).
+    if fixed_sources and not row.get("_unproven"):
         return "fixed", _fixed_reason(fixed_sources[0]), newest_fixed
     if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
         return "to_check", TO_CHECK_REASON, None
+    if row.get("missing_fix_line"):
+        return "fix_unknown", no_line_reason(row["missing_fix_line"]), row.get("reading_at")
     if row.get("running_versions"):
         return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
     if row.get("ambiguous") and not row.get("asset_id"):
@@ -607,6 +641,11 @@ def row_state(
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+def no_line_reason(line: str) -> str:
+    """The missing fact of a "Fix unknown" row on a Windows build line without a fix (#6721, pure)."""
+    return f"no fix recorded for Windows build line {line}"
 
 
 #: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
@@ -759,8 +798,13 @@ def closing(
     if checks is not None:
         parts += _check_parts(checks)
     blockers: list[str] = []
+    # #6721: the Windows build lines the case holds no fix for, the missing fact a person or a source must give.
+    missing = sorted({line for r in rows for line in str(r.get("missing_fix_line") or "").split(", ") if line})
     if counts["fix_unknown"]:
-        blockers.append(f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix")
+        what = f" ({no_line_reason(', '.join(missing))})" if missing else ""
+        blockers.append(
+            f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
+        )
     if ambiguous:
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
     if no_data:
@@ -817,6 +861,7 @@ def closing(
         "closable": closable,
         "text": text,
         "blockers": blockers,
+        "missing_fix_lines": missing,
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
@@ -829,7 +874,8 @@ def case_products(case: Any) -> list[tuple[str, Fix | None]]:
     """``(product, fix)`` pairs the case is about, its map of fixes first, else its label and fix (pure, #6338).
 
     #6694: a product fixed on several release lines keeps them as a tuple, and every name of macOS is one product
-    (``ctem_fixed_version.product_fixes``), in the label too (``mac_os, macOS``).
+    (``ctem_fixed_version.product_fixes``), in the label too (``mac_os, macOS``). #6721: a label that only names
+    the products of the map, ``Windows`` standing for its releases (``ctem_case_loop.products_label``), adds none.
     """
     from app.services import ctem_fixed_version as fixed_versions
 
@@ -840,9 +886,20 @@ def case_products(case: Any) -> list[tuple[str, Fix | None]]:
         any(fixed_versions.names_macos_alone(p) for p in stored)
         and all(fixed_versions.names_macos_alone(part) for part in label.split(","))
     )
-    if label and not same:
+    if label and not same and not _names_the_map(label, stored):
         out.append((label, str(getattr(case, "fixed_version", None) or "").strip() or None))
     return out
+
+
+def _names_the_map(label: str, stored: Iterable[str]) -> bool:
+    """Whether *label* lists products of the fix map, several Windows releases said once as ``Windows`` (pure, #6721)."""
+    from app.services.ctem_case_versions import windows_release
+
+    products = list(stored)
+    keys = {_key(p) for p in products}
+    if sum(windows_release(p) is not None for p in products) > 1:
+        keys.add("windows")
+    return len(products) > 1 and all(_key(part) in keys for part in label.split(","))
 
 
 def product_fix_keys(products: Iterable[tuple[str, Fix | None]]) -> dict[str, Fix]:
@@ -873,12 +930,36 @@ def product_fix_keys(products: Iterable[tuple[str, Fix | None]]) -> dict[str, Fi
     return out
 
 
+def _windows_line_fix(reading: str, fix_keys: Mapping[str, Fix]) -> Fix | None:
+    """The highest fix *fix_keys* hold for the build line of a Windows *reading*, else ``None`` (pure, #6721)."""
+    from app.services import ctem_fixed_version as fixed_versions
+    from app.services.ctem_case_versions import same_windows, windows_reading
+
+    windows, build = windows_reading(reading)
+    if not windows or build is None:
+        return None
+    name = reading.replace(build, " ")
+    fixes = [f for label, fix in fix_keys.items() if same_windows(label, name) for f in _fixes(fix)]
+    return fixed_versions.fix_for_line(build, [f for f in fixes if fixed_versions.windows_build(f)])
+
+
+def _windows_gap(row: Mapping[str, Any], builds: Iterable[str]) -> bool:
+    """Whether no closed finding proves *row* patched on its Windows *builds*, no fix being known there (pure, #6721)."""
+    from app.services.ctem_fixed_version import moved_past
+
+    known = list(builds)
+    return not known or not all(moved_past(b, row["_closed_on"]) for b in known)
+
+
 def fix_of_reading(reading: Any, fix_keys: Mapping[str, Fix]) -> Fix | None:
     """The fix of the product a reading names (``Microsoft Edge WebView2 Runtime 149.0``), else ``None`` (pure).
 
     The longest product name the reading starts with wins, so ``Windows 11 23H2`` never takes the fix of
-    ``Windows 11``. ``macOS Server 5`` never takes the fix of macOS (#6694).
+    ``Windows 11``. ``macOS Server 5`` never takes the fix of macOS (#6694). #6721: a Windows build takes the fix of
+    its own build line, recorded under any name of that Windows (:func:`_windows_line_fix`).
     """
+    if (own_line := _windows_line_fix(str(reading or ""), fix_keys)) is not None:
+        return own_line
     from app.services import ctem_fixed_version as fixed_versions
 
     text = _key(str(reading or "").replace("_", " "))
@@ -903,7 +984,7 @@ def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[
     from app.services.ctem_case_versions import status_on_own_line
 
     fixes, macos = _fixes(fix), fixed_versions.names_macos(product)
-    lined = macos or len(fixes) > 1
+    lined = macos or len(fixes) > 1 or any(fixed_versions.windows_build(f) for f in fixes)
     read = []
     for given in versions:
         version = _version_of(given, macos)
@@ -915,6 +996,10 @@ def _status_of(product: str | None, versions: Iterable[str], fix: Any) -> tuple[
             status, reason, own = hit
             return status, (reason or VERSION_INCOMPLETE) if status == "not_comparable" else None, own
     return None, None, None
+
+
+def _every(fix_keys: Mapping[str, Fix]) -> list[str]:
+    return [f for fix in fix_keys.values() for f in _fixes(fix)]
 
 
 def _validated_by_asset(
@@ -930,7 +1015,9 @@ def _validated_by_asset(
     *fix*, the one of *fix_product*. #6694: a version no fix can be compared with has no ``status``;
     ``status_reason`` says why.
     """
+    from app.services import ctem_fixed_version as fixed_versions
     from app.services import ctem_version_match as matching
+    from app.services.ctem_case_versions import FIX_NOT_KNOWN_FOR_LINE
 
     out: dict[str, dict[str, Any]] = {}
     for read in matching.validated_versions(validations):
@@ -940,8 +1027,12 @@ def _validated_by_asset(
         product = read.get("product") or ""
         if product and products and not is_case_product({"software": product, "software_product": product}, products):
             continue
-        own = fix_of_reading(product, fix_keys) if fix_keys and product else None
+        build = fixed_versions.windows_build(read["version"])
+        named = f"{product or 'Windows'} {build}" if build else product
+        own = fix_of_reading(named, fix_keys) if fix_keys and named else None
         status, reason, _line = _status_of(product if own else fix_product, [read["version"]], own or fix)
+        if status is None and build and fix_keys and any(fixed_versions.windows_build(f) for f in _every(fix_keys)):
+            reason = FIX_NOT_KNOWN_FOR_LINE
         placed = status in {"below_fixed", "fixed"}
         out[name] = {**read, "status": status if placed else None, "status_reason": None if placed else reason}
     return out
@@ -986,6 +1077,7 @@ def fold(
     from app.services import ctem_case_check_evidence as evidence
     from app.services import ctem_fixed_version as fixed_versions
     from app.services.ctem_case_assets import PROVENANCE_ISSUE
+    from app.services.ctem_case_versions import windows_reading
 
     names_macos = fixed_versions.names_macos
     given = [(p, _fixes(f)) for p, f in products]
@@ -1005,6 +1097,10 @@ def fold(
         fix = _as_fix(fixed_versions.macos_line_fixes([*macos_fixes, *_fixes(case_fixed_version)]))
     elif not per_product:
         fix = held[1] if held and isinstance(held[1], tuple) else case_fixed_version or (held[1] if held else None)
+    # #6721: whether the case knows the fix of any Windows build line.
+    builds_known = any(
+        fixed_versions.windows_build(f) for f in [*(f for _p, own in given for f in own), *_fixes(case_fixed_version)]
+    )
     accepted = {_key(a) for a in accepted_assets if _key(a)}
     rows: dict[str, dict[str, Any]] = {}
     by_name: dict[str, str] = {}
@@ -1053,6 +1149,10 @@ def fold(
             shown = f"{label} {version}" if label and _is_version(version) else str(version)
             if not _has_label(row["running_versions"], shown):
                 row["running_versions"].append(shown)
+            windows, build = windows_reading(shown)
+            if windows:
+                row["_windows"] = True
+                row["_builds"] += [build] if build else []
         status = asset.get("status")
         if status in {"below_fixed", "fixed", "not_comparable", "not_affected"}:
             row["version_status"] = status
@@ -1143,6 +1243,7 @@ def fold(
         by_source = key not in inventory_read
         readings = row.pop("_readings") if by_source else [(v, v) for v in row["running_versions"]]
         row.pop("_readings", None)
+        given_readings = readings
         product, target = fix_product, fix
         if per_product:
             # The fix of the product the row runs; none when no map product matches it (fix unknown). Only a
@@ -1153,12 +1254,15 @@ def fold(
         elif macos and row["fixed_version"]:
             # The fix a source names counts for its own release line, beside the case's.
             target = _as_fix(fixed_versions.macos_line_fixes([*_fixes(fix), row["fixed_version"]]))
+        elif row["fixed_version"] and builds_known and fixed_versions.windows_build(row["fixed_version"]):
+            # #6721: a Windows fix counts for its own build line, a source's beside the case's.
+            target = _as_fix(dict.fromkeys([*_fixes(fix), row["fixed_version"]]))
         elif row["fixed_version"]:
             target = row["fixed_version"]
         status, _reason, line_fix = _status_of(product, [v for _label, v in readings], target)
         if by_source and row["version_status"] in {"not_read", "not_comparable"} and status:
             row["version_status"] = status
-        if isinstance(target, str) and not names_macos(product):
+        if isinstance(target, str) and not names_macos(product) and status != "not_comparable":
             row["fixed_version"] = target
         else:
             retest = row["validated"]
@@ -1184,6 +1288,16 @@ def fold(
             row["affected"], row["apart_reason"] = True, None
         row["last_seen"] = (contacts or {}).get(str(row["asset_id"])) or row["last_seen"] or device_seen(row)
         row["last_listed"] = None if row["last_seen"] else last_listed(row)
+        builds, windows, unproven = row.pop("_builds"), row.pop("_windows"), False
+        if by_source and builds_known:
+            # The build a source names is no reading of today, but it says which line the case holds no fix for.
+            builds = [b for label, v in given_readings if (b := fixed_versions.windows_build(v)) and _is_windows(label)]
+            windows = bool(builds)
+        if windows and row["version_status"] not in {"below_fixed", "fixed"}:
+            unproven = by_source or _windows_gap(row, builds)
+            lines = sorted({line for b in builds if (line := fixed_versions.windows_build_line(b))})
+            row["missing_fix_line"] = ", ".join(".".join(map(str, line)) for line in lines) or None
+        row.pop("_closed_on")
         checked = None
         if led_by_checks:
             row["aliases"] = sorted({n for n in names if n != _key(row["name"])})
@@ -1198,8 +1312,10 @@ def fold(
             if sighted and (not row["last_seen"] or evidence.is_before(row["last_seen"], seen)):
                 row["last_seen"], row["last_listed"] = seen, None
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
-            row, now=now, led_by_checks=led_by_checks
+            {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
+        if row["state"] != "fix_unknown":
+            row["missing_fix_line"] = None
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
         # conclusive retest at the fix): the row is not counted affected while its state says fixed.
         if row["state"] in SETTLED_STATES:

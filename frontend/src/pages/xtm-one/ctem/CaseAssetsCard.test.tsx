@@ -371,6 +371,23 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("names the Windows build line the case holds no fix for, on the row and in the closing line (#6721)", () => {
+    const counts = { exposed: 0, fix_unknown: 2, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
+    const win = row("win-01", "fix_unknown", { running_versions: ["Windows 10.0.26300.9974"], fixed_version: null, missing_fix_line: "10.0.26300" });
+    const plain = row("win-02", "fix_unknown", { running_versions: ["Windows 22H2"], fixed_version: null });
+    expect(stateReason(win, String, String)).toEqual({ key: "No fix recorded for Windows build line {line}", values: { line: "10.0.26300" } });
+    expect(stateReason(plain, String, String).key).toBe("Version read, no fixed version known for this product or platform");
+    const { unmount } = draw(table([win, plain], { closing: { counts, closable: false, missing_fix_lines: ["10.0.26300"] } }));
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain(
+      "Record the fix of Windows build line 10.0.26300, or accept the risk on those devices.",
+    );
+    unmount();
+    draw(table([win, plain], { closing: { counts, closable: false, missing_fix_lines: ["10.0.26100", "10.0.26300"] } }));
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain(
+      "Record the fixes of Windows build lines 10.0.26100 and 10.0.26300, or accept the risk on those devices.",
+    );
+  });
+
   it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
     const rows = table([row("mac-01", "exposed")]);
     const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>

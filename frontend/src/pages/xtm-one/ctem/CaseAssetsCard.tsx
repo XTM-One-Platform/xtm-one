@@ -241,9 +241,16 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
     if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
   } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
   else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+  // #6721: the Windows releases the case holds no fix for, named by their build line.
+  const missingLines = table.closing?.missing_fix_lines ?? [];
   const decision =
     fixUnknown > 0
-      ? t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
+      ? missingLines.length > 0
+        ? t_i18n(
+            "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}",
+            { count: missingLines.length, lines: formatList(missingLines, intl.locale) },
+          )
+        : t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
       : noData > 0
         ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
         : notProven > 0

@@ -139,8 +139,13 @@ def member_verdict(
     if status == "fixed":
         line = f"{name}: not affected, on the fix; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(row.get("products_read_at")))
+    # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
+    # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
+    if row.get("moved_past"):
+        line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
+        return Verdict(name, NOT_AFFECTED, line, asset_id)
     # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it.
-    settled = row.get("settled_by_current")
+    settled = row.get("settled_by_current") if not windows_gap(row) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
@@ -151,6 +156,13 @@ def member_verdict(
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
     read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
     return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
+
+
+def windows_gap(row: Mapping[str, Any]) -> bool:
+    """Whether the inventory reads Windows on the member and no fix of the case is on its build line (pure, #6721)."""
+    from app.services.ctem_case_versions import windows_reading
+
+    return row.get("status") == "not_comparable" and any(windows_reading(v)[0] for v in row.get("versions") or ())
 
 
 def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[str]:
@@ -474,6 +486,53 @@ async def _open_at_source(
     return out, {name: why for name, why in settled.items() if name not in unsettled}
 
 
+async def _moved_past(db: AsyncSession, case: Any, signals: list[Any], rows: list[dict[str, Any]]) -> set[str]:
+    """#6721: the asset keys of the members on a Windows build line without a fix whose device left the closed build.
+
+    The findings behind the member's own signals are read, only when a member is in that case
+    (``ctem_fixed_version.moved_past``): the rule of the case's table, so the page and this pass agree.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem_case_versions import windows_reading
+    from app.services.ctem_fixed_version import moved_past
+    from app.services.exposure_findings import of_signals
+
+    builds = {
+        asset_key(row.get("name")): [windows_reading(v)[1] for v in row.get("versions") or () if windows_reading(v)[0]]
+        for row in rows
+        if windows_gap(row)
+    }
+    organization_id = getattr(case, "organization_id", None)
+    if not builds or organization_id is None:
+        return set()
+    by_pair: dict[tuple[str, str], set[str]] = {}
+    for signal in signals:
+        provider, external = str(signal.source_provider or "").lower(), str(signal.source_external_id or "")
+        if provider and external:
+            by_pair.setdefault((provider, external), set()).update(map(asset_key, case_signal_asset_names(signal)))
+    if not by_pair:
+        return set()
+    found = await db.execute(
+        select(F.source_provider, F.external_id, F.installed_version, F.state).where(
+            F.organization_id == organization_id, *of_signals(by_pair)
+        )
+    )
+    closed: dict[str, list[str | None]] = {}
+    still_open: set[str] = set()
+    for provider, external, version, state in found.all():
+        for name in by_pair.get((str(provider or "").lower(), str(external)), ()):
+            closed.setdefault(name, []).append(version)
+            if state == "open":
+                still_open.add(name)
+    return {
+        name
+        for name, runs in builds.items()
+        if runs and name not in still_open and all(moved_past(b, closed.get(name, ())) for b in runs)
+    }
+
+
 def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) -> list[dict[str, Any]]:
     """#6302: the *rows* with ``open_at_source`` set where a source still reports the finding open (pure)."""
     from app.services.ctem_case_assets import asset_key
@@ -510,7 +569,12 @@ async def decide_case(
     rows = fold_sightings(rows, seen, _signal_sightings(signals))
     open_at, settled = await _open_at_source(db, getattr(case, "organization_id", None), signals, patch_products(case))
     rows = fold_open_at_source(rows, open_at)
-    rows = [{**r, "settled_by_current": settled.get(asset_key(r.get("name")))} for r in rows]
+    moved = await _moved_past(db, case, signals, rows)
+    rows = [
+        {**r, "settled_by_current": settled.get(key), "moved_past": key in moved}
+        for r in rows
+        for key in (asset_key(r.get("name")),)
+    ]
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()

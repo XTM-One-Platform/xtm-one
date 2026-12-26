@@ -78,8 +78,13 @@ def _at_or_above_fix(running: Any, fixed: Any) -> bool:
 
     A version of another line, or one that does not compare, proves nothing.
     """
-    from app.services.ctem_fixed_version import parse_version
+    from app.services.ctem_fixed_version import parse_version, windows_build_line
 
+    if (line := windows_build_line(str(fixed or ""))) is not None:
+        # #6721: the line of a Windows build is its first three parts: 10.0 alone is every release since 2015.
+        stated = running if isinstance(running, list) else [running]
+        if any(windows_build_line(str(v)) != line for v in stated if v):
+            return False
     fix = parse_version(str(fixed or ""))
     versions = [parse_version(str(v)) for v in (running if isinstance(running, list) else [running]) if v]
     if fix is None or not versions:

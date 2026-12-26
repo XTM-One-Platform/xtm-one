@@ -233,6 +233,7 @@ export const STATE_REASON = {
   currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
+  noLineFix: "No fix recorded for Windows build line {line}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -316,7 +317,8 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
     case "not_affected":
       return { key: STATE_REASON.notAffected };
     case "fix_unknown":
-      return { key: STATE_REASON.fixUnknown };
+      // The missing fact is named when the build says which release has no fix on the case (#6721).
+      return row.missing_fix_line ? { key: STATE_REASON.noLineFix, values: { line: row.missing_fix_line } } : { key: STATE_REASON.fixUnknown };
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       return row.state_at ? { key: STATE_REASON.silent, values: { date: date(row.state_at) } } : { key: STATE_REASON.noSource };
