@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -102,7 +102,8 @@ async def test_the_case_of_one_openaev_asset_has_one_row_everywhere(matched: boo
                 "kind": "rescan",
                 "result": "not_exposed",
                 "conclusive": True,
-                "at": NOW.isoformat(),
+                # The scan ran after the delivery that wrote the finding.
+                "at": (NOW + timedelta(hours=1)).isoformat(),
                 "scope": "case_assets",
                 "asset_count": 1,
             }
@@ -126,6 +127,8 @@ async def test_the_case_of_one_openaev_asset_has_one_row_everywhere(matched: boo
             )
             session.add_all([case, closed])
             await session.flush()
+            before = owner_of.Route(admin.id, "asset owner (1 of 2 affected assets)")
+            session.add(owner_of.owner_event(case.id, before, now=NOW - timedelta(days=1), actor="system"))
             for held in (case, closed):
                 signal = CtemSignal(
                     id=uuid.uuid4(),
