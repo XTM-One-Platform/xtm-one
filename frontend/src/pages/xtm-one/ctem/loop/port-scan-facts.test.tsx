@@ -69,7 +69,7 @@ describe("a listed asset with no conclusive port scan (#6698)", () => {
   });
 
   it("says an open port was found while OpenAEV has not named it (UX r1 B4)", () => {
-    expect(signalStateLabel("to_validate", unnamed)).toBe("Waiting for the port name");
+    expect(signalStateLabel("to_validate", unnamed)).toBe("Waiting for port name");
     expect(decisionSentence(unnamed, t)).toBe("Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet");
     expect(nextStepSentence(unnamed, t)).toBe("Becomes a case at the next read of this scan, even if the port has no name by then");
     const read = { inject_id: "i1", result: "open", read_at: AT, protocols: ["tcp"], count: 1000 };
@@ -82,9 +82,9 @@ describe("a listed asset with no conclusive port scan (#6698)", () => {
 
   // The state shares a 196 px cell with its reason: a longer label is cut by the column and leaves the reason no room.
   it.each([
-    ["en", en, 25],
-    ["es", es, 25],
-    ["fr", fr, 25],
+    ["en", en, 23],
+    ["es", es, 23],
+    ["fr", fr, 23],
     ["ja", ja, 12],
   ] as const)("keeps every signal state short enough for its column in %s (UX r2 B5)", (_locale, catalog, most) => {
     const words = catalog as Record<string, string>;

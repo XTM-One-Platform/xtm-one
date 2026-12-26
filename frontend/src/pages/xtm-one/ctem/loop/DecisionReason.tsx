@@ -134,7 +134,7 @@ const ASSET_NOT_SEEN_WITHOUT_NAME = {
  * reason and next step say the port is open, until the next read of that scan opens the case. @i18n-keys
  */
 const OPEN_PORT_UNNAMED = {
-  state: "Waiting for the port name",
+  state: "Waiting for port name",
   reason: "Exposure not confirmed: a port scan found an open port, OpenAEV has not named it yet",
   next: "Becomes a case at the next read of this scan, even if the port has no name by then",
 } as const;

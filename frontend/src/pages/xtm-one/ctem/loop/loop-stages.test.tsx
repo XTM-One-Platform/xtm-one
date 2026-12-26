@@ -445,7 +445,7 @@ describe("signal rows in Live activity", () => {
     };
     const waiting = { outcome: "to_validate", reason_code: "exposure_not_confirmed", reason_params: { open_port: "unnamed" } };
     const { unmount } = row({ state: "to_validate", decision: waiting } as Parameters<typeof signal>[0]);
-    expect(screen.getByTestId("activity-row-status")).toHaveTextContent("Waiting for the port name");
+    expect(screen.getByTestId("activity-row-status")).toHaveTextContent("Waiting for port name");
     unmount();
     const settled = { outcome: "discarded", reason_code: "no_open_port", reason_params: { count: 65535, protocols: "TCP" } };
     row({ state: "discarded", decision: settled } as Parameters<typeof signal>[0]);
