@@ -380,8 +380,6 @@ class SourceIssue:
     #: its device is told from another product's.
     products: tuple[str, ...] = ()
     cves: tuple[str, ...] = ()
-    #: A signal member (#6705): the source device id its evidence carries, which tells two devices of one name apart.
-    device_id: str | None = None
     #: A signal member (#6705): the code repository its evidence names; a repository runs no version itself.
     repository: str | None = None
 
