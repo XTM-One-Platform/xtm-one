@@ -1711,6 +1711,7 @@ env = { SECRET_KEY = "ci-test-secret-key-not-for-production" }
 affected_always = [
   "tests/test_agent_facing_placeholders.py",
   "tests/test_no_workarounds.py",
+  "tests/test_no_product_rules_ctem.py",
   "tests/test_layering_private_api_imports.py",
   "tests/test_logging_conventions.py",
   "tests/test_baseexception_catch_convention.py",
@@ -1755,7 +1756,7 @@ report_path = ".xtm/integration.xml"
 # network.
 [check.backend-tripwires]
 description = "the repository-wide tripwire suites over backend/app (placeholders, no workaround, layering, logging, BaseException catches, write routes commit before the response, AI-disabled read surface); run after any change under backend/app"
-argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
+argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_no_product_rules_ctem.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
 cwd = "backend"
 timeout = 900
 image = "python-dev"
