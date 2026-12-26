@@ -58,10 +58,10 @@ def _facts(evidence: dict[str, Any]) -> gate.SignalFacts:
 
 @pytest.mark.asyncio
 async def test_a_fork_signal_without_a_payload_flag_is_flagged_from_the_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def left_out(_db: Any) -> dict[str, str]:
+    async def left_out(_db: Any, _source: str) -> dict[str, str]:
         return {"acme/chronicle-content-hub": "fork"}
 
-    async def kinds(_db: Any) -> tuple[str, ...]:
+    async def kinds(_db: Any, _source: str) -> tuple[str, ...]:
         return ("archived", "fork")
 
     monkeypatch.setattr(store, "left_out_repositories", left_out)
@@ -96,7 +96,7 @@ class _SelectDb(_Db):
 
 @pytest.mark.asyncio
 async def test_the_waiting_fork_signals_are_discarded_without_a_payload_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def kinds(_db: Any) -> tuple[str, ...]:
+    async def kinds(_db: Any, _source: str) -> tuple[str, ...]:
         return ("archived", "fork")
 
     monkeypatch.setattr(store, "repositories_left_out", kinds)
@@ -114,6 +114,7 @@ async def test_the_waiting_fork_signals_are_discarded_without_a_payload_flag(mon
     count = await store.discard_left_out_repositories(
         cast(AsyncSession, _SelectDb(list(rows))),
         organization_id=uuid.uuid4(),
+        source="github",
         left_out={"acme/chronicle-content-hub": "fork"},
         now=at,
     )
@@ -127,7 +128,10 @@ async def test_the_waiting_fork_signals_are_discarded_without_a_payload_flag(mon
     # A kind an enabled sync imports is not discarded.
     assert (
         await store.discard_left_out_repositories(
-            cast(AsyncSession, _SelectDb([])), organization_id=uuid.uuid4(), left_out={"acme/x": "mirror"}
+            cast(AsyncSession, _SelectDb([])),
+            organization_id=uuid.uuid4(),
+            source="github",
+            left_out={"acme/x": "mirror"},
         )
         == 0
     )
@@ -153,7 +157,7 @@ async def test_the_inventory_result_carries_no_recheck_warning(monkeypatch: pyte
     async def held(_db: Any, **_kw: Any) -> dict[str, Any]:
         return {"error": "statement timeout"}
 
-    async def discard(_db: Any, left_out: dict[str, str]) -> dict[str, Any]:
+    async def discard(_db: Any, _source: str, left_out: dict[str, str]) -> dict[str, Any]:
         return {"discarded": 5045}
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
