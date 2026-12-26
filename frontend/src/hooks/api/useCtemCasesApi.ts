@@ -692,8 +692,6 @@ export interface CtemCaseAffectedAsset {
   affected?: boolean;
   /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
   apart_reason?: "product_not_seen";
-  /** Patch cases (#6772): why a member no product is read on stays affected: the inventory lists no software on it. */
-  unread_reason?: "no_software_listed";
   /** Patch cases (#4331): the older readings the newest one won over, newest first. */
   older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
   /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
@@ -889,6 +887,8 @@ interface CtemCaseAssetValidated {
   version: string;
   at?: string | null;
   status: "fixed" | "below_fixed" | null;
+  /** #6749: what the inventory reads instead, when no date says which of the two is newer: the retest settles nothing. */
+  unsettled_by?: string[];
 }
 
 /** #6338: what closes the case, from its rows. */
@@ -928,8 +928,6 @@ export interface CtemCaseAssetRow {
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
-  /** #6772: why no product is read on an asset the inventory holds: it lists no software on it at all. Absent on an older API. */
-  unread_reason?: "no_software_listed" | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
   /** #6338: the row's one state, and the date of the reading it rests on. */

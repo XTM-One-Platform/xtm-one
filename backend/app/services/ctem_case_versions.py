@@ -35,7 +35,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -1147,7 +1147,8 @@ def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
     ``False`` without a known fixed version, without any asset, or while one
     asset is below the fix or runs a version that cannot be compared: an
     unknown version is never read as fixed. #6705: nor while the case reaches assets it does not list and
-    one asset out of its totals is not on the fix (:func:`with_whole_product`).
+    one asset out of its totals is not on the fix (:func:`with_whole_product`), nor while a name of the case
+    is several assets and only some of them were read (:func:`with_shared_names`).
     """
     if not answer or not (
         answer.get("fixed_version")
@@ -1156,7 +1157,7 @@ def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
         or answer.get("fixed_ranges")
     ):
         return False
-    if answer.get("platform_unverified") or answer.get("product_on_fixed") is False:
+    if answer.get("platform_unverified") or answer.get("product_on_fixed") is False or answer.get(SHARED_NAME_UNREAD):
         return False
     if answer.get("fixed_ranges"):
         # #4360: an asset outside every vulnerable range is not exposed, as one on the fix.
@@ -1206,6 +1207,25 @@ def with_whole_product(
         devices = (every or {}).get("devices") or {}
         outside = every_running_version({"devices": {a: devices[a] for a in elsewhere if a in devices}})
         answer["versions_elsewhere"] = list(outside or ())
+
+
+#: #6705: a name of the case is several assets, and the product is read on some of them only.
+SHARED_NAME_UNREAD = "shared_name_unread"
+
+
+def with_shared_names(
+    answer: dict[str, Any], shared: Iterable[Collection[str]], counted: Collection[str], *, with_devices: bool
+) -> None:
+    """*answer* told of a name several assets carry when *counted*, the assets read, holds only some of them (#6705, pure).
+
+    *shared* are the assets of each such name (:func:`_case_scope`). Nobody knows which of them the case is about,
+    so the ones read never prove it fixed (:func:`all_on_fixed`) nor, *with_devices*, one of its issues
+    (:func:`every_running_version`). A patch case holds the same way: ``assets_product_not_read``.
+    """
+    if any(0 < sum(i in counted for i in ids) < len(ids) for ids in shared):
+        answer[SHARED_NAME_UNREAD] = True
+        if with_devices:
+            answer["versions_elsewhere"] = sorted({*(answer.get("versions_elsewhere") or ()), UNKNOWN})
 
 
 #: The remediation kinds whose running versions the inventory reads: an upgrade, and a patch with a known fix (#3885).
@@ -1917,7 +1937,7 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     ecosystems, scope = package_case_scope(evidences)
     # A package case keeps its grouped read: its ecosystem and manifest facts are conditions of that read.
     product_case = scope is None and not ecosystems
-    members = CaseMembers([], frozenset(), cut=False)
+    members: CaseMembers | None = None
     if product_case:
         # #4871, #6705: the totals count the case's own assets, the ones its page lists; the other assets
         # running the product are ``same_product_elsewhere``. Signals naming no asset keep the product-wide view.
@@ -1937,8 +1957,7 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         case_id=getattr(case, "id", None),
         ecosystems=ecosystems,
         scope_names=scope,
-        scope_ids=members.ids,
-        members_cut=members.cut,
+        members=members,
         fixed_ranges=tuple(ranges),
         # #4871: per asset only its newest reading counts, as a patch case's (#3895).
         newest_reading=product_case,
@@ -1956,6 +1975,8 @@ class CaseMembers(NamedTuple):
     ids: frozenset[str]
     #: The signals reach more assets than they list.
     cut: bool
+    #: The names of the devices whose source id the inventory does not hold (#6688): never settled on an asset.
+    unknown: frozenset[str] = frozenset()
 
 
 async def case_members(db: AsyncSession, case: Any) -> CaseMembers:
@@ -1967,7 +1988,12 @@ async def case_members(db: AsyncSession, case: Any) -> CaseMembers:
     for issue in issues:
         pinned.update(issue.get("asset_ids") or {})
     names = dict.fromkeys(str(n) for issue in issues for n in issue.get("assets") or () if n and n not in pinned)
-    return CaseMembers(list(names), frozenset(pinned.values()), any(i.get("assets_cut") for i in issues))
+    return CaseMembers(
+        list(names),
+        frozenset(pinned.values()),
+        any(i.get("assets_cut") for i in issues),
+        frozenset(n for i in issues for n in i.get("unknown_devices") or ()),
+    )
 
 
 def _case_platform_fixes(case: Any) -> dict[str, str]:
@@ -1989,8 +2015,7 @@ async def read_running_versions(
     newest_reading: bool = False,
     ecosystems: frozenset[str] = frozenset(),
     scope_names: list[str] | None = None,
-    scope_ids: frozenset[str] = frozenset(),
-    members_cut: bool = False,
+    members: CaseMembers | None = None,
     fixed_lines: tuple[str, ...] = (),
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     case_view: bool = False,
@@ -2031,9 +2056,10 @@ async def read_running_versions(
     *ecosystems* (#3891): a language package row counts only when its purl type is one of them
     (:func:`ecosystem_rows`). *scope_names*: the totals count only the assets of those names, the
     other assets running the product are ``same_product_elsewhere`` (:func:`scoped_rows`).
-    *scope_ids* (#6705): assets of the case known by id, counted with the ones *scope_names* finds.
-    *members_cut* (#6705): the case reaches more assets than it lists, so the answer also says how the
-    product runs outside its totals (:func:`with_whole_product`).
+    *members* (#6705, :func:`case_members`): the assets of the case known by id are counted with the ones
+    *scope_names* finds; when the case reaches more assets than it lists, the answer also says how the product
+    runs outside its totals (:func:`with_whole_product`); when a name is several assets, whether all of them
+    were read (:func:`with_shared_names`).
     """
     keys = product_keys(product_label)
     if not keys:
@@ -2053,8 +2079,7 @@ async def read_running_versions(
             fixed_versions_by_platform=fixed_versions_by_platform,
             fixed_ranges=fixed_ranges,
             scope_names=scope_names,
-            scope_ids=scope_ids,
-            members_cut=members_cut,
+            members=members,
             case_view=case_view,
             component=component,
             member_ids=member_ids,
@@ -2065,6 +2090,7 @@ async def read_running_versions(
         if component:
             return None
     in_scope: set[str] | None = None
+    shared: list[frozenset[str]] = []
     system = reads.systems.get(product_label or "") if reads else None
     if system is not None:
         read, os_assets, platforms = system.rows, system.assets, system.platforms
@@ -2076,8 +2102,8 @@ async def read_running_versions(
                 read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
                 os_assets = await _read_os_assets(db, organization_id, family) if family else []
                 platforms = await _read_platforms(db, organization_id, keys) if read[0] else {}
-                named_ids = await _read_scope_ids(db, organization_id, scope_names) if read[0] and scope_names else None
-                in_scope = {*scope_ids, *(named_ids or ())} if read[0] and (scope_names or scope_ids) else None
+                if read[0]:
+                    in_scope, shared = await _case_scope(db, organization_id, scope_names, members)
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case running versions unavailable", exc_info=True)
             return None
@@ -2131,7 +2157,7 @@ async def read_running_versions(
             answer["devices_elsewhere"] = elsewhere_ids
         if ecosystems:
             answer["ecosystems"] = sorted(ecosystems)
-        if elsewhere_ids and members_cut:
+        if elsewhere_ids and members and members.cut:
             every = running_versions(
                 all_rows,
                 product_label=product_label,
@@ -2144,6 +2170,7 @@ async def read_running_versions(
                 fixed_ranges=fixed_ranges,
             )
             with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
+        with_shared_names(answer, shared, _assets_running(rows, product_label), with_devices=with_devices)
         if elsewhere:
             answer["same_product_elsewhere"] = elsewhere
         if case_view:
@@ -2169,8 +2196,7 @@ async def _read_newest_versions(
     fixed_versions_by_platform: Mapping[str, str] | None = None,
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     scope_names: list[str] | None = None,
-    scope_ids: frozenset[str] = frozenset(),
-    members_cut: bool = False,
+    members: CaseMembers | None = None,
     case_view: bool = False,
     component: str | None = None,
     member_ids: frozenset[str] | None = None,
@@ -2179,7 +2205,7 @@ async def _read_newest_versions(
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
 
     *member_ids* (#6325): see :func:`read_running_versions`.
-    *scope_ids*, *members_cut* (#6705): see :func:`read_running_versions`.
+    *members* (#6705): see :func:`read_running_versions`.
     *read_together* (#6303): the rows of the product, when the case's products were read in one statement.
 
     *component* (#4872): only the readings of that file or bundle count, before the newest reading
@@ -2198,6 +2224,7 @@ async def _read_newest_versions(
     the cap is still exposed: it answers :data:`_NOT_READ`, and so does a failed read.
     """
     in_scope: set[str] | None = None
+    shared: list[frozenset[str]] = []
     if read_together is not None:
         found = read_together
     else:
@@ -2206,8 +2233,8 @@ async def _read_newest_versions(
                 found = await _read_asset_rows(
                     db, organization_id, keys, None, None, case_id, readings=2 if case_view else 1
                 )
-                named_ids = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
-                in_scope = {*scope_ids, *(named_ids or ())} if found and (scope_names or scope_ids) else None
+                if found:
+                    in_scope, shared = await _case_scope(db, organization_id, scope_names, members)
         except Exception:  # the inventory never breaks a case read
             logger.info("CTEM case newest running versions unavailable", exc_info=True)
             return _NOT_READ
@@ -2246,7 +2273,7 @@ async def _read_newest_versions(
         answer["inventory_scope"] = "case" if in_scope else "product"
     if answer is not None and component:
         with_component(answer, component, newest, others, {a for row in rows for a in row["asset_ids"]})
-    if answer is not None and elsewhere_ids and members_cut:
+    if answer is not None and elsewhere_ids and members and members.cut:
         every = running_versions(
             all_rows,
             product_label=product_label,
@@ -2259,6 +2286,8 @@ async def _read_newest_versions(
             fixed_ranges=fixed_ranges,
         )
         with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
+    if answer is not None:
+        with_shared_names(answer, shared, _assets_running(rows, product_label), with_devices=with_devices)
     if answer is not None and elsewhere_ids:
         if with_devices:
             # Uncapped, for the history only (#3940): never served, like ``devices``.
@@ -3390,59 +3419,6 @@ def older_readings(rows: Iterable[Mapping[str, Any]], newest: Mapping[str, Any] 
 
 #: #4331: why a member of a patch case is set apart: the inventory reads none of the case's products on it.
 APART_PRODUCT_NOT_SEEN = "product_not_seen"
-#: #6772: why a member no product is read on stays affected: the inventory lists no software on it at all.
-NO_SOFTWARE_LISTED = "no_software_listed"
-#: #6772: on a row, whether the inventory could have seen the case's product on the asset (:func:`mark_software_known`).
-_SOFTWARE_KNOWN = "_software_known"
-
-
-async def assets_with_known_software(db: AsyncSession, case: Any, asset_ids: Iterable[str]) -> set[str]:
-    """The *asset_ids* on which "product not seen" is an answer for *case*: something was read there (#6772).
-
-    The inventory lists software on the asset, whatever it is. A case about operating systems alone is read on the
-    asset's own OS, so there an asset whose OS family is known is answered too (#6302). Raises when the inventory
-    cannot be read.
-    """
-    ids = list(dict.fromkeys(str(a) for a in asset_ids if a))
-    organization_id = getattr(case, "organization_id", None)
-    async with db.begin_nested():
-        known = await gate_products.with_software_listed(db, organization_id, ids)
-        left = [uuid.UUID(a) for a in ids if a not in known]
-        products = patch_products(case)
-        if left and products and all(os_family_of(product) for product, _fixed in products):
-            asset = OrganizationAsset
-            family = func.lower(func.trim(asset.fields["os_family"]["value"].astext))
-            found = await db.execute(
-                select(asset.id).where(
-                    asset.organization_id == organization_id, asset.id.in_(left), family.not_in(("", UNKNOWN))
-                )
-            )
-            known |= {str(asset_id) for (asset_id,) in found.all()}
-    return known
-
-
-def _product_unseen(row: Any) -> bool:
-    """Whether the inventory holds the asset of *row* and reads none of the case's products on it (pure)."""
-    return isinstance(row, Mapping) and bool(row.get("in_inventory")) and row.get("product_read") is False
-
-
-async def mark_software_known(db: AsyncSession, case: Any, answer: dict[str, Any]) -> None:
-    """Tell :func:`set_apart_unaffected` which rows of *answer* it may set apart (#6772): one read, for those rows only.
-
-    A read that fails leaves the fact unknown on each of them: none is then set apart.
-    """
-    if answer.get("version_source") != "inventory":
-        return
-    rows = [r for r in answer.get("assets") or [] if _product_unseen(r)]
-    if not rows:
-        return
-    known: set[str] | None = None
-    try:
-        known = await assets_with_known_software(db, case, [str(r.get("asset_id") or "") for r in rows])
-    except Exception:  # the inventory never breaks a case read
-        logger.info("CTEM case software lists unread for case %s", getattr(case, "id", None), exc_info=True)
-    for row in rows:
-        row[_SOFTWARE_KNOWN] = None if known is None else str(row.get("asset_id") or "") in known
 
 
 def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -3459,10 +3435,6 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
     case's own signals report. A member the inventory lists without the product but whose signal
     reports it running stays affected, its ``signal_version`` set: the inventory and the signal
     disagree, and doubt counts as exposure.
-
-    #6772: "product not seen" says nothing of an asset on which nothing was read. A row
-    :func:`mark_software_known` found without any software stays affected, its ``unread_reason``
-    :data:`NO_SOFTWARE_LISTED`; one whose software list could not be read stays affected too.
     """
     # #6661: what the scope gate verified could not be read, so an unseen product proves nothing.
     gate_not_read = answer.pop(GATE_NOT_READ, False)
@@ -3477,11 +3449,12 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
         version = reported.get(f"id:{row.get('asset_id')}") or reported.get(asset_key(row.get("name")))
         if version and not row.get("signal_version"):
             row["signal_version"] = version
-        known = row.pop(_SOFTWARE_KNOWN, True)
-        unseen = _product_unseen(row) and not row.get("signal_version")
-        if unseen and known is False:
-            row["unread_reason"] = NO_SOFTWARE_LISTED
-        unaffected = unseen and known is True and not gate_not_read
+        unaffected = (
+            bool(row.get("in_inventory"))
+            and row.get("product_read") is False
+            and not row.get("signal_version")
+            and not gate_not_read
+        )
         row["affected"] = not unaffected and row.get("status") != "fixed"
         if unaffected:
             row["apart_reason"] = APART_PRODUCT_NOT_SEEN
@@ -3526,8 +3499,9 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     """
     rows = answer.get("assets") or []
     case_id = getattr(case, "id", None)
-    could = answer.get("version_source") == "inventory" and any(_product_unseen(r) for r in rows)
-    await mark_software_known(db, case, answer)
+    could = answer.get("version_source") == "inventory" and any(
+        isinstance(r, Mapping) and r.get("in_inventory") and r.get("product_read") is False for r in rows
+    )
     if not could or case_id is None:
         return set_apart_unaffected(answer)
     from app.models.ctem_signal import CtemSignal
@@ -3564,7 +3538,8 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     sources), what the case opening routed on. A store that cannot be read answers ``[]``.
     *matched* (#6705) adds the assets its gate decision matched, the list the case page reads
     (``ctem_case_owner.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
-    the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``).
+    the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``), and
+    ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688).
     """
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_owner import asset_names, case_signal_asset_names, case_signal_assets_cut
@@ -3584,6 +3559,8 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     issues = named.issues()
     if matched and any(case_signal_assets_cut(s) for s in signals):
         issues = [{**issue, "assets_cut": True} for issue in issues]
+    if matched and named.unknown:
+        issues = [{**i, "unknown_devices": [n for n in i["assets"] if n in named.unknown]} for i in issues]
     return issues
 
 
@@ -4068,16 +4045,51 @@ def split_scope(
     return kept, sorted(elsewhere)
 
 
-async def _read_scope_ids(db: AsyncSession, organization_id: uuid.UUID, names: list[str]) -> set[str]:
-    """The ids of the organization's assets named *names* (one read on ``name_key``, #3891)."""
-    keys = list(dict.fromkeys(_key(n)[:300] for n in names if _key(n)))
-    if not keys:
-        return set()
-    asset = OrganizationAsset
-    result = await db.execute(
-        select(asset.id).where(asset.organization_id == organization_id, asset.name_key.in_(keys))
-    )
-    return {str(asset_id) for (asset_id,) in result.all()}
+def _assets_running(rows: Iterable[Mapping[str, Any]], product_label: str | None) -> set[str]:
+    """The assets *rows* read the product on (pure)."""
+    return {str(a) for row in rows if row_matches(product_label, row) for a in row.get("asset_ids") or ()}
+
+
+async def _case_scope(
+    db: AsyncSession, organization_id: uuid.UUID, names: list[str] | None, members: CaseMembers | None
+) -> tuple[set[str] | None, list[frozenset[str]]]:
+    """``(the asset ids a case counts, the assets of each of its names that is several)`` (#6705).
+
+    ``None`` ids: the case names no asset. Every asset of a shared name is counted. A name the case settles on one
+    of them (``ctem_case_assets.settle_ambiguous``, the rule of the page) is left out of the second part.
+    """
+    if members is None:
+        return (await _read_scope_ids(db, organization_id, names) if names else None), []
+    if not names and not members.ids:
+        return None, []
+    from app.services.ctem_case_assets import asset_key, settle_ambiguous
+
+    found: dict[str, list[str]] = {}
+    ids = await _read_scope_ids(db, organization_id, names, found=found) if names else set()
+    several = {n: [(i, n) for i in hits] for n, hits in found.items() if len(hits) > 1}
+    certain = {n: (hits[0], n) for n, hits in found.items() if len(hits) == 1}
+    certain |= {f"id:{i}": (i, i) for i in members.ids}
+    unknown = {asset_key(n) for n in members.unknown}
+    settled = settle_ambiguous([*found, *certain], certain, {n: v for n, v in several.items() if n not in unknown})
+    return {*members.ids, *ids}, [frozenset(found[n]) for n in several if n not in settled]
+
+
+async def _read_scope_ids(
+    db: AsyncSession, organization_id: uuid.UUID, names: list[str], *, found: dict[str, list[str]] | None = None
+) -> set[str]:
+    """The ids of the organization's assets *names* name (#3891), as the case page finds them (#6705).
+
+    ``ctem_case_assets.matches_of_names``: one read when every name is one an asset shows, two more for the names
+    left (a former name, another spelling). *found*, when given, takes the ids of each folded name. Raises when
+    the inventory cannot be read.
+    """
+    from app.services.ctem_case_assets import matches_of_names
+
+    by_name = await matches_of_names(db, organization_id, names, shown_first=True, strict=True)
+    ids = {name: [str(row[0]) for row in rows] for name, rows in by_name.items()}
+    if found is not None:
+        found.update(ids)
+    return {i for hits in ids.values() for i in hits}
 
 
 #: The trigger path of a repository dependency finding (#3244): its case is a language package case.

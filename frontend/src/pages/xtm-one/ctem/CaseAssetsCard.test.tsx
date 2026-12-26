@@ -146,15 +146,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("d", "exposed"))).toBeNull();
   });
 
-  it("says the inventory lists no software on a device, never that no source reports the product (#6772)", () => {
-    const never = row("e", "no_data", { in_inventory: true, state_at: null, unread_reason: "no_software_listed" });
-    expect(shortReason(never)).toBe("No software listed (no data reason)");
-    expect(stateReason(never, (p) => p).key).toBe("The inventory lists no software on this device, so it cannot say whether the product is on it");
-    // The date a device went silent says more, and a device outside the inventory is said so first.
-    expect(noDataShort({ ...never, state_at: "2026-11-01T00:00:00Z" })).toBe("silent");
-    expect(noDataShort({ ...never, in_inventory: false })).toBe("not_in_inventory");
-  });
-
   it("explains each state from the row's own data", () => {
     expect(stateReason(row("a", "exposed"), provider)).toEqual({ key: "{source} reports it open", values: { source: "Microsoft Defender XDR" } });
     const otherOpen = row("b", "exposed", {
@@ -216,6 +207,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
     expect(within(panel).getByText("Last listed")).toBeTruthy();
     expect(within(panel).queryByText("Last seen")).toBeNull();
+  });
+
+  it.each([
+    ["below_fixed", "below the fix"],
+    ["fixed", "at or above the fix"],
+  ] as const)("gives both readings when no date orders a retest %s and the inventory (#6749)", (status, where) => {
+    const validated = { provider: DEFENDER, version: "24.16.0", at: "2026-12-11T00:00:00Z", status, unsettled_by: ["Node.js 24.22.1"] };
+    const undated = row("pc-01", "not_proven", { validated });
+    const on = () => "11 Dec 2026";
+    const facts = { version: "24.16.0", date: "11 Dec 2026", running: "Node.js 24.22.1" };
+    const tail = `read {version} on {date}, ${where}. The inventory reads {running}, and no date says which is newer: not proven fixed`;
+    expect(stateReason(undated, provider, on)).toEqual({ key: `{source} ${tail}`, values: { source: "Microsoft Defender XDR", ...facts } });
+    expect(stateReason({ ...undated, validated: { ...validated, provider: null } }, provider, on)).toEqual({ key: `A retest ${tail}`, values: facts });
+    // An open finding speaks first: the retest that settles nothing is not its reason.
+    const open = row("pc-02", "exposed", { validated });
+    expect(stateReason(open, provider, on).key).toBe("{source} reports it open");
+    draw(table([undated]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
   });
 
   it("says the source has not assessed the new record of a device it enrolled again", () => {
