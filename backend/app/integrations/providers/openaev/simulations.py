@@ -2033,7 +2033,7 @@ def register(
         notes: list[str] = []
         if _as_bool(neutralise_targets):
             # The lab keeps its real target; the archive that leaves XTM One for a public
-            # catalogue names only example hosts. An export that cannot be read is never
+            # catalogue names example hosts instead. An export that cannot be read is never
             # delivered as is: the caller asked for a neutralised one.
             try:
                 neutralised = await asyncio.to_thread(neutralise_export, data)
@@ -2046,10 +2046,15 @@ def register(
                 )
             data = neutralised.data
             notes.append(
-                f"Neutralised {neutralised.replaced} lab target value(s): the archive names "
-                "only example hosts (host.example.com, 192.0.2.10, user@example.com)."
-                if neutralised.replaced
-                else "No lab target needed neutralising: the archive already names only example hosts."
+                (
+                    f"Neutralised {neutralised.replaced} lab target value(s) with example ones "
+                    "(host.example.com, 192.0.2.10, user@example.com)."
+                    if neutralised.replaced
+                    else "No lab target value needed replacing."
+                )
+                + f" Checked: the target fields of {neutralised.injects} inject(s) and {neutralised.steps} "
+                f"chained step(s), {neutralised.scope_rules} typed scope rule(s) and the sender. Not searched: "
+                "any other host in a payload, a free text, an e-mail address, a scope variable or a document."
             )
         return await deliver_file(
             data=data,
@@ -2289,8 +2294,8 @@ def register(
                 "safe to share). Args: scenario_id (required); optional with_teams "
                 "(default false), with_scope_definition (default true) and "
                 "neutralise_targets (default false): set true when the export will be "
-                "published; the lab keeps its real target, the published archive names "
-                "only example hosts."
+                "published; the lab keeps its real targets, the archive gets example "
+                "hosts instead, and the answer says what was checked."
             ),
             input_schema={
                 "type": "object",
@@ -2302,9 +2307,10 @@ def register(
                         "type": "boolean",
                         "default": False,
                         "description": (
-                            "Set true when the export will be published: the HTTP URLs, "
-                            "manual scan targets and sender that name a lab host are "
-                            "replaced by example hosts in the delivered archive."
+                            "Set true when the export will be published: the target fields "
+                            "of every inject and chained step (URLs, scan targets, host "
+                            "names, domains), the typed scope rules and the sender that name "
+                            "a lab host are replaced by example ones in the delivered archive."
                         ),
                     },
                 },
