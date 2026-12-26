@@ -25122,7 +25122,7 @@
   "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Dé al worker más CPU u otra réplica, y lea en sus registros los bloqueos que señala la vigilancia del bucle de eventos: el worker está vivo, pero su trabajo espera detrás de un bucle saturado.",
   "State at source": "Estado en la fuente",
   "Assets (case asset table)": "Activos",
-  "Show assets with nothing left to do ({count, number})": "Mostrar activos sin acciones pendientes ({count, number})",
+  "Show settled ({count, number})": "Mostrar resueltos ({count, number})",
   "{source}: {state}": "{source}: {state}",
   "{source}: {state}, last seen {date}": "{source}: {state}, visto por última vez el {date}",
   "{source} could not be read: its state on this asset is unknown": "No se pudo leer {source}: su estado en este activo es desconocido",
@@ -25273,10 +25273,11 @@
   "New owner's agentic quota, {period}": "Cuota agéntica del nuevo propietario, {period}",
   "Agentic quota shared by the whole platform, {period}": "Cuota agéntica compartida por toda la plataforma, {period}",
   "{used} used, no limit": "{used} usados, sin límite",
-  "The search or filter in use covers every asset, these included.": "La búsqueda o el filtro en uso abarca todos los activos, incluidos estos.",
+  "The search or filter in use covers every asset, the settled ones included.": "La búsqueda o el filtro en uso abarca todos los activos, incluidos los resueltos.",
   "Why this switch is on": "Por qué está activado este interruptor",
   "{count, plural, one {# asset only a finding names} other {# assets only a finding names}}": "{count, plural, one {# activo que solo nombra un hallazgo} other {# activos que solo nombra un hallazgo}}",
   "{count, plural, one {# asset only a validation names} other {# assets only a validation names}}": "{count, plural, one {# activo que solo nombra una validación} other {# activos que solo nombra una validación}}",
   "{count, plural, one {# asset the inventory shows below the fixed version} other {# assets the inventory shows below the fixed version}}": "{count, plural, one {# activo que el inventario muestra por debajo de la versión corregida} other {# activos que el inventario muestra por debajo de la versión corregida}}",
-  "{count, plural, one {The issues of the case name # asset; the table also lists {added}.} other {The issues of the case name # assets; the table also lists {added}.}}": "{count, plural, one {Los problemas del caso nombran # activo; la tabla también incluye {added}.} other {Los problemas del caso nombran # activos; la tabla también incluye {added}.}}"
+  "{count, plural, one {The issues of the case name # asset; the table also lists {added}.} other {The issues of the case name # assets; the table also lists {added}.}}": "{count, plural, one {Los problemas del caso nombran # activo; la tabla también incluye {added}.} other {Los problemas del caso nombran # activos; la tabla también incluye {added}.}}",
+  "Assets with nothing left to do: fixed, not exposed, not affected or accepted.": "Activos sin acciones pendientes: corregidos, no expuestos, no afectados o aceptados."
 }
