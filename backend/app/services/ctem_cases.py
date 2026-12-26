@@ -37,14 +37,17 @@ from typing import Any
 
 from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
 from app.services.ctem_case_assets import asset_key
-from app.services.ctem_fixed_version import compare_versions, fold_by_platform, smallest_fixing_every
+from app.services.ctem_fixed_version import (
+    MACOS_FIXED,
+    compare_versions,
+    fold_by_platform,
+    macos_status,
+    names_macos,
+    smallest_fixing_every,
+)
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"
-#: The ``to`` of a ``signal`` event whose signal joined nothing: the case held it and stays closed (#6714).
-SIGNAL_HELD_CLOSED = "held_closed"
-#: The same on a case accepted as a risk: the risk stays accepted (#6714).
-SIGNAL_HELD_ACCEPTED = "held_accepted"
 #: Accepted risk lasts at most this long without a policy saying otherwise.
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
@@ -583,6 +586,9 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     fixes = [f for f in fixes if f]
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
+    if names_macos(issue.product):
+        # #6694: macOS keeps two maintained lines: 27.1 is not fixed by the 26.7.3 of another line.
+        return all(macos_status(version, fixes) == MACOS_FIXED for version in running)
     for fixed in fixes:
         for version in running:
             cmp = compare_versions(version, fixed)

@@ -66,7 +66,11 @@ _READ_LIMIT = 20
 
 
 def device_key(signal: Any) -> str:
-    """The ``patch:asset/<device>`` key of a device signal, ``""`` for any other subject (pure)."""
+    """The ``patch:asset/<device>`` key of a device signal, ``""`` for any other subject (pure).
+
+    #6699: an OpenAEV asset reference keeps its own key, the one its case was opened on; two machines may
+    share the host name behind it.
+    """
     from app.services import ctem_case_loop as loop
     from app.services.ctem_signals import finding_ref_id
 
@@ -308,7 +312,6 @@ async def _hold(
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
-            to_value=rules.SIGNAL_HELD_ACCEPTED,
             reason=note,
         )
     )
