@@ -465,7 +465,7 @@ async def _resolve(workspace, **kwargs):
 
 
 async def test_a_check_affected_by_default_runs_on_the_change_without_args_and_on_args_when_given():
-    """A checkout has no .git: backend-format without args takes the changed lines, never the whole tree."""
+    """A checkout has no .git: a formatter without args takes the change, never the whole tree."""
     workspace = _workspace()
     toml = (
         '[check.fmt]\nargv = ["python", "-m", "fmt"]\ndefault_args = ["."]\ncwd = "backend"\n'
@@ -504,7 +504,7 @@ async def test_a_tests_check_affected_by_default_runs_the_whole_suite_only_on_wh
 
 
 async def test_a_check_that_narrows_args_marks_bare_args_and_whole_turns_it_off():
-    """backend-format-fix named a file runs on the change's lines of it; --whole runs the file as given."""
+    """A check of the changed lines named a file runs on the change's lines of it; --whole runs the file as given."""
     workspace = _workspace()
     toml = (
         '[check.fix]\nargv = ["python", "-m", "fmt", "--fix"]\ncwd = "backend"\nimage = "python-dev"\n'
@@ -1353,8 +1353,6 @@ async def test_the_same_check_asked_after_an_edit_of_its_checkout_runs_on_the_ne
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
-    monkeypatch.setattr(commands.jobs, "CLOCK_SLACK", 0.0)
-    await asyncio.sleep(0.05)
     await workspace.put_tree([("co/fix.txt", b"1")])
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     again = await commands.run_command(await _resolve(workspace, check="lint"), workspace=workspace, sandbox_api=api)
@@ -2768,8 +2766,9 @@ def test_the_ci_only_gates_are_declared_checks():
     assert knip.argv == ("yarn", "knip") and knip.cwd == "frontend" and knip.image == "nodejs-dev"
     assert '"knip": "knip' in (root / "frontend" / "package.json").read_text(encoding="utf-8")
     fmt = specs["backend-format"]
-    assert fmt.argv == ("python", "-m", "scripts.format_changed") and fmt.cwd == "backend" and fmt.image == "python-dev"
-    assert fmt.affected == "lines" and fmt.affected_narrows_args
+    assert fmt.argv == ("ruff", "format", "--check", "--diff", "--force-exclude")
+    assert fmt.cwd == "backend" and fmt.image == "python-dev"
+    assert fmt.affected == "files" and fmt.affected_narrows_args
     heads = specs["backend-alembic-heads"]
     assert heads.cwd == "backend" and heads.image == "python-dev" and heads.report == "junit"
     suites = [arg for arg in heads.argv if arg.startswith("tests/")]
@@ -2802,17 +2801,17 @@ def test_the_design_system_guards_are_declared_checks():
 
 
 def test_the_ruff_fixers_write_only_the_files_named():
-    """backend-format-fix and backend-lint-fix rewrite the files given as args; backend-format-fix on the changed lines."""
+    """backend-format-fix and backend-lint-fix rewrite the files given as args, each one whole."""
     root = Path(__file__).resolve().parents[2]
     specs = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))
     fmt, lint = specs["backend-format-fix"], specs["backend-lint-fix"]
     assert fmt.cwd == lint.cwd == "backend" and fmt.image == lint.image == "python-dev"
-    fix = ("python", "-m", "scripts.format_changed", "--fix")
-    assert checks.command_argv(fmt, ["app/x.py:3-9"]) == (*fix, "app/x.py:3-9")
-    assert fmt.affected == "lines" and "*.py" in fmt.affected_globs
+    fix = ("ruff", "format", "--force-exclude")
+    assert checks.command_argv(fmt, ["app/x.py"]) == (*fix, "app/x.py")
+    assert fmt.affected == "files" and "*.py" in fmt.affected_globs
     assert checks.command_argv(lint, ["app/x.py"]) == ("ruff", "check", "--fix", "app/x.py")
     assert checks.command_argv(fmt, []) == fix
-    # Without args it runs on the change; a bare path is narrowed to the change's lines of it (#11073).
+    # Without args it runs on the change; a directory is narrowed to its changed files.
     assert fmt.affected_by_default and fmt.affected_narrows_args
     assert not lint.affected_narrows_args
     assert checks.command_argv(lint, []) == ("ruff", "check", "--fix", "--diff")

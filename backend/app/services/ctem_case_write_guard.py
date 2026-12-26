@@ -7,8 +7,8 @@ may close the case in between: the agent's write must not reverse that close on 
 * ``stale_state_refusal``: the agent named the state it read (``expected_state``) and the case
   is no longer in it; the refusal names the current state, who moved it and when.
 * ``person_close_refusal``: an agent move from a closed state back to an open one, when the
-  newest close was written by a person and no signal, validation result or member reached
-  the case since; the person's close holds until there is new evidence.
+  newest close was written by a person and no event since is new evidence
+  (``brings_new_evidence``); the person's close holds until there is some.
 * ``closed_gate_refusal``: a gate filed on a case that is closed at the call (as #2494 for an
   answered gate), unless the same call reopens the case.
 
@@ -19,7 +19,7 @@ are users). ``request_loop`` and the system recompute keep their own rules.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
+from app.services.ctem_cases import signal_joined
 
 #: History kinds that bring new evidence to a case: a reopen after a person's close needs one.
 NEW_EVIDENCE_KINDS: frozenset[str] = frozenset({"signal", "validation", "issue_added", "issue_reopened"})
@@ -105,11 +106,32 @@ def stale_state_refusal(expected: str, current: str, history: Iterable[Any], peo
     )
 
 
-def person_close_refusal(current: str, target: str, history: Iterable[Any], people: set[str]) -> str | None:
+def brings_new_evidence(event: Any, inconclusive: Collection[str] = ()) -> bool:
+    """Whether a history *event* is new evidence against a person's close (#6771).
+
+    A signal counts once it joined the case, not when the case only held it. A validation counts when it
+    ``failed`` (the exposure is there), unless its ``provider:ref`` is in *inconclusive*: a pending, inconclusive
+    or passing result says nothing against the close. The other ``NEW_EVIDENCE_KINDS`` always count.
+    """
+    if event.kind == "signal":
+        return signal_joined(event)
+    if event.kind == "validation":
+        return event.to_value == "failed" and event.evidence not in inconclusive
+    return event.kind in NEW_EVIDENCE_KINDS
+
+
+def person_close_refusal(
+    current: str,
+    target: str,
+    history: Iterable[Any],
+    people: set[str],
+    validations: Iterable[Mapping[str, Any]] | None = None,
+) -> str | None:
     """Why an agent's reopen from *current* to *target* is refused; ``None`` when it may go on.
 
-    Refused when the newest move into the closed state was a person's and nothing of
-    ``NEW_EVIDENCE_KINDS`` was written on the case after it.
+    Refused when the newest move into the closed state was a person's and no event after it is new
+    evidence (:func:`brings_new_evidence`). *validations* are the case's own entries: the history does
+    not say that a ``failed`` one was stored as not conclusive (#4303).
     """
     if current not in CLOSED_STATES or target not in OPEN_STATES:
         return None
@@ -121,12 +143,13 @@ def person_close_refusal(current: str, target: str, history: Iterable[Any], peop
     if str(close.actor or "") not in people:
         return None
     closed_at = _when(close.at)
-    newer = [e for e in rows if e.kind in NEW_EVIDENCE_KINDS and closed_at is not None and _when(e.at) > closed_at]  # type: ignore[operator]
-    if newer:
+    unproven = {f"{v.get('provider')}:{v.get('ref')}" for v in validations or () if v.get("conclusive") is False}
+    if any(closed_at is not None and _when(e.at) > closed_at and brings_new_evidence(e, unproven) for e in rows):  # type: ignore[operator]
         return None
     return (
         f"a person closed this case ({current}) at {_stamp(close.at)}; reopen needs new evidence "
-        "(a signal, a validation result or a member added since). Leave it closed"
+        "(since then: a signal that joined the case, a failed validation not marked inconclusive, or an "
+        "issue added or reopened). Leave it closed"
     )
 
 

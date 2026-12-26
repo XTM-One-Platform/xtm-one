@@ -102,9 +102,8 @@ A check that declares ``affected = "files"`` or ``"lines"`` (a formatter, a
 linter) takes the changed files themselves instead (:func:`changed_files`):
 the files added or modified under its directory that match its
 ``affected_globs``, and with ``lines`` a modified file as ``PATH:A-B,C-D``,
-the line ranges the change wrote. A formatter on a repository that is not
-format-clean then answers on the change's own lines, never on the 3,000
-files of drift around them.
+the line ranges the change wrote, so a type checker answers on the change's
+own lines and keeps the older findings of the file apart.
 
 Three more rules keep the selection precise (gap family
 ``affected-selection-precision``):
@@ -1415,10 +1414,9 @@ def narrow_args(
     A bare path the change modified becomes its ``PATH:A-B,C-D`` entry, a directory
     (``.`` included) the changed files under it; a file the change only removed lines
     from is left out. An argument already ranged (``PATH:A-B``), an option (``-x``) and
-    a path the change did not touch pass unchanged, the last said in the notes, so a
-    formatter fixing a file main never formatted rewrites the change's lines, not the
-    whole file. Options alone (``--write``) run on the whole change, as no args would,
-    the value of an option in *value_options* (``--part 1/6``) included (#6442).
+    a path the change did not touch pass unchanged, the last said in the notes.
+    Options alone (``--write``) run on the whole change, as no args would, the value
+    of an option in *value_options* (``--part 1/6``) included (#6442).
     Returns ``(args, notes)``.
     """
     given = list(given)

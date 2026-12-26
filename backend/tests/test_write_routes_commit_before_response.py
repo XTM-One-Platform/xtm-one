@@ -168,13 +168,15 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6688: the inventory asset of each device id the case's signals carry, one SELECT per batch inside "
         "begin_nested; a read only, nothing written through the session"
     ),
-    r"depth limit at (_record_names|_source_ids) in app\.services\.ctem_case_assets\.lookup_names": (
-        "two SELECTs of the case's asset name lookup (the assets behind a source record's name, the source ids of an "
-        "asset), inside begin_nested; past the depth since a patch case reads the gate's products on its members "
-        "(#6661); a read only, nothing written through the session"
+    r"depth limit at (matches_of_names|_record_names|_source_ids) in "
+    r"app\.services\.ctem_case_assets\.(lookup_names|matches_of_names)": (
+        "SELECTs of the case's asset name lookup (the assets of a name, the assets behind a source record's name, the "
+        "source ids of an asset), inside begin_nested; past the depth since a patch case reads the gate's products on "
+        "its members (#6661, #6705); a read only, nothing written through the session"
     ),
-    r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
-        "inventory reads only (select on the asset software and asset tables); since #6247 the list "
+    r"depth limit at (_read_asset_rows|_case_scope|_read_scope_ids|matches_of_names) in "
+    r"app\.services\.ctem_case_versions\.(_read_newest_versions|_case_scope|_read_scope_ids)": (
+        "inventory reads only (select on the asset software, asset and source record tables); since #6247 the list "
         "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
         "request's, and a write route reaching it writes nothing there"
     ),

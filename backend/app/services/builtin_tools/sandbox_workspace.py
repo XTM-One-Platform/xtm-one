@@ -3108,9 +3108,9 @@ def build_sandbox_workspace_tools(
             grow_note = f"{command.label} reads {', '.join(missing)}, which the checkout did not hold. {grown}"
         selection_text = ""
         # A formatter declared affected_by_default (backend-format) called without args runs on the change, never
-        # the whole tree: a checkout has no .git, so the script alone cannot tell what changed.
-        # A fixer declared affected_narrows_args (backend-format-fix) named a file runs on the change's lines of
-        # it, never the whole file: a file main never formatted would otherwise come back rewritten throughout.
+        # the whole tree: a checkout has no .git, so the command alone cannot tell what changed.
+        # A check declared affected_narrows_args named a directory runs on its changed files, and with "lines"
+        # (backend-types) on the change's lines of a file it names.
         if affected or command.affected_by_default or command.narrow_args:
             got = await _affected_command(command, checkout)
             if isinstance(got, ToolResult):

@@ -263,7 +263,7 @@ class ResolvedCommand:
     #: (never the root) and its declared ``needs``. :func:`missing_requirements` names those a narrow checkout
     #: does not hold, and ``sandbox_run_command`` grows the checkout by them before the run (#2156).
     requires: tuple[str, ...] = ()
-    #: The checkout's directory in the workspace (normalized) the check was resolved in; ``""`` for an argv.
+    #: The checkout's directory in the workspace (normalized) the command was resolved in; ``""`` for the root.
     cwd_root: str = ""
     #: The memory the check declares (``"8Gi"``, #6128), ``""`` for the image key's default: the container is
     #: created with it, or the run is refused up front when the key's Pool gives less (:func:`_memory_refusal`).
@@ -1078,7 +1078,12 @@ async def _resolve(
         except WorkspacePathError as exc:
             raise ChecksError(str(exc)) from exc
         return ResolvedCommand(
-            check="", argv=tuple(items), cwd=where, timeout=min(DEFAULT_TIMEOUT, max_timeout), image=DEFAULT_IMAGE_KEY
+            check="",
+            argv=tuple(items),
+            cwd=where,
+            timeout=min(DEFAULT_TIMEOUT, max_timeout),
+            image=DEFAULT_IMAGE_KEY,
+            cwd_root=root,
         )
     found = await checkout_checks(session, root, images=known_images)
     if check == SCRIPT_CHECK and SCRIPT_CHECK not in found.specs:
@@ -1231,6 +1236,7 @@ async def _script_command(
         image=image,
         env=env,
         install=install,
+        cwd_root=root,
     )
     return bind_fallback(resolved, specs.get(install.check) if install else None, known_images=known_images)
 
@@ -2050,8 +2056,11 @@ async def _run_claimed(
         # Every way out of here waits on the held run or calls again (which claims again): free the container.
         claim.release()
         # The same check asked again is that run only for the tree it was staged with: a file of its checkout
-        # edited since it started (a fix written after a resumed turn's replay) makes it another run.
-        same = _same_command(held_run, command) and not await _edited_since_start(workspace, held_run, command.cwd)
+        # edited, moved or deleted since (a fix written after a resumed turn's replay) makes it another run. When
+        # the trees cannot be compared a check starts anew; a free command, which may have effects, does not.
+        same = _same_command(held_run, command)
+        tree = await jobs.tree_matches(workspace, held_run.get("tree")) if same else None
+        same = same and (tree if tree is not None else not jobs.declared(command))
         if not same and (held_ended or not background):
             # Its process exited: collect its result (saved under .xtm/runs, the container released), then start.
             # Still running (another check of this checkout, an install-first of a sibling call): this call queues
@@ -2104,6 +2113,13 @@ async def _run_claimed(
                 sleep=sleep,
             )
             if not polled.lost or polled.repeated_loss:
+                if tree is None:
+                    polled.text = (
+                        f"(Run {held_run.get('run_id')} was already started for this command and was not started a "
+                        "second time, since it may have effects. Its files could not be compared with the checkout "
+                        "as it is now: if you changed them since, make the call again once it ended.)\n"
+                        f"{polled.text}"
+                    )
                 return polled
             # Its run went with a container restart (the poll cleared it): the replayed check starts anew, once.
             return await run_command(
@@ -2229,6 +2245,8 @@ async def _run_claimed(
         "ignore": [p for p in ignore if p not in IGNORED_PATTERNS],
         # The container it runs in: a poll that finds it gone asks the sandbox server why (#5847).
         "sandbox_id": str(getattr(sandbox, "id", "") or ""),
+        # The files it was staged with: the same check asked again is this run only while they are there.
+        "tree": _staged_tree(command, ws_state.entries),
     }
     if _rerun_of:
         # Started again after its predecessor went with a container: a loss of this one too is not rerun (#5847).
@@ -2950,27 +2968,30 @@ def _same_command(run: dict[str, Any], command: ResolvedCommand) -> bool:
     )
 
 
-async def _edited_since_start(workspace: WorkspaceSession, run: dict[str, Any], cwd: str) -> bool:
-    """Whether a file of the checkout *cwd* runs from changed after the held *run* was staged.
+def _staged_tree(command: ResolvedCommand, entries: dict[str, Any]) -> dict[str, Any]:
+    """The checkout *command* runs from and its content in *entries*, what it was staged with (:func:`jobs.tree_matches`)."""
+    root = staged_entries(entries, command.cwd)[1] or command.cwd_root
+    return {"root": root, "digests": [jobs.tree_digest(entries, root)]}
 
-    Its result would answer for a tree that is gone. The run's own outputs are written back at its collection,
-    after this read, and ``.xtm/`` holds run records only. ``False`` when the start time or the manifest cannot
-    be read (the run is reattached, as before).
+
+async def _note_written_tree(
+    workspace: WorkspaceSession, image: str, run_id: str, tree: dict[str, Any], after: str
+) -> None:
+    """Add *after*, the checkout with the files *run_id* wrote, to the trees of that run while it is held.
+
+    Best effort: a failed write costs one more run of the check after a worker loss, never this result.
     """
-    try:
-        started = float(run.get("started_at") or 0.0)
-        entries = await workspace.entries(refresh=True)
-    except Exception:
-        return False
-    if not started:
-        return False
-    staged, root = staged_entries(entries, cwd)
-    for path, entry in staged.items():
-        if path.startswith(".xtm/") or (root and not is_under(path, root)):
-            continue
-        if float(getattr(entry, "mtime", 0.0) or 0.0) > started + jobs.CLOCK_SLACK:
-            return True
-    return False
+
+    def change(state: dict[str, Any]) -> dict[str, Any] | None:
+        held = (state.get("commands") or {}).get(image) or {}
+        run = held.get("run") or {}
+        if run.get("run_id") != run_id:
+            return None
+        run = {**run, "tree": {**tree, "digests": [*tree["digests"], after]}}
+        return {**state, "commands": {**state["commands"], image: {**held, "run": run}}}
+
+    with contextlib.suppress(Exception):
+        await workspace.update_kernel_state(change)
 
 
 #: Commands a resume note names at most.
@@ -3015,6 +3036,9 @@ def _command_record(command: ResolvedCommand, *, rerun_install: ResolvedCommand 
     if command.on_change:
         # Kept so a run answered running first still counts as a pre-push guard's when a poll finishes it (#6442).
         record["on_change"] = True
+    if command.cwd_root:
+        # Kept so a run finished by a poll, or started again, compares the same checkout's files.
+        record["cwd_root"] = command.cwd_root
     install = command.install if command.install is not None else rerun_install
     if install is not None:
         # Kept so a run lost with its container reruns with its install probe (a new container has no dependencies),
@@ -3214,6 +3238,7 @@ async def _wait_and_finish(
     survivors: list[int] = []
     ended: dict[str, Any] | None = None
     staged_at = time.monotonic()
+    tree = _staged_tree(command, entries)
     try:
         while True:
             ended = await _ended(sandbox, rdir)
@@ -3303,7 +3328,17 @@ async def _wait_and_finish(
                 )
             else:
                 scanned.removals, vanished = keep_vanished_checkouts(scanned.removals)
+                written = {**entries, **{pending.entry.path: pending.entry for pending in scanned.upserts}}
+                for path in scanned.removals:
+                    written.pop(path, None)
+                after = jobs.tree_digest(written, tree["root"])
+                if after not in tree["digests"]:
+                    # Recorded before the files are saved: a worker lost in between leaves a held run whose own
+                    # outputs are in the checkout, and they are not an edit of it.
+                    await _note_written_tree(workspace, command.image, run_id, tree, after)
                 await commit_scan(workspace, scanned, call, bytes_read=bytes_read)
+                # What the result is for once saved: the files as the run left them, or as staged when none was kept.
+                tree = {**tree, "digests": [tree["digests"][0] if call.refused else after]}
         if run.get("cache_key") and outcome.exit_code == 0 and not outcome.timed_out:
             await _cache_store(sandbox, command, run["cache_key"], run_id, outcome.seconds)
         if (
@@ -3356,6 +3391,7 @@ async def _wait_and_finish(
         failure=readback,
         container=status,
         failures=outcome.report.failures_text() if outcome.report is not None else "",
+        tree=tree,
     )
     # Cleared only once the result is saved: a worker lost in between leaves the run held (the next call
     # collects it), never a run with no record and no result that a resumed turn must start again.
@@ -3459,6 +3495,7 @@ async def _save_run(
     container: str,
     stopped: bool = False,
     failures: str = "",
+    tree: dict[str, Any] | None = None,
 ) -> str:
     """Write the run's output, metadata and failing tests' whole messages under *run_dir*; the directory, or ``""`` when it could not be."""
     meta = {
@@ -3477,6 +3514,8 @@ async def _save_run(
         "report": command.report,
         "report_path": command.report_path,
         "finished_at": datetime.now(UTC).isoformat(),
+        # The files this result is for: a repeat after a resume is answered with it only while they are there.
+        "tree": tree,
     }
     files = [
         (f"{run_dir}/stdout.txt", stdout[-MAX_SAVED_OUTPUT:].encode("utf-8")),

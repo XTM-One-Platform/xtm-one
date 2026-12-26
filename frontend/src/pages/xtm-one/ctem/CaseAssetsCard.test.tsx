@@ -209,6 +209,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).queryByText("Last seen")).toBeNull();
   });
 
+  it.each([
+    ["below_fixed", "below the fix"],
+    ["fixed", "at or above the fix"],
+  ] as const)("gives both readings when no date orders a retest %s and the inventory (#6749)", (status, where) => {
+    const validated = { provider: DEFENDER, version: "24.16.0", at: "2026-12-11T00:00:00Z", status, unsettled_by: ["Node.js 24.22.1"] };
+    const undated = row("pc-01", "not_proven", { validated });
+    const on = () => "11 Dec 2026";
+    const facts = { version: "24.16.0", date: "11 Dec 2026", running: "Node.js 24.22.1" };
+    const tail = `read {version} on {date}, ${where}. The inventory reads {running}, and no date says which is newer: not proven fixed`;
+    expect(stateReason(undated, provider, on)).toEqual({ key: `{source} ${tail}`, values: { source: "Microsoft Defender XDR", ...facts } });
+    expect(stateReason({ ...undated, validated: { ...validated, provider: null } }, provider, on)).toEqual({ key: `A retest ${tail}`, values: facts });
+    // An open finding speaks first: the retest that settles nothing is not its reason.
+    const open = row("pc-02", "exposed", { validated });
+    expect(stateReason(open, provider, on).key).toBe("{source} reports it open");
+    draw(table([undated]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
+  });
+
   it("says the source has not assessed the new record of a device it enrolled again", () => {
     const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
     const mac = row("mac-01", "not_proven", { sources: [old] });

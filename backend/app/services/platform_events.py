@@ -219,6 +219,7 @@ _A2A_DELEGATION_KEYS = (
     "partner_task_id",
     "outcome",
     "succeeded",
+    "work_item_id",
 )
 
 #: An A2A delegation whose calling run had ended got its answer (#12079).
@@ -1352,8 +1353,13 @@ def a2a_delegation_data(
     succeeded: bool = False,
     detail: str | None = None,
     result_preview: str | None = None,
+    work_item_id: object = None,
 ) -> dict[str, Any]:
-    """The payload of ``a2a.delegation.completed``: a personal object of the delegating person."""
+    """The payload of ``a2a.delegation.completed``: a personal object of the delegating person.
+
+    *work_item_id* is the durable ask of a consult that was cut (#6768): the run
+    dispatched for it collects the task.
+    """
     agent = _str(agent_id)
     return {
         "delegation_id": _str(delegation_id),
@@ -1366,6 +1372,7 @@ def a2a_delegation_data(
         "succeeded": bool(succeeded),
         "detail": (detail or "")[:_PREVIEW_MAX_CHARS] or None,
         "result_preview": (result_preview or "")[:_PREVIEW_MAX_CHARS] or None,
+        "work_item_id": _str(work_item_id),
         # Raised by the platform on the partner's behalf, not by the agent:
         # its own assignments must hear it (ignore_self_triggered_events).
         "actor_agent_id": None,

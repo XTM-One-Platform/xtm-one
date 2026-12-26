@@ -44,7 +44,7 @@ def test_a_device_no_sensor_reports_is_a_blind_spot() -> None:
     asset = uuid.uuid4()
     found = coverage.findings([_record("lap-01", asset_id=asset)], {}, now=NOW, stale_days=14)
     assert [(r.name, d) for r, d, _ in found] == [("lap-01", "no_sensor")]
-    assert found[0][2]["sensors"] == list(coverage.EDR_SOURCES)
+    assert found[0][2]["sensors"] == list(coverage.edr_sources())
 
 
 def test_a_device_its_sensor_reports_is_not() -> None:
