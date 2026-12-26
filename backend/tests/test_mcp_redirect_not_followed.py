@@ -112,7 +112,7 @@ async def _answer(send, status: int, headers: list[tuple[bytes, bytes]]) -> None
 @asynccontextmanager
 async def _serve() -> AsyncIterator[tuple[str, int, _App]]:
     app = _App()
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="on"))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None, lifespan="on"))
     task = asyncio.create_task(server.serve())
     try:
         async with asyncio.timeout(10):
