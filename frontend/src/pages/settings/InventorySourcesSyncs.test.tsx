@@ -480,21 +480,12 @@ describe("InventorySourcesSyncs (#1276)", () => {
     expect(within(summary).queryByRole("button", { name: /failed/ })).toBeNull();
   });
 
-<<<<<<< workspace
   it("says how many assets a run kept that the source no longer returns, only when it marked some (#6723)", async () => {
     serve([sync({ last_result: { added: 0, updated: 2, removed: 0, version: null, error: null, missing: 12 } })], [source()]);
     render();
     expect((await rows()).map((row) => row.textContent ?? "").join(" | ")).toContain("12 no longer returned, 0 added, 2 updated, 0 removed");
   });
 
-=======
-  it("says how many assets a run kept that the source no longer returns, only when it marked some (#6723)", async () => {
-    serve([sync({ last_result: { added: 0, updated: 2, removed: 0, version: null, error: null, missing: 12 } })], [source()]);
-    render();
-    expect((await rows()).map((row) => row.textContent ?? "").join(" | ")).toContain("0 added, 2 updated, 0 removed, 12 no longer returned");
-  });
-
->>>>>>> ref
   it("shows a warning, never a plain green, when a signal recheck left signals for the next run (#4206)", async () => {
     serve([sync({ last_result: { added: 0, updated: 3, removed: 0, version: null, error: null, recheck_truncated: true, recheck_remaining: 45 } })], [source()]);
     render();

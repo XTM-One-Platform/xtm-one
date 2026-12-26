@@ -343,20 +343,12 @@ export function InventorySourcesSyncs({
     const when = formatTimeAgo(intl, sync.last_run_at);
     const result = sync.last_result ?? {};
     if (result.error) return t_i18n("{when}: failed", { when });
-<<<<<<< workspace
     const counts = { when, added: result.added ?? 0, updated: result.updated ?? 0, removed: result.removed ?? 0 };
     // #6723: the assets kept that the source stopped returning, said only when a run marks some, and first: the cell
     // holds two lines, which a longer language fills.
     if (result.missing)
       return t_i18n("{when}: {missing} no longer returned, {added} added, {updated} updated, {removed} removed", { ...counts, missing: result.missing });
     return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", counts);
-=======
-    const counts = { when, added: result.added ?? 0, updated: result.updated ?? 0, removed: result.removed ?? 0 };
-    // #6723: the assets kept that the source stopped returning, said only when a run marks some.
-    if (result.missing)
-      return t_i18n("{when}: {added} added, {updated} updated, {removed} removed, {missing} no longer returned", { ...counts, missing: result.missing });
-    return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", counts);
->>>>>>> ref
   };
 
   const nextRunLine = (sync: OrganizationSync): string => {
