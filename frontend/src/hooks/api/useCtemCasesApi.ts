@@ -837,6 +837,8 @@ export type CtemCaseAssetRowState =
   | "exposed"
   /** #6632: a source stopped listing the finding while the device sent it no newer data. */
   | "not_proven"
+  /** #6723: the last version read is below the fix, and that reading is no longer current. */
+  | "old_reading"
   | "fix_unknown"
   /** #6581: the three states only a case its checks close has: no check settles the asset, a mitigation is proven, a check found it not exposed. */
   | "to_check"
@@ -889,6 +891,20 @@ interface CtemCaseAssetValidated {
   status: "fixed" | "below_fixed" | null;
 }
 
+/** #6723: a reading below the fix that is no longer current (`ctem_old_reading.judge`). */
+interface CtemCaseAssetOldReading {
+  at: string;
+  sources: string[];
+  /** Since when the source that gave it no longer returns the device; null while it does. */
+  missing_since: string | null;
+  /** The newest source that saw the device on a later day. */
+  seen_since: { source: string; at: string } | null;
+  /** false: nothing can read the device again and no issue names it, so the case does not wait for it. */
+  holds_close: boolean;
+  /** The days of silence past which a device its source no longer returns stops holding the close. */
+  stale_after_days: number;
+}
+
 /** #6338: what closes the case, from its rows. */
 interface CtemCaseAssetClosing {
   counts: Partial<Record<CtemCaseAssetRowState, number>>;
@@ -899,6 +915,8 @@ interface CtemCaseAssetClosing {
   missing_fix_lines?: string[];
   /** #6721: the Fix unknown devices the fixes of those lines do not settle, the rows past the cap included. */
   fix_unknown_without_line?: number;
+  /** #6723: the old readings that hold the close and the ones that do not; absent on an older API. */
+  old_reading?: { holding: number; released: number; stale_after_days: number | null };
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -938,6 +956,8 @@ export interface CtemCaseAssetRow {
   /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
+  /** #6723: what an Old reading row rests on; null on a current reading, absent on an older API. */
+  old_reading?: CtemCaseAssetOldReading | null;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
   /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
