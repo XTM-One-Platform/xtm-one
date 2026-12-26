@@ -153,7 +153,7 @@ def member_states(label: str, fixed: str | list[str] | None, rows: Iterable[Mapp
     """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure)."""
     from app.services import ctem_case_versions as versions
 
-    matching = [r for r in rows if versions.matches_case(label, r.get("vendor"), r.get("product"))]
+    matching = [r for r in rows if versions.row_matches(label, r)]
     packaged = {
         _key(r.get("name"))
         for r in versions.newest_readings(matching)
@@ -274,15 +274,12 @@ async def read_on_members(
     for label in installed:
         rows = read[label]
         for row in rows:
-            if versions.matches_case(label, row.get("vendor"), row.get("product")):
+            if versions.row_matches(label, row):
                 found_on.setdefault(str(row.get("asset_id")), set()).add(label)
         kept = [
             {**row, "name": name}
             for row in rows
-            if not (
-                str(row.get("asset_id")) in already
-                and any(versions.matches_case(known, row.get("vendor"), row.get("product")) for known in covered)
-            )
+            if not (str(row.get("asset_id")) in already and any(versions.row_matches(known, row) for known in covered))
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
         fixed = fix_of(label, gate.labels[label], pairs)
