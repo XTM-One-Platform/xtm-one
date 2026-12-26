@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import ORIGIN_CASE, ORIGIN_DIRECT, CtemAcceptedRisk
@@ -199,6 +199,25 @@ def _forget(db: AsyncSession) -> None:
     db.info.pop(_KEPT, None)
 
 
+def unfilled() -> Any:
+    """The condition of an accepted case with no entry yet: one accepted before the ledger (``ctem_accepted_risk_fill``)."""
+    from app.models.ctem_case import CtemCase
+
+    risk = CtemAcceptedRisk
+    known = select(risk.id).where(risk.case_id == CtemCase.id, risk.ended_at.is_(None)).exists()
+    return and_(CtemCase.state == "accepted_risk", CtemCase.demo.is_(False), ~known)
+
+
+async def fill_owed(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> bool:
+    """Whether an acceptance of this organization is not in the ledger yet: nothing is opened until it is."""
+    from app.models.ctem_case import CtemCase
+
+    query = select(CtemCase.id).where(
+        CtemCase.organization_id == organization_id, CtemCase.vertical == vertical, unfilled()
+    )
+    return (await db.execute(query.limit(1))).first() is not None
+
+
 def weighs(entry: Entry, signal: Any) -> bool:
     """Whether *signal* brings nothing *entry* was accepted without knowing (pure).
 
@@ -344,8 +363,10 @@ def flaws_of(entry: Entry) -> AcceptedFlaws:
     for item in entry.items:
         for cve in item.cves:
             held = places.get(cve, frozenset())
-            everywhere = item.where == EVERYWHERE or held is None
-            places[cve] = None if everywhere else held | {fold(name) for name in item.devices.names}
+            if item.where == EVERYWHERE or held is None:
+                places[cve] = None
+            else:
+                places[cve] = held | {fold(name) for name in item.devices.names}
     return rules.AcceptedFlaws(places, frozenset(issue for item in entry.items for issue in item.issues))
 
 
@@ -409,6 +430,12 @@ async def accepted_names(db: AsyncSession, case: Any, names: Iterable[str], *, n
     return [name for folded, name in listed.items() if folded in left]
 
 
+async def cves_everywhere(db: AsyncSession, organization_id: uuid.UUID, vertical: str, *, now: datetime) -> list[str]:
+    """The CVEs the entries in force cover everywhere: what the prioritization funnel leaves out."""
+    entries = await entries_in_force(db, organization_id, vertical, now=now)
+    return sorted({cve for e in entries for item in e.items if item.where == EVERYWHERE for cve in item.cves})
+
+
 async def owner_name(db: AsyncSession, entry: Any) -> str:
     """The name of the person or team that owns *entry* (or a case), else the one written on it."""
     from app.models.group import Group
@@ -427,7 +454,7 @@ async def owner_name(db: AsyncSession, entry: Any) -> str:
 
 # ── writing ─────────────────────────────────────────────────────────────
 
-_TRACKED = ("title", "reason", "reason_source", "expires_at", "owner_user_id", "owner_group_id", "owner_name", "covers")
+_TRACKED = ("title", "reason", "reason_source", "expires_at", "owner_user_id", "owner_group_id", "owner_name", "covers", "to_confirm")
 
 
 def _plain(value: Any) -> Any:
@@ -718,7 +745,7 @@ async def follow_case(
     row = await entry_of_case(db, case.id)
     if row is None:
         return False
-    source = {"reason_source": accepted.reason_source} if accepted else {}
+    source: dict[str, Any] = {"reason_source": accepted.reason_source} if accepted else {}
     amend(
         db,
         row,
@@ -805,6 +832,8 @@ async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> b
     """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names."""
     entries = await entries_in_force(db, case.organization_id, case.vertical, now=now)
     own = [entry for entry in entries if entry.case_id == case.id]
+    if not own:
+        return True  # Not in the ledger yet, or past its date: decided there, not here.
     issue = source_issue_of(signal)
     if issue and any(issue in item.issues for entry in own for item in entry.items):
         return True
@@ -826,7 +855,7 @@ def names_flaw_of(entry: Entry, signal: Any) -> bool:
     )
 
 
-async def rekey_issues(db: AsyncSession, case_id: uuid.UUID, moved: Mapping[str, str]) -> None:
+async def rekey_issues(db: AsyncSession, case_id: uuid.UUID, moved: Mapping[str, str | None]) -> None:
     """Follow the source issues of a case onto their new ids in its entry; no change a person made."""
     row = await entry_of_case(db, case_id)
     if row is None or not any(moved.get(i) for raw in row.covers or [] for i in raw.get("issues") or []):

@@ -91,6 +91,13 @@ async def read_settings(db: AsyncSession, domain: str, organization_id: uuid.UUI
     return dict(row.settings or {}) if row is not None else {}
 
 
+def _keep_unmoved(merged: dict[str, Any], stored: Mapping[str, Any]) -> None:
+    """Keep the accepted risks an instance not yet updated stored in the policy until the ledger takes them (#6744)."""
+    was, policy = stored.get("prioritization_policy"), merged.get("prioritization_policy")
+    if isinstance(was, Mapping) and was.get("accepted_risks") and isinstance(policy, Mapping):
+        merged["prioritization_policy"] = {**policy, "accepted_risks": was["accepted_risks"]}
+
+
 async def save_settings(
     db: AsyncSession,
     domain: str,
@@ -114,6 +121,7 @@ async def save_settings(
     if expected_revision is not None and expected_revision != current:
         raise StaleSettingsError(domain, expected_revision, current)
     merged = {**(dict(row.settings or {}) if row is not None else {}), **domain_values(domain, values)}
+    _keep_unmoved(merged, dict(row.settings or {}) if row is not None else {})
     if row is None:
         row = model(organization_id=organization_id, revision=1, settings=merged, author_user_id=author_user_id)
         db.add(row)

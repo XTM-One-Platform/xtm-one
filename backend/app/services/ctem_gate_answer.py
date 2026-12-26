@@ -107,7 +107,22 @@ _RISK_WORD = re.compile(r"\brisks?\b")
 ANSWERED_ACCEPT_REASON = "Risk accepted by the person's answer to the {gate} decision (no reason given)"
 #: The history evidence of an accept (#6001) or a close (#6506, #6601) applied from a person's answered decision.
 ANSWERED_ACCEPT_EVIDENCE = "set by {agent} on behalf of {person}, decision {item}"
+def says_no_reason(reason: object) -> bool:
+    """Whether *reason* is the platform's own sentence for an accept given with none (pure)."""
+    before, after = ANSWERED_ACCEPT_REASON.split("{gate}")
+    text = str(reason or "").strip()
+    return text.startswith(before) and text.endswith(after)
+
+
 _ANSWERED_ACCEPT = re.compile(r"set by (.+) on behalf of \S+, decision ([0-9a-f-]{36})")
+
+
+def _reason_source(reason: object, own_words: bool) -> str:
+    from app.models.ctem_accepted_risk import REASON_CARD, REASON_NONE, REASON_PERSON
+
+    if own_words:
+        return REASON_PERSON
+    return REASON_NONE if says_no_reason(reason) else REASON_CARD
 
 
 def accepted_evidence(evidence: object) -> tuple[bool, uuid.UUID] | None:
@@ -729,7 +744,7 @@ async def _accept_risk(
     after its commit, as the case PATCH route does. No *accepted_until*: the person said there is no end date.
     *own_words*: *reason* is what the person typed, not the text the card proposed.
     """
-    from app.models.ctem_accepted_risk import REASON_CARD, REASON_PERSON, VIA_CARD
+    from app.models.ctem_accepted_risk import VIA_CARD
     from app.services.ctem_accepted_risks import Acceptance
     from app.services.ctem_cases_store import update_case
 
@@ -759,7 +774,7 @@ async def _accept_risk(
             at=now,
             via=VIA_CARD,
             item=getattr(item, "id", None),
-            reason_source=REASON_PERSON if own_words else REASON_CARD,
+            reason_source=_reason_source(reason, own_words),
             no_end_date=accepted_until is None,
         ),
     )
@@ -851,7 +866,7 @@ async def answered_acceptance(
     text_ = " ".join((reason or "").split()) or ANSWERED_ACCEPT_REASON.format(gate=gate)
     if until is None and not no_end_date:
         raise refused(f"decision {item_id} gives no review date")
-    from app.models.ctem_accepted_risk import REASON_CARD, REASON_PERSON, VIA_AGENT
+    from app.models.ctem_accepted_risk import VIA_AGENT
     from app.services.ctem_accepted_risks import Acceptance
 
     accepted = Acceptance(
@@ -859,7 +874,7 @@ async def answered_acceptance(
         at=answered_at,
         via=VIA_AGENT,
         item=item_id,
-        reason_source=REASON_PERSON if " ".join((words or "").split()) else REASON_CARD,
+        reason_source=_reason_source(text_, bool((words or "").strip())),
         no_end_date=no_end_date,
     )
     return text_[:2000], until, accepted

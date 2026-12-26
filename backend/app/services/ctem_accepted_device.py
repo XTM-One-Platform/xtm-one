@@ -87,13 +87,16 @@ async def reason_of(db: AsyncSession, reading: Reading) -> tuple[str, str, dict[
 async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical: str, now: datetime) -> Any:
     """Keep *signal* off every case while the ledger covers what it names; the entry that ends first, else ``None``.
 
-    When its devices could not be compared an entry is answered and the signal left as it is, so the next sweep
-    decides it (#6703). The caller holds the key lock and commits.
+    When its devices could not be compared, or an acceptance is not in the ledger yet, something is answered and the
+    signal left as it is, so the next sweep decides it (#6703). The caller holds the key lock and commits.
     """
     from app.services import ctem_accepted_risks as ledger
 
     reading = await ledger.covering(db, signal, vertical=vertical, now=now)
     if not reading.held:
+        if await ledger.fill_owed(db, signal.organization_id, vertical):
+            logger.info("CTEM #6744: signal %s waits, an accepted risk is not in the ledger yet", signal.id)
+            return reading
         return None
     if reading.unread:
         logger.info("CTEM #6703: signal %s waits, its devices not compared", signal.id)

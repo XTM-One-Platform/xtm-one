@@ -4,18 +4,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from app.services import ctem_cases as rules
-from app.services.ctem_decision_devices import flaws_at
 
 KEY = "upgrade:vendor/product@latest"
 A, B = "CVE-2026-1001", "CVE-2026-1002"
-AT = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 def _issue(ext: str, cve: str | None, *, fixed: str | None = None) -> rules.SourceIssue:
@@ -26,7 +22,7 @@ def _issue(ext: str, cve: str | None, *, fixed: str | None = None) -> rules.Sour
 
 
 def _accepted(members: dict[str, bool] | None = None, **over: Any) -> rules.CaseSnapshot:
-    covered = rules.AcceptedFlaws(frozenset({A}), frozenset({"opencti:a"}))
+    covered = rules.AcceptedFlaws({A: None}, frozenset({"opencti:a"}))
     values: dict[str, Any] = {"id": "accepted", "keys": [KEY], "state": "accepted_risk", "accepted": covered}
     return rules.CaseSnapshot(members=members or {"opencti:a": True}, **{**values, **over})
 
@@ -97,31 +93,8 @@ def test_a_case_that_is_not_accepted_takes_every_issue_of_its_key() -> None:
     assert set(plans) == {"open"} and plans["open"].add == ["opencti:b"]
 
 
-# ── what an older acceptance covers, read from the history ──────────────
-
-
-def _event(kind: str, days: int, issue: str | None = None, to: str | None = None, **over: Any) -> Any:
-    values = {"kind": kind, "at": AT + timedelta(days=days), "issue": issue, "from_value": None, "to_value": to}
-    return SimpleNamespace(**{**values, "evidence": None, **over})
-
-
-def _signal(name: str, cve: str, source: str = "") -> Any:
-    evidence = {"cve": cve, **({"source_issue": source} if source else {})}
-    return SimpleNamespace(id=name, subject_kind="vulnerability", subject_ref=cve, subject_label=cve, evidence=evidence)
-
-
-def test_the_history_tells_the_flaws_held_at_the_acceptance_from_the_later_ones() -> None:
-    signals = [_signal("1", A, "opencti:a"), _signal("2", B, "opencti:b"), _signal("3", B)]
-    events = [
-        _event("issue_added", -2, "opencti:a"),
-        _event("signal", 0, "signal:1"),
-        _event("issue_added", 3, "opencti:b"),
-        _event("signal", 3, "signal:2"),
-        _event("merge", 1, to=f"patch:vulnerability/{B.lower()}, {KEY}"),
-    ]
-    keys = [KEY, f"patch:vulnerability/{B.lower()}"]
-    refs = ["opencti:a", "opencti:b", "signal:1", "signal:2"]
-    held = flaws_at(keys, refs, signals, events, AT)
-    assert held.cves == {A} and held.members == {"opencti:a", "signal:1"}
-    # At a decision of today, everything the case holds is what the person is shown.
-    assert flaws_at(keys, refs, signals, events, None).cves == {A, B}
+def test_a_covered_flaw_on_another_asset_goes_to_the_gate() -> None:
+    covered = rules.AcceptedFlaws({A: frozenset({"srv-a"})})
+    same, other = _issue("a", A), _issue("a2", A)
+    same.assets, other.assets = ["SRV-A"], ["srv-a", "lap-b"]
+    assert (covered.covers(same), covered.covers(other)) == (True, False)

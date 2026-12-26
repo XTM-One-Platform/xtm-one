@@ -369,7 +369,7 @@ async def apply_recompute(
             fixed_in_inventory=c.id in fixed_in_inventory,
             decided_closure=decided.get(c.id),
             running_versions=running_of.get(c.id),
-            accepted=flaws.get(c.id),
+            accepted=_accepted_flaws(c, members[c.id], flaws),
         )
         for c in cases
     ]
@@ -695,6 +695,16 @@ async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
         logging.getLogger(__name__).warning(
             "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
         )
+
+
+def _accepted_flaws(
+    case: CtemCase, rows: list[CtemCaseIssue], flaws: Mapping[uuid.UUID | None, rules.AcceptedFlaws]
+) -> rules.AcceptedFlaws | None:
+    """What the acceptance of *case* covers (#6744); one not in the ledger yet keeps what it holds and takes nothing."""
+    held = flaws.get(case.id)
+    if held is None and case.state == "accepted_risk" and not case.demo:
+        return rules.AcceptedFlaws(members=frozenset(f"{r.source}:{r.external_id}" for r in rows))
+    return held
 
 
 #: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
@@ -1252,6 +1262,12 @@ def edit_accepted_reason(
     )
     case.accepted_reason = text_
     return True
+
+
+def note_accepted_change(db: AsyncSession, case: CtemCase, *, actor: str, reason: str, now: datetime) -> None:
+    """Record on an accepted *case* that its accepted risk was corrected from the ledger (#6744)."""
+    until = f"{case.accepted_until:%Y-%m-%d}" if case.accepted_until else "no end date"
+    db.add(_event(case.id, actor, "note", reason=f"Accepted risk corrected, ends: {until}. {reason}"[:2000], at=now))
 
 
 async def follow_accepted_reason(db: AsyncSession, case: CtemCase, *, person: str, now: datetime) -> None:
@@ -1843,9 +1859,9 @@ async def merge_cases(
     the sources, a case is unknown in this organization and vertical, or
     nothing is left to merge.
 
-    #6726: also when the target is accepted as a risk and a merged case holds an open flaw, or a device of one,
-    that the acceptance does not cover; the error names them and nothing is written. A duplicate of the same
-    flaw on the devices accepted still merges.
+    #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
+    back through the scope gate (:func:`_send_back`). The entry of a merged case that was accepted stays in force
+    with no case.
     """
     now = now or datetime.now(UTC)
     wanted = list(dict.fromkeys(source_ids))

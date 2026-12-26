@@ -72,6 +72,7 @@ from app.api.v1 import (
     chat_export,
     chat_web_stream,
     csp_reports,
+    ctem_accepted_risks,
     ctem_cases,
     ctem_metrics,
     ctem_signals,
@@ -4659,6 +4660,9 @@ application.include_router(api_keys.admin_router, prefix="/api/v1/admin/api-keys
 application.include_router(ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"])
 application.include_router(ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"])
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
+application.include_router(
+    ctem_accepted_risks.router, prefix="/api/v1/ctem-accepted-risks", tags=["ctem-accepted-risks"]
+)
 application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", tags=["ctem-signals"])
 application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
 # #5251 S3: the organization profile under /api/v1/organization, the inventory under

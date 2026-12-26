@@ -26,6 +26,7 @@ Revises: a6728waiting1
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -111,7 +112,7 @@ _RESTORE = f"""
 """  # noqa: S608 - no input: every name is a module constant
 
 
-def _account(name: str, table: str) -> sa.Column[object]:
+def _account(name: str, table: str) -> sa.Column[uuid.UUID]:
     return sa.Column(
         name, postgresql.UUID(as_uuid=True), sa.ForeignKey(f"{table}.id", ondelete="SET NULL"), nullable=True
     )
