@@ -10,6 +10,7 @@ import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
+import drawerSource from "./CaseAssetFindingDrawer.tsx?raw";
 import cardSource from "./CaseAssetsCard.tsx?raw";
 import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
@@ -208,25 +209,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).queryByText("Last seen")).toBeNull();
   });
 
-  it.each([
-    ["below_fixed", "below the fix"],
-    ["fixed", "at or above the fix"],
-  ] as const)("gives both readings when no date orders a retest %s and the inventory (#6749)", (status, where) => {
-    const validated = { provider: DEFENDER, version: "24.16.0", at: "2026-12-11T00:00:00Z", status, unsettled_by: ["Node.js 24.22.1"] };
-    const undated = row("pc-01", "not_proven", { validated });
-    const on = () => "11 Dec 2026";
-    const facts = { version: "24.16.0", date: "11 Dec 2026", running: "Node.js 24.22.1" };
-    const tail = `read {version} on {date}, ${where}. The inventory reads {running}, and no date says which is newer: not proven fixed`;
-    expect(stateReason(undated, provider, on)).toEqual({ key: `{source} ${tail}`, values: { source: "Microsoft Defender XDR", ...facts } });
-    expect(stateReason({ ...undated, validated: { ...validated, provider: null } }, provider, on)).toEqual({ key: `A retest ${tail}`, values: facts });
-    // An open finding speaks first: the retest that settles nothing is not its reason.
-    const open = row("pc-02", "exposed", { validated });
-    expect(stateReason(open, provider, on).key).toBe("{source} reports it open");
-    draw(table([undated]));
-    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
-    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
-  });
-
   it("says the source has not assessed the new record of a device it enrolled again", () => {
     const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
     const mac = row("mac-01", "not_proven", { sources: [old] });
@@ -292,6 +274,14 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).getByTestId("ctem-case-asset-drawer-device").getAttribute("href")).toMatch(/assets\/id-lapt-fili-0022$/);
     fireEvent.click(within(panel).getByTestId("ctem-case-asset-drawer-close"));
     expect(screen.queryByTestId("ctem-case-asset-drawer")).toBeNull();
+  });
+
+  it("wraps a reason that names a long install path inside the panel, never past its edge (#6720)", () => {
+    const at = drawerSource.indexOf('data-testid="ctem-case-asset-drawer-reason"');
+    const tag = drawerSource.slice(drawerSource.lastIndexOf("<span", at), at);
+    expect(tag).toMatch(/\bmin-w-0\b/);
+    expect(tag).toMatch(/\bbreak-words\b/);
+    expect(tag).not.toMatch(/\btruncate\b/);
   });
 
   it("never follows an unsafe source link", () => {
@@ -398,6 +388,20 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(closing.textContent).toContain("Closes when 1 device reaches 24.22.1 or later and the sources stop reporting it on 2 devices.");
     expect(closing.textContent).toContain("1 device has no known fix and 2 devices have no data");
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
+  });
+
+  it("names the older copy that keeps a device open beside a fixed one, and where it is (#6720)", () => {
+    const copy = { name: "Node.js 18.15.0", where: "Visual Studio Build Tools" };
+    const versions = ["Node.js 18.15.0", "Node.js 24.22.1"];
+    const placed = { copy: copy.name, place: copy.where };
+    const exposed = row("lapt-1", "exposed", { running_versions: versions, second_copy: copy });
+    expect(stateReason(exposed, String)).toEqual({ key: "Also has {copy} (in {place}), below the fix", values: placed });
+    expect(stateReason({ ...exposed, second_copy: { ...copy, where: null } }, String)).toEqual({ key: "Also has {copy}, below the fix", values: { copy: copy.name } });
+    const unknown = row("lapt-2", "fix_unknown", { running_versions: versions, second_copy: copy });
+    expect(stateReason(unknown, String)).toEqual({ key: "Also has {copy} (in {place}), no fix known for its release line", values: placed });
+    expect(stateReason({ ...unknown, second_copy: { ...copy, where: null } }, String).key).toBe("Also has {copy}, no fix known for its release line");
+    // Another product still open on the device, or a retest, stays the first reason.
+    expect(stateReason({ ...exposed, second_copy: null }, String).key).toBe("{source} reports it open");
   });
 
   it("names the Windows build line the case holds no fix for, on the row and in the closing line (#6721)", () => {
