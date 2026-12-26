@@ -31,7 +31,11 @@ built from it, in the container only (``IGNORED_PATTERNS`` keeps ``.git/``
 out of the manifest): ``origin/*``, ``origin/HEAD``, ``HEAD`` on the
 checked-out branch at the checked-out commit, the index read from it and the
 files a narrow checkout does not hold marked skip-worktree, so ``git status``
-is clean on an untouched checkout. The bundle is never a change of the
+is clean on an untouched checkout (``core.fileMode`` is off: a checkout does
+not keep the executable bit, and a commit from it never changes a mode).
+The build needs ``git`` in the image the command runs on: without it, or when
+it fails, the command runs with no ``.git`` and its answer says so
+(:func:`not_built_words`). The bundle is never a change of the
 checkout (:func:`is_bundle_name`), so ``create_github_commit(from_checkout)``
 and ``sandbox_checkout_status`` are unchanged.
 
@@ -79,24 +83,32 @@ def stale_bundle_paths(root: str, *, writes_bundle: bool) -> list[str]:
     return [] if writes_bundle else [bundle_path(root)]
 
 
-#: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <argv...>``): builds the ``.git``
-#: of the nearest checkout that carries a bundle, then runs the command. A build that fails leaves no ``.git``
-#: and the command runs as it would have (its git calls answer as before). The identity and ``safe.directory``
-#: are given through ``GIT_CONFIG_*`` (the files are owned by another user than the command's).
+#: What :data:`HISTORY_PRELUDE` writes in its note file when it left a history checkout without ``.git``.
+NO_GIT, BUILD_FAILED = "no-git", "failed"
+
+#: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <note file> <argv...>``): builds
+#: the ``.git`` of the nearest checkout that carries a bundle, then runs the command. An image without git and a
+#: build that fails leave no ``.git``: the note file says which, and the command runs as it would have. The identity
+#: and ``safe.directory`` are given through ``GIT_CONFIG_*`` (another user than the command's owns the files).
 HISTORY_PRELUDE = r"""set -u
-ws="$1"; shift
+ws="$1"; note="$2"; shift 2
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
   GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=xtm-one GIT_CONFIG_KEY_2=user.email \
   GIT_CONFIG_VALUE_2=xtm-one@localhost GIT_TERMINAL_PROMPT=0
 d=$(pwd)
 while :; do
   if [ -f "$d/.xtm-history.bundle" ]; then
-    if [ ! -e "$d/.git" ] && command -v git >/dev/null 2>&1; then
-      t=$(mktemp -d "${TMPDIR:-/tmp}/xtm-history.XXXXXX") && (
+    if [ -e "$d/.git" ]; then :
+    elif ! command -v git >/dev/null 2>&1; then echo no-git >"$note"
+    else
+      t=$(mktemp -d "${TMPDIR:-/tmp}/xtm-history.XXXXXX")
+      # Never on the left of && or ||: set -e is ignored there, and a half-built .git would be moved in.
+      (
         set -e
         export GIT_DIR="$t" GIT_WORK_TREE="$d"
         g() { git -c init.defaultBranch=xtm-unborn "$@"; }
         g init -q
+        g config core.fileMode false
         g fetch -q --no-write-fetch-head "$d/.xtm-history.bundle" '+refs/*:refs/*'
         head=$(g rev-parse -q --verify 'refs/xtm/checkout^{commit}')
         default=$(g for-each-ref --format='%(refname:lstrip=3)' refs/xtm/default/ | head -n 1)
@@ -118,8 +130,10 @@ while :; do
         g read-tree HEAD
         g ls-files -z --deleted | xargs -0 -r git update-index --skip-worktree --
         g update-index -q --refresh >/dev/null 2>&1 || true
-      ) && mv "$t" "$d/.git" 2>/dev/null
+      )
+      [ $? -eq 0 ] && mv "$t" "$d/.git" 2>/dev/null
       rm -rf "$t" 2>/dev/null
+      [ -e "$d/.git" ] || echo failed >"$note"
     fi
     break
   fi
@@ -130,9 +144,27 @@ exec "$@"
 """
 
 
-def with_history(argv: Iterable[str], workspace_root: str) -> tuple[str, ...]:
-    """*argv* run after :data:`HISTORY_PRELUDE`, which stops its walk at *workspace_root* (the container path)."""
-    return ("sh", "-c", HISTORY_PRELUDE, "xtm-history", workspace_root, *argv)
+def with_history(argv: Iterable[str], workspace_root: str, note_path: str) -> tuple[str, ...]:
+    """*argv* run after :data:`HISTORY_PRELUDE`, which stops its walk at *workspace_root* and writes why it built
+    no ``.git`` to *note_path* (container paths, the note outside the workspace)."""
+    return ("sh", "-c", HISTORY_PRELUDE, "xtm-history", workspace_root, note_path, *argv)
+
+
+def not_built_words(note: str, image: str) -> str:
+    """The answer line for the prelude's *note* on a command run on *image* (``""`` when it built or found one)."""
+    state = note.strip()
+    if state == NO_GIT:
+        return (
+            f"The checkout's git history was not built: the image {image!r} has no git, so a git call inside this "
+            'command fails. Run git as the program of its own argv (argv=["git", "log", "-1"]): it goes to the first '
+            "configured image that has it. For several git calls in one command, run a .py file with the script check."
+        )
+    if state == BUILD_FAILED:
+        return (
+            f"The checkout's git history was not built: git could not read {BUNDLE_NAME} on the image {image!r}, so "
+            "a git call inside this command finds no repository."
+        )
+    return ""
 
 
 class HistoryError(RuntimeError):
