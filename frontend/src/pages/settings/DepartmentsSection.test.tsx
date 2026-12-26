@@ -46,6 +46,9 @@ const MAPPING: DepartmentMappingResponse = {
   backfill: { started: true, completed_at: null, cursor_date: "2026-06-01", rewrite_requested_at: null },
 };
 
+// The people of the mapping have their own table, tested in DepartmentPeopleCard.test.tsx.
+vi.mock("@/pages/settings/DepartmentPeopleCard", () => ({ DepartmentPeopleCard: () => null }));
+
 const EMPTY: DepartmentMappingResponse = {
   departments: [],
   rules: [],

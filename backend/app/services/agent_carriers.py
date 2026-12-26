@@ -274,6 +274,22 @@ async def set_carrier(
     return view
 
 
+def _payer_view(
+    carried_by: uuid.UUID | None, decided: Any, owner: uuid.UUID | None, users: Mapping[uuid.UUID, User]
+) -> dict[str, Any] | None:
+    """Who pays for an agent now and through what; None for a built-in agent nobody carries."""
+    if carried_by is None and owner is None:
+        return None
+    via = "owner" if carried_by is None else ENTITY_AGENT if decided is not None else ENTITY_FLEET
+    user = users.get(carried_by or owner)  # type: ignore[arg-type]
+    return {
+        "via": via,
+        "user_id": str(carried_by or owner),
+        "email": user.email if user is not None else None,
+        "full_name": user.full_name if user is not None else None,
+    }
+
+
 async def describe_carriers(
     db: AsyncSession, *, kind: str | None = None, entity_id: uuid.UUID | None = None
 ) -> list[dict[str, Any]]:
@@ -297,15 +313,23 @@ async def describe_carriers(
     else:
         current = {key: row for key, row in current.items() if row is not None}
     names: dict[tuple[str, uuid.UUID], str] = {}
-    for entity_kind in ENTITIES:
-        ids = [key[1] for key in current if key[0] == entity_kind]
-        if ids:
-            model = _model(entity_kind)
-            found = await db.execute(select(model.id, model.name).where(model.id.in_(ids)))
-            names.update({(entity_kind, row.id): row.name for row in found.all()})
+    owners: dict[uuid.UUID, uuid.UUID | None] = {}
+    agent_ids = [key[1] for key in current if key[0] == ENTITY_AGENT]
+    if agent_ids:
+        agents = await db.execute(
+            select(Agent.id, Agent.name, Agent.user_id, Agent.is_builtin).where(Agent.id.in_(agent_ids))
+        )
+        for agent in agents.all():
+            names[ENTITY_AGENT, agent.id] = agent.name
+            owners[agent.id] = accountable_owner(agent)
+    fleet_ids = [key[1] for key in current if key[0] == ENTITY_FLEET]
+    if fleet_ids:
+        fleets = await db.execute(select(Fleet.id, Fleet.name).where(Fleet.id.in_(fleet_ids)))
+        names.update({(ENTITY_FLEET, fleet.id): fleet.name for fleet in fleets.all()})
+    effective = await carriers(db, {agent_id: (agent_id, None) for agent_id in agent_ids})
     user_ids = {row.user_id for row in current.values() if row is not None}
+    user_ids |= {user_id for user_id in (*effective.values(), *owners.values()) if user_id is not None}
     users = {user.id: user for user in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars()}
-    effective = await carriers(db, {key[1]: (key[1], None) for key in current if key[0] == ENTITY_AGENT})
     answer = []
     # An agent or a fleet deleted since keeps its rows for its past usage, and is not listed.
     for key, name in sorted(names.items(), key=lambda item: (item[0][0], item[1].casefold(), str(item[0][1]))):
@@ -329,5 +353,6 @@ async def describe_carriers(
         if key[0] == ENTITY_AGENT:
             carried_by = effective.get(key[1])
             view["carried_by_user_id"] = str(carried_by) if carried_by else None
+            view["payer"] = _payer_view(carried_by, decided, owners.get(key[1]), users)
         answer.append(view)
     return answer
