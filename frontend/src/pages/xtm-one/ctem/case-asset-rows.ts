@@ -115,7 +115,8 @@ export function otherProductsByState(row: CtemCaseAssetRow): CtemCaseAssetOtherP
 
 /** The finding a "Fix not proven" row rests on (#6632), the case product's first, and the other product it is about. */
 export function unprovenFinding(row: CtemCaseAssetRow): { source: CtemCaseAssetSource; product: string | null } | null {
-  if (row.state !== "not_proven") return null;
+  // #6749: a row whose retest and inventory cannot be ordered rests on neither source.
+  if (row.state !== "not_proven" || row.validated?.unsettled_by?.length) return null;
   const held = (sources: readonly CtemCaseAssetSource[]) => sources.find((s) => s.state === "not_proven");
   const own = held(row.sources);
   if (own) return { source: own, product: null };
@@ -126,6 +127,11 @@ export function unprovenFinding(row: CtemCaseAssetRow): { source: CtemCaseAssetS
   return null;
 }
 
+/** The retest a row's state may rest on: one the inventory differs from with no date to order them settles nothing (#6749). */
+function settledRetest(row: CtemCaseAssetRow): CtemCaseAssetRow["validated"] {
+  return row.validated?.unsettled_by?.length ? null : row.validated;
+}
+
 /**
  * The other product that makes an Exposed row exposed (#6477), null when the case product does. The state is the
  * backend's; this follows the order of `row_state` only to name which product it rests on.
@@ -133,7 +139,7 @@ export function unprovenFinding(row: CtemCaseAssetRow): { source: CtemCaseAssetS
 export function exposingProduct(row: CtemCaseAssetRow): CtemCaseAssetOtherProduct | null {
   const other = otherProductsByState(row)[0];
   if (row.state !== "exposed" || other?.state !== "exposed") return null;
-  const retest = row.validated;
+  const retest = settledRetest(row);
   const open = row.sources.some((s) => s.state === "open");
   if (retest?.status === "fixed" && (!open || isBefore(newestSeen(row.sources, "open"), retest.at))) return other;
   if (retest?.status === "below_fixed" || open) return null;
@@ -148,7 +154,8 @@ export function exposingProduct(row: CtemCaseAssetRow): CtemCaseAssetOtherProduc
 /** The version the case product is exposed on: the retest's reading, else the one an open source reports. */
 function exposedVersion(row: CtemCaseAssetRow): string | null {
   if (row.state !== "exposed") return null;
-  if (row.validated?.status === "below_fixed") return row.validated.version;
+  const retest = settledRetest(row);
+  if (retest?.status === "below_fixed") return retest.version;
   return row.sources.find((s) => s.state === "open")?.installed_version ?? null;
 }
 
@@ -227,8 +234,11 @@ export const STATE_REASON = {
   notProvenOtherSilent: "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed",
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
+  undatedBelow: "{source} read {version} on {date}, below the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
+  undatedBelowAnon: "A retest read {version} on {date}, below the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
+  undatedFixed: "{source} read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
+  undatedFixedAnon: "A retest read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
   belowFix: "Runs a version below the fix",
-  belowFixOf: "Runs {versions}, below the fix",
   copyBelowFix: "Also has {copy}, below the fix",
   copyBelowFixIn: "Also has {copy} (in {place}), below the fix",
   copyNoFix: "Also has {copy}, no fix known for its release line",
@@ -241,9 +251,6 @@ export const STATE_REASON = {
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
-  noProductFix: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
-  noLineAndProductFix:
-    "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   notInInventory: "Not in the inventory, and no source reports it",
   silent: "No source has read the device since {date}",
   noSource: "No source reports this product on the device",
@@ -303,7 +310,7 @@ export function stateReason(
   const open = row.sources.find((s) => s.state === "open");
   const fixedAt = row.sources.find((s) => s.state === "fixed");
   const otherOpen = exposingProduct(row);
-  const retest = row.validated;
+  const retest = settledRetest(row);
   const retestBy = retest?.provider ? source(retest.provider) : null;
   switch (row.state) {
     case "accepted":
@@ -317,9 +324,16 @@ export function stateReason(
           : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
-      // The reading below its own fix is named when the device runs other products at theirs (#6757).
-      return row.below_fix?.length ? { key: STATE_REASON.belowFixOf, values: { versions: list(row.below_fix) } } : { key: STATE_REASON.belowFix };
+      return { key: STATE_REASON.belowFix };
     case "not_proven": {
+      const undated = row.validated;
+      if (undated?.unsettled_by?.length) {
+        const by = undated.provider ? source(undated.provider) : null;
+        const facts = { version: undated.version, date: undated.at ? date(undated.at) : "", running: list(undated.unsettled_by) };
+        const below = undated.status === "below_fixed";
+        if (by) return { key: below ? STATE_REASON.undatedBelow : STATE_REASON.undatedFixed, values: { source: by, ...facts } };
+        return { key: below ? STATE_REASON.undatedBelowAnon : STATE_REASON.undatedFixedAnon, values: facts };
+      }
       const held = unprovenFinding(row);
       const by = { source: source(held?.source.provider ?? ""), ...(held?.product ? { product: held.product } : {}) };
       const { returned_at: back, silent_since: silent, not_assessed: replaced } = held?.source ?? {};
@@ -343,13 +357,7 @@ export function stateReason(
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
-      const affected = row.affected_no_fix ?? [];
-      if (lines.length > 0 && affected.length > 0)
-        return { key: STATE_REASON.noLineAndProductFix, values: { count: lines.length, lines: list(lines), versions: list(affected) } };
-      if (lines.length > 0) return { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } };
-      return affected.length > 0
-        ? { key: STATE_REASON.noProductFix, values: { count: affected.length, versions: list(affected) } }
-        : { key: STATE_REASON.fixUnknown };
+      return lines.length > 0 ? { key: STATE_REASON.noLineFix, values: { count: lines.length, lines: list(lines) } } : { key: STATE_REASON.fixUnknown };
     }
     case "no_data":
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
@@ -414,7 +422,7 @@ export interface ClosingCounts {
   below: number;
   /** Exposed rows a source still reports open (on the case product or another one). */
   bySource: number;
-  /** Rows a source stopped listing with no proof of a fix (#6632). */
+  /** Rows with no proof of a fix: a source stopped listing them (#6632), or no date orders a retest and the inventory (#6749). */
   notProven: number;
   fixUnknown: number;
   /** Rows with no data, plus the devices named by an id only. */

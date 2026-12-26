@@ -94,6 +94,11 @@ class Verdict:
     #: Whether the inventory reads every product of the case on the fix, and since when at the latest.
     on_fix: bool = False
     read_at: datetime | None = None
+    #: When its sources last said the case product's finding fixed, none of them holding it open (#6749).
+    source_fixed_at: datetime | None = None
+    #: The Windows builds the inventory reads, and the newest date of its readings (#6749).
+    builds: tuple[str, ...] = ()
+    newest_at: datetime | None = None
     #: The other names the case gives it (#6688).
     aliases: tuple[str, ...] = ()
 
@@ -123,6 +128,8 @@ def member_verdict(
     *seen* maps an asset id to the source and time that saw it last, *live* holds the asset ids
     a live record of the same device keeps (#5625).
     """
+    from app.services.ctem_case_versions import windows_reading
+
     name = str(row.get("name") or "")
     asset_id = str(row.get("asset_id") or "")
     last = (seen or {}).get(asset_id)
@@ -147,15 +154,22 @@ def member_verdict(
         read_at, contact = _aware(row.get("products_read_at")), _aware(row.get("contact_at"))
         if read_at and contact:
             read_at = min(read_at, contact)
-        return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at)
+        # #6749: a source's word on a device silent since says nothing newer either.
+        source_fixed = _aware(row.get("source_fixed_at"))
+        if source_fixed and contact:
+            source_fixed = min(source_fixed, contact)
+        newest = _aware((row.get("version_reading") or {}).get("synced_at"))
+        if newest and contact:
+            newest = min(newest, contact)
+        builds = tuple(b for v in row.get("versions") or () if (b := windows_reading(v)[1]))
+        return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
     # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
-    if row.get("moved_past") and not row.get("affected_no_fix"):
+    if row.get("moved_past"):
         line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id)
-    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it. #6757: never
-    # while a product the gate proved affected has no fix on the case.
-    settled = row.get("settled_by_current") if not (windows_gap(row) or row.get("affected_no_fix")) else None
+    # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it.
+    settled = row.get("settled_by_current") if not windows_gap(row) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
@@ -271,20 +285,40 @@ async def close_hold(
     from app.services import ctem_not_relevant_close as not_relevant
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_close_decision import not_relevant_answer
+    from app.services.ctem_fixed_version import compare_versions, windows_build
+    from app.services.ctem_version_match import validated_versions
 
     found = not_relevant.holds_of(case, rows, now=now)
     if not found:
         return None
     read = await _read_times(db, case, verdicts)
+    # #6749: the version the newest check read on each member. The case's table compares that check with the date of
+    # the inventory's reading itself, so the pass does too: a build with no date never answers it.
+    checked: dict[str, str] = {}
+    for row in validated_versions(getattr(case, "validations", None)):
+        if row["asset"]:
+            checked.setdefault(asset_key(row["asset"]), row["version"])
 
     def fixed_since(bound: datetime) -> bool:
         return all(v.on_fix and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
+
+    def answered(v: Verdict, bound: datetime) -> bool:
+        """Whether *v* is on the fix and read, or reported fixed by its source, since the check of *bound*."""
+        version = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
+        at = read.get(asset_key(v.name)) if version is None else v.read_at
+        # A Windows build above the one checked came after it: a device never goes back to a lower one.
+        build = windows_build(version)
+        higher = build is not None and bool(v.builds) and all(compare_versions(b, build) == 1 for b in v.builds)
+        return v.on_fix and (
+            _newer(at, bound) or _newer(v.source_fixed_at, bound) or (higher and _newer(v.newest_at, bound))
+        )
 
     affected = (not_relevant.scoping_of(rows) or {}).get("verdict") == loop.SCOPING_AFFECTED
     left: list[tuple[str, datetime]] = []
     for hold in found:
         if hold.fact == not_relevant.CHECK_FACT:
-            if not fixed_since(max(hold.since, hold.proven_at or hold.since)):
+            since = max(hold.since, hold.proven_at or hold.since)
+            if not all(answered(v, since) for v in verdicts):
                 left.append((HELD_CHECK, hold.since))
         elif affected:
             if not fixed_since(hold.since):
@@ -473,7 +507,7 @@ def fold_sightings(
 
 async def _open_at_source(
     db: AsyncSession, organization_id: Any, signals: list[Any], products: Any = (), named: SignalNames | None = None
-) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]]]:
+) -> tuple[dict[str, str], dict[str, tuple[str, datetime | None]], dict[str, datetime]]:
     """#6302: per asset key, the source whose finding behind a case signal is still open there.
 
     The finding a signal came from (``source_provider``, ``source_external_id``) is read in the exposure
@@ -481,9 +515,11 @@ async def _open_at_source(
 
     #6688: one on a replaced EDR record says what the current record makes of it, the rule of the case's table
     (``exposure_replaced_records``). The second answer is the assets whose every finding it settles, with the source
-    and the date of its evidence.
+    and the date of its evidence. The third (#6749) is when a source last said the case product's finding fixed, on
+    the assets no source holds one open on: the date the case's table reads (``_proof_at``).
     """
     from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem_case_asset_table import is_case_product
     from app.services.ctem_case_assets import asset_key
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
@@ -495,25 +531,38 @@ async def _open_at_source(
         if provider and external:
             by_pair.setdefault((provider, external), []).append(signal)
     if not by_pair or organization_id is None:
-        return {}, {}
+        return {}, {}, {}
     found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
     rows = list(found.scalars().all())
     out: dict[str, str] = {}
     settled: dict[str, tuple[str, datetime | None]] = {}
     unsettled: set[str] = set()
+    fixed: dict[str, datetime] = {}
+    labels = [product for product, _fix in products]
     for row, now in zip(rows, await current_findings(db, organization_id, rows, products), strict=True):
         provider = str(row.source_provider or "")
+        named_as = {k: getattr(row, k, None) for k in ("software_vendor", "software_product", "installed_version")}
+        closed_at = None
+        if not now.open and is_case_product(named_as, labels):
+            by_rule = now.judgement.at if now.judgement and now.judgement.settled else None
+            closed_at = _aware(by_rule or getattr(now.row, "last_seen_at", None))
         for signal in by_pair.get((provider.lower(), str(row.external_id)), ()):
             for name in map(asset_key, _given(signal, named)):
                 if now.open:
                     out.setdefault(name, provider)
+                if closed_at and (name not in fixed or closed_at > fixed[name]):
+                    fixed[name] = closed_at
                 if now.judgement is None or not now.judgement.settled:
                     unsettled.add(name)
                     continue
                 at = now.judgement.at
                 known = settled.get(name, (provider, at))[1]
                 settled[name] = (provider, min(known, at) if known and at else None)
-    return out, {name: why for name, why in settled.items() if name not in unsettled}
+    return (
+        out,
+        {name: why for name, why in settled.items() if name not in unsettled},
+        {name: at for name, at in fixed.items() if name not in out},
+    )
 
 
 async def _moved_past(
@@ -600,7 +649,7 @@ async def decide_case(
     # #6143: the member's own signal is a sighting and its running version a reading; a stalled
     # inventory sync never makes a device its source reported today look stale.
     rows = fold_sightings(rows, seen, _signal_sightings(signals, named))
-    open_at, settled = await _open_at_source(
+    open_at, settled, source_fixed = await _open_at_source(
         db, getattr(case, "organization_id", None), signals, patch_products(case), named
     )
     rows = fold_open_at_source(rows, open_at)
@@ -610,6 +659,7 @@ async def decide_case(
             **r,
             "settled_by_current": settled.get(key),
             "moved_past": key in moved,
+            "source_fixed_at": source_fixed.get(key),
             "contact_at": contacts.get(str(r.get("asset_id") or "")),
         }
         for r in rows

@@ -163,9 +163,11 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
  */
 function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: CtemCaseAssetRow) => void }) {
   const { t_i18n } = useFormatter();
+  // A retest no date orders is the first fact of its row's reason (#6749), so its provider leads.
+  const undated = row.state === "not_proven" && row.validated?.unsettled_by?.length ? row.validated.provider : null;
   const lead = row.by_check
     ? row.check?.provider
-    : (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
+    : undated || (unprovenFinding(row)?.source ?? sourcesByState((exposingProduct(row) ?? row).sources)[0])?.provider;
   const short = shortReason(row);
   const label = t_i18n(ROW_STATE_LABEL[row.state]);
   return (
@@ -268,7 +270,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           : null;
   if (decision && withoutLine > 0)
     decision = t_i18n(
-      "{count, plural, one {{decision} Once recorded, # device still has no known fix.} other {{decision} Once recorded, # devices still have no known fix.}}",
+      "{count, plural, one {{decision} # other device stays without a known fix.} other {{decision} # other devices stay without a known fix.}}",
       { count: withoutLine, decision },
     );
   return (
