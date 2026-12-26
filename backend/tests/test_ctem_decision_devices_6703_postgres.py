@@ -153,6 +153,11 @@ async def test_the_devices_of_every_decision_add_up(world: Any, first: Any, seco
     both = world.signal("srv-a", "lap-b")
     assert await world.open(both) is None and both.state == "watchlist"
     assert (await _events(world, one), await _events(world, two)) == (1, 1)
+    async with world.sessions() as session:
+        marks = select(CtemCaseEvent.case_id, CtemCaseEvent.to_value).where(CtemCaseEvent.kind == "signal")
+        written = dict((await session.execute(marks)).tuples().all())
+    expected = {_accept: "held_accepted", _decided: "held_closed"}
+    assert written == {one: expected[first], two: expected[second]}
     assert await world.open(world.signal("srv-a", "lap-c")) is not None
 
 
