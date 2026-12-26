@@ -25281,5 +25281,6 @@
   "No port open: {count, plural, one {# port} other {# ports}} scanned over {protocols}": "開いているポートなし: {protocols} で {count, plural, other {# 個のポート}}をスキャン",
   "Port open": "開いているポートあり",
   "Port scans read": "読み取ったポートスキャン",
-  "Waiting for a port scan": "ポートスキャン待ち"
+  "Waiting for a port scan": "ポートスキャン待ち",
+  "Listed, nothing read open yet": "登録のみ、開いているものはまだ読み取られていません"
 }
