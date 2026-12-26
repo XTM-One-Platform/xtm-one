@@ -910,7 +910,7 @@ export default function CtemCaseDetail() {
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
             <CaseEvidenceReadLine c={kase} />
-            <CaseNextCheckLine c={kase} />
+            <CaseNextCheckLine c={kase} wrap />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
         }
@@ -988,7 +988,7 @@ export default function CtemCaseDetail() {
       {assetTable && kase.remediation_kind === "upgrade" && (
         <CaseRunningVersions productLabel={kase.product_label} fixedVersion={kase.fixed_version} versions={kase.running_versions} />
       )}
-      {assetTable && <CaseAssetsCard table={assetTable} headerCount={kase.aggregates_restricted === true ? null : kase.asset_count} />}
+      {assetTable && <CaseAssetsCard table={assetTable} titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null} />}
 
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}

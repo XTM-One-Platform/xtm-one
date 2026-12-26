@@ -1,35 +1,30 @@
 // The one asset table of a case page (#6307, #6338): one row per asset with its one state badge, the
-// finding panel the badge opens, the other products on its one line, the closing line, the switch that adds the
-// settled assets (#6693), the ids-only notice and a line per unread source.
+// finding panel the badge opens, the other products on its one line, the closing line, the "Show assets not
+// affected" switch, the ids-only notice and a line per unread source.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
-import { assetLine, assetRowsView, closingCounts, exposingProduct, lastDateLabel, noDataShort, rowProviders, shortReason, stateReason } from "./case-asset-rows";
+import { assetLine, closingCounts, exposingProduct, sourceStateLabel, noDataShort, rowProviders, shortReason, shownAssetRows, stateReason } from "./case-asset-rows";
 
-function draw(table: CtemCaseAssetTable, url = "/", headerCount: number | null = null) {
+function draw(table: CtemCaseAssetTable) {
   return renderWithProviders(
-    <MemoryRouter initialEntries={[url]}>
-      <CaseAssetsCard table={table} headerCount={headerCount} />
+    <MemoryRouter>
+      <CaseAssetsCard table={table} />
     </MemoryRouter>,
   );
 }
-
-/** The table as it opens: switch off, no search, no filter. */
-const ASK = { showSettled: false, search: "", states: [], providers: [] };
-
-/** Every row, the settled ones included. */
-const EVERY_ROW = "/?at_apart=1";
 
 const DEFENDER = "microsoft_defender_tvm";
 
 function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCaseAssetRow> = {}): CtemCaseAssetRow {
   const source = state === "exposed" ? "open" : "fixed";
   return {
+    key: name,
     name,
     asset_id: `id-${name}`,
     in_inventory: true,
@@ -120,17 +115,16 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
         row("dexpc", "accepted"),
         row("db-01", "not_affected", { running_versions: [] }),
       ]),
-      EVERY_ROW,
     );
     const badges = screen.getAllByTestId("ctem-case-asset-state");
-    expect(badges.map((b) => b.getAttribute("data-state"))).toEqual(["exposed", "fix_unknown", "no_data", "accepted", "fixed", "not_affected"]);
+    // Fixed stays in the default view; only Not affected waits behind the switch.
+    expect(badges.map((b) => b.getAttribute("data-state"))).toEqual(["exposed", "fix_unknown", "no_data", "accepted", "fixed"]);
     expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Exposed (asset state)",
       "Fix unknown (asset state)",
       "No data (asset state): Not in inventory (no data reason)",
       "Accepted (asset state)",
       "Fixed (asset state)",
-      "Not affected (asset state)",
     ]);
     expect(screen.queryByText(/Not read/)).toBeNull();
   });
@@ -190,7 +184,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       values: { ...by, product: "Safari" },
     });
 
-    draw(table([mac, row("ok-01", "fixed")]), EVERY_ROW);
+    draw(table([mac, row("ok-01", "fixed")]));
     expect(screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("aria-label"))).toEqual(["Fix not proven (asset state)", "Fixed (asset state)"]);
     const closing = screen.getByTestId("ctem-case-asset-closing");
     expect(closing.getAttribute("data-closable")).toBe("false");
@@ -203,9 +197,61 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
     expect(within(panel).getByText("Last listed")).toBeTruthy();
     expect(within(panel).queryByText("Last seen")).toBeNull();
-    const fixed = row("mac-01", "fixed").sources[0];
-    expect(lastDateLabel({ ...mac, sources: [fixed], other_products: [safari(held)] }, fixed)).toBe("Last listed");
-    expect(lastDateLabel(row("ok-01", "fixed"), fixed)).toBe("Last seen");
+  });
+
+  it("says the source has not assessed the new record of a device it enrolled again", () => {
+    const old = { ...row("mac-01", "exposed").sources[0], state: "not_proven" as const, not_assessed: true, silent_since: "2026-11-24T15:48:00Z" };
+    const mac = row("mac-01", "not_proven", { sources: [old] });
+    const by = { source: "Microsoft Defender XDR" };
+    // The source may still list the old record: never "No longer listed".
+    expect(sourceStateLabel(old)).toBe("On a replaced record (finding)");
+    expect(sourceStateLabel({ ...old, not_assessed: false })).toBe("No longer listed (finding)");
+    expect(stateReason(mac, provider)).toEqual({ key: "{source} has a new record for this device and has not assessed it yet: not proven fixed", values: by });
+    const other = { product: "Safari", sources: [old], installed_version: null, fixed_version: null, state: "not_proven" as const };
+    expect(stateReason({ ...mac, sources: [], other_products: [other] }, provider)).toEqual({
+      key: "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed",
+      values: { ...by, product: "Safari" },
+    });
+  });
+
+  it("shows a last listing under its own label, only while no last contact is known", () => {
+    draw(table([row("mac-01", "exposed"), row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    const listed = screen.getAllByTestId("ctem-case-asset-last-listed");
+    expect(listed).toHaveLength(1);
+    expect(listed[0].textContent).toContain("Last listed");
+  });
+
+  it("exports the last listing in its own column, never as a contact", async () => {
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    draw(table([row("repo-01", "exposed", { last_seen: null, last_listed: "2026-12-21T10:00:00Z" })]));
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const [head, line] = (await saved[0].text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/).map((l) => l.split(","));
+    expect(line[head.indexOf("Last seen")]).toBe("");
+    expect(line[head.indexOf("Last listed")]).toContain("2026-12-21");
+    create.mockRestore();
+    revoke.mockRestore();
+  });
+
+  it("never says a source reported fixed a finding the device's current record settled", () => {
+    const settled = (settled_by: "version" | "assessment") =>
+      row("mac-01", "fixed", {
+        version_status: null,
+        sources: [{ ...row("mac-01", "exposed").sources[0], state: "fixed", settled_by, last_seen: "2026-12-21T10:00:00Z", proven_at: "2026-12-24T10:00:00Z", fixed_at: null }],
+        state_at: "2026-12-24T10:00:00Z",
+      });
+    expect(stateReason(settled("version"), provider)).toEqual({ key: "Runs a version at or above the fix" });
+    expect(stateReason(settled("assessment"), provider)).toEqual({
+      key: "{source} no longer finds it on this device's current record",
+      values: { source: "Microsoft Defender XDR" },
+    });
+    draw(table([settled("assessment")]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    const panel = screen.getByTestId("ctem-case-asset-drawer");
+    expect(within(panel).queryByText("Fixed at the source")).toBeNull();
+    expect(within(panel).getByText("Last listed").nextSibling?.textContent).toContain("21");
   });
 
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {
@@ -290,7 +336,6 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
         screenshotRow(),
         row("pc-03", "fixed", { other_products: ["A", "B", "C", "D"].map((p) => product(p, "1.0", "1.0", "fixed")) }),
       ]),
-      EVERY_ROW,
     );
     const lines = screen.getAllByTestId("ctem-case-asset-row");
     expect(lines).toHaveLength(3);
@@ -324,6 +369,40 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(closing.textContent).toContain("Closes when 1 device reaches 24.22.1 or later and the sources stop reporting it on 2 devices.");
     expect(closing.textContent).toContain("1 device has no known fix and 2 devices have no data");
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
+  });
+
+  it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
+    const rows = table([row("mac-01", "exposed")]);
+    const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAssetsCard table={rows} titleGap={{ product, named, fixes }} />
+        </MemoryRouter>,
+        locale ? { locale } : undefined,
+      );
+    const english = drawGap(["26.7.3", "27.2.1"]);
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("The title names 26.7.1; the macOS fix recorded on this case is 26.7.3 or 27.2.1.");
+    english.unmount();
+    // Two products on the case: the version the title names is the fix of the other one, so the line names its product.
+    const twoProducts: [string, string][] = [
+      ["en", "The title names 151.0.4; the Google Chrome fix recorded on this case is 150.0.2."],
+      ["fr", "la version corrective enregistrée pour Google Chrome sur ce cas est 150.0.2."],
+      ["es", "la versión corregida de Google Chrome registrada en este caso es 150.0.2."],
+      ["ja", "このケースに登録されているGoogle Chromeの修正バージョンは150.0.2です。"],
+    ];
+    for (const [locale, line] of twoProducts) {
+      const drawn = drawGap(["150.0.2"], locale, "151.0.4", "Google Chrome");
+      expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent(line);
+      drawn.unmount();
+    }
+    const french = drawGap(["26.7.3", "27.2.1"], "fr");
+    expect(screen.getByTestId("ctem-case-title-version-gap")).toHaveTextContent("26.7.3 ou 27.2.1");
+    french.unmount();
+    const none = drawGap([]);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
+    none.unmount();
+    draw(rows);
+    expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
   });
 
   it("places the label colon from the catalog, with a no-break space in French", () => {
@@ -388,130 +467,28 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getAllByTestId("ctem-case-asset-state").every((b) => b.getAttribute("data-state") === "exposed")).toBe(true);
   });
 
-  describe("opens on the assets still to act on (#6693)", () => {
-    const SWITCH = "ctem-case-asset-table-show-settled";
-    const names = () => screen.queryAllByTestId("ctem-case-asset-row").map((r) => r.querySelector("td")?.textContent);
-    const mixed = () =>
-      table([row("open-01", "exposed"), row("open-02", "exposed"), row("open-03", "exposed"), row("ok-01", "fixed"), row("ok-02", "fixed"), row("ok-03", "fixed")]);
-
-    it("shows the exposed rows, and the fixed ones behind the switch with their number", () => {
-      draw(mixed());
-      expect(names()).toEqual(["open-01", "open-02", "open-03"]);
-      expect(screen.getByRole("switch", { name: "Show settled (3)" })).toBeTruthy();
-      const closing = screen.getByTestId("ctem-case-asset-closing").textContent;
-      fireEvent.click(screen.getByTestId(SWITCH));
-      expect(names()).toHaveLength(6);
-      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(closing);
-    });
-
-    it("opens every row from the link the former switch wrote", () => {
-      draw(mixed(), "/?at_apart=1");
-      expect(names()).toHaveLength(6);
-      expect(screen.getByTestId(SWITCH).getAttribute("aria-checked")).toBe("true");
-    });
-
-    it("keeps every state that still needs work in view, a state it does not know included", () => {
-      const open = ["exposed", "not_proven", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
-      const settled = ["accepted", "fixed", "not_exposed", "not_affected"] as const;
-      const view = assetRowsView(table([...open, ...settled].map((s) => row(s, s))), ASK);
-      expect(view.rows.map((r) => r.state)).toEqual([...open]);
-      expect(view.settled).toBe(4);
-    });
-
-    it.each(["fixed", "accepted", "not_exposed", "not_affected"] as const)("shows every row and no switch when all are %s", (state) => {
-      draw(table([row("a", state), row("b", state)]));
-      expect(names()).toHaveLength(2);
-      expect(screen.queryByTestId(SWITCH)).toBeNull();
-    });
-
-    it("draws no switch when nothing is settled", () => {
-      draw(table([row("a", "exposed"), row("b", "mitigated")]));
-      expect(names()).toHaveLength(2);
-      expect(screen.queryByTestId(SWITCH)).toBeNull();
-    });
-
-    it("reaches the fixed rows from the State filter, the switch off", () => {
-      draw(mixed(), "/?at_f_state=fixed");
-      expect(names()).toEqual(["ok-01", "ok-02", "ok-03"]);
-      expect((screen.getByTestId(SWITCH) as HTMLButtonElement).disabled).toBe(true);
-      expect(screen.getByLabelText("Why this switch is on")).toBeTruthy();
-    });
-
-    it("finds a settled asset by its name", async () => {
-      draw(mixed());
-      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ok-02" } });
-      await waitFor(() => expect(names()).toEqual(["ok-02"]));
-    });
-
-    it("filters the shown rows by source, and reaches the settled ones when only they have it", () => {
-      const intune = [{ provider: "intune", state: "fixed" as const, last_seen: null, finding_id: null, product: "Node.js" }];
-      const t = table([row("open-01", "exposed"), row("ok-01", "fixed"), row("ok-02", "fixed", { sources: intune })]);
-      expect(assetRowsView(t, { ...ASK, providers: [DEFENDER] }).rows.map((r) => r.name)).toEqual(["open-01"]);
-      expect(assetRowsView(t, { ...ASK, providers: ["intune"] })).toMatchObject({ rows: t.rows, everyRow: true });
-    });
-
-    it("counts the settled rows past the server's cap, and totals every asset", () => {
-      const t = table([row("open-01", "exposed"), row("ok-01", "fixed")], { total: 9, more: 7, state_counts: { exposed: 1, fixed: 6, accepted: 2 } });
-      draw(t);
-      expect(screen.getByRole("switch", { name: "Show settled (8)" })).toBeTruthy();
-      expect(screen.getByTestId("data-table-total").textContent).toMatch(/1.*9/);
-      expect(screen.getByLabelText("Assets not listed")).toBeTruthy();
-    });
-
-    it.each([
-      ["unlocked", "/", () => screen.getByText("Show settled (1.2K)")],
-      ["locked", "/?at_f_state=fixed", () => screen.getByLabelText("Why this switch is on")],
-    ])("draws a count of 1,000 or more compact, the exact one in the tooltip, %s (UX r1 B1 on #6702)", async (_, url, trigger) => {
-      draw(table([row("open-01", "exposed"), row("ok-01", "fixed")], { total: 1243, more: 1241, state_counts: { exposed: 1, fixed: 1242 } }), url);
-      expect(screen.getByRole("switch", { name: "Show settled (1.2K)" })).toBeTruthy();
-      fireEvent.focus(trigger());
-      expect((await screen.findAllByText("Exact number: 1,242")).length).toBeGreaterThan(0);
-    });
+  it("keeps assets not affected behind the switch", () => {
+    const t = table([row("web-01", "exposed"), row("db-01", "not_affected", { affected: false, apart_reason: "product_not_seen" })]);
+    expect(shownAssetRows(t, false).map((r) => r.name)).toEqual(["web-01"]);
+    draw(t);
+    expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("ctem-case-asset-table-show-not-affected"));
+    expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(2);
   });
 
-  describe("says why the table lists more assets than the header (#6693)", () => {
-    const added = (extra: Partial<CtemCaseAssetTable>, headerCount: number | null = 5) => {
-      const { unmount } = draw(
-        table([row("a", "exposed")], { member_count: 5, joined_count: 0, finding_only_count: 0, validation_only_count: 0, ...extra }),
-        "/",
-        headerCount,
-      );
-      const text = screen.queryByTestId("ctem-case-asset-table-added")?.textContent ?? null;
-      unmount();
-      return text;
-    };
+  it("shows Fixed and Accepted rows in the default view, which the backend marks not affected", () => {
+    const t = table([row("web-01", "exposed"), row("lap-01", "fixed"), row("lap-02", "accepted"), row("db-01", "not_affected")]);
+    expect(t.rows.filter((r) => !r.affected).map((r) => r.name)).toEqual(["lap-01", "lap-02", "db-01"]);
+    expect(shownAssetRows(t, false).map((r) => r.name)).toEqual(["web-01", "lap-01", "lap-02"]);
+    draw(t);
+    const states = screen.getAllByTestId("ctem-case-asset-state").map((b) => b.getAttribute("data-state"));
+    expect(states).toEqual(["exposed", "accepted", "fixed"]);
+  });
 
-    it("names each reason with its count", () => {
-      expect(added({ finding_only_count: 1 })).toBe("The issues of the case name 5 assets; the table also lists 1 asset named only by a finding.");
-      expect(added({ joined_count: 2 })).toContain("2 assets the inventory shows below the fixed version");
-      expect(added({ validation_only_count: 1 })).toContain("1 asset named only by a validation");
-      expect(added({ finding_only_count: 1, joined_count: 2, validation_only_count: 3 })).toMatch(
-        /1 asset named only by a finding, 2 assets .*, and 3 assets named only by a validation\.$/,
-      );
-    });
-
-    it("draws its numbers compact from 1,000, the exact ones in its tooltip (UX r1 B1 on #6702)", async () => {
-      const large = { member_count: 1240, joined_count: 1248, finding_only_count: 12000 };
-      expect(added(large, 1240)).toBe(
-        "The issues of the case name 1.2K assets; the table also lists 12K assets named only by a finding and 1.2K assets the inventory shows below the fixed version.",
-      );
-      draw(table([row("a", "exposed")], large), "/", 1240);
-      fireEvent.focus(screen.getByLabelText("Exact numbers"));
-      expect((await screen.findAllByText(/name 1,240 assets; .* 12,000 assets .* 1,248 assets/)).length).toBeGreaterThan(0);
-    });
-
-    it("has no exact numbers to give under 1,000", () => {
-      draw(table([row("a", "exposed")], { member_count: 5, joined_count: 999 }), "/", 5);
-      expect(screen.getByTestId("ctem-case-asset-table-added").textContent).toContain("999 assets");
-      expect(screen.queryByLabelText("Exact numbers")).toBeNull();
-    });
-
-    it("says nothing on equal counts, or when the header shows another number or none", () => {
-      expect(added({})).toBeNull();
-      expect(added({ finding_only_count: 1 }, 4)).toBeNull();
-      expect(added({ finding_only_count: 1 }, null)).toBeNull();
-      expect(added({ finding_only_count: 1, member_count: undefined })).toBeNull();
-    });
+  it("draws no not-affected switch when only Fixed rows are settled", () => {
+    draw(table([row("lap-01", "fixed"), row("lap-02", "fixed")]));
+    expect(screen.getAllByTestId("ctem-case-asset-row")).toHaveLength(2);
+    expect(screen.queryByTestId("ctem-case-asset-table-show-not-affected")).toBeNull();
   });
 
   it("says when signals name devices by id only and when a source was not read", () => {

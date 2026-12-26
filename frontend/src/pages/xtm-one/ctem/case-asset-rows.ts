@@ -2,8 +2,8 @@
 
 /**
  * The pure half of the case page's asset card (#6307, #6338): the row states as the page names them, the per-source
- * state words, why a row is in its state, what closes the case, the rows the table opens on (the devices still to act
- * on, #6693) and why it can list more devices than the header counts.
+ * state words, why a row is in its state, what closes the case, and the rows shown with or without the assets no
+ * affected product runs on.
  *
  * The row state itself is the backend's (`ctem_case_asset_table.row_state`, one rule): the page never re-derives it,
  * it only names it and explains it from the same row's data, in the catalog's words (never the backend's sentence).
@@ -62,12 +62,20 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
 };
 
 /** The per-source states as the tooltip and the drawer name them. @i18n-keys */
-export const SOURCE_STATE_LABEL = {
+const SOURCE_STATE_LABEL = {
   open: "Open (finding)",
   not_proven: "No longer listed (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
+
+/** A finding its source may still list, on a record the source replaced (#6688). @i18n-key */
+const REPLACED_RECORD_LABEL = "On a replaced record (finding)";
+
+/** The label of a source's finding state, the two readings of "not proven" told apart. */
+export function sourceStateLabel(source: Pick<CtemCaseAssetSource, "state" | "not_assessed">) {
+  return source.state === "not_proven" && source.not_assessed ? REPLACED_RECORD_LABEL : SOURCE_STATE_LABEL[source.state];
+}
 
 export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", unread: "neutral", fixed: "green" };
 
@@ -86,9 +94,9 @@ export function sourcesByState(sources: readonly CtemCaseAssetSource[]): CtemCas
   return [...sources].sort((a, b) => SOURCE_STATE_RANK[a.state] - SOURCE_STATE_RANK[b.state]);
 }
 
-/** The latest `last_seen` of the sources in *state*, null when none is dated. */
+/** The latest word of the sources in *state*, null when none is dated: the evidence of a finding our rule settled (#6688), else the last listing. */
 function newestSeen(sources: readonly CtemCaseAssetSource[], state: CtemCaseAssetSourceState): string | null {
-  const dates = sources.filter((s) => s.state === state && s.last_seen).map((s) => s.last_seen as string);
+  const dates = sources.filter((s) => s.state === state).flatMap((s) => s.proven_at ?? s.last_seen ?? []);
   return dates.length > 0 ? dates.reduce((a, b) => (a > b ? a : b)) : null;
 }
 
@@ -101,18 +109,6 @@ function isBefore(a: string | null | undefined, b: string | null | undefined): b
 export function otherProductsByState(row: CtemCaseAssetRow): CtemCaseAssetOtherProduct[] {
   const rank = (o: CtemCaseAssetOtherProduct) => SOURCE_STATE_RANK[OTHER_PRODUCT_SOURCE_STATE[o.state]];
   return [...(row.other_products ?? [])].sort((a, b) => rank(a) - rank(b));
-}
-
-/** What a finding's last date is called. @i18n-keys */
-const LAST_DATE_LABEL = { listed: "Last listed", seen: "Last seen" } as const;
-
-/**
- * The label of a finding's last date (#6632). Once its source stopped listing a finding of the device with no proof of
- * a fix, that date is only when the source last listed it, never when the device was last seen.
- */
-export function lastDateLabel(row: CtemCaseAssetRow, source: CtemCaseAssetSource): string {
-  const all = [...row.sources, ...(row.other_products ?? []).flatMap((o) => o.sources)];
-  return all.some((s) => s.provider === source.provider && s.state === "not_proven") ? LAST_DATE_LABEL.listed : LAST_DATE_LABEL.seen;
 }
 
 /** The finding a "Fix not proven" row rests on (#6632), the case product's first, and the other product it is about. */
@@ -224,6 +220,8 @@ export const STATE_REASON = {
   notProvenSilent: "{source} no longer lists it and the device has been silent since {date}: not proven fixed",
   notProvenBack: "{source} no longer lists it, but has not assessed the device since it came back on {date}: not proven fixed",
   notProven: "{source} no longer lists it, but the device sent no newer data: not proven fixed",
+  notAssessed: "{source} has a new record for this device and has not assessed it yet: not proven fixed",
+  notAssessedOther: "{source} has a new record for this device and has not assessed {product} on it yet: not proven fixed",
   notProvenOtherSilent: "{source} no longer lists {product} and the device has been silent since {date}: not proven fixed",
   notProvenOtherBack: "{source} no longer lists {product}, but has not assessed the device since it came back on {date}: not proven fixed",
   notProvenOther: "{source} no longer lists {product}, but the device sent no newer data: not proven fixed",
@@ -232,6 +230,7 @@ export const STATE_REASON = {
   retestFixedAnon: "A retest read {version}, at or above the fix",
   atFix: "Runs a version at or above the fix",
   sourceFixed: "{source} reports it fixed",
+  currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
   notInInventory: "Not in the inventory, and no source reports it",
@@ -299,7 +298,8 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
     case "not_proven": {
       const held = unprovenFinding(row);
       const by = { source: source(held?.source.provider ?? ""), ...(held?.product ? { product: held.product } : {}) };
-      const { returned_at: back, silent_since: silent } = held?.source ?? {};
+      const { returned_at: back, silent_since: silent, not_assessed: replaced } = held?.source ?? {};
+      if (replaced) return { key: held?.product ? STATE_REASON.notAssessedOther : STATE_REASON.notAssessed, values: by };
       if (back) return { key: held?.product ? STATE_REASON.notProvenOtherBack : STATE_REASON.notProvenBack, values: { ...by, date: date(back) } };
       if (silent) return { key: held?.product ? STATE_REASON.notProvenOtherSilent : STATE_REASON.notProvenSilent, values: { ...by, date: date(silent) } };
       return { key: held?.product ? STATE_REASON.notProvenOther : STATE_REASON.notProven, values: by };
@@ -309,8 +309,9 @@ export function stateReason(row: CtemCaseAssetRow, source: (provider: string) =>
         return retestBy
           ? { key: STATE_REASON.retestFixed, values: { source: retestBy, version: retest.version } }
           : { key: STATE_REASON.retestFixedAnon, values: { version: retest.version } };
-      if (row.version_status === "fixed") return { key: STATE_REASON.atFix };
-      if (fixedAt) return { key: STATE_REASON.sourceFixed, values: { source: source(fixedAt.provider) } };
+      if (row.version_status === "fixed" || fixedAt?.settled_by === "version") return { key: STATE_REASON.atFix };
+      // Our rule settled it from the device's current record: the source never reported it fixed (#6688).
+      if (fixedAt) return { key: fixedAt.settled_by ? STATE_REASON.currentClean : STATE_REASON.sourceFixed, values: { source: source(fixedAt.provider) } };
       return { key: STATE_REASON.atFix };
     case "not_affected":
       return { key: STATE_REASON.notAffected };
@@ -411,60 +412,9 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
 }
 
 /**
- * The states that ask nothing more of anyone, the backend's `SETTLED_STATES`: the only ones the table opens without.
- * Everything else is left to act on, so a state added later is in view until it is listed here (#6693).
+ * The rows shown: every row but the Not affected ones, which the switch adds. Visibility follows the row's state,
+ * never `affected`: the backend sets `affected` false on Fixed and Accepted rows too, and those stay in view.
  */
-const SETTLED_ROW_STATES: ReadonlySet<CtemCaseAssetRowState> = new Set<CtemCaseAssetRowState>(["accepted", "fixed", "not_exposed", "not_affected"]);
-
-/** What the reader asked of the table: its switch, its search and its filters, read from the URL. */
-export interface AssetRowsAsk {
-  showSettled: boolean;
-  search: string;
-  states: readonly string[];
-  providers: readonly string[];
-}
-
-export interface AssetRowsView {
-  /** The rows the table receives, before its own search and filters. */
-  rows: CtemCaseAssetRow[];
-  /** The settled devices the switch covers, the ones past the server's cap included; 0 when there is nothing to switch. */
-  settled: number;
-  /** The search or a filter reads every row whatever the switch says. */
-  everyRow: boolean;
-}
-
-/**
- * The rows of the asset table (#6693): the devices still to act on, the settled ones behind the switch. Every row is
- * given when none is left to act on (never an empty table), when a State filter or a search is on (both reach every
- * device), and when the Source filter names a source only settled devices have. Visibility follows the row's state,
- * never `affected`.
- */
-export function assetRowsView(table: CtemCaseAssetTable, ask: AssetRowsAsk): AssetRowsView {
-  const toActOn = table.rows.filter((r) => !SETTLED_ROW_STATES.has(r.state));
-  const listed = table.rows.length - toActOn.length;
-  if (listed === 0 || toActOn.length === 0) return { rows: table.rows, settled: 0, everyRow: false };
-  // Counted by the server over every row, the ones past its cap included.
-  const counted = [...SETTLED_ROW_STATES].reduce((sum, state) => sum + (table.state_counts?.[state] ?? 0), 0);
-  const settledSourceOnly = ask.providers.length > 0 && !toActOn.some((r) => rowProviders(r).some((p) => ask.providers.includes(p)));
-  const everyRow = ask.search.trim() !== "" || ask.states.length > 0 || settledSourceOnly;
-  return { rows: everyRow || ask.showSettled ? table.rows : toActOn, settled: Math.max(listed, counted), everyRow };
-}
-
-/** The devices the table lists beyond the ones the case counts, per reason (#6596); `shown` is the count as drawn. @i18n-keys */
-const ADDED_ASSETS = {
-  finding_only_count: "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}",
-  joined_count: "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}",
-  validation_only_count: "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}",
-} as const;
-
-/**
- * Why the table lists more devices than the header counts (#6693), as catalog keys with their counts. Empty when it
- * lists no more, and when the header's own number is not `member_count`: the sentence would explain another number.
- */
-export function addedAssets(table: CtemCaseAssetTable, headerCount: number | null | undefined): { key: string; count: number }[] {
-  if (!headerCount || table.member_count !== headerCount) return [];
-  return (Object.keys(ADDED_ASSETS) as (keyof typeof ADDED_ASSETS)[]).flatMap((reason) => {
-    const count = table[reason] ?? 0;
-    return count > 0 ? [{ key: ADDED_ASSETS[reason], count }] : [];
-  });
+export function shownAssetRows(table: CtemCaseAssetTable, showNotAffected: boolean): CtemCaseAssetRow[] {
+  return showNotAffected ? table.rows : table.rows.filter((r) => r.state !== "not_affected");
 }
