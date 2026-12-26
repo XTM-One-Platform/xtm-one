@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -282,13 +282,16 @@ async def acceptances_of(db: AsyncSession, signal: Any, fix: Any, *, vertical: s
     return out
 
 
-async def accepted_names(db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime) -> list[str]:
+async def accepted_names(
+    db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime, assets: Mapping[str, str] | None = None
+) -> list[str]:
     """The *names* an open case lists that are devices already accepted for its flaw, with those the keys name (#6703).
 
     The promise of #5935 on a case that a signal naming an accepted device and a new one opened: the accepted device
     is not asked about again. An acceptance that did not weigh a fact the signals of *case* bring covers none of
     them, but for a per-device one, which holds its device whatever the fact. The inventory folds the names; when it
-    cannot be read they are compared as written.
+    cannot be read they are compared as written. *assets* are the names the case already settled on one asset: the
+    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
@@ -314,7 +317,8 @@ async def accepted_names(db: AsyncSession, case: Any, names: Iterable[str], *, n
     ]
     covered += [Devices((device,)) for device in alone]
     listed = {fold: name for name in names if (fold := loop._fold(name))}
-    found = await devices_covered(db, case.organization_id, Devices(tuple(listed)), [covered])
+    pinned = {fold: asset_id for name, asset_id in (assets or {}).items() if (fold := loop._fold(name))}
+    found = await devices_covered(db, case.organization_id, Devices(tuple(listed)), [covered], pinned=pinned)
     if found is None:
         return [*alone, *(name for m in covered for name in m.names)]
     return [*alone, *(listed[fold] for fold, by in found.items() if by)]

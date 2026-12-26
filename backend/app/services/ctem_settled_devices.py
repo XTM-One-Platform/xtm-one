@@ -192,12 +192,18 @@ async def devices_outside(
 
 
 async def devices_covered(
-    db: AsyncSession, organization_id: uuid.UUID, devices: Devices, groups: Sequence[Sequence[Devices]]
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    devices: Devices,
+    groups: Sequence[Sequence[Devices]],
+    *,
+    pinned: Mapping[str, str] | None = None,
 ) -> dict[str, tuple[int, ...]] | None:
     """Per name of *devices*, the *groups* of members that hold it, as :func:`devices_outside` compares (#6703).
 
     The first group that holds the name, or the groups that together hold every asset a shared name may be; empty
-    when none does. ``None`` when the inventory cannot be read.
+    when none does. ``None`` when the inventory cannot be read. *pinned* maps a name of *devices* to the asset its
+    case already settled it on (#6688): that name is never looked up for them, only for the members.
     """
     named = [m for group in groups for m in group if m.names]
     if not devices.names or not named:
@@ -206,6 +212,7 @@ async def devices_covered(
     candidates = await _candidates(db, organization_id, list(dict.fromkeys(every)))
     if candidates is None:
         return None
+    own = {**candidates, **{name: (asset_id,) for name, asset_id in (pinned or {}).items()}}
     holder: dict[Identity, int] = {}
     for index, group in enumerate(groups):
         for member in group:
@@ -223,7 +230,7 @@ async def devices_covered(
 
     return {
         name: next((by for one in identity if (by := holders(one))), ())
-        for name, identity in _identities(devices, candidates).items()
+        for name, identity in _identities(devices, own).items()
     }
 
 
