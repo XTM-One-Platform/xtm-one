@@ -881,6 +881,20 @@ def _sqlstate(exc: BaseException) -> str | None:
     return None
 
 
+def is_transient_db_error(exc: BaseException) -> bool:
+    """Whether a rolled back database write may succeed when simply sent again."""
+    from sqlalchemy.exc import DBAPIError
+
+    from app.core.db_availability import is_transient_connect_error
+
+    return (
+        isinstance(exc, TimeoutError | ConnectionError)
+        or (_sqlstate(exc) or "")[:2] in _TRANSIENT_SQLSTATE_CLASSES
+        or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
+        or is_transient_connect_error(exc)
+    )
+
+
 def _document_write_failure(exc: BaseException, stage: str, new_length: int | None) -> str:
     """The ``update_knowledge_document`` answer for an unexpected exception.
 
@@ -889,20 +903,13 @@ def _document_write_failure(exc: BaseException, stage: str, new_length: int | No
     *stage* it happened at, and whether the same call can succeed again - an
     agent must be able to tell a retry from a change of input from a stop.
     """
-    from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+    from sqlalchemy.exc import DataError, IntegrityError
     from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
-
-    from app.core.db_availability import is_transient_connect_error
 
     kind = type(exc).__name__
     sqlstate = _sqlstate(exc) or ""
     unchanged = "Nothing was changed."
-    if (
-        isinstance(exc, TimeoutError | ConnectionError)
-        or sqlstate[:2] in _TRANSIENT_SQLSTATE_CLASSES
-        or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
-        or is_transient_connect_error(exc)
-    ):
+    if is_transient_db_error(exc):
         return (
             f"Error: the database was briefly unavailable while {stage} "
             f"({kind}{', SQLSTATE ' + sqlstate if sqlstate else ''}). {unchanged} "

@@ -88,7 +88,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
@@ -97,7 +97,7 @@ from app.core.utils import format_exception_message
 from app.llm.cut_answers import chat_retrying_a_cut
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Awaitable, Callable, Coroutine, Iterable
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -132,6 +132,9 @@ _MAX_TRANSIENT_ATTEMPTS = 3
 # for attempts 1 and 2. A third delay would read as policy the code does
 # not implement.
 _RETRY_DELAY_SECONDS = (30, 120)
+# How many times one short transaction of the pass runs when PostgreSQL ends it
+# over a deadlock, before the pass is queued again (`_in_one_transaction`).
+_DEADLOCK_ATTEMPTS = 6
 
 _SYSTEM_PROMPT = (
     "You summarise one document from a collection an analyst is working "
@@ -306,8 +309,8 @@ async def _promote_the_fully_derived(document_id: uuid.UUID) -> None:
     only ``set_summary`` / ``set_priority`` promote an item, so one ingested
     with its summary and its score stayed ``pending`` for good and its workset
     never settled. Promoted here, by the job that has just embedded its
-    document, so ``ready`` still means searchable too. Rows are locked
-    workset-then-item, in one order, like every other write of the pass.
+    document, so ``ready`` still means searchable too. Rows are locked in the
+    one order of every write of the pass (:func:`_lock_worksets`).
 
     A blank summary stored before ingest trimmed them is cleared here with its
     provenance, whether or not the item has its score, so no row the pass
@@ -315,11 +318,10 @@ async def _promote_the_fully_derived(document_id: uuid.UUID) -> None:
     """
     from datetime import UTC, datetime
 
-    from app.core.database import async_session
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
     from app.services.workset import _clear_summary, _has_summary, _mark_ready
 
-    async with async_session() as db:
+    async def _promote(db: AsyncSession) -> None:
         rows = (
             await db.execute(
                 select(WorksetItem.workset_id, WorksetItem.id)
@@ -334,9 +336,9 @@ async def _promote_the_fully_derived(document_id: uuid.UUID) -> None:
         ).all()
         if not rows:
             return
-        # Document first, then workset, then item: the order every writer of
-        # a document and its items takes. Held to the commit, so the
-        # promotion is atomic with the document still being searchable.
+        # Held to the commit, so the promotion is atomic with the document
+        # still being searchable.
+        await _lock_worksets(db, [row[0] for row in rows])
         document = await _document_now(db, document_id)
         searchable = document is not None and document.status == "ready"
         promoted: list[tuple[Workset, WorksetItem]] = []
@@ -370,6 +372,8 @@ async def _promote_the_fully_derived(document_id: uuid.UUID) -> None:
                 promoted.append((workset, item))
         await db.commit()
         await _cluster_settled_worksets(db, promoted)
+
+    await _in_one_transaction(_promote)
 
 
 @dataclass
@@ -501,7 +505,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
     """
     from app.core.database import async_session
     from app.models.knowledge_base import KnowledgeDocument
-    from app.services.workset import fail_item
+    from app.services.workset import is_lock_conflict
 
     try:
         parsed_id = document_id if isinstance(document_id, uuid.UUID) else uuid.UUID(str(document_id))
@@ -537,52 +541,12 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
             targets = _targets_of(pending)
 
             content = await db.scalar(select(KnowledgeDocument.content).where(KnowledgeDocument.id == parsed_id))
-            if not content:
-                # Read again under the document's lock, taken first like every
-                # write behind it, before anything is failed on it: a
-                # document deleted or re-embedded since the read is not.
-                document = await _document_now(db, parsed_id)
-                if document is None:
-                    await db.rollback()
-                    await _settle_items_without_a_document([target.item_id for target in targets])
-                    return False
-                if document.status != "ready":
-                    return False
-                content = document.content
-            if not content:
-                # `KnowledgeDocument.content` is nullable and an extraction can
-                # land empty. Nothing will make content appear later, so this is
-                # terminal rather than a retry: leaving the items `pending`
-                # would hang every waiter on rows that can never progress, with
-                # no diagnostic trail.
-                logger.warning(
-                    "Workset auto pass: document %s has no content; failing %d item(s).",
-                    parsed_id,
-                    len(pending),
-                )
-                touched = []
-                for target in _in_lock_order(targets):
-                    pair = await _reload(db, target, lock=True)
-                    if pair is None or pair[1].knowledge_document_id != parsed_id:
-                        # Corrected onto a document of its own meanwhile: left
-                        # to that document's pass, stranded-row check included.
-                        continue
-                    touched.append(pair)
-                    if not _still_needs_the_pass(pair[1]):
-                        continue
-                    await fail_item(
-                        db,
-                        pair[0],
-                        target.item_id,
-                        error=("The document has no extractable content to summarise."),
-                        max_attempts=_TERMINAL_ATTEMPTS,
-                    )
-                await _fail_any_stranded_row(db, touched, set())
-                await db.commit()
-                await _cluster_settled_worksets(db, touched)
-                return False
         # The read session is closed here: nothing below holds a transaction
         # open across a model call.
+        if not content:
+            content = await _content_or_fail(parsed_id, targets)
+        if not content:
+            return False
 
         wrote = False
         processed: list[_Target] = []
@@ -600,6 +564,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
 
         async with async_session() as db:
             touched = []
+            await _lock_worksets(db, [target.workset_id for target in processed])
             for target in _in_lock_order(processed):
                 pair = await _reload(db, target, lock=True)
                 if pair is not None:
@@ -640,9 +605,65 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
                 finished,
                 {} if retry_scheduled else deferred,
                 retry_key,
+                lock_conflict=is_lock_conflict(exc),
             )
         )
         return False
+
+
+async def _content_or_fail(document_id: uuid.UUID, targets: list[_Target]) -> str | None:
+    """The text of a document the pass read as empty, or None once decided.
+
+    Read again under the document's lock before anything is failed on it: a
+    document deleted or re-embedded since the read is not empty.
+    """
+    from app.services.workset import fail_item
+
+    async def _decide(db: AsyncSession) -> tuple[bool, str | None]:
+        await _lock_worksets(db, [target.workset_id for target in targets])
+        document = await _document_now(db, document_id)
+        if document is None:
+            return False, None
+        if document.status != "ready":
+            return True, None
+        if document.content:
+            return True, document.content
+        # `KnowledgeDocument.content` is nullable and an extraction can
+        # land empty. Nothing will make content appear later, so this is
+        # terminal rather than a retry: leaving the items `pending`
+        # would hang every waiter on rows that can never progress, with
+        # no diagnostic trail.
+        logger.warning(
+            "Workset auto pass: document %s has no content; failing %d item(s).",
+            document_id,
+            len(targets),
+        )
+        touched = []
+        for target in _in_lock_order(targets):
+            pair = await _reload(db, target, lock=True)
+            if pair is None or pair[1].knowledge_document_id != document_id:
+                # Corrected onto a document of its own meanwhile: left
+                # to that document's pass, stranded-row check included.
+                continue
+            touched.append(pair)
+            if not _still_needs_the_pass(pair[1]):
+                continue
+            await fail_item(
+                db,
+                pair[0],
+                target.item_id,
+                error=("The document has no extractable content to summarise."),
+                max_attempts=_TERMINAL_ATTEMPTS,
+            )
+        await _fail_any_stranded_row(db, touched, set())
+        await db.commit()
+        await _cluster_settled_worksets(db, touched)
+        return True, None
+
+    exists, content = await _in_one_transaction(_decide)
+    if not exists:
+        await _settle_items_without_a_document([target.item_id for target in targets])
+    return content
 
 
 async def _process_one(
@@ -684,9 +705,8 @@ async def _process_one(
             truncated=len(content) > _MAX_CONTENT_CHARS,
         )
 
-    async with async_session() as db:
-        # The document before the workset and the item: the order every
-        # writer of a document and its items takes.
+    async def _write(db: AsyncSession) -> _Outcome:
+        await _lock_worksets(db, [target.workset_id])
         document = await _document_now(db, document_id)
         pair = await _reload(db, target, lock=True)
         if pair is None or not _still_needs_the_pass(pair[1]):
@@ -716,6 +736,9 @@ async def _process_one(
             # there must find this deferral owed its retry, not an unfinished
             # item whose attempt the rescue would count a second time.
             deferred[target.item_id] = outcome.deferred_attempt
+        return outcome
+
+    outcome = await _in_one_transaction(_write)
     if outcome.budget_wait_until is not None:
         await _schedule_budget_resume_or_fail(target, document_id, outcome.budget_wait_until)
     return outcome
@@ -863,6 +886,7 @@ async def _schedule_or_fail_deferred(
         len(deferred),
     )
     async with async_session() as db:
+        await _lock_worksets(db, [target.workset_id for target in processed if target.item_id in deferred])
         for target in _in_lock_order(processed):
             if target.item_id not in deferred:
                 continue
@@ -905,8 +929,15 @@ async def _rescue_interrupted(
     finished: set[uuid.UUID],
     owed: dict[uuid.UUID, int],
     retry_key: str,
+    *,
+    lock_conflict: bool = False,
 ) -> None:
     """Give the items an interrupted pass left behind a future. Never raises.
+
+    *lock_conflict* is a pass PostgreSQL ended over a lock, past its retries
+    (:func:`_in_one_transaction`). That says nothing about the items, so the
+    pass is queued again with no attempt counted against them; only when it
+    cannot be queued does the rest apply.
 
     *owed* were already deferred - their attempt is committed - but their
     retry, which is only scheduled after the loop, was not confirmed. The
@@ -940,6 +971,13 @@ async def _rescue_interrupted(
         transient=True,
     )
     try:
+        requeued = False
+        if lock_conflict and (owed or not targets or any(t.item_id not in finished for t in targets)):
+            # One job re-derives all of it from the document, so nothing is
+            # written here: writing is what just lost.
+            requeued = await _requeue(document_id, 1, key=retry_key)
+            if requeued and not targets:
+                return
         if not targets:
             # Held to the pass's own gate: nothing is promoted or summarised
             # behind a document that is not searchable.
@@ -958,34 +996,39 @@ async def _rescue_interrupted(
             if not targets:
                 return
         unfinished = [t for t in targets if t.item_id not in finished and t.item_id not in owed]
-        if unfinished or owed:
+
+        async def _record(db: AsyncSession) -> dict[uuid.UUID, int]:
             deferred: dict[uuid.UUID, int] = dict(owed)
-            async with async_session() as db:
-                # Held to the write step's own rule, document first:
-                # an item corrected, re-embedded or updated since the pass read
-                # it is left to the pass its new attempt ends with.
-                document = await _document_now(db, document_id)
-                searchable = document is not None and document.status == "ready"
-                for target in _in_lock_order(unfinished):
-                    pair = await _reload(db, target, lock=True)
-                    if pair is None or not _still_needs_the_pass(pair[1]):
-                        continue
-                    if pair[1].knowledge_document_id is None:
-                        await _settle_without_content(db, pair[0], pair[1])
-                        continue
-                    if pair[1].knowledge_document_id != document_id or not searchable:
-                        continue
-                    recorded = pair[1].attempt_count or 0
-                    if recorded > target.attempt:
-                        # An attempt was recorded since the pass read it - its
-                        # own deferral, even when the pass never saw that
-                        # commit return: owed a retry, not another attempt.
-                        deferred[target.item_id] = recorded
-                        continue
-                    outcome = await _record_verdict(db, pair[0], pair[1], interrupted)
-                    if outcome.deferred_attempt is not None:
-                        deferred[target.item_id] = outcome.deferred_attempt
-                await db.commit()
+            # Held to the write step's own rule: an item corrected,
+            # re-embedded or updated since the pass read it is left to the
+            # pass its new attempt ends with.
+            await _lock_worksets(db, [target.workset_id for target in unfinished])
+            document = await _document_now(db, document_id)
+            searchable = document is not None and document.status == "ready"
+            for target in _in_lock_order(unfinished):
+                pair = await _reload(db, target, lock=True)
+                if pair is None or not _still_needs_the_pass(pair[1]):
+                    continue
+                if pair[1].knowledge_document_id is None:
+                    await _settle_without_content(db, pair[0], pair[1])
+                    continue
+                if pair[1].knowledge_document_id != document_id or not searchable:
+                    continue
+                recorded = pair[1].attempt_count or 0
+                if recorded > target.attempt:
+                    # An attempt was recorded since the pass read it - its
+                    # own deferral, even when the pass never saw that
+                    # commit return: owed a retry, not another attempt.
+                    deferred[target.item_id] = recorded
+                    continue
+                outcome = await _record_verdict(db, pair[0], pair[1], interrupted)
+                if outcome.deferred_attempt is not None:
+                    deferred[target.item_id] = outcome.deferred_attempt
+            await db.commit()
+            return deferred
+
+        if (unfinished or owed) and not requeued:
+            deferred = await _in_one_transaction(_record)
             await _schedule_or_fail_deferred(document_id, targets, deferred, retry_key)
         async with async_session() as db:
             touched = []
@@ -1394,6 +1437,43 @@ _COULD_NOT_QUEUE_ERROR = (
 )
 
 
+async def _in_one_transaction[T](step: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Run *step*, which commits, on a session of its own.
+
+    A deadlock runs it again from the start: PostgreSQL rolled the whole
+    transaction back, so nothing is written twice, and what the pass already
+    paid for (the model's answer) is not paid for again. The one lock order
+    (:func:`_lock_worksets`) rules out a deadlock with an ingest; this is for
+    a writer that does not follow it.
+    """
+    from app.api.v1.helpers import run_with_deadlock_retry
+    from app.core.database import async_session
+
+    async def _attempt() -> T:
+        async with async_session() as db:
+            return await step(db)
+
+    return await run_with_deadlock_retry(_attempt, max_retries=_DEADLOCK_ATTEMPTS, label="the workset auto pass")
+
+
+async def _lock_worksets(db: AsyncSession, workset_ids: Iterable[uuid.UUID]) -> None:
+    """Take the row lock of each of *workset_ids*, in id order, to *db*'s commit.
+
+    The first step of every transaction that then reads a document with
+    :func:`_document_now`: worksets, then the document, then the items. An
+    ingest cannot follow another order - it holds its workset from its first
+    item to its commit and only learns under that lock which documents it
+    evicts or revises (``workset._lock_for_write``) - so the pass follows
+    this one (#6664). One document can sit behind several worksets: all of
+    them first, in one order, so no transaction holds a document or an item
+    while it waits for a workset.
+    """
+    from app.models.workset import Workset
+
+    for workset_id in sorted(set(workset_ids)):
+        await db.get(Workset, workset_id, with_for_update=True, populate_existing=True)
+
+
 async def _document_now(db: AsyncSession, document_id: uuid.UUID | None) -> KnowledgeDocument | None:
     """*document_id* as committed now, under a share lock held to *db*'s commit.
 
@@ -1404,11 +1484,10 @@ async def _document_now(db: AsyncSession, document_id: uuid.UUID | None) -> Know
     ``ready`` and queues nothing), so skipping one could leave an item behind
     it waiting on nothing. Every writer holds the row for a short transaction
     (the processor commits ``processing`` before embedding and locks the row
-    again only for its final write), and the caller takes this lock before
-    the workset and the item, the order a document deletion takes (the
-    ``SET NULL`` of its items follows the row). A deadlock PostgreSQL still
-    detects is an error the pass's rescue turns into a retry. ``None`` when
-    the document is gone.
+    again only for its final write). The caller takes this lock after its
+    worksets (:func:`_lock_worksets`) and before the items: a document
+    deletion takes the document, then its items (the ``SET NULL`` follows the
+    row), and never a workset. ``None`` when the document is gone.
     """
     from app.models.knowledge_base import KnowledgeDocument
 
@@ -1747,54 +1826,53 @@ async def _fail_items_behind_unembeddable(item_ids: list[uuid.UUID]) -> int:
     *item_ids*, so the callers bound it (:data:`_SETTLE_PAGE_ITEMS`). Returns
     how many it failed.
     """
-    from app.core.database import async_session
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
     from app.services.workset import fail_item
 
+    async def _fail(db: AsyncSession) -> int:
+        rows = (
+            await db.execute(
+                select(
+                    WorksetItem.workset_id,
+                    WorksetItem.id,
+                    WorksetItem.knowledge_document_id,
+                ).where(WorksetItem.id.in_(item_ids), WorksetItem.knowledge_document_id.is_not(None))
+            )
+        ).all()
+        await _lock_worksets(db, [row[0] for row in rows])
+        documents = {
+            document_id: await _document_now(db, document_id) for document_id in sorted({row[2] for row in rows})
+        }
+        failed: list[tuple[Workset, WorksetItem]] = []
+        reread: dict[str, Any] = {"with_for_update": True, "populate_existing": True}
+        for workset_id, item_id, document_id in sorted(rows):
+            document = documents.get(document_id)
+            if document is None or document.status != "error" or _embedding_retry_coming(document):
+                continue
+            workset = await db.get(Workset, workset_id, **reread)
+            item = await db.get(WorksetItem, item_id, **reread)
+            if (
+                workset is None
+                or item is None
+                or workset.processing != "auto"
+                or item.status != WORKSET_ITEM_PENDING_STATUS
+                or item.knowledge_document_id != document_id
+            ):
+                continue
+            await fail_item(
+                db,
+                workset,
+                item.id,
+                error=_unembeddable_error(document),
+                max_attempts=_TERMINAL_ATTEMPTS,
+            )
+            failed.append((workset, item))
+        await db.commit()
+        await _cluster_settled_worksets(db, failed)
+        return len(failed)
+
     try:
-        async with async_session() as db:
-            rows = (
-                await db.execute(
-                    select(
-                        WorksetItem.workset_id,
-                        WorksetItem.id,
-                        WorksetItem.knowledge_document_id,
-                    ).where(WorksetItem.id.in_(item_ids))
-                )
-            ).all()
-            # Documents first, in one order, then each workset and item: the
-            # order the documents' own writers take (see `_document_now`).
-            documents = {
-                document_id: await _document_now(db, document_id)
-                for document_id in sorted({row[2] for row in rows if row[2]})
-            }
-            failed: list[tuple[Workset, WorksetItem]] = []
-            reread = {"with_for_update": True, "populate_existing": True}
-            for workset_id, item_id, document_id in sorted(rows):
-                document = documents.get(document_id)
-                if document is None or document.status != "error" or _embedding_retry_coming(document):
-                    continue
-                workset = await db.get(Workset, workset_id, **reread)
-                item = await db.get(WorksetItem, item_id, **reread)
-                if (
-                    workset is None
-                    or item is None
-                    or workset.processing != "auto"
-                    or item.status != WORKSET_ITEM_PENDING_STATUS
-                    or item.knowledge_document_id != document_id
-                ):
-                    continue
-                await fail_item(
-                    db,
-                    workset,
-                    item.id,
-                    error=_unembeddable_error(document),
-                    max_attempts=_TERMINAL_ATTEMPTS,
-                )
-                failed.append((workset, item))
-            await db.commit()
-            await _cluster_settled_worksets(db, failed)
-            return len(failed)
+        return await _in_one_transaction(_fail)
     except Exception as exc:
         logger.warning(
             "Workset auto pass could not fail %d item(s) behind a document that could not be embedded: %s",
@@ -1832,11 +1910,13 @@ async def _pass_for_unqueued(document_id: uuid.UUID, item_ids: set[uuid.UUID]) -
         document_id,
         len(targets),
     )
-    async with async_session() as db:
-        # Document first, like every write behind it: an item whose
-        # document is being re-embedded, or that was corrected onto another
-        # one, is left to that attempt's pass; one whose document was deleted
-        # is decided by the caller's last step.
+
+    async def _fail(db: AsyncSession) -> None:
+        # Read under the locks: an item whose document is being re-embedded,
+        # or that was corrected onto another one, is left to that attempt's
+        # pass; one whose document was deleted is decided by the caller's
+        # last step.
+        await _lock_worksets(db, [target.workset_id for target in targets])
         document = await _document_now(db, document_id)
         searchable = document is not None and document.status == "ready"
         touched = []
@@ -1856,6 +1936,8 @@ async def _pass_for_unqueued(document_id: uuid.UUID, item_ids: set[uuid.UUID]) -
             )
         await db.commit()
         await _cluster_settled_worksets(db, touched)
+
+    await _in_one_transaction(_fail)
 
 
 def _retry_key(document_id: uuid.UUID) -> str:
