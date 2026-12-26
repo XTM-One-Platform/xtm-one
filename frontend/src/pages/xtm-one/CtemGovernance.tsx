@@ -457,7 +457,12 @@ export default function CtemGovernance() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <HeroCard title={t_i18n("Accepted risks")} testId="ctem-governance-risks">
           {acceptedRisks.isError ? (
-            <NotConfiguredFrame reason={t_i18n("Failed to load this section")} testId="ctem-governance-risks-error" />
+            <NotConfiguredFrame
+              reason={t_i18n("Failed to load this section")}
+              action={t_i18n("Retry")}
+              onAction={() => void acceptedRisks.refetch()}
+              testId="ctem-governance-risks-error"
+            />
           ) : acceptedRisks.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : risks.length === 0 ? (
