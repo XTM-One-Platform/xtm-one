@@ -231,7 +231,7 @@ async def acceptances_on(
     """
     from app.services import ctem_case_loop as loop
     from app.services.ctem_decided_hold import decided_members
-    from app.services.ctem_decision_devices import Decision, Member
+    from app.services.ctem_decision_devices import Decision, Member, accepted_flaws
     from app.services.ctem_settled_devices import Devices
 
     wanted = {k for k in keys if k}
@@ -243,8 +243,14 @@ async def acceptances_on(
     joined = [c for c in rows if wanted.intersection(loop.join_keys(c))]
     others = [c for c in rows if c not in joined and _devices_of(c)]
     case_cves, case_fixes = await loop._device_patch_case_reads(db, others) if others else ({}, {})
+    # #6726: a CVE key the case took after the acceptance, from a merge, was not accepted.
+    asked = {cve for k in wanted if (cve := loop.cve_of_key(k))}
+    several = [c for c in joined if asked and len(c.keys or []) > 1]
+    flaws = await accepted_flaws(db, several)
     out: list[Decision] = []
     for case in rows:
+        if case.id in flaws and not asked & flaws[case.id].cves:
+            continue
         held_cves, held_fixes = case_sides(case, case_cves.get(case.id) or [], case_fixes.get(case.id))
         if case not in joined and not ((cves and cves <= held_cves) or fixes & held_fixes):
             continue

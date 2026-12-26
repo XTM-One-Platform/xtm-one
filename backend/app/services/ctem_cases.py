@@ -551,6 +551,32 @@ def group_issues(all_issues: Iterable[SourceIssue]) -> Grouping:
     return out
 
 
+@dataclass(frozen=True)
+class AcceptedFlaws:
+    """What an acceptance covers besides its devices (#6726), read by ``ctem_decision_devices.accepted_flaws``.
+
+    *cves*, upper case, and *members*, the case's member ids, as they were when the risk was accepted. *subjects*
+    are the ``(kind, ref)`` its signals were about, for what names no CVE.
+    """
+
+    cves: frozenset[str] = frozenset()
+    members: frozenset[str] = frozenset()
+    subjects: frozenset[tuple[str, str]] = frozenset()
+
+    def covers(self, issue: SourceIssue) -> bool:
+        return issue.member_id in self.members or (issue.cve or "").strip().upper() in self.cves
+
+    def outside(self, cves: Iterable[str], refs: Iterable[str], subject: tuple[str, str] = ("", "")) -> list[str]:
+        """The names of what a signal is about that the acceptance does not cover; *refs* are its member ids."""
+        refs = [ref for ref in refs if ref]
+        if self.members.intersection(refs):
+            return []
+        cves = list(cves)
+        if cves:
+            return [cve for cve in cves if cve not in self.cves]
+        return [] if subject[1] and subject in self.subjects else [subject[1] or ", ".join(refs)]
+
+
 @dataclass
 class CaseSnapshot:
     """What recompute reads of an existing case: its keys, state and members (id -> open)."""
@@ -572,6 +598,8 @@ class CaseSnapshot:
     #: Every version of the case's product the asset inventory shows running (#2047), ``None`` when not read or
     #: when no asset runs it. An issue whose known fixed version is at or below all of them leaves the case.
     running_versions: tuple[str, ...] | None = None
+    #: The flaws the case's valid acceptance covers (#6726), ``None`` for a case that is not an accepted risk.
+    accepted: AcceptedFlaws | None = None
 
 
 @dataclass
@@ -595,6 +623,8 @@ class CasePlan:
     #: Members of ``resolve`` (or seen members not added) settled because their fix is below every running
     #: version (#2047): their ``issue_closed`` event carries :data:`FIXED_BELOW_RUNNING`.
     settled: list[str] = field(default_factory=list)
+    #: Open issues on a key of an accepted case that its acceptance does not cover (#6726): never added to it.
+    leave: list[str] = field(default_factory=list)
 
 
 def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bool:
@@ -699,6 +729,12 @@ def _holder_of(key: str, members: list[SourceIssue], cases: list[CaseSnapshot]) 
     return best
 
 
+def _of_fix(key: str, case: CaseSnapshot) -> bool:
+    """Whether *case* holds *key*, another target of its upgrade product, or another spelling of it (#6726)."""
+    prefix = _upgrade_prefix(key)
+    return any(k == key or (prefix and k.startswith(prefix)) or same_product_key(key, k) for k in case.keys)
+
+
 def _running_of_product(key: str, cases: list[CaseSnapshot]) -> tuple[str, ...] | None:
     """The running versions read on an existing case of the same upgrade product as *key*, else ``None``."""
     prefix = _upgrade_prefix(key)
@@ -723,6 +759,9 @@ def plan_recompute(
     user may see it, so a narrower view never closes or shrinks a case.
     Pinned issues (a manual split or a manual case) stay in their case and are
     taken out of the automatic groups.
+
+    #6726: on a key an accepted case holds, the flaws its acceptance covers go to it and the others to the
+    open case of the key, or to a new one through the scope gate, whatever the order of *cases*.
     """
     cases = list(cases)
     issues = list(issues)
@@ -746,17 +785,37 @@ def plan_recompute(
     plans: list[CasePlan] = []
     taken_keys: dict[str, list[str]] = {}
     retarget: dict[str, Remediation] = {}
+    leaves: dict[str, set[str]] = {}
     for key, members in grouping.groups.items():
+        # #6726: an acceptance keeps the flaws it covers; the others go on as if its case did not hold the key.
+        accepting = [c for c in cases if c.accepted is not None and _of_fix(key, c)]
+        rest: list[SourceIssue] = []
+        for member in members:
+            holder = next((c for c in accepting if c.accepted is not None and c.accepted.covers(member)), None)
+            if holder is None:
+                rest.append(member)
+            else:
+                seen_open[holder.id].add(member.member_id)
+            for case in accepting:
+                if case.accepted is not None and not case.accepted.covers(member):
+                    leaves.setdefault(case.id, set()).add(member.member_id)
+        asking = [c for c in cases if c.accepted is None] if rest else cases
         owner = key_owner.get(key)
+        if accepting:
+            holding = [c for c in asking if key in c.keys]
+            owner = next((c for c in holding if c.state in OPEN_STATES), next(iter(holding), None))
         if owner is None:
-            owner = _holder_of(key, members, cases)
+            owner = _holder_of(key, rest or members, asking)
             if owner is not None:
                 key_owner[key] = owner
                 taken_keys.setdefault(owner.id, []).append(key)
                 retarget[owner.id] = grouping.remediations[key]
+        if not rest:
+            continue
+        members = rest
         if owner is None:
             # The same fix of the same product under another spelling joins its open case (#2037).
-            owner = _alias_owner(key, cases)
+            owner = _alias_owner(key, asking)
             if owner is not None:
                 key_owner[key] = owner
                 taken_keys.setdefault(owner.id, []).append(key)
@@ -780,6 +839,7 @@ def plan_recompute(
     by_member = {i.member_id: i for i in issues}
     for case in cases:
         plan = CasePlan(case_id=case.id, remediation=retarget.get(case.id), add_keys=taken_keys.get(case.id, []))
+        plan.leave = sorted(leaves.get(case.id, set()) - seen_open[case.id])
         # #2047: an issue whose known fix is at or below every running version leaves the active issues
         # (kept in history); an unknown fix or an unknown running version keeps it, to validate.
         settled = {

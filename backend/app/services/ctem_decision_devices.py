@@ -24,15 +24,22 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem_settled_devices import Devices, devices_covered, named_devices
 
+if TYPE_CHECKING:
+    from app.services.ctem_cases import AcceptedFlaws
+
 #: The case event holding what a signal said when its case closed: ``issue`` the signal, ``evidence`` the record.
 COVERED_KIND = "covered_devices"
+#: The ``issue`` of the one event of that kind that holds the flaws a risk was accepted for (#6726).
+FLAWS_ISSUE = "flaws"
+#: How many flaws or devices a refused merge names.
+NAMES_MAX = 5
 
 
 @dataclass(frozen=True)
@@ -223,6 +230,255 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     )
 
 
+def holds_acceptance(case: Any, now: datetime) -> bool:
+    """Whether *case* is an accepted risk whose end date, when it has one, is ahead of *now* (pure)."""
+    from app.services import ctem_cases as rules
+
+    until = rules.as_utc(getattr(case, "accepted_until", None))
+    return getattr(case, "state", None) == "accepted_risk" and (until is None or until > now)
+
+
+def source_issue_of(signal: Any) -> str:
+    """The member id of the source issue *signal* records, ``""`` when it records none (pure)."""
+    evidence = getattr(signal, "evidence", None)
+    return str(evidence.get("source_issue") or "") if isinstance(evidence, dict) else ""
+
+
+def signal_outside(flaws: AcceptedFlaws, signal: Any) -> list[str]:
+    """The flaws *signal* names that the acceptance *flaws* does not cover (#6726, pure)."""
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_decided_hold import subject_of
+
+    refs = (source_issue_of(signal), f"signal:{getattr(signal, 'id', '')}")
+    return flaws.outside(loop.signal_cves(signal), refs, subject_of(signal.subject_kind, signal.subject_ref))
+
+
+def _recorded_flaws(events: Sequence[Any], since: datetime | None) -> AcceptedFlaws | None:
+    """The flaws recorded when the case was accepted, a member re-keyed since under both ids; ``None`` without one."""
+    from app.services import ctem_cases as rules
+
+    held: dict[str, Any] | None = None
+    members: set[str] = set()
+    for event in events:
+        if since is not None and (rules.as_utc(event.at) or since) < since:
+            continue
+        if held is None and event.kind == COVERED_KIND and event.issue == FLAWS_ISSUE:
+            try:
+                held = json.loads(event.evidence or "")
+                members = set(held["members"])
+                held = {"cves": frozenset(held["cves"]), "subjects": frozenset((k, r) for k, r in held["subjects"])}
+            except (KeyError, TypeError, ValueError):
+                held = None
+        elif held is not None and event.kind == "note" and event.from_value in members:
+            members.add(event.to_value)
+    return rules.AcceptedFlaws(held["cves"], frozenset(members), held["subjects"]) if held else None
+
+
+def flaws_at(
+    keys: Iterable[str], refs: Iterable[str], signals: Sequence[Any], events: Sequence[Any], since: datetime | None
+) -> AcceptedFlaws:
+    """The flaws a case held at *since*, now when ``None``, read from its history (pure).
+
+    *refs* are its member ids of today and *events* its history, oldest first. A member whose first event is after
+    *since* joined later; one with no event was there. A signal with no event of its own (it folded into a member)
+    counts for the CVEs no later signal brought.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_decided_hold import subject_of
+
+    def later(event: Any) -> bool:
+        return since is not None and (rules.as_utc(event.at) or since) > since
+
+    first: dict[str, bool] = {}
+    for event in events:
+        if event.kind in ("issue_added", "signal") and event.issue and event.to_value not in rules.SIGNAL_HELD:
+            first.setdefault(event.issue, later(event))
+    refs = set(refs)
+    members = {ref for ref in refs if not first.get(ref, False)}
+    held: list[Any] = []
+    folded: list[Any] = []
+    after: set[str] = set()
+    for signal in signals:
+        issue, ref = source_issue_of(signal), f"signal:{signal.id}"
+        known = issue if issue in refs else ref
+        if first.get(known, False):
+            after.update(loop.signal_cves(signal))
+        else:
+            (held if known in first or known == issue else folded).append(signal)
+    cves = {cve for signal in held for cve in loop.signal_cves(signal)}
+    cves |= {cve for signal in folded for cve in loop.signal_cves(signal) if cve not in after}
+    # A key taken later, by a merge or a moved target, was not decided on.
+    taken = {
+        k for e in events if e.kind in ("merge", "retargeted") and later(e) for k in (e.to_value or "").split(", ")
+    }
+    cves |= {cve for key in keys if key not in taken and (cve := loop.cve_of_key(key))}
+    cves.update(loop.recorded_cves([e for e in events if not later(e)])["cve_ids"])
+    subjects = {subject_of(s.subject_kind, s.subject_ref) for s in (*held, *folded)}
+    return rules.AcceptedFlaws(frozenset(cves), frozenset(members), frozenset(s for s in subjects if s[1]))
+
+
+async def accepted_flaws(
+    db: AsyncSession, cases: Sequence[Any], *, deciding: bool = False
+) -> dict[uuid.UUID, AcceptedFlaws]:
+    """Per accepted case of *cases*, the flaws it held when it was accepted (#6726): three statements for all.
+
+    The record written at the decision, else what the history shows since ``state_since``, which a new end date does
+    not move. *deciding* reads what the cases hold now, for that record.
+    """
+    from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    ids = [case.id for case in cases]
+    if not ids:
+        return {}
+    kinds = (COVERED_KIND, "issue_added", "signal", "merge", "retargeted", loop.CVE_RECORD_KIND)
+    rekeyed = and_(
+        CtemCaseEvent.kind == "note", CtemCaseEvent.from_value.is_not(None), CtemCaseEvent.to_value.is_not(None)
+    )
+    event = CtemCaseEvent
+    events: dict[uuid.UUID, list[Any]] = {case_id: [] for case_id in ids}
+    columns = (event.case_id, event.kind, event.at, event.issue, event.from_value, event.to_value, event.evidence)
+    read = select(*columns).where(event.case_id.in_(ids), or_(event.kind.in_(kinds), rekeyed)).order_by(event.at.asc())
+    for row in (await db.execute(read)).all():
+        events[row.case_id].append(row)
+    refs: dict[uuid.UUID, list[str]] = {case_id: [] for case_id in ids}
+    issue = CtemCaseIssue
+    held = select(issue.case_id, issue.source, issue.external_id).where(issue.case_id.in_(ids))
+    for case_id, source, external_id in (await db.execute(held)).all():
+        refs[case_id].append(f"{source}:{external_id}")
+    signals: dict[uuid.UUID, list[Any]] = {case_id: [] for case_id in ids}
+    named = select(
+        CtemSignal.id,
+        CtemSignal.case_id,
+        CtemSignal.subject_kind,
+        CtemSignal.subject_ref,
+        CtemSignal.subject_label,
+        CtemSignal.evidence,
+    ).where(CtemSignal.case_id.in_(ids))
+    for row in (await db.execute(named)).all():
+        signals[row.case_id].append(row)
+    out: dict[uuid.UUID, AcceptedFlaws] = {}
+    for case in cases:
+        since = None if deciding else rules.as_utc(case.state_since)
+        recorded = None if deciding else _recorded_flaws(events[case.id], since)
+        out[case.id] = recorded or flaws_at(case.keys or [], refs[case.id], signals[case.id], events[case.id], since)
+    return out
+
+
+async def keep_flaws(db: AsyncSession, case: Any, *, now: datetime) -> None:
+    """Record what the history of an accepted *case* shows it covers, once, before a merge moves other events there.
+
+    Only for a case accepted before the record was written at the decision (#6726). The caller commits.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_cases as rules
+
+    if not holds_acceptance(case, now):
+        return
+    since = rules.as_utc(case.state_since) or now
+    event = CtemCaseEvent
+    known = select(event.id).where(
+        event.case_id == case.id, event.kind == COVERED_KIND, event.issue == FLAWS_ISSUE, event.at >= since
+    )
+    if (await db.execute(known.limit(1))).first() is None:
+        await record_flaws(db, case, at=since, deciding=False)
+
+
+async def record_flaws(db: AsyncSession, case: Any, *, at: datetime, deciding: bool = True) -> None:
+    """Record on *case*, being accepted as a risk, the flaws it holds now (#6726). The caller commits."""
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_cases as rules
+
+    flaws = (await accepted_flaws(db, [case], deciding=deciding))[case.id]
+    said = {"cves": sorted(flaws.cves), "members": sorted(flaws.members), "subjects": sorted(flaws.subjects)}
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor=rules.SYSTEM_ACTOR,
+            kind=COVERED_KIND,
+            at=at,
+            issue=FLAWS_ISSUE,
+            evidence=json.dumps(said),
+        )
+    )
+
+
+def _some(names: Iterable[str]) -> str:
+    listed = list(dict.fromkeys(names))
+    return ", ".join(listed[:NAMES_MAX]) + (f" and {len(listed) - NAMES_MAX} more" if len(listed) > NAMES_MAX else "")
+
+
+async def merge_refusal(db: AsyncSession, target: Any, sources: Sequence[Any], *, now: datetime) -> str:
+    """Why *sources* cannot be merged into *target*, ``""`` when they can (#6726).
+
+    A case accepted as a risk takes a merged case only when its acceptance covers every open flaw of it, and every
+    device each of these flaws is on. A closed flaw asks for nothing. Reads nothing for any other surviving case.
+    """
+    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+
+    if not holds_acceptance(target, now):
+        return ""
+    ids = [case.id for case in sources]
+    flaws = (await accepted_flaws(db, [target]))[target.id]
+    rows = (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id.in_(ids)))).scalars()
+    state: dict[tuple[Any, str], bool] = {(r.case_id, f"{r.source}:{r.external_id}"): r.open for r in rows}
+    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_(ids)))).scalars())
+    outside: list[str] = []
+    told: set[tuple[Any, str]] = set()
+    asked: list[Any] = []
+    for signal in signals:
+        refs = [(signal.case_id, ref) for ref in (source_issue_of(signal), f"signal:{signal.id}") if ref]
+        told.update(refs)
+        # The source issue says whether the flaw is open: its signal's own row stays open when the source closes it.
+        if not next((state[ref] for ref in refs if ref in state), True):
+            continue
+        asked.append(signal)
+        outside += signal_outside(flaws, signal)
+    outside += [
+        ref
+        for (case, ref), is_open in state.items()
+        if is_open and (case, ref) not in told and ref not in flaws.members
+    ]
+    devices: list[str] = []
+    members = (await case_members(db, [target])).get(target.id, [])
+    members = [m for m in members if (m.cves & flaws.cves) or m.about in flaws.subjects]
+    prefix = loop.DEVICE_KEY_PREFIX
+    members += [
+        Member(("asset", key[len(prefix) :]), flaws.cves, Devices((key[len(prefix) :],)), {})
+        for key in target.keys or []
+        if key.startswith(prefix)
+    ]
+    decision = Decision(target, {"members": members}, accepted=True)
+    for signal in asked:
+        if not compares_devices(signal, loop.fix_of(signal).key):
+            continue
+        named = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision)
+        about = [m.devices for m in members_about(signal, decision, ())]
+        covered = await devices_covered(db, target.organization_id, named, [about])
+        if covered is None:
+            return "the surviving case is accepted as a risk and the inventory could not be read: try again later"
+        devices += [name for name, by in covered.items() if not by]
+    if not outside and not devices:
+        return ""
+    what = " and ".join(
+        part
+        for part in (
+            f"these open flaws: {_some(outside)}" if outside else "",
+            f"these devices: {_some(devices)}" if devices else "",
+        )
+        if part
+    )
+    return (
+        f"the surviving case is accepted as a risk, and the acceptance does not cover {what}. "
+        "Keep the cases apart, or merge into an open case"
+    )
+
+
 def members_about(signal: Any, decision: Decision, fixes: Iterable[str]) -> list[Member]:
     """The members of *decision* that answer for *signal*: the same subject, one of its CVEs, or its fix (pure)."""
     from app.services import ctem_case_loop as loop
@@ -271,12 +527,20 @@ __all__ = [
     "Decision",
     "Member",
     "Reading",
+    "accepted_flaws",
     "case_members",
     "compares_devices",
     "coverage",
     "covered_record",
+    "flaws_at",
+    "holds_acceptance",
+    "keep_flaws",
     "member_of",
     "members_about",
+    "merge_refusal",
     "note_covered",
+    "record_flaws",
     "recorded_member",
+    "signal_outside",
+    "source_issue_of",
 ]

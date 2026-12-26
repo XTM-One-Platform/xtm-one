@@ -351,6 +351,9 @@ async def apply_recompute(
             fixed_in_inventory.add(c.id)
     # A resolved case closed by a decision holds while its issues stay as they were (#1646).
     decided = _decided_closures({c.id: history.get(c.id, []) for c in cases if c.state == "resolved"})
+    from app.services.ctem_decision_devices import accepted_flaws, holds_acceptance
+
+    flaws = await accepted_flaws(db, [c for c in cases if holds_acceptance(c, now)])
     snapshots = [
         rules.CaseSnapshot(
             id=str(c.id),
@@ -363,6 +366,7 @@ async def apply_recompute(
             fixed_in_inventory=c.id in fixed_in_inventory,
             decided_closure=decided.get(c.id),
             running_versions=running_of.get(c.id),
+            accepted=flaws.get(c.id),
         )
         for c in cases
     ]
@@ -370,7 +374,23 @@ async def apply_recompute(
     seen = {i.member_id: i for i in issues if not i.not_affected}
     opened: set[uuid.UUID] = set()
     joined: dict[uuid.UUID, set[str]] = {}
-    for plan in rules.plan_recompute(snapshots, issues, closed):
+    plans = rules.plan_recompute(snapshots, issues, closed)
+    # #6726: a flaw an acceptance does not cover leaves it before its own case is looked for.
+    kept: set[str] = set()
+    room = LEAVE_MAX
+    for plan in plans:
+        if not plan.leave or plan.case_id is None:
+            continue
+        case = by_id[plan.case_id]
+        left, waiting = await _leave_acceptance(
+            db, case, members[case.id], {m: seen[m] for m in plan.leave}, room=room, now=now, checkpoint=checkpoint
+        )
+        room -= left
+        kept |= waiting
+    for plan in plans:
+        if kept and plan.case_id is not None:
+            plan.add = [m for m in plan.add if m not in kept]
+            plan.reopen = [m for m in plan.reopen if m not in kept]
         if plan.case_id is None:
             # A fix no case holds yet: each issue is a signal; the gate decides whether a case opens (#1529).
             remediation = plan.remediation
@@ -378,7 +398,7 @@ async def apply_recompute(
                 continue
             for member_id in plan.add:
                 issue = seen.get(member_id)
-                if issue is None:
+                if issue is None or member_id in kept:
                     continue
                 signal, created = await _source_signal(db, organization_id, issue, remediation, now)
                 # Hand the loop back between signals: a read of hundreds of new issues never holds it in one go.
@@ -501,6 +521,9 @@ async def apply_recompute(
             seen[m] for m, row in rows.items() if m in seen and (row.open or m in plan.reopen) and m not in plan.resolve
         ]
         still_open = [*still_open, *(seen[m] for m in plan.add if m in seen)]
+        if case.id in flaws:
+            # #6726: a flaw the acceptance does not cover never raises the priority of its case.
+            still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
         if settled:
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
             _rerank(case, still_open, now)
@@ -618,9 +641,6 @@ async def _source_signal(
     (``ctem_source_signals.signal_of``): a re-read moves ``last_seen_at``. A
     gate failure leaves the signal ``new`` for the on-demand pass.
     """
-    import logging
-
-    from app.services import ctem_scope_gate_store as gate_store
     from app.services import ctem_signals, ctem_source_signals
 
     inp = ctem_source_signals.signal_of(issue, fix)
@@ -645,15 +665,82 @@ async def _source_signal(
             now=now,
         )
     if created:
-        try:
-            async with db.begin_nested():
-                # #1953: this pass holds signal row locks: no remote read (#2171).
-                await gate_store.evaluate(db, row, now=now, remote_reads=False)
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
-            )
+        await _gate(db, row, now)
     return row, created
+
+
+async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
+    """Run the scope gate on a source signal; a failure leaves it ``new`` for the on-demand pass (logged)."""
+    import logging
+
+    from app.services import ctem_scope_gate_store as gate_store
+
+    try:
+        async with db.begin_nested():
+            # #1953: this pass holds signal row locks: no remote read (#2171).
+            await gate_store.evaluate(db, row, now=now, remote_reads=False)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
+        )
+
+
+#: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
+LEAVE_MAX = 25
+#: The note the accepted case's history gets for each of them.
+LEFT_NOTE = "not among the flaws accepted on this case: decided on its own, the acceptance is unchanged (#6726)"
+
+
+async def _leave_acceptance(
+    db: AsyncSession,
+    case: CtemCase,
+    rows: list[CtemCaseIssue],
+    leaving: dict[str, rules.SourceIssue],
+    *,
+    room: int,
+    now: datetime,
+    checkpoint: Callable[[], Awaitable[None]] | None,
+) -> tuple[int, set[str]]:
+    """Take from an accepted *case* the open issues *leaving* its acceptance does not cover (#6726).
+
+    An open member row leaves the case; a closed one stays as history. The signals that recorded the issue go back
+    through the scope gate, and one note says so. At most *room* issues; answers how many left and the ones that
+    wait for a next recompute. An issue with neither an open row nor a signal here has nothing to leave.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_decision_devices import source_issue_of
+
+    state, since = case.state, case.state_since
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars()
+    recorded: dict[str, list[CtemSignal]] = {}
+    for signal in signals:
+        if (issue := source_issue_of(signal)) in leaving:
+            recorded.setdefault(issue, []).append(signal)
+    held = {f"{r.source}:{r.external_id}": r for r in rows}
+    owed = [m for m in leaving if m in recorded or (m in held and held[m].open)]
+    if not owed:
+        return 0, set()
+    if checkpoint:
+        await db.refresh(case, with_for_update=True)
+    if (case.state, case.state_since) != (state, since):
+        return 0, set(owed)  # Decided again since the read: the next recompute reads that decision.
+    going, waiting = owed[: max(room, 0)], set(owed[max(room, 0) :])
+    for member_id in going:
+        gone = [held[member_id]] if member_id in held and held[member_id].open else []
+        for signal in recorded.get(member_id, []):
+            gone += [held[ref]] if (ref := f"signal:{signal.id}") in held else []
+            signal.case_id, signal.state, signal.updated_at = None, "new", now
+        for row in gone:
+            await db.delete(row)
+            rows.remove(row)
+        name = leaving[member_id].cve or leaving[member_id].name
+        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {LEFT_NOTE}", at=now))
+        await db.flush()
+        for signal in recorded.get(member_id, []):
+            await _gate(db, signal, now)
+    if going and checkpoint:
+        await checkpoint()
+    return len(going), waiting
 
 
 async def _case_of_signal(
@@ -1033,6 +1120,11 @@ async def update_case(
         if state == "accepted_risk":
             case.accepted_reason = (reason or "").strip()
             case.accepted_until = accepted_until
+            if case.state_since == now:
+                # #6726: the flaws the person was shown; a later end date or reason is no new decision on them.
+                from app.services.ctem_decision_devices import record_flaws
+
+                await record_flaws(db, case, at=now)
         else:
             case.accepted_reason = None
             case.accepted_until = None
@@ -1659,6 +1751,10 @@ async def merge_cases(
     ``to``). Raises :class:`ctem_cases.CaseRuleError` when the target is among
     the sources, a case is unknown in this organization and vertical, or
     nothing is left to merge.
+
+    #6726: also when the target is accepted as a risk and a merged case holds an open flaw, or a device of one,
+    that the acceptance does not cover; the error names them and nothing is written. A duplicate of the same
+    flaw on the devices accepted still merges.
     """
     now = now or datetime.now(UTC)
     wanted = list(dict.fromkeys(source_ids))
@@ -1671,6 +1767,12 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
+    from app.services.ctem_decision_devices import keep_flaws, merge_refusal
+
+    refused = await merge_refusal(db, target, [cases[s] for s in wanted], now=now)
+    if refused:
+        raise rules.CaseRuleError(refused)
+    await keep_flaws(db, target, now=now)
     # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
     settled = await not_affected_cases(db, wanted)
     taken = _take_priority(target, [cases[s] for s in wanted if s not in settled])
