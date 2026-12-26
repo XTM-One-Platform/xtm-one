@@ -25194,6 +25194,8 @@
   "Also has {copy}, below the fix": "Contient aussi {copy}, sous le correctif",
   "Also has {copy} (in {place}), no fix known for its release line": "Contient aussi {copy} (dans {place}), aucun correctif connu pour sa branche de version",
   "Also has {copy} (in {place}), below the fix": "Contient aussi {copy} (dans {place}), sous le correctif",
+  "Runs {versions}, below the fix": "Exécute {versions}, sous le correctif",
+  "Runs {versions}, an affected version: no fix recorded on the case": "Exécute {versions}, une version affectée : aucun correctif enregistré sur le cas",
   "{source} read {version}, at or above the fix": "{source} a lu {version}, au niveau du correctif ou au-delà",
   "A retest read {version}, at or above the fix": "Un nouveau test a lu {version}, au niveau du correctif ou au-delà",
   "Runs a version at or above the fix": "Exécute une version au niveau du correctif ou au-delà",
