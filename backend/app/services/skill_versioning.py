@@ -238,6 +238,22 @@ async def _lock_skill(db: AsyncSession, skill_id: uuid.UUID) -> None:
     await db.execute(select(AgentSkill.id).where(AgentSkill.id == skill_id).with_for_update())
 
 
+async def lock_skill_for_edit(db: AsyncSession, skill: AgentSkill) -> None:
+    """Lock *skill*'s row until the transaction ends and re-read it into *skill*.
+
+    For a writer that builds the new content from the current one: what
+    another writer committed since *skill* was loaded is in the text it edits,
+    so its version never drops that change. ``populate_existing`` is what
+    refreshes the loaded object: a locking SELECT alone keeps its old attributes.
+    """
+    await db.execute(
+        select(AgentSkill)
+        .where(AgentSkill.id == skill.id)
+        .with_for_update(of=AgentSkill)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def _insert_version(
     db: AsyncSession,
     skill: AgentSkill,

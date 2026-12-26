@@ -102,7 +102,9 @@ def build_learned_lesson_tool(
             return "Refused: no agent to record the lesson for."
         key = " ".join(str(title or "").split()).strip("# ").lower()
         effective_mode = mode or "append"
-        if effective_mode == "append" and key in refused and not made_room["since_refusal"]:
+        # Only the agent's own skill is consolidated: a refused decision never asks for room (#6718).
+        own_skill = (scope or "agent") != "organization"
+        if own_skill and effective_mode == "append" and key in refused and not made_room["since_refusal"]:
             # A shorter retry of the refused lesson fails again: room comes first (#6078).
             return (
                 f"Refused: consolidate first. The lesson {title!r} was refused at the size limit and no "
@@ -132,7 +134,10 @@ def build_learned_lesson_tool(
                 # A full skill loses every later lesson: leave it on the run's
                 # frictions so the owner sees it, not only in the run's text (#2697).
                 # It stays open unless a later write of this run writes the same title (#6078).
+                # A decision's stays open whatever the run writes next: room is an administrator's (#6718).
                 friction_id = await _note_cap_friction(refusal)
+                if not own_skill:
+                    return refusal
                 if key not in refused or friction_id:
                     refused[key] = friction_id
                 made_room["since_refusal"] = False
@@ -140,9 +145,9 @@ def build_learned_lesson_tool(
         except Exception:
             logger.warning("Learned lesson write failed", exc_info=True)
             return "Error: the lesson could not be written right now. Say so; nothing was written."
-        if outcome.get("changed") and effective_mode in {"revise", "remove"}:
+        if own_skill and outcome.get("changed") and effective_mode in {"revise", "remove"}:
             made_room["since_refusal"] = True
-        if outcome.get("changed") and effective_mode != "remove" and key in refused:
+        if own_skill and outcome.get("changed") and effective_mode != "remove" and key in refused:
             await _dispose_cap_friction(key)
         return json.dumps(outcome, ensure_ascii=False)
 
@@ -153,13 +158,13 @@ def build_learned_lesson_tool(
         description=(
             "Write a durable lesson for this organization into your learned skill (an asset owner, a false "
             "positive pattern, a routing rule). Versioned with this run. Profile changes: propose them instead. "
-            "At most 12000 characters: the harness consolidates a full skill; when refused, revise or remove first."
+            "A refusal says what to do. Never shorten or drop a person's decision to make room."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Section title, one topic."},
-                "text": {"type": "string", "description": "The lesson, at most 1500 characters."},
+                "text": {"type": "string", "description": "At most 1500 characters, 6000 for organization."},
                 "mode": {"type": "string", "enum": ["append", "revise", "remove"]},
                 "scope": {
                     "type": "string",

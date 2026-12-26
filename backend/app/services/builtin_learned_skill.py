@@ -33,8 +33,10 @@ proposing X"), written with ``scope="organization"`` and bound pinned to every
 CTEM agent (a seeded CTEM built-in, or a home member of a CTEM fleet: a seeded
 one or a fork whose ``forked_from`` names one; never a tag or a tool group a
 person can set), so the member that ranks or words an
-action reads what the orchestrator was told. Its own cap keeps harness
-workarounds in the per-agent skills from crowding the decisions out.
+action reads what the orchestrator was told. A decision leaves it only because a
+person withdrew or changed it, never to make room (#6718): it has its own, larger
+limit, no answer asks the agent to shorten or drop a decision, and a revise or
+remove answers the text it replaced.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ import uuid
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -55,10 +58,14 @@ AGENT_TAG_PREFIX = "learned-for-agent:"
 LEARNED_TAG = "learned"
 #: An administrator sets it to stop the agent writing.
 FROZEN_TAG = "learned-frozen"
-#: Upper bound of the whole skill body.
+#: Upper bound of the whole body of an agent's own skill.
 LEARNED_SKILL_MAX_CHARS = 12000
-#: Upper bound of one lesson section.
+#: Upper bound of one lesson section of an agent's own skill.
 SECTION_MAX_CHARS = 1500
+#: Upper bound of the whole operator-decisions skill, about 6,000 tokens in every CTEM prompt (#6718).
+OPERATOR_DECISIONS_MAX_CHARS = 24000
+#: Upper bound of one decision section, so a decision grows without dropping words (#6718).
+DECISION_SECTION_MAX_CHARS = 6000
 #: Upper bound of a section title.
 TITLE_MAX_CHARS = 80
 #: Share of the cap from which an answer tells the agent to consolidate (#2697).
@@ -95,19 +102,44 @@ class LessonError(ValueError):
     """A lesson the rules refuse; the message says why."""
 
 
-class LessonCapError(LessonError):
-    """A lesson refused because the whole skill would pass :data:`LEARNED_SKILL_MAX_CHARS` (#2697).
+def max_chars(scope: str = "agent") -> int:
+    """The limit of the whole skill body of *scope*."""
+    return OPERATOR_DECISIONS_MAX_CHARS if scope == "organization" else LEARNED_SKILL_MAX_CHARS
 
-    The message carries what the agent needs to make room in the same turn:
-    the current size, the cap, the characters the lesson needs, the room left
-    and the sections largest first, with the way to consolidate.
+
+class LessonCapError(LessonError):
+    """A lesson refused because the whole skill would pass its limit (:func:`max_chars`, #2697).
+
+    For an agent's own skill the message carries what the agent needs to make
+    room in the same turn: the current size, the cap, the characters the lesson
+    needs, the room left and the sections largest first, with the way to
+    consolidate. For the organization's decisions it names no section and no way
+    to make room: it says what to do with the decision that was not written (#6718).
     """
 
-    def __init__(self, *, size: int, needed: int, sections: list[tuple[str, int]], body: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        size: int,
+        needed: int,
+        sections: list[tuple[str, int]],
+        body: str | None = None,
+        scope: str = "agent",
+    ) -> None:
         self.size = size
         self.needed = needed
-        self.room = max(0, LEARNED_SKILL_MAX_CHARS - size)
+        self.room = max(0, max_chars(scope) - size)
         self.sections = sections
+        self.quoted: list[tuple[str, str]] = []
+        if scope == "organization":
+            super().__init__(
+                f"the operator decisions are full: they hold {size} of {max_chars(scope)} characters and this "
+                f"change needs {needed} more. Every decision there is a person's, so leave them all as they are: "
+                "only an administrator makes room, on the skill page. Say that this decision is not recorded, "
+                "with its full text and who gave it, in your answer to the person when one is present, otherwise "
+                "on the case you are working on, and in your run result; never keep it only in your memory"
+            )
+            return
         listed = ", ".join(f"{title!r} {chars}" for title, chars in sections[:_CAP_SECTIONS_LISTED])
         more = len(sections) - _CAP_SECTIONS_LISTED
         if more > 0:
@@ -156,6 +188,57 @@ def _clean_title(title: str) -> str:
     return cleaned[:TITLE_MAX_CHARS]
 
 
+def _title_key(title: str) -> str:
+    """A title as titles are compared: whitespace collapsed, ``#`` stripped, lower case."""
+    return " ".join(title.split()).strip("# ").lower()
+
+
+def _neutralize_headings(text: str) -> str:
+    """*text* with its ``## `` lines one level lower, so a lesson never opens a second section (#6718)."""
+    return re.sub(r"(?m)^## ", "### ", text)
+
+
+def _find_section(body: str, title: str, *, mode: str, scope: str) -> tuple[str, int, int] | None:
+    """The section *title* names, or None; raises when several could be meant (#6718).
+
+    The full titles are compared first. A title is stored cut at
+    :data:`TITLE_MAX_CHARS`, while an administrator can save a longer one, so
+    the cut titles are compared next, and only one candidate is ever taken.
+    """
+    spans = _section_spans(body)
+    wanted = _title_key(title)
+    same = [s for s in spans if _title_key(s[0]) == wanted]
+    if len(same) > 1:
+        exact = [s for s in same if s[0].lower() == title.strip().lower()]
+        if len(exact) == 1 or (exact and (scope == "agent" or mode == "append")):
+            return exact[0]
+        if scope == "agent" or mode == "append":
+            return same[0]
+        raise LessonError(
+            f"{len(same)} sections are named {same[0][0]!r}, so which one is meant is unknown: "
+            "an administrator renames one on the skill page"
+        )
+    if same:
+        return same[0]
+    cut = _title_key(wanted[:TITLE_MAX_CHARS])
+    near = [s for s in spans if _title_key(_title_key(s[0])[:TITLE_MAX_CHARS]) == cut]
+    if len(near) == 1 and (len(wanted) <= TITLE_MAX_CHARS or len(_title_key(near[0][0])) <= TITLE_MAX_CHARS):
+        return near[0]
+    if near:
+        listed = ", ".join(repr(s[0]) for s in near)
+        raise LessonError(
+            f"the first {TITLE_MAX_CHARS} characters of the title are also those of {listed}: name the "
+            "section by its full stored title, or a new topic by a title that starts differently"
+        )
+    return None
+
+
+def _section_text(body: str, span: tuple[str, int, int]) -> str:
+    """The whole text of the section *span* of *body*, its heading line left out."""
+    _, _, text = body[span[1] : span[2]].partition("\n")
+    return text.strip()
+
+
 def _section_spans(body: str) -> list[tuple[str, int, int]]:
     """``(title, start, end)`` of every ``## `` section of *body*."""
     heads = [(m.group(1).strip(), m.start()) for m in re.finditer(r"(?m)^## (.+)$", body)]
@@ -183,9 +266,15 @@ def largest_section_texts(body: str | None, count: int) -> list[tuple[str, str]]
     return quoted
 
 
-def size_report(body: str | None) -> dict[str, Any]:
-    """The size of a learned skill body against the cap: ``size``, ``max_chars``, ``near_cap``."""
+def size_report(body: str | None, scope: str = "agent") -> dict[str, Any]:
+    """The size of a learned skill body against its limit: ``size``, ``max_chars``, ``near_cap``.
+
+    The organization's decisions answer ``room`` instead of ``near_cap``: a guardrail,
+    a fork's copy of the old one included, reads ``near_cap`` as "consolidate now" (#6718).
+    """
     size = len(body or "")
+    if scope == "organization":
+        return {"size": size, "max_chars": max_chars(scope), "room": max(0, max_chars(scope) - size)}
     return {
         "size": size,
         "max_chars": LEARNED_SKILL_MAX_CHARS,
@@ -193,45 +282,57 @@ def size_report(body: str | None) -> dict[str, Any]:
     }
 
 
-def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append") -> str:
+def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append", scope: str = "agent") -> str:
     """The skill body with *text* appended to, or replacing, section *title*.
 
     ``append`` adds a line to the section (created when absent), ``revise``
-    replaces the section's text, ``remove`` drops the section. Pure: the
-    caller stores the result.
+    replaces the section's text, ``remove`` drops the section, within the limits
+    of *scope*. Pure: the caller stores the result.
     """
     current = body if body is not None else _EMPTY_BODY
     head = _clean_title(title)
     if mode not in {"append", "revise", "remove"}:
         raise LessonError("mode is append, revise or remove")
-    lesson = (text or "").strip()
+    lesson = _neutralize_headings((text or "").strip())
     if mode != "remove" and not lesson:
         raise LessonError("a lesson needs a text")
-    if len(lesson) > SECTION_MAX_CHARS:
-        raise LessonError(f"a lesson is at most {SECTION_MAX_CHARS} characters")
-    span = next((s for s in _section_spans(current) if s[0].lower() == head.lower()), None)
+    decisions = scope == "organization"
+    section_max = DECISION_SECTION_MAX_CHARS if decisions else SECTION_MAX_CHARS
+    second_section = "keep all of it, and write the rest as a second section with a title of its own"
+    if len(lesson) > section_max:
+        raise LessonError(
+            f"a lesson is at most {section_max} characters" + (f": {second_section}" if decisions else "")
+        )
+    span = _find_section(current, title, mode=mode, scope=scope)
     if span is None:
         if mode == "remove":
-            raise LessonError(f"no section named {head!r}")
+            raise LessonError(f"no section named {' '.join(title.split())!r}")
         updated = f"{current.rstrip()}\n\n## {head}\n{lesson}\n"
     else:
-        _, start, end = span
+        stored, start, end = span
         existing = current[start:end].rstrip()
         if mode == "remove":
             section = ""
         elif mode == "revise":
-            section = f"## {span[0]}\n{lesson}\n"
+            section = f"## {stored}\n{lesson}\n"
         else:
             section = f"{existing}\n{lesson}\n"
-        if len(section) > SECTION_MAX_CHARS + TITLE_MAX_CHARS + 8:
-            raise LessonError(f"the section would pass {SECTION_MAX_CHARS} characters: revise it instead")
+        if len(section) > section_max + max(TITLE_MAX_CHARS, len(stored)) + 8:
+            raise LessonError(
+                f"the section would pass {section_max} characters: "
+                + (second_section if decisions else "revise it instead")
+            )
         gap = "\n" if section else ""
         updated = f"{current[:start]}{section}{gap}{current[end:].lstrip()}".rstrip() + "\n"
     # A change that does not grow the body always passes: an over-cap skill
     # (an administrator's edit, a rollback) can still shrink.
-    if len(updated) > LEARNED_SKILL_MAX_CHARS and len(updated) > len(current):
+    if len(updated) > max_chars(scope) and len(updated) > len(current):
         raise LessonCapError(
-            size=len(current), needed=len(updated) - len(current), sections=section_sizes(current), body=current
+            size=len(current),
+            needed=len(updated) - len(current),
+            sections=section_sizes(current),
+            body=current,
+            scope=scope,
         )
     return updated
 
@@ -390,6 +491,11 @@ def _bind_pinned(agent: Any, skill: Any) -> None:
         record_customer_fields(agent, {"skill_ids", "skill_load_modes"})
 
 
+async def _serialize_writers(db: AsyncSession, key: str) -> None:
+    """Hold the learned-skill lock *key* until the transaction ends: one writer creates a skill, the next finds it."""
+    await db.execute(sa_text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"learned-skill:{key}"})
+
+
 async def find_operator_decisions_skill(db: AsyncSession) -> Any:
     """The organization's CTEM operator-decisions skill, or None."""
     from app.models.agent_skill import AgentSkill
@@ -447,6 +553,9 @@ async def ensure_learned_skill(db: AsyncSession, agent: Any, *, author_id: uuid.
         raise LessonError("only a built-in or a CTEM fleet member has a learned skill")
     skill = await find_learned_skill(db, agent.id)
     if skill is None:
+        await _serialize_writers(db, str(agent.id))
+        skill = await find_learned_skill(db, agent.id)
+    if skill is None:
         primary = await get_primary(db)
         # Owned like every company-managed row (the platform admin), never by the
         # user whose run recorded the first lesson: deleting that user must not
@@ -485,22 +594,33 @@ async def record_lesson(
 ) -> dict[str, Any]:
     """Write one lesson into *agent*'s learned skill, or with *scope* ``organization``
     into the CTEM operator decisions every CTEM agent reads, as a new version naming *run_id*."""
-    from app.services.skill_versioning import create_skill_version
+    from app.services.skill_versioning import create_skill_version, lock_skill_for_edit
 
     if scope not in SCOPES:
         raise LessonError("scope is agent or organization")
+    if scope == "organization":
+        # Before any agent row is written: two first decisions create one skill, and never deadlock.
+        await _serialize_writers(db, OPERATOR_DECISIONS_TAG)
     skill = await ensure_learned_skill(db, agent, author_id=author_id)
     if scope == "organization":
         if not await is_ctem_agent(db, agent):
             raise LessonError("scope organization is for the CTEM fleet's agents: write it to your own skill")
         skill = await ensure_operator_decisions_skill(db, author_id=author_id)
+    # Locked and read again before the new body is built from it: a run or an administrator
+    # that wrote since the first read keeps its text (#6718). Held to the caller's commit.
+    await lock_skill_for_edit(db, skill)
     if is_frozen(skill):
         raise LessonError("an administrator froze this learned skill: nothing is written")
     head = _clean_title(title)
+    span = _find_section(skill.content or "", title, mode=mode, scope=scope)
+    previous = None
+    if span is not None:
+        head = span[0]
+        previous = _section_text(skill.content, span)
     suffix = f" (run {run_id})" if run_id else ""
     consolidated: dict[str, Any] | None = None
     try:
-        updated = apply_lesson(skill.content, head, text, mode=mode)
+        updated = apply_lesson(skill.content, title, text, mode=mode, scope=scope)
     except LessonCapError as exc:
         # The harness makes room instead of leaving it to the model at the end of a run (#6078).
         # The organization's operator decisions are people's words: never consolidated.
@@ -511,14 +631,14 @@ async def record_lesson(
         if len(room) >= len(before):
             raise
         # Raises again when the pass freed too little: nothing is written then.
-        updated = apply_lesson(room, head, text, mode=mode)
+        updated = apply_lesson(room, title, text, mode=mode)
         skill.content = room
         await create_skill_version(
             db, skill, author_id=author_id, commit_message=f"consolidated by the harness for {head!r}{suffix}"
         )
         consolidated = {"from_size": len(before), "to_size": len(room)}
     if updated == skill.content:
-        return {"skill_id": str(skill.id), "changed": False, **size_report(updated)}
+        return {"skill_id": str(skill.id), "changed": False, **size_report(updated, scope)}
     skill.content = updated
     message = f"{mode} {head!r}{suffix}"
     version = await create_skill_version(db, skill, author_id=author_id, commit_message=message)
@@ -540,8 +660,12 @@ async def record_lesson(
         "section": head,
         "mode": mode,
         "scope": scope,
-        **size_report(updated),
+        **size_report(updated, scope),
     }
+    if scope == "organization" and mode != "append":
+        # Whole, never trimmed: old versions can be pruned, so the answer is what shows a dropped detail (#6718).
+        # None: no section had that title, so a revise wrote a new one.
+        outcome["previous_text"] = previous
     if consolidated is not None:
         outcome["consolidated"] = consolidated
     return outcome
