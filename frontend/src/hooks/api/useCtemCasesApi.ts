@@ -285,6 +285,8 @@ export interface CtemCaseVisibleIssue {
   cvss_source?: "opencti" | "advisory";
   epss?: number | null;
   kev?: boolean;
+  /** A signal: every CVE it names that is in the KEV catalog. Its `cve` is only the first it names. */
+  kev_cves?: string[];
   assets?: string[];
   /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
   assets_not_in_inventory?: string[];
@@ -872,8 +874,6 @@ interface CtemCaseAssetClosing {
   closable: boolean;
   /** #6581: null on a case a version closes; absent on an older API. */
   checks?: CtemCaseAssetClosingChecks | null;
-  /** #6721: the Windows build lines the case holds no fix for; absent on an older API. */
-  missing_fix_lines?: string[];
   /** #6338: the case is in accepted risk: it does not close, it reopens when the acceptance ends. */
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
@@ -882,7 +882,6 @@ interface CtemCaseAssetClosing {
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
 export interface CtemCaseAssetRow {
-  key: string;
   name: string;
   asset_id: string | null;
   in_inventory: boolean;
@@ -899,7 +898,7 @@ export interface CtemCaseAssetRow {
   cvss_version: string | null;
   epss: number | null;
   kev: boolean;
-  /** false: no affected product runs on it (shown behind "Show assets not affected"). */
+  /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
   /** The caller cannot see the issue behind this row: its name only. */
@@ -914,8 +913,6 @@ export interface CtemCaseAssetRow {
   /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
-  /** #6721: the Windows build line(s) of a Fix unknown row the case holds no fix for (`10.0.26300`), comma-separated. */
-  missing_fix_line?: string | null;
 }
 
 export interface CtemCaseAssetTable {
@@ -935,6 +932,13 @@ export interface CtemCaseAssetTable {
   closing?: CtemCaseAssetClosing;
   /** #6581: no version closes the case: its rows are read from its checks. */
   led_by_checks?: boolean;
+  /** The rows per state, the ones past the cap included. Absent on an older API. */
+  state_counts?: Partial<Record<CtemCaseAssetRowState, number>>;
+  /** #6596: the devices the issues of the case name (its device count), then the rows none names, per what added them. Absent on an older API. */
+  member_count?: number;
+  joined_count?: number;
+  finding_only_count?: number;
+  validation_only_count?: number;
 }
 
 export interface CtemCaseProvenance {

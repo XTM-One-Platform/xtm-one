@@ -1973,29 +1973,6 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
   per CVE, its fixes under `fixes`. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule.
-- Release lines of Windows (#6721): the line of a Windows build is its first
-  three parts (`ctem_fixed_version.windows_build_line`: `10.0.26200`), read from
-  its shape, so `10.0.4` of another product is no build. A fix, even the only one
-  known, applies to its own build line; a device on another line, or whose version
-  is no build (`22H2`), is `not_comparable`: neither fixed nor below. Several
-  fixes under one name (`Windows 11`) are kept, one per line. On the table the fix
-  of a device is found by its build under any name of the same Windows
-  (`same_windows`: `Windows` is every release, `Windows 11` is its versions, a
-  server is never a client), and `windows_11` is then the case's product.
-  With no fix for the line, a finding its source closed settles the device only
-  when the device runs a higher build of the same line than the one the finding
-  names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`). Else the row stays `fix_unknown`, its
-  `missing_fix_line` names the line, and `closing.missing_fix_lines` lists them.
-- Fixes a case keeps (#6721): 64 products (`MAX_FIXED_PLATFORMS`) and 32 lines per
-  product (`MAX_FIX_LINES`), so a full Windows advisory fits. Past a bound, the
-  Windows releases the organization's devices run (`builds_past_bound`) come
-  first, then what the case holds; what is left out is logged. The OpenCTI fixes
-  of a CVE are read page by page (`PRODUCT_FIX_PAGES`). `update_ctem_case` answers
-  `fixes_not_stored` (`{product, fixed_version, reason}`) for each fix it did not
-  store. Several Windows releases are said once, `Windows`, in the label and the
-  title. A history note whose two maps do not fit the column counts the fixes
-  instead of cutting the JSON (`fixes_change`).
 - Title and fix (#6694): when the title names a version right after the case's
   product and no recorded fix is that version, the case read carries
   `title_version_gap` (`{product, named, fixes}`), `update_ctem_case` answers a
@@ -2047,6 +2024,25 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   from it, and no proven-exposed device is offered to be set apart. The page
   leaves out the version, severity, CVSS, EPSS and KEV columns no row fills.
   The table never moves a case.
+- What the page opens on (#6693, `case-asset-rows.ts` `assetRowsView`): every
+  row whose state is not settled (`SETTLED_STATES`: `fixed`, `not_exposed`,
+  `not_affected`, `accepted`), so `to_check` and `mitigated` are in view and a
+  state added later is too until it is listed as settled. One switch, "Show
+  settled (N)", its tooltip naming the four states, adds the settled rows; it
+  keeps the URL key `at_apart` of the switch it replaces, and N is read from
+  `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
+  a search or a State filter is on, and when the Source filter names a source
+  only settled rows have: the switch is then on and locked, and says why. The
+  closing line and the total read every row, whatever is shown. When the
+  header's number of assets is `member_count` and other rows are listed, a
+  sentence says what added them, from `finding_only_count`, `joined_count` and
+  `validation_only_count` (translated; `count_note` is for agents). The numbers
+  of the switch and of the sentence are compact from 1,000 (`formatCount`), the
+  exact ones in their tooltips.
+- The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
+  #6693) take the larger of `kev_count` and the distinct CVEs of the visible
+  open KEV issues (`kev_cves` when the issue has them, else its `cve`), never
+  the number of issues; a KEV issue with no CVE counts for one.
 - Consistency report (#6338): `ctem_case_consistency` checks each folded table
   against its own inputs, independently of the rule that built it: per row
   `unknown_state`, `no_reason`, `exposed_without_input`,
@@ -2404,6 +2400,8 @@ A device signal naming several CVEs is keyed on its device or on the shared fix,
 **A fix key a person closed by decision opens no case on a member's signal with no new fact (#5961).** When no open case holds a fix key and neither the #5618 passive hold nor the #5902 settled hold applied, `open_from_signal` reads `ctem_decided_hold.hold_on_decided`: when the newest resolved case of the key closed `closed_by_decision`, the signal's subject (kind and normalized ref) is a member of that case, and the signal brings no new fact, it opens nothing, active or passive (the decision is about the remediation, not about exposure). It goes to the watchlist with reason code `decided_no_new_fact` (`reason_params`: `case_id`, `resolved`, `cvss_step`, `epss_step`) and the decided case records it as a `signal` event, no state change, no member added, no gate, no SLA. A new fact is what `ctem_settled_relevance.new_relevance_fact` counts against the members' facts (KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over the members' highest from any source, a score never held) or a fixed version none of the members recorded. A subject that is not a member of the decided case, or a key the decided case does not hold, opens as before.
 
 **The event of a held signal says it joined nothing (#6714).** Every hold (#5618, #5902, #5935, #5961, #5971) writes the `to` of its `signal` event: `held_closed` (`ctem_cases.SIGNAL_HELD_CLOSED`) on a resolved case, `held_accepted` (`SIGNAL_HELD_ACCEPTED`) on an accepted one. A signal that joined the case leaves it empty. The case page History reads the value, never the reason: "Seen again, the case stays closed" or "Seen again, the risk stays accepted" (`case-events.ts`, `heldSignalLabel`). A new hold writes one of the two. Migration `h6714heldsig1` marked the events stored before.
+
+**A reader that means "joined" never tests the kind alone (#6729).** `ctem_cases.signal_joined(event)` says whether an event is a join, and `ctem_cases_store.signal_joined_clause()` is the same reading in SQL; both leave out the values of `ctem_cases.SIGNAL_HELD`. They date the "Joined the case" stage of the loop trace and read the origin of a case in the case delete, the cases a signal purge selects, the signals a decision did not count, and the join row of a folded member. A new hold value is added to `SIGNAL_HELD`.
 
 **One control case per control or fix (#5584).** A `control_decay` signal in any state but `never_measured` (the #3202 roll-up keeps those) asks for one `restore_control` case across devices (`ctem_case_loop.control_fix_of`): keyed `restore_control:fix/<fix>` on the fleet-wide fix its evidence names (`fleet_fix`, `control_fix`, `recommended_fix`, `fix` or `policy`, a plain short value), else `restore_control:control/<id>` on the control or check it reports (`control_id`, `check_id`, `configuration_id`, `scid`, `control`, `check`, else a Defender `scid-NNNN` written in its text, nested values included), else, for the OpenCRQ states `expired` and `attested_only`, `restore_control:scenario/<state>/<risk scenario>`. Every device is a signal member; the title names the fix, control or scenario, never a device. A signal naming none of them keeps its per-asset key. A `restore_control` or `restore_coverage` case is titled on its subject, never on the reason a source appended to the label ("the version is unknown"). The sweep's duplicate fold (`merge_open_duplicates`) last folds each open per-device control case (`restore_control:asset/...` keys only, not a first-measurement case) whose signals name one control fix into the open case of that fix, or, with none, the per-device cases of one fix into the oldest, re-keyed and retitled, its open decisions retitled (`merge_cases` cancels the cards of the cases folded away; recorded answers stay on the members they were given for). A lone per-device case is re-keyed and retitled the same way, so the next device failing the control joins it by its key. The control of a case is read from the signals that name one (a signal naming none, such as the device's expiry signal, is left out; two different controls leave the case alone), else from its history text (side finding, note, opening reason: `control_fix_of_text`). After each fold or re-key the confirmed `control_decay` signals naming that control and waiting outside any case join it (`join_case`), and `supersede_after_fold` platform-cancels the survivor's open remediation card and asks the loop once for one card naming every member device. A budgeted sweep runs this control fold (`merge_device_control_cases`) before its steps, on a floor of its own (`CONTROL_FOLD_SECONDS`), so a sweep that stops partial at its deadline still completes it; what the floor leaves, the next sweep folds first.
 
