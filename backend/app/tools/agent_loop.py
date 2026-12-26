@@ -186,6 +186,7 @@ from app.tools.wait_policy import (
     CHECK_TASK_STATUS_TOOL_NAME,
     MIN_GRANTED_WAIT_SECONDS,
     WAIT_DEADLINE_RESERVE_SECONDS,
+    WAIT_REASON_CONDITION,
     WAIT_REASON_ELAPSED,
     WAIT_REASON_HANDOFF,
     WAIT_REASON_INVALID,
@@ -987,15 +988,14 @@ _ACTION_INTENT_RE = re.compile(
 # Veto markers: the message is clearly handing control back to the user (a
 # question / permission request / waiting state). When present we do NOT force
 # continuation — overriding a genuine question would be worse than stopping.
-# Exception: "waiting for" with still-running spawned tasks in this turn is
-# a stall, not a handback (the UI still shows those tasks as running).
+# A spawned task still running in this turn is decided on the task itself, by
+# the implicit park and ``open_tasks_note``, never on this wording.
 _HANDBACK_RE = re.compile(
     r"(would you like|do you want|should i\b|shall i\b|let me know|which "
     r"(one|option|of)|your call|up to you|please confirm|please advise|"
     r"waiting for|may i\b|do you (want|need|prefer))",
     re.IGNORECASE,
 )
-_WAITING_NARRATION_RE = re.compile(r"\bwaiting for\b", re.IGNORECASE)
 
 _SPAWN_BACKGROUND_TOOL_NAME = "spawn_background_task"
 # The ``spawn_background_task`` tool result is a fixed one-field-per-line block
@@ -1038,7 +1038,7 @@ _SELF_COPY_TARGET_LABEL = "yourself (parallel copy)"
 _TASK_TERMINAL_STATUSES = WAIT_TERMINAL_STATUSES
 
 
-def _looks_like_unfinished_action(text: str, *, open_task_ids: list[str] | None = None) -> bool:
+def _looks_like_unfinished_action(text: str) -> bool:
     """True when a tool-free answer is actually an unfulfilled promise to act.
 
     Conservative by construction: a direct question to the user, an explicit
@@ -1046,15 +1046,10 @@ def _looks_like_unfinished_action(text: str, *, open_task_ids: list[str] | None 
     return ``False`` so genuine completions / questions are never overridden.
     Only the message TAIL is inspected — that is where a "now I'll do X" promise
     lives, and it avoids matching an action verb buried in a recap of past work.
-
-    ``open_task_ids``: spawned tasks from this turn that are still running.
-    A "waiting for" narration is then a stall, not a handback.
     """
     if not text:
         return False
     tail = text[-600:]
-    if open_task_ids and _WAITING_NARRATION_RE.search(tail):
-        return True
     if tail.rstrip().endswith("?"):
         return False
     if _HANDBACK_RE.search(tail):
@@ -1792,8 +1787,8 @@ CONTINUATION_COMPOSING_REASONS: frozenset[str] = frozenset(
 # that follows it and skips it, so none is ever surfaced as the run result.
 # Every continuation guard that appends a (checkpoint, FIXED nudge) pair lists
 # its nudge here, next to its reason above, so the two can never drift. (The
-# frictions guard's nudge is per-run dynamic text, not a constant, so it is not
-# listed here.)
+# frictions guard's nudge and ``open_tasks_note`` are per-run dynamic text, not
+# constants, so they are not listed here.)
 CONTINUATION_NUDGES: frozenset[str] = frozenset(
     {
         _STALL_CONTINUATION_NUDGE,
@@ -5633,20 +5628,44 @@ def collect_pending_wait_task_ids(messages: list[ChatMessage]) -> list[str]:
     return found
 
 
+def never_started_note(task_ids: list[str]) -> str:
+    """What the model reads after a whole implicit park on children that had not started.
+
+    The next tool-free answer ends the run on it when they are still queued
+    (:func:`never_started_task_ids`), so the model is told the rule and the
+    tool call that keeps the run waiting.
+    """
+    return (
+        f"These background tasks were queued and not started when the automatic wait began: {', '.join(task_ids)}. "
+        f"To keep waiting for them, call {WAIT_TOOL_NAME} or {CHECK_TASK_STATUS_TOOL_NAME} with their ids. If they "
+        "are still not started, an answer without a tool call ends this run and they continue on their own, so give "
+        "the complete answer then."
+    )
+
+
+def open_tasks_note(task_ids: list[str]) -> str:
+    """What the model reads when it answers over open children the loop cannot park on."""
+    return (
+        f"Background tasks you started are still open: {', '.join(task_ids)}. This run has no automatic wait. "
+        f"Read them with {CHECK_TASK_STATUS_TOOL_NAME} if your answer needs their results. Otherwise give the "
+        "complete final answer and say that they continue on their own."
+    )
+
+
 def never_started_task_ids(live_ids: list[str], statuses: dict[str, str], answer: str) -> list[str]:
     """The open children a tool-free final answer may leave behind, or ``[]``.
 
     Non-empty only when every id of *live_ids* reads ``pending`` in *statuses*
     (queued, never started: a running, unknown or unread child keeps the park)
-    and *answer* is a deliverable, not a "waiting for" narration. The run then
-    ends on its answer instead of parking on implicit waits for a child that
-    may not start within its budget; the child keeps running on its own.
+    and *answer* is not empty. The wording of the answer is not read: a model
+    that wants to go on waiting calls a tool, as :func:`never_started_note`
+    tells it. The run then ends on its answer instead of parking on implicit
+    waits for a child that may not start within its budget; the child keeps
+    running on its own.
     """
     if not live_ids or not (answer or "").strip():
         return []
     if any(statuses.get(tid) != "pending" for tid in live_ids):
-        return []
-    if _WAITING_NARRATION_RE.search(answer[-600:]):
         return []
     return list(live_ids)
 
@@ -15758,6 +15777,14 @@ async def run_agent_loop(
                                 content=implicit_park_closing_note(wall_clock_deadline - time.monotonic()),
                             )
                         )
+                    elif (
+                        _first_park_pending
+                        and _implicit_result.paused
+                        and _implicit_result.reason != WAIT_REASON_CONDITION
+                    ):
+                        # The next tool-free answer may leave these children
+                        # behind: tell the model, and how to keep waiting.
+                        messages.append(LLMMessage(role="system", content=never_started_note(_first_park_pending)))
                     continue
 
                 # ── Leaked tool-call guard: markup emitted as text ─────────
@@ -15820,6 +15847,7 @@ async def run_agent_loop(
                 # then has to say "continue"), re-prompt it to act. Bounded by
                 # ``_MAX_STALL_CONTINUATIONS`` and gated so a genuinely finished,
                 # blocked, or question-asking turn always ends normally.
+                _open_unparked = _live_spawned if wait_condition is not None else []
                 if (
                     executor is not None
                     and iter_tools
@@ -15835,10 +15863,10 @@ async def run_agent_loop(
                     # steering resume-promise guard below applies to it.
                     and not _rescued_no_tool_answer
                     and not _degenerate_cut
-                    and _looks_like_unfinished_action(
-                        response.content or "",
-                        open_task_ids=_live_spawned or None,
-                    )
+                    # A child still open here could not be parked on (the
+                    # run offers no built-in ``wait``), so the open child
+                    # itself asks for the round, whatever the answer says.
+                    and (_open_unparked or _looks_like_unfinished_action(response.content or ""))
                 ):
                     stall_continuations += 1
                     logger.warning(
@@ -15893,7 +15921,12 @@ async def run_agent_loop(
                     # (see ``select_best_result_summary``) so the retracted
                     # checkpoint never becomes the deliverable.
                     messages.append(LLMMessage(role="assistant", content=response.content or ""))
-                    messages.append(LLMMessage(role="system", content=_STALL_CONTINUATION_NUDGE))
+                    messages.append(
+                        LLMMessage(
+                            role="system",
+                            content=open_tasks_note(_open_unparked) if _open_unparked else _STALL_CONTINUATION_NUDGE,
+                        )
+                    )
                     continue
 
                 # ── Steering resume-promise guard ─────────────────────────
