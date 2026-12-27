@@ -7662,6 +7662,12 @@ async def _record_control_members(
             source_evidence = source_members.member_evidence(fix.key)
             if source_evidence is not None:
                 answer = await source_members.read_source(db, fix.key)
+                if answer is not None and answer.lookback_days:
+                    # #6852: the kept answer holds the activity; the threshold is this organization's own.
+                    from app.services.ctem_inventory_staleness import stale_after_days
+
+                    stale_days = await stale_after_days(db, case.organization_id)
+                    answer = source_members.within_threshold(answer, fix.key, stale_days, now=now)
                 if answer is not None and not answer.pending:
                     await _note_source_read(db, case, fix.key, answer, now=now)
                     if answer.read:
@@ -7715,6 +7721,9 @@ async def _record_control_members(
 CONTROL_MEMBER_RETRIES = 3
 #: #5987: the ``reason`` lead of a member closed because the control read shows it healthy.
 CONTROL_MEMBER_RECOVERED = "recovered on the control read"
+#: #6852: the ``reason`` lead of a sensor health member the read closed: its sensor sent activity within the
+#: threshold, or its health state changed. Neither says the sensor reports now, so it is never called recovered.
+SENSOR_MEMBER_LEFT = "left the case on the control read"
 #: #5987: the ``reason`` lead of a closed member the control read lists failing again.
 CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
 #: #6544: the ``reason`` lead of a coverage gap an earlier control read closed without measuring it.
@@ -7735,9 +7744,10 @@ def _days_since(value: str, now: datetime) -> int | None:
 def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
     """*evidence* with what the control read knows of one device (#5987, pure).
 
-    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (other
-    telemetry), ``sensor_last_event`` (the EDR's own last event), ``days_silent`` and, on a sensor
-    health control, the line saying the stale-device policy does not apply.
+    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (a check-in),
+    ``sensor_last_event`` (its last sensor activity), ``days_silent`` since that activity and, on a sensor
+    health control, the line saying the stale-device policy does not apply. With no activity known,
+    ``sensor_activity`` says so and no silence is counted: a check-in is no activity (#6852).
     """
     from app.services import ctem_control_source_members as source_members
 
@@ -7746,10 +7756,15 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
     for key in ("device_id", "last_seen", "sensor_last_event"):
         if info.get(key):
             out[key] = str(info[key])[:100]
-    since = out.get("sensor_last_event") or out.get("last_seen")
+    since = out.get("sensor_last_event")
     days = _days_since(str(since), now) if since else None
     if days is not None:
         out["days_silent"] = days
+        out.pop("sensor_activity", None)
+    elif info:
+        out.pop("days_silent", None)
+        none_in = info.get("no_activity_days")
+        out["sensor_activity"] = f"none in the last {none_in} days" if none_in else "not known"
     if out.get("health_status"):
         out["stale_policy"] = source_members.STALE_POLICY_LINE
     return out
@@ -7779,7 +7794,7 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
     latest: dict[str, str] = {}
     for issue, reason in rows:
         latest[str(issue)] = str(reason or "")
-    return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
+    return {i for i, reason in latest.items() if reason.startswith((CONTROL_MEMBER_RECOVERED, SENSOR_MEMBER_LEFT))}
 
 
 def control_read_measures(signal: Any, case: Any, key: str) -> bool:
@@ -7805,7 +7820,8 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
     A member is an asset signal of *case* the read measures (:func:`control_read_measures`, #6544): a
     coverage gap or a signal of another control that joined by scope is left to its own source or a
     person, and never counts as a member. One the read no longer lists closes its member issue with the
-    read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
+    read as evidence (source, time, status), and so does one whose sensor sent activity within the silence
+    threshold, with the time of that activity (#6852); a closed one the read lists again reopens. A read cut at
     the source's page cap, or one that would close every open member (the control passing: the
     validation decides that), closes nothing. A closed member reopens only when this reconcile closed
     it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
@@ -7842,22 +7858,31 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
         gaps = [(s, m) for s, m in held if s.trigger_path == "blind_spot" and not m.open]
         recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
         open_count = sum(1 for _s, m in rows if m.open)
-        capped = len(answer.devices) >= source_members.MAX_DEVICES
+        # #6852: the cap is on what the source lists, the devices left out of the members included.
+        capped = answer.listed >= source_members.MAX_DEVICES
         if capped or (recovered and len(recovered) >= open_count):
             recovered = []
         control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
         read_at = getattr(answer, "tried_at", "") or now.isoformat()
+        left_out = {d.strip().lower() for d in answer.left_out}
         changed = 0
         for signal, member in recovered:
             member.open = False
             changed += 1
-            info = details.get(str(signal.subject_ref or "").strip().lower()) or {}
-            status = "reporting" if signal.subject_ref in getattr(answer, "reporting", ()) else "not listed"
-            reason = (
-                f"{CONTROL_MEMBER_RECOVERED}: {source_members.SOURCE_LABEL} read at {read_at} shows "
-                f"{signal.subject_ref} {status} for {control}"
-                + (f" (last EDR event {info['sensor_last_event']})" if info.get("sensor_last_event") else "")
-            )
+            name = str(signal.subject_ref or "").strip().lower()
+            read = f"{source_members.SOURCE_LABEL} read at {read_at}"
+            if name in left_out:
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: last sensor activity {details[name]['sensor_last_event']}, within the "
+                    f"{answer.threshold_days}-day silence threshold of {control}, {read}, {signal.subject_ref}"
+                )
+            elif control.startswith(source_members.SENSOR_HEALTH_CONTROL):
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: {read} no longer lists it for {control}, which alone does not show "
+                    f"sensor activity, {signal.subject_ref}"
+                )
+            else:
+                reason = f"{CONTROL_MEMBER_RECOVERED}: {read} shows {signal.subject_ref} not listed for {control}"
             db.add(
                 _event(
                     case.id,
@@ -7944,7 +7969,25 @@ def source_read_text(key: str, answer: Any) -> str:
     if answer.read:
         count = len(answer.devices)
         noun = "device" if count == 1 else "devices"
-        return f"{label} reports {count} {noun} failing {control}.{tried}"
+        text_ = f"{label} reports {count} {noun} failing {control}"
+        if answer.telemetry_error:
+            return (
+                f"{text_}. None was left out, the last sensor activity was not read: {answer.telemetry_error}.{tried}"
+            )
+        if not answer.threshold_days:
+            return f"{text_}.{tried}"
+        # #6852: what the source lists, what was left out and why.
+        window = min(answer.threshold_days, answer.lookback_days)
+        text_ += (
+            f": {answer.listed} listed, {len(answer.left_out)} left out with sensor activity in the last {window} days, "
+            f"{count} silent."
+        )
+        if window < answer.threshold_days:
+            text_ += (
+                f" The silence threshold is {answer.threshold_days} days, but only {window} days of activity are kept: "
+                f"a device with none in that time counts as silent."
+            )
+        return f"{text_}{tried}"
     return f"The failing devices of {control} could not be read from {label}: {answer.error}.{tried}"
 
 
