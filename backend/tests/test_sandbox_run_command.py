@@ -23,6 +23,7 @@ import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -460,7 +461,7 @@ SARIF_WRITER = (
 )
 
 
-async def _resolve(workspace, **kwargs):
+async def _resolve(workspace: WorkspaceSession, **kwargs: Any) -> commands.ResolvedCommand:
     return await commands.resolve(
         workspace,
         checkout="co",
@@ -1048,13 +1049,13 @@ async def test_a_run_lost_with_its_container_keeps_its_output_so_far_and_names_t
     polled = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
     # An eviction is started again once; an out-of-memory loss is not (#6128, the test after the next one).
     assert polled.exit_code == 0 and "rerun-done" in polled.text, polled.text
-    assert "Cause: node drain or eviction" in polled.text and "Evicted" in polled.text, polled.text
+    assert "Cause: sandbox server: Terminated, Evicted the node was drained." in polled.text, polled.text
     assert "partial-line-one" in polled.text and "Output staged before the container went" in polled.text
     assert "partial-unit.xml: the report written so far" in polled.text, polled.text
     _entry, junit = await workspace.get_bytes(f".xtm/runs/{first.run_id}/partial-unit.xml")
     assert b'testcase name="t1"' in junit
     _entry, lost = await workspace.get_bytes(f".xtm/runs/{first.run_id}/{commands.LOST_FILE}")
-    assert "eviction" in json.loads(lost)["cause"]
+    assert "Evicted" in json.loads(lost)["cause"]
 
 
 async def test_a_second_loss_in_a_row_is_answered_at_once_with_no_third_start(api, monkeypatch):
@@ -1085,23 +1086,84 @@ async def test_a_second_loss_in_a_row_is_answered_at_once_with_no_third_start(ap
     assert rerun.run_id not in ((await workspace.latest_kernel_state()) or {}).get(commands.LOST_RUNS, {})
 
 
-@pytest.mark.parametrize(
-    ("state", "reason", "message", "expected"),
-    [
-        ("Terminated", "OOMKilled", "", "out of memory"),
-        ("Failed", "Evicted", "node drained", "node drain or eviction"),
-        ("Terminated", "Expired", "lifetime ended", "idle reap"),
-        ("Terminated", "", "sandbox server rollout", "a deploy or restart"),
-        ("Terminated", "", "", "sandbox server: Terminated"),
-        ("Running", "", "", ""),
-    ],
-    ids=["oom", "drain", "idle-reap", "deploy", "state-only", "running-says-nothing"],
+#: What the sandbox server's controller writes on a container the kubelet killed for its memory.
+_OOM_MESSAGE = (
+    "1/1 observed pods failed; primary reason=ContainerFailed; sample pod=sbx-0; "
+    "sample detail=Pod sbx-0 container sandbox exited with code 137 (OOMKilled)"
 )
-def test_the_cause_of_a_lost_container_is_named_from_the_server_status(
-    state: str, reason: str, message: str, expected: str
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "message", "expected", "oom"),
+    [
+        ("Terminated", "OOMKilled", "", "out of memory", True),
+        ("Failed", "ContainerFailed", _OOM_MESSAGE, "out of memory", True),
+        ("Failed", "Evicted", "node drained", "sandbox server: Failed, Evicted node drained", False),
+        ("Terminated", "SANDBOX_EXPIRED", "Sandbox expired", "sandbox server: Terminated, SANDBOX_EXPIRED", False),
+        ("Failed", "PodFailed", "pod zoom-deploy-0 exited", "sandbox server: Failed, PodFailed pod zoom", False),
+        ("Failed", "", "le nœud a disparu", "sandbox server: Failed, le nœud a disparu", False),
+        ("Terminated", "", "", "sandbox server: Terminated", False),
+        ("Running", "", "", "", False),
+    ],
+    ids=[
+        "oom-reason",
+        "oom-code-in-the-message",
+        "eviction",
+        "expired",
+        "a-name-is-no-cause",
+        "any-language",
+        "state-only",
+        "running-says-nothing",
+    ],
+)
+def test_the_cause_of_a_lost_container_is_what_the_server_says(
+    state: str, reason: str, message: str, expected: str, oom: bool
 ) -> None:
-    words = commands.loss_cause_words(state, reason, message)
-    assert (expected in words) if expected else words == ""
+    """#6761: the server's code and message are passed on, never sorted by their words; an OOM kill is its code."""
+    words, out_of_memory = commands.server_loss_cause(state, reason, message)
+    assert words.startswith(expected) if expected else words == ""
+    assert out_of_memory is oom
+    assert message in words
+
+
+@pytest.mark.parametrize(
+    ("status_code", "gone"), [(404, True), (500, False)], ids=["unknown-container", "server-failure"]
+)
+async def test_a_container_the_server_does_not_know_is_read_from_the_status(status_code: int, gone: bool) -> None:
+    """#6761: a 500 on a container whose id holds 404 used to read as a container the server had removed."""
+    from opensandbox.exceptions.sandbox import SandboxApiException
+
+    async def info(sandbox_id: str) -> SimpleNamespace:
+        raise SandboxApiException(message=f"Get sandbox {sandbox_id} failed", status_code=status_code)
+
+    cause, oom = await commands._loss_cause(SimpleNamespace(info=info), "sbx-404")
+    assert ("no longer knows container sbx-404" in cause) if gone else cause == ""
+    assert not oom
+
+
+async def test_an_oom_kill_only_the_server_tells_is_not_started_again(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#6128: no pod to read; the kubelet's code in the server's message stops the second start."""
+    workspace = _workspace()
+    script = "import time; print('so-far', flush=True); time.sleep(30)"
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 1.5)
+    first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
+    assert first.running and first.run_id, first.text
+    (container,) = api.containers.values()
+    await container.kill()
+
+    async def info(_sandbox_id: str) -> SimpleNamespace:
+        return SimpleNamespace(status=SimpleNamespace(state="Failed", reason="ContainerFailed", message=_OOM_MESSAGE))
+
+    api.info = info
+    created = len(api.containers)
+    polled = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
+    assert polled.lost and polled.repeated_loss and "lost, out of memory" in polled.text, polled.text
+    assert len(api.containers) == created  # no second start
 
 
 async def test_an_oom_kill_the_server_reports_as_running_is_named_and_not_started_again(api, monkeypatch):
