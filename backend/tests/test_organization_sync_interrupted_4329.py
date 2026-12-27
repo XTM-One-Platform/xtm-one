@@ -16,8 +16,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import asyncpg
 import pytest
-from sqlalchemy.exc import InterfaceError, PendingRollbackError
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import InterfaceError, PendingRollbackError, ResourceClosedError
 
 from app.models.organization_profile import OrganizationContextSync
 from app.services.inventory import sync as osync
@@ -300,11 +302,28 @@ async def test_an_ordinary_failure_keeps_todays_behaviour(monkeypatch: pytest.Mo
             "This Session's transaction has been rolled back due to a previous exception during flush."
         ),
         InterfaceError("ROLLBACK TO SAVEPOINT", None, Exception("connection is closed")),
-        RuntimeError("Can't reconnect until invalid transaction is rolled back"),
+        PendingRollbackError("Can't reconnect until invalid transaction is rolled back."),
+        ResourceClosedError("This Connection is closed"),
+        asyncpg.InterfaceError("connection is closed"),
+        asyncpg.ConnectionDoesNotExistError("connection was closed in the middle of operation"),
     ],
 )
 def test_a_cut_connection_or_a_cancellation_is_an_interruption(error: BaseException) -> None:
     assert osync.is_interrupted(error) and osync.is_transient(error)
+
+
+def test_what_sqlalchemy_raises_on_a_cut_connection_is_an_interruption_by_its_type() -> None:
+    engine = create_engine("sqlite://")
+    closed = engine.connect()
+    closed.close()
+    with pytest.raises(ResourceClosedError) as on_closed:
+        closed.execute(text("SELECT 1"))
+    with engine.connect() as cut:
+        cut.begin()
+        cut.invalidate()
+        with pytest.raises(PendingRollbackError) as on_cut:
+            cut.execute(text("SELECT 1"))
+    assert osync.is_interrupted(on_closed.value) and osync.is_interrupted(on_cut.value)
 
 
 def test_an_interruption_recorded_by_an_earlier_build_is_retried() -> None:
@@ -314,7 +333,12 @@ def test_an_interruption_recorded_by_an_earlier_build_is_retried() -> None:
 
 @pytest.mark.parametrize(
     "error",
-    [ValueError("section must be one of"), RuntimeError("canceling statement due to statement timeout")],
+    [
+        ValueError("section must be one of"),
+        RuntimeError("canceling statement due to statement timeout"),
+        # A source's own words are no cut of ours: the type says who raised.
+        ValueError("the agent's connection is closed"),
+    ],
 )
 def test_a_refusal_or_a_statement_timeout_is_no_interruption(error: BaseException) -> None:
     # A statement timeout leaves the connection usable: the recheck halves its batch (#2629).

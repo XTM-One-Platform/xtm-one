@@ -79,12 +79,6 @@ LOCK_REFRESH_SECONDS = 60
 OUTBOUND_ERROR_CAP = 4000
 #: The error a run cut by a worker shutdown records (#4329): retried, never a failure of the sync itself.
 INTERRUPTED_ERROR = "interrupted (worker shutdown), retried"
-#: Texts of a connection a cancellation closed or invalidated under the run (#4329), lower case.
-_INTERRUPTED_MARKERS = (
-    "connection is closed",
-    "can't reconnect until invalid transaction is rolled back",
-    "this session's transaction has been rolled back due to a previous exception",
-)
 #: Read errors that mean the owner cannot read the platform any more: the sync pauses.
 _PAUSING_ERRORS = ("not connected", "no token")
 #: Errors that pass by themselves (#2629): a statement timeout, a provider throttle or timeout, a dropped
@@ -354,25 +348,23 @@ def is_interrupted(error: BaseException | None) -> bool:
 
     A worker shutdown cancels the in-flight run; the cancellation closes its database
     connection, so what the run meets next is ``asyncio.CancelledError``, a closed or
-    invalidated connection (``InterfaceError``, ``connection_invalidated``) or SQLAlchemy's
-    ``PendingRollbackError``. Read along the exception chain. A statement timeout is not one:
-    the connection survives it and the recheck takes the batch again at half the size.
+    invalidated connection (``InterfaceError``, ``ResourceClosedError``, ``connection_invalidated``)
+    or SQLAlchemy's ``PendingRollbackError``. Read from the types along the exception chain, never
+    from their words. A statement timeout is not one: the connection survives it and the recheck
+    takes the batch again at half the size.
     """
-    from sqlalchemy.exc import DBAPIError, InterfaceError, PendingRollbackError
+    from sqlalchemy.exc import DBAPIError, InterfaceError, PendingRollbackError, ResourceClosedError
 
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, asyncio.CancelledError | PendingRollbackError | InterfaceError):
+        if isinstance(current, asyncio.CancelledError | PendingRollbackError | InterfaceError | ResourceClosedError):
             return True
         if isinstance(current, DBAPIError) and current.connection_invalidated:
             return True
         if type(current).__name__ in {"InterfaceError", "ConnectionDoesNotExistError"}:
             return True  # asyncpg's own, before SQLAlchemy wraps it
-        lowered = str(current).lower()
-        if any(marker in lowered for marker in _INTERRUPTED_MARKERS):
-            return True
         current = current.__cause__ or current.__context__
     return False
 

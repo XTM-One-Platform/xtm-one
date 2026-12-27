@@ -758,6 +758,7 @@ class AnthropicProvider(BaseLLMProvider):
     # overrides for fallback calls that arrive with model=None.
     default_model = "claude-sonnet-5"
     model_id_prefixes = ("claude-",)
+    error_packages = ("anthropic", "httpx", "httpcore")
     transport_errors = (anthropic.APIConnectionError,)
     timeout_errors = (anthropic.APITimeoutError,)
     # An ``error`` event mid-stream carries the stream's own 200.

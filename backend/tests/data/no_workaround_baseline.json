@@ -1265,8 +1265,7 @@
     "services/evaluation/framing.py": {
       "family": "agent_loop_phrases",
       "phrase_lists": [
-        "_CHOICE_CUES",
-        "_TRANSIENT_EXECUTION_KEYWORDS"
+        "_CHOICE_CUES"
       ]
     },
     "services/event_coalescing.py": {
@@ -1902,9 +1901,6 @@
       "phrase_lists": [
         "_PAUSING_ERRORS",
         "_TRANSIENT_ERRORS"
-      ],
-      "word_lists": [
-        "_INTERRUPTED_MARKERS"
       ]
     },
     "services/investigation_pack_builder.py": {
@@ -1936,17 +1932,6 @@
       "imports": [
         "app.integrations.providers.opencti",
         "app.integrations.providers.virustotal"
-      ]
-    },
-    "services/kb_document_errors.py": {
-      "family": "error_wording",
-      "literals": {
-        "anthropic": 1,
-        "google": 1,
-        "openai": 1
-      },
-      "word_lists": [
-        "_PROVIDER_MODULE_PREFIXES"
       ]
     },
     "services/kb_sync.py": {
@@ -2353,9 +2338,6 @@
       },
       "imports": [
         "app.integrations.providers.openapi"
-      ],
-      "phrase_lists": [
-        "_TERMINAL_REFRESH_TOKEN_MARKERS"
       ]
     },
     "services/tool_classification.py": {
@@ -2410,12 +2392,6 @@
       "literals": {
         "onepassword": 1
       }
-    },
-    "services/video_studio/take_repair.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_EXTRACTION_REASONS"
-      ]
     },
     "services/video_studio/templates.py": {
       "family": "suite_products",

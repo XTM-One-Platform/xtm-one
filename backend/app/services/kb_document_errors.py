@@ -27,8 +27,9 @@ matches the same served text (``knowledge_bases._activity_search_filter``,
 built from ``PLATFORM_SENTENCES`` and ``VALUED_SENTENCES_FOR_SQL``), so it
 cannot be used to probe a legacy row either.
 
-Stdlib only: imported by the document processor, the KB helpers, the KB API
-and the agent-facing KB tool.
+Stdlib only at import (the providers are read when a failure is classified):
+imported by the document processor, the KB helpers, the KB API and the
+agent-facing KB tool.
 """
 
 from __future__ import annotations
@@ -171,24 +172,14 @@ def worker_timeout_message(seconds: int) -> str:
     return _WORKER_TIMEOUT_TEMPLATE.format(seconds=seconds)
 
 
-# Exceptions raised by an embedding provider's SDK or transport, recognised by
-# the module that defines the exception class (anywhere in its MRO), never by
-# its message.
-_PROVIDER_MODULE_PREFIXES = (
-    "app.llm",
-    "openai",
-    "anthropic",
-    "httpx",
-    "httpcore",
-    # google-genai runs its async client (Gemini embeddings) on aiohttp
-    # whenever aiohttp is installed, so those transport errors are aiohttp's.
-    "aiohttp",
-    "google",
-    "mistralai",
-    "botocore",
-    "aiobotocore",
-    "litellm",
-)
+def _raised_by_a_provider(exc: BaseException) -> bool:
+    """Whether a provider's SDK or transport raised *exc*: read from the package that
+    defines its class (anywhere in its MRO), as each provider class declares its own
+    (``error_packages``), never from its message."""
+    from app.llm.router import PROVIDER_ERROR_PACKAGES
+
+    return _defined_under(exc, ("app.llm", *PROVIDER_ERROR_PACKAGES))
+
 
 # A provider ANSWER that reports a timeout, read from the exception's parsed
 # fields: an HTTP 408 / 504 (Gemini's ``ServerError`` 504 DEADLINE_EXCEEDED, an
@@ -257,7 +248,7 @@ def classify_document_exception(exc: BaseException) -> tuple[DocumentErrorCode, 
         return DocumentErrorCode.EMBEDDING_NOT_CONFIGURED, EMBEDDING_NOT_CONFIGURED_MESSAGE
     if isinstance(exc, TimeoutError):
         return DocumentErrorCode.TIMEOUT, TIMEOUT_MESSAGE
-    if _defined_under(exc, _PROVIDER_MODULE_PREFIXES):
+    if _raised_by_a_provider(exc):
         try:
             timed_out = _reports_timeout(exc)
         except Exception:
