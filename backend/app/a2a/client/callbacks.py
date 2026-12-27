@@ -619,6 +619,27 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
             row.id,
         )
         return
+    ask, turn_ended, answer_read = None, None, None
+    if row.conversation_ref is None:
+        # Read now: the cut or the end of the turn may be later than this row's
+        # read, and the end of a turn writes before it looks for an answer.
+        fresh = (
+            await db.execute(
+                select(A2ADelegation.work_item_ref, A2ADelegation.turn_ended_at, A2ADelegation.answer_read_at).where(
+                    A2ADelegation.id == row.id
+                )
+            )
+        ).one_or_none()
+        if fresh is not None:
+            ask, turn_ended, answer_read = fresh
+    if answer_read is not None:
+        # The turn that sent it already read the answer (#6786).
+        return
+    if ask is not None:
+        # A consulted turn that was cut: its question is now a work item
+        # (#6768), so there is nothing to resume and the answer is announced for it.
+        await _publish_delegation_completed(row, result, partner_name=partner_name, run=None, work_item_id=ask)
+        return
     if row.run_ref is not None:
         from app.models.assignment import AssignmentRun
         from app.services.assignment_engine import (
@@ -627,9 +648,17 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
         )
 
         run = (await db.execute(select(AssignmentRun).where(AssignmentRun.id == row.run_ref))).scalar_one_or_none()
-        if run is not None and run.status not in TERMINAL_RUN_STATUSES:
-            await resume_assignment_run(db, run)
-            return
+        if run is not None and turn_ended is None:
+            if run.status not in TERMINAL_RUN_STATUSES:
+                # Only a run the assignment engine executes is resumed. Any other
+                # (an external agent's task, a background task, a consult) is still
+                # working in its own turn: resuming it would fail it. That turn
+                # collects the answer, or announces it when it ends (#6786).
+                if run.assignment_id is not None:
+                    await resume_assignment_run(db, run)
+                return
+            if run.assignment_id is None and run.status == "cancelled":
+                return
         # The run that asked has ended (#12079): ``execute_assignment_run``
         # refuses a terminal run, so resuming it would drop the answer. The
         # answer is raised as a platform event instead, for the agent's
@@ -640,14 +669,10 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
             return
 
     if row.run_ref is None and row.conversation_ref is None:
-        # A consulted turn has neither. When it was cut, its question is now a
-        # work item (#6768): nothing to resume, so the answer is announced like
-        # an ended run's. Read now: the cut may be later than this row's read.
-        ask = (
-            await db.execute(select(A2ADelegation.work_item_ref).where(A2ADelegation.id == row.id))
-        ).scalar_one_or_none()
-        if ask is not None:
-            await _publish_delegation_completed(row, result, partner_name=partner_name, run=None, work_item_id=ask)
+        # A turn with neither: announced once it has ended (#6786). While it is
+        # live it may be waiting for this very answer.
+        if turn_ended is not None:
+            await _publish_delegation_completed(row, result, partner_name=partner_name, run=None)
         return
 
     if row.conversation_ref is not None:
@@ -663,6 +688,22 @@ async def _resume_caller(db, row: A2ADelegation, result, *, partner_name: str) -
         )
 
 
+async def announce_unread_answer(db: AsyncSession, row: A2ADelegation) -> None:
+    """Announce a concluded delegation the turn that sent it ended without reading (#6786). Never raises.
+
+    The answer itself is not stored: the run the event starts collects it.
+    """
+    from types import SimpleNamespace
+
+    from app.models.a2a import OUTCOME_COMPLETED
+
+    result = SimpleNamespace(
+        outcome=row.outcome, succeeded=row.outcome == OUTCOME_COMPLETED, result_text=None, detail=row.partner_reason
+    )
+    partner_name = _declared_name(await _target_of(db, row.target_id))
+    await _publish_delegation_completed(row, result, partner_name=partner_name, run=None)
+
+
 async def _publish_delegation_completed(
     row: A2ADelegation,
     result: object,
@@ -671,7 +712,7 @@ async def _publish_delegation_completed(
     run: object | None,
     work_item_id: uuid.UUID | None = None,
 ) -> None:
-    """Raise ``a2a.delegation.completed`` for a delegation whose run has ended, or whose consult was cut.
+    """Raise ``a2a.delegation.completed`` for a delegation whose run or turn has ended, or whose consult was cut.
 
     Ids, the outcome and a bounded, enveloped preview of the answer: the run
     the event starts reads it quarantined, and collects the whole answer with
