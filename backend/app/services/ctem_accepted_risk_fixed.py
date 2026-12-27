@@ -193,7 +193,8 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     if reason.startswith((loop.COVERED_BY_INVENTORY, loop.VERSION_READ_BY_SOURCE)):
         return True
     mark = (getattr(signal, "decision", None) or {}).get(CLOSED_AT_SOURCE)
-    return bool(mark) and mark == rules.as_utc(event.at).isoformat()
+    closed_at = rules.as_utc(event.at)
+    return bool(mark) and closed_at is not None and mark == closed_at.isoformat()
 
 
 async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
@@ -223,7 +224,8 @@ async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
         return "a finding of the case was closed without a proof of its fix"
     row = await newest_entry(db, case.id)
     accepted_at = rules.as_utc(row.accepted_at) if row is not None else None
-    if accepted_at is not None and max(rules.as_utc(newest[ref].at) for ref in closed) < accepted_at:
+    closes = [at for ref in closed if (at := rules.as_utc(newest[ref].at)) is not None]
+    if accepted_at is not None and closes and max(closes) < accepted_at:
         return "every finding was already closed when the risk was accepted"
     return None
 
@@ -408,7 +410,7 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
 
     risk = CtemAcceptedRisk
     found = await db.execute(
-        select(risk.id, risk.case_id)
+        select(risk)
         .join(CtemCase, CtemCase.id == risk.case_id)
         .where(
             risk.organization_id == signal.organization_id,
@@ -420,19 +422,16 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
         )
         .order_by(risk.created_at, risk.id)
     )
-    pairs = found.all()
-    if not pairs or (await source_states(db, [signal])).get(signal.id) == "fixed":
+    ended = [row for row in found.scalars() if ended_as_fixed(row)]
+    if not ended or (await source_states(db, [signal])).get(signal.id) == "fixed":
         return None
-    for entry_id, case_id in pairs:
-        row = await db.get(risk, entry_id)
-        if row is None or not ended_as_fixed(row):
-            continue
+    for row in ended:
         reading = await ledger.covering(db, signal, vertical=vertical, now=now, entries=(ledger.entry_of(row),))
         if not reading.held:
             continue
         if reading.unread:
             return reading
-        case = await loop.locked_case(db, case_id)
+        case = await loop.locked_case(db, row.case_id) if row.case_id is not None else None
         if case is None or not _restorable(row, case, now):
             continue
         _put_back(db, case, row, now=now)
