@@ -227,9 +227,10 @@ async def test_what_a_person_did_stays(sessions: async_sessionmaker[AsyncSession
         carried = _duplicate("pc-5")
         await _hold(db, elsewhere, carried, at=at, joined=True)
         await _hold(db, elsewhere, _own("mac-2"), at=OPENED)
-        record = dict(carried.decision["joined_case"])
+        decision: dict[str, Any] = carried.decision or {}
+        record = dict(decision["joined_case"])
         carried.decision = {
-            **carried.decision,
+            **decision,
             "joined_case": {**record, "reason_params": {**record["reason_params"], "case_id": str(case.id)}},
         }
         merged = await _case(db, org_id, keys=[CONTROL_KEY, RECONCILE_KEY])
