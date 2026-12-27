@@ -51,7 +51,6 @@ ACCESS = SourceAccess(
     group_scope="an API client with the Host groups: Read and Hosts: Read scopes",
 )
 credential = ACCESS.credential
-connection_status = ACCESS.connection_status
 
 #: The fixed values of the filters of its assets (the API's own enumerations).
 FILTER_VALUES: dict[str, tuple[str, ...]] = {

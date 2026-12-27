@@ -35,7 +35,6 @@ QUALYS = "qualys"
 LABEL = "Qualys"
 ACCESS = SourceAccess(QUALYS, LABEL, scope="a user with API access and the hosts in its scope (Reader role or higher)")
 credential = ACCESS.credential
-connection_status = ACCESS.connection_status
 
 FILTER_VALUES: dict[str, tuple[str, ...]] = dict(COVERAGE_FILTER_VALUES)
 #: The name its tag groups open with.

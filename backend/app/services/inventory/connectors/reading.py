@@ -3,7 +3,7 @@
 """What every inventory source reader shares, whatever its vendor (#6761).
 
 A reader is one module of this package that speaks one vendor's API and answers the same functions:
-``credential``, ``connection_status``, ``read_assets`` and, when the source has groups, ``read_groups``.
+``credential``, ``read_assets`` and, when the source has groups, ``read_groups``.
 Here is what those functions are built from: the permission a refusal names, the egress client, one
 request, the filters, and the group rows. No vendor is named here.
 """
@@ -58,25 +58,31 @@ class SourceAccess:
         return f"no credential for the {self.label} integration: configure it again"
 
     async def credential(self, db: Any, user_id: str) -> tuple[str | None, str]:
-        """The compound token of the source's integration (as its agent tools read it), or the reason."""
-        from app.services import integration_tools as it
+        """:func:`credential_of` this source."""
+        return await credential_of(self, db, user_id)
 
-        integ = await _integration(db, user_id, self.source)
-        if integ is None:
-            return None, self.not_connected()
-        token = await it._get_token(db, str(integ.id), self.source, user_id=user_id)
-        if not token:
-            return None, self.no_token()
-        return token, ""
 
-    async def connection_status(self, db: Any, user_id: str) -> tuple[bool, str, str]:
-        """Whether the source has an integration this administrator may read with (no API call)."""
-        integ = await _integration(db, user_id, self.source)
-        if integ is None:
-            return False, self.not_connected(), REASON_NOT_CONNECTED
-        if not has_credential(integ):
-            return False, self.no_token(), REASON_NO_TOKEN
-        return True, "", ""
+async def credential_of(access: SourceAccess, db: Any, user_id: str) -> tuple[str | None, str]:
+    """The compound token of the source's integration (as its agent tools read it), or the reason."""
+    from app.services import integration_tools as it
+
+    integ = await _integration(db, user_id, access.source)
+    if integ is None:
+        return None, access.not_connected()
+    token = await it._get_token(db, str(integ.id), access.source, user_id=user_id)
+    if not token:
+        return None, access.no_token()
+    return token, ""
+
+
+async def connection_status_of(access: SourceAccess, db: Any, user_id: str) -> tuple[bool, str, str]:
+    """Whether the source has an integration this administrator may read with (no API call)."""
+    integ = await _integration(db, user_id, access.source)
+    if integ is None:
+        return False, access.not_connected(), REASON_NOT_CONNECTED
+    if not has_credential(integ):
+        return False, access.no_token(), REASON_NO_TOKEN
+    return True, "", ""
 
 
 # ── Requests ──────────────────────────────────────────────────────────
@@ -224,12 +230,9 @@ def matches_search(name: str, filters: dict[str, Any]) -> bool:
 class AssetReader(Protocol):
     """A module of this package that reads the assets of one source."""
 
+    ACCESS: SourceAccess
     #: The fixed values of its filters.
     FILTER_VALUES: dict[str, tuple[str, ...]]
-
-    async def credential(self, db: Any, user_id: str) -> tuple[str | None, str]: ...
-
-    async def connection_status(self, db: Any, user_id: str) -> tuple[bool, str, str]: ...
 
     async def read_assets(self, token: str, filters: dict[str, Any], *, limit: int) -> EndpointRead: ...
 

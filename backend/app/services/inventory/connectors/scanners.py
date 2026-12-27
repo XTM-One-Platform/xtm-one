@@ -12,7 +12,7 @@ from typing import Any
 
 from app.services.inventory.connectors import qualys, rapid7, tenable
 from app.services.inventory.connectors.microsoft import EndpointRead
-from app.services.inventory.connectors.reading import AssetReader
+from app.services.inventory.connectors.reading import AssetReader, connection_status_of, credential_of
 
 _READERS: dict[str, AssetReader] = {tenable.TENABLE: tenable, qualys.QUALYS: qualys, rapid7.RAPID7: rapid7}
 SOURCES: tuple[str, ...] = tuple(_READERS)
@@ -24,12 +24,12 @@ FILTER_VALUES: dict[str, dict[str, tuple[str, ...]]] = {
 
 async def credential(db: Any, user_id: str, source: str) -> tuple[str | None, str]:
     """The compound token of *source*'s integration, or the reason."""
-    return await _READERS[source].credential(db, user_id)
+    return await credential_of(_READERS[source].ACCESS, db, user_id)
 
 
 async def connection_status(db: Any, user_id: str, source: str) -> tuple[bool, str, str]:
     """Whether *source* has an integration this administrator may read with (no API call)."""
-    return await _READERS[source].connection_status(db, user_id)
+    return await connection_status_of(_READERS[source].ACCESS, db, user_id)
 
 
 async def read_assets(token: str, filters: Mapping[str, Any], *, limit: int, source: str) -> EndpointRead:

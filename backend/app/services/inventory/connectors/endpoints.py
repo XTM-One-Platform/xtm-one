@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.inventory.connectors import crowdstrike, servicenow, tanium
-from app.services.inventory.connectors.reading import AssetReader
+from app.services.inventory.connectors.reading import AssetReader, connection_status_of, credential_of
 
 _READER_OF: dict[str, AssetReader] = {
     tanium.TANIUM: tanium,
@@ -29,9 +29,9 @@ READERS = {source: reader.read_assets for source, reader in _READER_OF.items()}
 
 async def credential(db: Any, user_id: str, source: str) -> tuple[str | None, str]:
     """The compound token of *source*'s integration, or the reason."""
-    return await _READER_OF[source].credential(db, user_id)
+    return await credential_of(_READER_OF[source].ACCESS, db, user_id)
 
 
 async def connection_status(db: Any, user_id: str, source: str) -> tuple[bool, str, str]:
     """Whether *source* has an integration this administrator may read with (no API call)."""
-    return await _READER_OF[source].connection_status(db, user_id)
+    return await connection_status_of(_READER_OF[source].ACCESS, db, user_id)

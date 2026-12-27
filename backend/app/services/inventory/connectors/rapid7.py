@@ -35,7 +35,6 @@ RAPID7 = "rapid7"
 LABEL = "Rapid7 InsightVM"
 ACCESS = SourceAccess(RAPID7, LABEL, scope="an Insight platform API key with read access to InsightVM")
 credential = ACCESS.credential
-connection_status = ACCESS.connection_status
 
 FILTER_VALUES: dict[str, tuple[str, ...]] = dict(COVERAGE_FILTER_VALUES)
 #: The name its tag groups open with, which its other messages use too.

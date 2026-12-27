@@ -50,7 +50,6 @@ ACCESS = SourceAccess(
     TENABLE, LABEL, scope="API keys of a user with the Can View permission on the assets (Basic role or higher)"
 )
 credential = ACCESS.credential
-connection_status = ACCESS.connection_status
 
 FILTER_VALUES: dict[str, tuple[str, ...]] = {**COVERAGE_FILTER_VALUES, "skip_software": ("true",)}
 

@@ -51,7 +51,6 @@ ACCESS = SourceAccess(
     group_scope="an API token with read access to the API Gateway (Computer groups, Endpoints)",
 )
 credential = ACCESS.credential
-connection_status = ACCESS.connection_status
 
 #: The fixed values of the filters of its assets (the API's own enumerations).
 FILTER_VALUES: dict[str, tuple[str, ...]] = {

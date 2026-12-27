@@ -1,56 +1,56 @@
 {
   "families": {
     "agent_loop_phrases": {
-      "replaced_by": "a structured answer of the model, a fact the platform holds, or the model's own decision",
-      "what": "phrases read in the text a model or a person wrote decide what the agent loop or the chat does next"
-    },
-    "builtin_tool_names": {
-      "replaced_by": "a property of the ToolDefinition, the integration catalog or the agent",
-      "what": "tools, agents or providers are listed by name in the layer that builds or filters every tool"
-    },
-    "content_sources": {
-      "replaced_by": "a source adapter behind one interface",
-      "what": "a document or code source is named where any source is synchronised or imported"
+      "what": "phrases read in the text a model or a person wrote decide what the agent loop or the chat does next",
+      "replaced_by": "a structured answer of the model, a fact the platform holds, or the model's own decision"
     },
     "error_wording": {
-      "replaced_by": "the typed error, status or code its raiser holds",
-      "what": "the wording of an error decides whether it is retried, blamed on a credential or shown"
-    },
-    "free_text_words": {
-      "replaced_by": "a structured field, a standard header or a structured answer of the model",
-      "what": "words of a document, a work item, a mail or a report decide its meaning"
-    },
-    "integration_connection": {
-      "replaced_by": "a field of its catalog entry or a hook its adapter registers",
-      "what": "a vendor is named where any integration is connected, scoped or refreshed"
-    },
-    "integration_events": {
-      "replaced_by": "an event adapter per provider, registered as register_event_enricher does",
-      "what": "the events, webhooks or polls of a vendor are read in the generic path"
-    },
-    "inventory_sources": {
-      "replaced_by": "what the source connector declares (sections, filters, links, identity keys)",
-      "what": "an inventory source or a product is named where any source is read or matched"
-    },
-    "messaging_channels": {
-      "replaced_by": "a capability or a method of the channel adapter, reached through channels.router",
-      "what": "a messaging vendor is named where any channel is served"
-    },
-    "model_providers": {
-      "replaced_by": "a capability the provider adapter or the model catalog declares",
-      "what": "a model provider or a model family is named where any provider is served"
-    },
-    "single_sign_on": {
-      "replaced_by": "a field of the SSO configuration",
-      "what": "one identity provider is named in the sign-in of any provider"
-    },
-    "suite_products": {
-      "replaced_by": "one registry of the suite modules, read generically",
-      "what": "OpenCTI, OpenAEV or OpenCRQ is named where any registered platform is served"
+      "what": "the wording of an error decides whether it is retried, blamed on a credential or shown",
+      "replaced_by": "the typed error, status or code its raiser holds"
     },
     "tool_name_words": {
-      "replaced_by": "a property declared on the ToolDefinition, the MCP annotations or the check",
-      "what": "the words of a tool or script name decide whether it reads, writes or destroys"
+      "what": "the words of a tool or script name decide whether it reads, writes or destroys",
+      "replaced_by": "a property declared on the ToolDefinition, the MCP annotations or the check"
+    },
+    "free_text_words": {
+      "what": "words of a document, a work item, a mail or a report decide its meaning",
+      "replaced_by": "a structured field, a standard header or a structured answer of the model"
+    },
+    "model_providers": {
+      "what": "a model provider or a model family is named where any provider is served",
+      "replaced_by": "a capability the provider adapter or the model catalog declares"
+    },
+    "messaging_channels": {
+      "what": "a messaging vendor is named where any channel is served",
+      "replaced_by": "a capability or a method of the channel adapter, reached through channels.router"
+    },
+    "suite_products": {
+      "what": "OpenCTI, OpenAEV or OpenCRQ is named where any registered platform is served",
+      "replaced_by": "one registry of the suite modules, read generically"
+    },
+    "builtin_tool_names": {
+      "what": "tools, agents or providers are listed by name in the layer that builds or filters every tool",
+      "replaced_by": "a property of the ToolDefinition, the integration catalog or the agent"
+    },
+    "integration_events": {
+      "what": "the events, webhooks or polls of a vendor are read in the generic path",
+      "replaced_by": "an event adapter per provider, registered as register_event_enricher does"
+    },
+    "integration_connection": {
+      "what": "a vendor is named where any integration is connected, scoped or refreshed",
+      "replaced_by": "a field of its catalog entry or a hook its adapter registers"
+    },
+    "single_sign_on": {
+      "what": "one identity provider is named in the sign-in of any provider",
+      "replaced_by": "a field of the SSO configuration"
+    },
+    "inventory_sources": {
+      "what": "an inventory source or a product is named where any source is read or matched",
+      "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
+    },
+    "content_sources": {
+      "what": "a document or code source is named where any source is synchronised or imported",
+      "replaced_by": "a source adapter behind one interface"
     }
   },
   "modules": {
@@ -106,9 +106,6 @@
     },
     "api/oauth_callbacks.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.github"
-      ],
       "literals": {
         "/integrations?error=no_github_credentials": 1,
         "LinkedIn-Version": 1,
@@ -126,7 +123,10 @@
         "purview": 1,
         "sentinel": 1,
         "slack": 2
-      }
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
     },
     "api/v1/activity.py": {
       "family": "integration_events",
@@ -156,10 +156,6 @@
     },
     "api/v1/channel_bots.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.teams_bot"
-      ],
       "literals": {
         "/api/channels/discord/interactions": 1,
         "/api/channels/slack/events": 1,
@@ -186,20 +182,24 @@
         "whatsapp_bot": 2,
         "whatsapp_business_management": 1,
         "whatsapp_business_messaging": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.teams_bot"
+      ]
     },
     "api/v1/chat_continuation.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ],
       "literals": {
         "continuation_where_slack": 1,
         "continuation_where_teams": 1,
         "slack": 4,
         "teams": 3
-      }
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
     },
     "api/v1/ctem_metrics.py": {
       "family": "suite_products",
@@ -262,10 +262,6 @@
     },
     "api/v1/integration_elements.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.microsoft"
-      ],
       "literals": {
         "/teams/": 1,
         "github": 2,
@@ -278,7 +274,11 @@
         "slack": 1,
         "slack_channel": 1,
         "teams_channel": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.github",
+        "app.integrations.providers.microsoft"
+      ]
     },
     "api/v1/integration_notifications.py": {
       "family": "integration_events",
@@ -301,9 +301,6 @@
     },
     "api/v1/integration_openapi.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.openapi"
-      ],
       "literals": {
         "/openapi/oauth/implicit": 1,
         "/openapi/preview": 1,
@@ -320,7 +317,10 @@
         "openapi_operations_removed": 2,
         "openapi_tools_renamed": 1,
         "preview_openapi_spec": 2
-      }
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ]
     },
     "api/v1/integration_testing.py": {
       "family": "integration_connection",
@@ -330,14 +330,6 @@
     },
     "api/v1/integrations.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.entra_a2a",
-        "app.integrations.providers.google_a2a",
-        "app.integrations.providers.lmstudio",
-        "app.integrations.providers.nova",
-        "app.integrations.providers.oauth_a2a",
-        "app.integrations.providers.openapi"
-      ],
       "literals": {
         "/{integration_id}/notion-webhook": 1,
         "defender": 1,
@@ -346,7 +338,15 @@
         "openapi": 1,
         "purview": 1,
         "sentinel": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.entra_a2a",
+        "app.integrations.providers.google_a2a",
+        "app.integrations.providers.lmstudio",
+        "app.integrations.providers.nova",
+        "app.integrations.providers.oauth_a2a",
+        "app.integrations.providers.openapi"
+      ]
     },
     "api/v1/investigation_packs.py": {
       "family": "suite_products",
@@ -410,9 +410,6 @@
     },
     "api/v1/platform.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.opencrq"
-      ],
       "literals": {
         "OpenAEV": 1,
         "OpenCRQ": 1,
@@ -421,7 +418,10 @@
         "openaev_run_id": 9,
         "opencrq": 6,
         "opencti": 6
-      }
+      },
+      "imports": [
+        "app.integrations.providers.opencrq"
+      ]
     },
     "api/v1/platform_health_findings.py": {
       "family": "suite_products",
@@ -454,9 +454,6 @@
     },
     "api/v1/security_audit.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.channels.teams"
-      ],
       "literals": {
         "/api/channels/teams/graph-notifications": 1,
         "agents.nova_semantic_override_ignored": 1,
@@ -481,7 +478,10 @@
         "slack": 2,
         "slack_bot": 1,
         "teams_bot": 2
-      }
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
     },
     "api/v1/settings_sso.py": {
       "family": "single_sign_on",
@@ -497,15 +497,6 @@
     },
     "api/v1/webhooks.py": {
       "family": "integration_events",
-      "imports": [
-        "app.integrations.providers.aikido",
-        "app.integrations.providers.airwallex",
-        "app.integrations.providers.learnworlds",
-        "app.integrations.providers.rydoo",
-        "app.integrations.providers.spendesk",
-        "app.integrations.providers.wiz_webhooks",
-        "app.integrations.providers.workramp"
-      ],
       "literals": {
         "X-GitHub-Delivery": 1,
         "X-GitHub-Event": 3,
@@ -544,13 +535,19 @@
         "x-opencti-token": 1,
         "x-slack-signature": 1,
         "x_opencti_score": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.aikido",
+        "app.integrations.providers.airwallex",
+        "app.integrations.providers.learnworlds",
+        "app.integrations.providers.rydoo",
+        "app.integrations.providers.spendesk",
+        "app.integrations.providers.wiz_webhooks",
+        "app.integrations.providers.workramp"
+      ]
     },
     "channels/base.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.integrations.providers.social_media"
-      ],
       "literals": {
         "discord": 3,
         "discord_bot": 1,
@@ -563,17 +560,20 @@
         "telegram_bot": 1,
         "whatsapp": 3,
         "whatsapp_bot": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.social_media"
+      ]
     },
     "channels/router.py": {
       "family": "messaging_channels",
+      "literals": {
+        "https://graph.microsoft.com/": 1
+      },
       "imports": [
         "app.channels.slack",
         "app.channels.teams"
-      ],
-      "literals": {
-        "https://graph.microsoft.com/": 1
-      }
+      ]
     },
     "core/module_versions.py": {
       "family": "suite_products",
@@ -619,25 +619,25 @@
     },
     "integrations/directory.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.hibob"
-      ],
       "literals": {
         "hibob": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.hibob"
+      ]
     },
     "integrations/oauth.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.openapi"
-      ],
       "literals": {
         "docusign": 2,
         "google": 1,
         "jira": 1,
         "openapi": 1,
         "slack": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ]
     },
     "llm/base.py": {
       "family": "model_providers",
@@ -721,17 +721,17 @@
     },
     "main.py": {
       "family": "suite_products",
-      "imports": [
-        "app.channels.discord",
-        "app.channels.teams_graph_worker"
-      ],
       "literals": {
         "custom_openai": 1,
         "https://*.office.events.data.microsoft.com": 1,
         "https://appsforoffice.microsoft.com": 1,
         "https://browser.pipe.aria.microsoft.com": 1,
         "microsoft-office": 1
-      }
+      },
+      "imports": [
+        "app.channels.discord",
+        "app.channels.teams_graph_worker"
+      ]
     },
     "models/agent_copy.py": {
       "family": "suite_products",
@@ -842,15 +842,15 @@
     },
     "services/autonomous.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.teams"
-      ],
       "literals": {
         "_teams_subscription_tick_counter": 1,
         "github": 3,
         "nova": 2,
         "teams": 2
-      }
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
     },
     "services/autonomous_pentest.py": {
       "family": "builtin_tool_names",
@@ -905,14 +905,14 @@
     },
     "services/brand_asset_source.py": {
       "family": "content_sources",
-      "imports": [
-        "app.integrations.providers.github"
-      ],
       "literals": {
         "X-GitHub-Api-Version": 1,
         "github.com": 1,
         "www.github.com": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
     },
     "services/builtin_tool_wiring.py": {
       "family": "builtin_tool_names",
@@ -1001,10 +1001,6 @@
     },
     "services/channel_continuation.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ],
       "literals": {
         "Discord": 1,
         "Slack": 1,
@@ -1019,7 +1015,11 @@
         "teams_chat_unknown": 1,
         "telegram": 1,
         "whatsapp": 1
-      }
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
     },
     "services/channel_notices.py": {
       "family": "messaging_channels",
@@ -1045,9 +1045,6 @@
     },
     "services/custom_tool_sources.py": {
       "family": "content_sources",
-      "imports": [
-        "app.integrations.providers.gitlab"
-      ],
       "literals": {
         "GitHub": 1,
         "GitLab": 1,
@@ -1058,7 +1055,10 @@
         "https://api.github.com": 1,
         "https://github.com": 1,
         "https://gitlab.com": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.gitlab"
+      ]
     },
     "services/dashboard_definition.py": {
       "family": "suite_products",
@@ -1132,9 +1132,6 @@
     },
     "services/dashboard_publish.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.xtm_hub"
-      ],
       "literals": {
         "OpenAEV": 3,
         "OpenCTI": 5,
@@ -1144,7 +1141,10 @@
         "opencti-custom-view": 7,
         "opencti_custom_dashboards": 1,
         "xtm_hub": 2
-      }
+      },
+      "imports": [
+        "app.integrations.providers.xtm_hub"
+      ]
     },
     "services/dashboard_widget_packs.py": {
       "family": "suite_products",
@@ -1185,12 +1185,12 @@
     },
     "services/decision_card_delivery.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.teams"
-      ],
       "literals": {
         "teams:bot_conversation:{}": 1
-      }
+      },
+      "imports": [
+        "app.channels.teams"
+      ]
     },
     "services/decision_cards.py": {
       "family": "messaging_channels",
@@ -1235,16 +1235,6 @@
     },
     "services/event_poller.py": {
       "family": "integration_events",
-      "imports": [
-        "app.integrations.providers",
-        "app.integrations.providers.docusign",
-        "app.integrations.providers.google",
-        "app.integrations.providers.jira",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.netsuite",
-        "app.integrations.providers.odoo",
-        "app.integrations.providers.quotapath"
-      ],
       "literals": {
         "/teams/": 3,
         "DocuSign": 2,
@@ -1272,7 +1262,17 @@
         "opencrq": 1,
         "opencti": 1,
         "slack": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers",
+        "app.integrations.providers.docusign",
+        "app.integrations.providers.google",
+        "app.integrations.providers.jira",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.netsuite",
+        "app.integrations.providers.odoo",
+        "app.integrations.providers.quotapath"
+      ]
     },
     "services/event_run_dedup.py": {
       "family": "integration_events",
@@ -1475,18 +1475,15 @@
     },
     "services/integration_component_versions.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.opencti"
-      ],
       "literals": {
         "opencti": 2
-      }
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
     },
     "services/integration_event_filters.py": {
       "family": "integration_events",
-      "imports": [
-        "app.integrations.providers.odoo"
-      ],
       "literals": {
         "dealhub": 1,
         "defender": 1,
@@ -1499,7 +1496,10 @@
         "odoo": 1,
         "pennylane": 1,
         "teams_channel": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.odoo"
+      ]
     },
     "services/integration_live_writes.py": {
       "family": "suite_products",
@@ -1520,14 +1520,6 @@
     },
     "services/integration_tools.py": {
       "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.hubspot_scope",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.openapi",
-        "app.integrations.providers.opencrq",
-        "app.integrations.providers.slack_scope"
-      ],
       "literals": {
         "apply_opencti_draft": 1,
         "defender": 2,
@@ -1556,15 +1548,18 @@
         "teams_channel_scope": 1,
         "whatsapp": 2,
         "whatsapp_bot": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.github",
+        "app.integrations.providers.hubspot_scope",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.openapi",
+        "app.integrations.providers.opencrq",
+        "app.integrations.providers.slack_scope"
+      ]
     },
     "services/inventory/platform_import.py": {
       "family": "inventory_sources",
-      "imports": [
-        "app.integrations.providers.openaev",
-        "app.integrations.providers.opencrq",
-        "app.integrations.providers.opencti"
-      ],
       "literals": {
         " x_opencti_owner": 1,
         "OpenAEV: ": 1,
@@ -1600,7 +1595,12 @@
         "x_opencti_platform": 2,
         "x_opencti_system_category": 3,
         "x_opencti_system_subcategory": 3
-      }
+      },
+      "imports": [
+        "app.integrations.providers.openaev",
+        "app.integrations.providers.opencrq",
+        "app.integrations.providers.opencti"
+      ]
     },
     "services/investigation_pack_builder.py": {
       "family": "suite_products",
@@ -1621,27 +1621,20 @@
     },
     "services/investigation_queriers.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.opencti",
-        "app.integrations.providers.virustotal"
-      ],
       "literals": {
         "OpenCTI ": 1,
         "opencti": 1,
         "source.opencti_known": 2,
         "source.opencti_none_known": 2,
         "source.opencti_unavailable": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.opencti",
+        "app.integrations.providers.virustotal"
+      ]
     },
     "services/kb_sync.py": {
       "family": "content_sources",
-      "imports": [
-        "app.integrations.providers.drata",
-        "app.integrations.providers.github",
-        "app.integrations.providers.google",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.notion"
-      ],
       "literals": {
         "Notion-Version": 1,
         "application/vnd.github.v3+json": 2,
@@ -1660,7 +1653,14 @@
         "microsoft": 1,
         "microsoft-drive": 1,
         "notion": 3
-      }
+      },
+      "imports": [
+        "app.integrations.providers.drata",
+        "app.integrations.providers.github",
+        "app.integrations.providers.google",
+        "app.integrations.providers.microsoft",
+        "app.integrations.providers.notion"
+      ]
     },
     "services/kb_sync_scheduler.py": {
       "family": "content_sources",
@@ -1751,11 +1751,6 @@
     },
     "services/notify.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.google_chat",
-        "app.channels.teams",
-        "app.channels.whatsapp"
-      ],
       "literals": {
         "google_chat": 1,
         "https://slack.com/api/chat.postMessage": 1,
@@ -1766,7 +1761,12 @@
         "whatsapp": 1,
         "whatsapp:": 1,
         "whatsapp_bot": 1
-      }
+      },
+      "imports": [
+        "app.channels.google_chat",
+        "app.channels.teams",
+        "app.channels.whatsapp"
+      ]
     },
     "services/nova_guard.py": {
       "family": "builtin_tool_names",
@@ -1834,27 +1834,27 @@
     },
     "services/pir_desk_case_fold.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.opencti"
-      ],
       "literals": {
         ":threat/opencti:": 1,
         "opencti": 8,
         "opencti:pir-desk:": 1,
         "threat/opencti:": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
     },
     "services/platform_access.py": {
       "family": "suite_products",
-      "imports": [
-        "app.integrations.providers.opencti"
-      ],
       "literals": {
         "openaev": 1,
         "opencrq": 1,
         "opencti": 2,
         "xtm_hub": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ]
     },
     "services/platform_events.py": {
       "family": "suite_products",
@@ -1915,9 +1915,6 @@
     },
     "services/skill_source.py": {
       "family": "content_sources",
-      "imports": [
-        "app.integrations.providers.github"
-      ],
       "literals": {
         "GITHUB_SKILL_PROVIDER": 1,
         "X-GitHub-Api-Version": 1,
@@ -1929,7 +1926,10 @@
         "github_auth_headers": 1,
         "parse_github_skill_url": 1,
         "www.github.com": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.github"
+      ]
     },
     "services/stix_extraction/iocs.py": {
       "family": "free_text_words",
@@ -1940,23 +1940,23 @@
     },
     "services/stix_extraction/knowledge.py": {
       "family": "free_text_words",
-      "imports": [
-        "app.integrations.providers.mitre_attack"
-      ],
       "literals": {
         "mitre_attack": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.mitre_attack"
+      ]
     },
     "services/stix_extraction/pipeline.py": {
       "family": "free_text_words",
-      "imports": [
-        "app.integrations.providers.opencti"
-      ],
       "literals": {
         "misp_galaxy_aliases.json": 1,
         "mitre-attack": 2,
         "opencti_sectors.json": 1
       },
+      "imports": [
+        "app.integrations.providers.opencti"
+      ],
       "phrase_lists": [
         "_PRODUCT_QUALIFIER"
       ],
@@ -1966,16 +1966,16 @@
     },
     "services/sub_agent.py": {
       "family": "messaging_channels",
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ],
       "literals": {
         "slack": 4,
         "slack_bot": 1,
         "teams": 4,
         "teams:service_url:*": 1
-      }
+      },
+      "imports": [
+        "app.channels.slack",
+        "app.channels.teams"
+      ]
     },
     "services/time_after_write.py": {
       "family": "agent_loop_phrases",
@@ -1985,12 +1985,12 @@
     },
     "services/token_refresh.py": {
       "family": "error_wording",
-      "imports": [
-        "app.integrations.providers.openapi"
-      ],
       "literals": {
         "openapi": 1
-      }
+      },
+      "imports": [
+        "app.integrations.providers.openapi"
+      ]
     },
     "services/tool_classification.py": {
       "family": "tool_name_words",
