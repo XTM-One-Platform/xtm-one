@@ -12,7 +12,7 @@ import pickle
 import uuid
 from typing import TYPE_CHECKING, Any, cast
 
-import asyncpg
+import asyncpg  # type: ignore[import-untyped]
 import httpx
 import pytest
 from sqlalchemy.exc import DBAPIError, IntegrityError, PendingRollbackError
@@ -33,7 +33,7 @@ def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     async def slept(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(integration_http.asyncio, "sleep", slept)
+    monkeypatch.setattr("app.integrations.http.asyncio.sleep", slept)
 
 
 def _client(answer: Any) -> httpx.AsyncClient:
@@ -191,7 +191,7 @@ async def test_a_device_reader_and_its_groups_keep_the_kind(
 
         read_intune_groups = groups.read_intune_groups
         monkeypatch.setattr(groups, "read_intune_groups", read_groups)
-        monkeypatch.setattr(microsoft, "bearer_token", bearer)
+        monkeypatch.setattr(microsoft, "access_token", bearer)
         members = await groups.read_groups(None, str(uuid.uuid4()), "intune", {}, limit=5)
         assert members.error and kind_of(members.error) is kind
 
@@ -224,12 +224,12 @@ async def test_a_cloud_reader_keeps_the_kind_in_the_permission_it_names(name: st
     async def refused(*_args: Any, **_kwargs: Any) -> tuple[Any, str]:
         return None, err
 
-    read = {
-        "aws": lambda: aws.read_assets("", {}, limit=5, call=refused),
-        "azure": lambda: azure.read_assets("", {}, limit=5, graph=refused),
-        "gcp": lambda: gcp.read_assets("", {}, limit=5, search=refused),
-    }[name]
-    result = await read()
+    if name == "aws":
+        result = await aws.read_assets("", {}, limit=5, call=refused)
+    elif name == "azure":
+        result = await azure.read_assets("", {}, limit=5, graph=refused)
+    else:
+        result = await gcp.read_assets("", {}, limit=5, search=refused)
     assert result.error and "refused the read" in result.error
     assert kind_of(result.error) is kind_of(status)
 
@@ -290,7 +290,10 @@ async def test_openaev_and_opencti_without_a_connection_pause_the_sync(monkeypat
         (TimeoutError(), import_jobs.ERROR_TIMEOUT),
         (ConnectionResetError("reset"), import_jobs.ERROR_UNREACHABLE),
         (httpx.ConnectError("name or service not known"), import_jobs.ERROR_UNREACHABLE),
-        (import_jobs.ImportRefusedError(422, FailureText("wiz: x", FailureKind.TIMEOUT)), import_jobs.ERROR_UNREACHABLE),
+        (
+            import_jobs.ImportRefusedError(422, FailureText("wiz: x", FailureKind.TIMEOUT)),
+            import_jobs.ERROR_UNREACHABLE,
+        ),
         (import_jobs.ImportRefusedError(422, FailureText("wiz: x", FailureKind.THROTTLED)), import_jobs.ERROR_REFUSED),
         (import_jobs.ImportRefusedError(422, "the group 'unreachable' was refused"), import_jobs.ERROR_REFUSED),
         (DBAPIError("SELECT 1", None, asyncpg.QueryCanceledError("")), import_jobs.ERROR_UNEXPECTED),

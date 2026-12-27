@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.core.failures import FailureKind, FailureText
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
 from app.services.organization import profile as oc
@@ -210,9 +211,8 @@ async def test_a_run_with_nothing_new_saves_nothing(monkeypatch, stubs):
 
 @pytest.mark.asyncio
 async def test_a_missing_token_pauses_the_sync_with_its_reason(monkeypatch, stubs):
-    monkeypatch.setattr(
-        imp, "_read_openaev", _reader(error="OpenAEV: not connected, or no token for this administrator")
-    )
+    error = FailureText("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
+    monkeypatch.setattr(imp, "_read_openaev", _reader(error=error))
     sync = _sync()
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")
     assert "no token" in result["error"] and "no token" in sync.paused_reason

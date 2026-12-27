@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import pytest
 
+from app.core.failures import FailureKind, FailureText
 from app.models.organization_profile import OrganizationContextSync
 from app.services.inventory import sync as osync
 
@@ -303,7 +304,7 @@ async def test_a_run_names_the_devices_whose_software_stayed_throttled_and_is_re
 
     async def throttled_read(_db: Any, **_kw: Any) -> tuple[SimpleNamespace, None]:
         plan = _plan()
-        plan.software_error = "intune: throttled, retry later"
+        plan.software_error = FailureText("intune: throttled, retry later", FailureKind.THROTTLED)
         plan.software_unread, plan.software_unread_names = {"d1", "d2"}, ["PC-1", "PC-2"]
         return plan, None
 

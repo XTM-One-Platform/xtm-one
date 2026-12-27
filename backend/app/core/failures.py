@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """What stopped a call, carried beside its text.
 
 A failed call is answered with a text (a tool's result, a run's error). The code
