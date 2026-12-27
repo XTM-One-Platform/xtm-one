@@ -119,6 +119,27 @@ def test_no_sector_and_no_region_leave_only_the_identity_criterion():
     assert [c["weight"] for c in oo.plan_pirs([target])[0].criteria] == [3]
 
 
+def test_the_opencti_routes_of_the_organizations_api_keep_their_paths_and_stay_administrators_only() -> None:
+    """Published paths, each for administrators, whichever module holds them (#6761)."""
+    from app.api.deps import require_admin
+    from app.api.v1.organization_opencti import router
+    from app.main import application
+
+    prefix = "/api/v1/organizations"
+    moved = {route.endpoint for route in router.routes}  # type: ignore[attr-defined]
+    served = [route for route in application.routes if getattr(route, "endpoint", None) in moved]
+    assert {(method, route.path) for route in served for method in route.methods} == {  # type: ignore[attr-defined]
+        ("GET", f"{prefix}/opencti-identities"),
+        ("GET", f"{prefix}/opencti-identities/{{identity_id}}"),
+        ("POST", f"{prefix}/opencti-pirs"),
+        ("GET", f"{prefix}/{{organization_id}}/run-estimate"),
+        ("POST", f"{prefix}/{{organization_id}}/opencti-identity"),
+    }
+    for route in served:
+        calls = {dependency.call for dependency in route.dependant.dependencies}  # type: ignore[attr-defined]
+        assert require_admin in calls, route
+
+
 @pytest.mark.asyncio
 async def test_a_picked_identity_gets_its_type_only_when_empty():
     api = FakeOpenCti(

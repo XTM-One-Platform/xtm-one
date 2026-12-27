@@ -61,6 +61,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.core.suite_products import SUITE_PRODUCTS
+
 if TYPE_CHECKING:
     from app.tools.base import ToolDefinition
 
@@ -120,33 +122,19 @@ PACKAGE_TARGETS: dict[str, PackageTarget] = {
         display=None,
         authored_skill=True,
     ),
-    "opencti": PackageTarget(
-        key="opencti",
-        path="opencti",
-        plugin_name="xtm-one-opencti",
-        skill_name="opencti-tools",
-        server_key="opencti",
-        display="OpenCTI",
-        authored_skill=False,
-    ),
-    "openaev": PackageTarget(
-        key="openaev",
-        path="openaev",
-        plugin_name="xtm-one-openaev",
-        skill_name="openaev-tools",
-        server_key="openaev",
-        display="OpenAEV",
-        authored_skill=False,
-    ),
-    "opencrq": PackageTarget(
-        key="opencrq",
-        path="opencrq",
-        plugin_name="xtm-one-opencrq",
-        skill_name="opencrq-tools",
-        server_key="opencrq",
-        display="OpenCRQ",
-        authored_skill=False,
-    ),
+    # One bridge per product of the suite, all built the same way.
+    **{
+        product.id: PackageTarget(
+            key=product.id,
+            path=product.id,
+            plugin_name=f"xtm-one-{product.id}",
+            skill_name=f"{product.id}-tools",
+            server_key=product.id,
+            display=product.name,
+            authored_skill=False,
+        )
+        for product in SUITE_PRODUCTS
+    },
 }
 
 

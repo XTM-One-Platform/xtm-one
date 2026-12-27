@@ -57,11 +57,10 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services import investigation_packs
+from app.services import investigation_packs, investigation_passive_dns
 from app.services.investigation_packs import (
+    KNOWLEDGE_KINDS,
     ONE_SUBJECT_TYPES,
-    OPENCTI_PROVIDER,
-    VIRUSTOTAL_PROVIDER,
     SourceDefinition,
     SourcePack,
     UnknownSourcePackError,
@@ -235,7 +234,7 @@ async def _designated_mcp_tools(
     ]
 
 
-async def _visible_virustotal_integration(
+async def _visible_passive_dns_integration(
     db: AsyncSession, user: User, group_ids: list[str] | None = None
 ) -> tuple[str, str] | None:
     """``(id, name)`` of the VirusTotal integration passive DNS uses, or None.
@@ -252,7 +251,7 @@ async def _visible_virustotal_integration(
         group_ids = await get_user_group_ids(db, user.id)
     query = (
         user_visible_query(Integration, user.id, group_ids)
-        .where(Integration.provider == VIRUSTOTAL_PROVIDER)
+        .where(Integration.provider == investigation_passive_dns.PROVIDER)
         .where(Integration.status == "connected")
         .where(Integration.api_key_enc.isnot(None))
         # See `_visible_knowledge_base_rows` on why the sort is reset first.
@@ -266,13 +265,13 @@ async def _visible_virustotal_integration(
     return str(integration.id), integration.name
 
 
-def only_registered_opencti(query: Select) -> Select:
-    """Narrow a visible-integrations query to the OpenCTI a run reads and records through.
+def only_registered(query: Select, product: str) -> Select:
+    """Narrow a visible-integrations query to the *product* a run reads and records through.
 
-    Only the one a registered OpenCTI creates (company-managed,
+    Only the one a registered product creates (company-managed,
     ``platform_managed``): it stores no secret, and a per-user token is minted
-    for every call, so what the run reads is what the caller may read in
-    OpenCTI. An ``api_key`` integration would read as its key's owner instead.
+    for every call, so what the run reads is what the caller may read in the
+    product. An ``api_key`` integration would read as its key's owner instead.
     Applied to ``user_visible_query(Integration, ...)`` (the three-tier
     visibility of the other packs), connected, first by name. The pack offering
     the source and the step querying it select the same row through it.
@@ -280,7 +279,7 @@ def only_registered_opencti(query: Select) -> Select:
     from app.models.integration import Integration
 
     return (
-        query.where(Integration.provider == OPENCTI_PROVIDER)
+        query.where(Integration.provider == product)
         .where(Integration.auth_type == "platform_managed")
         # access_restricted: honoured - user_visible_query serves a restricted row to its grantees only.
         .where(Integration.is_company_managed.is_(True))
@@ -291,16 +290,16 @@ def only_registered_opencti(query: Select) -> Select:
     )
 
 
-async def visible_opencti_integration(
-    db: AsyncSession, user: User, group_ids: list[str] | None = None
+async def visible_registered_integration(
+    db: AsyncSession, user: User, product: str, group_ids: list[str] | None = None
 ) -> tuple[str, str] | None:
-    """``(id, name)`` of the OpenCTI the caller can read through this platform, or None."""
+    """``(id, name)`` of the registered *product* the caller can read through this platform, or None."""
     from app.api.v1.helpers import get_user_group_ids, user_visible_query
     from app.models.integration import Integration
 
     if group_ids is None:
         group_ids = await get_user_group_ids(db, user.id)
-    query = only_registered_opencti(user_visible_query(Integration, user.id, group_ids))
+    query = only_registered(user_visible_query(Integration, user.id, group_ids), product)
     integration = (await db.execute(query)).scalars().first()
     if integration is None:
         return None
@@ -339,7 +338,7 @@ async def resolve_packs(db: AsyncSession, user: User | None) -> dict[str, Source
     if mcp is not None:
         packs[mcp.slug] = mcp
 
-    disinfo = disinfo_infrastructure_pack(resources.virustotal, resources.opencti)
+    disinfo = disinfo_infrastructure_pack(resources.passive_dns, resources.knowledge)
     packs[disinfo.slug] = disinfo
 
     # The packs users built that this caller can see, resolved with what THIS
@@ -361,9 +360,10 @@ async def caller_resources(db: AsyncSession, user: User, group_ids: list[str] | 
 
     if group_ids is None:
         group_ids = await get_user_group_ids(db, user.id)
+    registered = {kind: await visible_registered_integration(db, user, kind, group_ids) for kind in KNOWLEDGE_KINDS}
     resources = CallerResources(
-        virustotal=await _visible_virustotal_integration(db, user, group_ids),
-        opencti=await visible_opencti_integration(db, user, group_ids),
+        passive_dns=await _visible_passive_dns_integration(db, user, group_ids),
+        knowledge={kind: found for kind, found in registered.items() if found is not None},
         mcp_tools=await _designated_mcp_tools(db, user, group_ids),
     )
     return resources, await _visible_knowledge_base_rows(db, user, group_ids)

@@ -28,11 +28,11 @@ from app.llm.bedrock_provider import BedrockProvider
 from app.llm.file_resolver import (
     ATTACHMENT_WINDOW_SHARE,
     PDF_TOKENS_PER_PAGE,
-    PROVIDER_PDF_PAGE_LIMITS,
     FallbackText,
     NativeFile,
     _estimate_text_tokens,
     attachment_token_budget,
+    native_files,
     resolve_payload_files,
 )
 from app.llm.gemini_provider import GeminiProvider
@@ -111,7 +111,7 @@ async def test_the_page_cap_is_spent_newest_first(monkeypatch):
 
     assert _kinds(plan, messages) == [["text"], [], ["native"], [], ["native"]]
     assert plan.native_pdf_pages == 500
-    assert plan.native_pdf_pages <= PROVIDER_PDF_PAGE_LIMITS["anthropic"]
+    assert plan.native_pdf_pages <= (native_files("anthropic").pdf_pages or 0)
     assert plan.native_pdf_tokens == 500 * PDF_TOKENS_PER_PAGE
     assert plan.degraded == ["a.pdf"]
     # The degraded file is real text the model can still read.
@@ -135,7 +135,7 @@ async def test_a_single_pdf_over_the_per_file_cap_still_falls_back(monkeypatch):
     """Unchanged: one 601-page PDF is text on its own, whatever the
     rest of the request looks like."""
     _install_fake_pypdf(monkeypatch)
-    messages = [_user("one", _pdf("huge.pdf", PROVIDER_PDF_PAGE_LIMITS["anthropic"] + 1))]
+    messages = [_user("one", _pdf("huge.pdf", (native_files("anthropic").pdf_pages or 0) + 1))]
 
     plan = await resolve_payload_files(messages, "anthropic")
 

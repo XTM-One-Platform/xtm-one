@@ -19,12 +19,14 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
+from app.api.v1.schemas.custom_dashboard import DashboardPublishRequest, PlatformSchemaRequest
 from app.services.custom_dashboard_spec import DashboardSpecError, validate_spec, validate_widget
 from app.services.custom_dashboards import check_platform_widgets_allowed
-from app.services.dashboard_grid import ROW_PITCH, rows_from_platform, rows_to_platform, width_of
+from app.services.dashboard_grid import GRID_UNIT, ROW_PITCH, rows_from_platform, rows_to_platform, width_of
 from app.services.dashboard_interop import MAX_PACK_WIDGETS, InteropError, parse_any, read_zip_entries
 from app.services.dashboard_interop.layout import reading_order
 from app.services.dashboard_interop.openaev import build_export_zip
@@ -37,7 +39,15 @@ from app.services.dashboard_interop.opencti import (
     encode_base64_json,
 )
 from app.services.dashboard_interop.pack_format import PACK_FORMAT, bind_widget, build_pack, validate_pack_widget
-from app.services.dashboard_platform import NativeError, check_native, resolve_view
+from app.services.dashboard_interop.publishing import ExportFormat, publisher_of
+from app.services.dashboard_platform import (
+    NativeError,
+    check_native,
+    manifest_source,
+    native_dashboard,
+    native_forms,
+    resolve_view,
+)
 from app.services.dashboard_platform.opencrq import METRICS, procedure_input
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -1061,9 +1071,26 @@ def test_a_reader_without_the_grid_gets_the_closest_width(columns, width):
     assert width_of(columns) == width
 
 
+def test_the_names_the_api_and_the_stored_dashboards_carry_are_unchanged():
+    """Read from the registry of the suite and from each platform's adapter, and equal to what was written out."""
+    modules = ["opencti", "openaev", "opencrq"]
+    assert PlatformSchemaRequest.model_json_schema()["properties"]["source"]["enum"] == modules
+    targets = ["opencti", "opencti-custom-view", "openaev"]
+    assert DashboardPublishRequest.model_json_schema()["properties"]["target"]["enum"] == targets
+    assert list(get_args(ExportFormat)) == [*targets, "xtm"]
+    published = {target: found[0] for target in get_args(ExportFormat) if (found := publisher_of(target))}
+    assert published == {"opencti": "opencti", "opencti-custom-view": "opencti", "openaev": "openaev"}
+    assert manifest_source() == GRID_UNIT == "opencti"
+    assert native_forms() == [
+        "an OpenCTI dashboard widget {type, perspective, dataSelection, parameters}",
+        "an OpenAEV custom dashboard widget {widget_type, widget_config}",
+        "an OpenCRQ metric {metric, organization_id?, window_days?} with metric one of " + ", ".join(METRICS),
+    ]
+
+
 def test_opencti_rows_are_the_dashboard_s_and_openaev_rows_come_back_within_one():
     # The dashboard's grid is OpenCTI's (D8): its rows are kept as they are.
-    assert ROW_PITCH["opencti"] == ROW_PITCH["xtm"]
+    assert (native_dashboard("opencti").row_pitch, native_dashboard("openaev").row_pitch) == (ROW_PITCH, 70) == (82, 70)
     assert [rows_to_platform(rows_from_platform(rows, "opencti"), "opencti") for rows in range(1, 60)] == list(
         range(1, 60)
     )

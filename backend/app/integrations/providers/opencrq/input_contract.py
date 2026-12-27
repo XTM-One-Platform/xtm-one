@@ -27,7 +27,9 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .procedure_manifest import INSTANCE_LABEL, UNDERSTOOD_KEYWORDS, Manifest, load_tool_input_keys
+from app.core.procedure_manifest import UNDERSTOOD_KEYWORDS, Manifest
+
+from .procedure_manifest import INSTANCE_LABEL, load_tool_input_keys
 
 _COMPOSITION = frozenset({"anyOf", "oneOf", "allOf", "$ref", "$defs"})
 _STRUCTURE = frozenset({"type", "properties", "required", "items", "additionalProperties"})

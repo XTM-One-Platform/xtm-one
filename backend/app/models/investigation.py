@@ -48,6 +48,7 @@ from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.suite_products import Can, products_with
 
 # ---------------------------------------------------------------------------
 # Status vocabularies
@@ -87,6 +88,18 @@ TERMINAL_STEP_STATUSES = ("completed", "empty", "degraded", "error", "skipped")
 #: excluded: a source that answered "nothing found" is a neutral outcome the
 #: analyst must be able to tell apart from a source that produced findings.
 SUCCESS_STEP_STATUSES = ("completed",)
+
+#: What a source that reads a product's own knowledge answered, per product that
+#: has any (`Can.KNOW_SUBJECTS`): the code, and the parameter names it carries.
+_KNOWLEDGE_CODE_PARAMS: dict[str, frozenset[str]] = {
+    f"source.{product}_{outcome}": params
+    for product in products_with(Can.KNOW_SUBJECTS)
+    for outcome, params in (
+        ("unavailable", frozenset()),
+        ("known", frozenset({"known", "checked"})),
+        ("none_known", frozenset({"checked"})),
+    )
+}
 
 #: Machine-readable reasons, so the UI can render them in the reader's
 #: language instead of the English sentence the backend happened to write.
@@ -138,9 +151,7 @@ DETAIL_CODES: tuple[str, ...] = (
     "source.passive_dns_filtered_more",  # {kept, fetched} + optional {shown}
     "source.passive_dns_more",  # {limit}
     "source.passive_dns_seeds",  # {resolved, seeds, ips, shared, pivoted} + optional {set_aside, not_read, failed}
-    "source.opencti_unavailable",
-    "source.opencti_known",  # {known, checked}
-    "source.opencti_none_known",  # {checked}
+    *_KNOWLEDGE_CODE_PARAMS,
 )
 
 #: Codes whose text CANNOT be translated, because it was lifted from something
@@ -205,9 +216,7 @@ DETAIL_CODE_PARAMS: dict[str, frozenset[str]] = {
     "source.passive_dns_filtered_more": frozenset({"kept", "fetched"}),
     "source.passive_dns_more": frozenset({"limit"}),
     "source.passive_dns_seeds": frozenset({"resolved", "seeds", "ips", "shared", "pivoted"}),
-    "source.opencti_unavailable": frozenset(),
-    "source.opencti_known": frozenset({"known", "checked"}),
-    "source.opencti_none_known": frozenset({"checked"}),
+    **_KNOWLEDGE_CODE_PARAMS,
 }
 
 #: Counts a code carries only when they are not zero, each said by a clause of

@@ -62,7 +62,7 @@ class Organization(Base):
         String(16), nullable=False, default="medium", server_default=text("'medium'")
     )
     #: The OpenCTI ``Organization`` entity it is linked to (M3), when linked.
-    opencti_organization_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    opencti_organization_id: Mapped[str | None] = mapped_column(String(100), nullable=True, info={"module_link": True})
     monitoring: Mapped[str] = mapped_column(String(8), nullable=False, default="off", server_default=text("'off'"))
     #: Runs its OpenCTI events may start per day (UTC, M6); the extra events
     #: are held and run the next day as one digest (``services/organization/run_cap.py``).
@@ -71,3 +71,8 @@ class Organization(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), server_default=text("now()")
     )
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+#: The columns holding the id an organization has in another module (``info`` ``module_link``),
+#: named as the API and the agents read them.
+MODULE_LINKS: tuple[str, ...] = tuple(c.key for c in Organization.__table__.columns if c.info.get("module_link"))

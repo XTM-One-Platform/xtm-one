@@ -10,7 +10,7 @@ import importlib.util
 import inspect
 
 from app.agents.builtin_agents import BUILTIN_AGENTS
-from app.agents.seed import _EDITING_INTENT_AGENTS, _INTENT_DESCRIPTIONS
+from app.agents.seed import _INTENT_DESCRIPTIONS, BUILTIN_INTENT_BINDINGS
 from app.api.v1 import intents as intents_api
 from app.api.v1 import platform as platform_api
 
@@ -28,7 +28,7 @@ def test_no_builtin_names_a_former_vertical_or_namespace() -> None:
             assert name.partition(".")[0] not in _FORMER, (agent["slug"], name)
             if isinstance(config, dict):
                 assert not _FORMER & set(config), (agent["slug"], name)
-    assert not _FORMER & {vertical for _, vertical in _EDITING_INTENT_AGENTS}
+    assert not _FORMER & {row["vertical"] for row in BUILTIN_INTENT_BINDINGS}
     assert not any(name.partition(".")[0] in _FORMER for name in _INTENT_DESCRIPTIONS)
 
 

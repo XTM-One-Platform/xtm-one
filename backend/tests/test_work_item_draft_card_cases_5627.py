@@ -105,7 +105,7 @@ def test_a_draft_card_with_no_links_gets_open_the_draft() -> None:
         {
             "label": "Open the draft",
             "url": f"{OPENCTI}/dashboard/data/import/draft/{DRAFT}",
-            "kind": ctem_case.DRAFT_LINK_KIND,
+            "kind": "opencti_draft",
         }
     ]
     assert "links" not in ask  # the stored card is never rewritten: served at read time
@@ -116,7 +116,7 @@ def test_the_draft_link_goes_after_the_case_links_and_is_never_doubled() -> None
     pr = {"label": "Open the PR", "url": "https://github.com/x/y/pull/1"}
     out = ctem_case.with_draft_link({"question": "q", "links": [case, pr]}, DRAFT_KEY, OPENCTI)
     assert out is not None
-    assert [link.get("kind") for link in out["links"]] == ["ctem_case", ctem_case.DRAFT_LINK_KIND, None]
+    assert [link.get("kind") for link in out["links"]] == ["ctem_case", "opencti_draft", None]
     again = ctem_case.with_draft_link(out, DRAFT_KEY, OPENCTI)
     assert again == out
 

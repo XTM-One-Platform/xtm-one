@@ -14,23 +14,27 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.models.investigation import DETAIL_CODE_PARAMS, DETAIL_CODES
 from app.services.investigation_opencti import build_knowledge, format_knowledge, opencti_record_request
+from app.services.investigation_opencti_querier import OpenCTIAccess, make_querier
+from app.services.investigation_pack_builder import SourceSpec, builder_catalog
 from app.services.investigation_packs import (
-    ACTION_CHECK_OPENCTI,
     ACTION_PIVOT_NEIGHBOURS,
     ACTION_QUALIFY_NEIGHBOURS,
+    DISINFO_GOAL,
+    SOURCE_KINDS,
     SourceDefinition,
+    default_action_for,
     disinfo_infrastructure_pack,
+    knowledge_source,
     neighbour_leads,
-    opencti_source,
     pivot_leads,
     plan_for,
 )
-from app.services.investigation_queriers import OpenCTIAccess, make_opencti_querier
 from app.services.investigation_report import is_quotable
 
 VT = ("11111111-1111-1111-1111-111111111111", "Team VirusTotal")
-OCTI = ("22222222-2222-2222-2222-222222222222", "OpenCTI")
+OCTI = {"opencti": ("22222222-2222-2222-2222-222222222222", "OpenCTI")}
 ACCESS = OpenCTIAccess(
     base_url="http://opencti:4000", public_url="https://cti.example", headers={"Authorization": "Bearer t"}
 )
@@ -94,10 +98,8 @@ async def test_a_known_domain_is_cited_with_its_report_and_campaign():
             "to": {"id": "c1", "name": "Storm-1516 - Armenia", "entity_type": "Campaign"},
         }
     ]
-    query = make_opencti_querier(
-        user_id="u", access_loader=_access, runner=_runner([_node("yerevantimes.am", "o1")], threats)
-    )
-    out = await query(opencti_source(), "https://yerevantimes.am/news/1", "")
+    query = make_querier(user_id="u", access_loader=_access, runner=_runner([_node("yerevantimes.am", "o1")], threats))
+    out = await query(knowledge_source("opencti"), "https://yerevantimes.am/news/1", "")
     assert out.findings_count == 1
     assert out.detail_code == "source.opencti_known"
     assert out.detail_params == {"known": 1, "checked": 1}
@@ -111,9 +113,9 @@ async def test_a_known_domain_is_cited_with_its_report_and_campaign():
 
 @pytest.mark.asyncio
 async def test_a_list_says_which_values_are_new_to_the_platform():
-    source = opencti_source(values=["arevmedia.am", "parispresslibre.com", "lratvakannotaner.am"])
+    source = knowledge_source("opencti", values=["arevmedia.am", "parispresslibre.com", "lratvakannotaner.am"])
     runner = _runner([_node("arevmedia.am", "o2")])
-    out = await make_opencti_querier(user_id="u", access_loader=_access, runner=runner)(source, "208.109.215.186", "")
+    out = await make_querier(user_id="u", access_loader=_access, runner=runner)(source, "208.109.215.186", "")
     assert runner.calls[0][1]["values"] == ["arevmedia.am", "parispresslibre.com", "lratvakannotaner.am"]
     assert out.findings_count == 1
     assert out.detail_params == {"known": 1, "checked": 3}
@@ -128,8 +130,8 @@ async def test_an_internationalised_site_is_known_under_either_spelling():
     both are asked, and the site is one value, known or not."""
     a_labels = "xn--y9aayks5adipc6dll6ad.xn--y9a3aq"
     run = _runner([_node(a_labels, "o9")])
-    source = opencti_source(subject_types=("domain",), values=("հայլրատվություն.հայ", "lratu.com"))
-    outcome = await make_opencti_querier(user_id="u", access_loader=_access, runner=run)(source, "x", "")
+    source = knowledge_source("opencti", subject_types=("domain",), values=("հայլրատվություն.հայ", "lratu.com"))
+    outcome = await make_querier(user_id="u", access_loader=_access, runner=run)(source, "x", "")
     _query, variables = run.calls[0]
     assert variables["values"] == ["հայլրատվություն.հայ", a_labels, "lratu.com"]
     assert outcome.findings_count == 1
@@ -139,8 +141,8 @@ async def test_an_internationalised_site_is_known_under_either_spelling():
 
 @pytest.mark.asyncio
 async def test_nothing_known_is_empty_and_said():
-    out = await make_opencti_querier(user_id="u", access_loader=_access, runner=_runner([]))(
-        opencti_source(), "new.example", ""
+    out = await make_querier(user_id="u", access_loader=_access, runner=_runner([]))(
+        knowledge_source("opencti"), "new.example", ""
     )
     assert out.findings_count == 0
     assert out.detail_code == "source.opencti_none_known"
@@ -153,8 +155,8 @@ async def test_a_name_is_looked_up_among_the_threats():
         {"id": "is1", "entity_type": "Intrusion-Set", "name": "Storm-1516", "reports": {"edges": [{"node": REPORT}]}}
     ]
     runner = _runner([], named=named)
-    out = await make_opencti_querier(user_id="u", access_loader=_access, runner=runner)(
-        opencti_source(), "Storm-1516", ""
+    out = await make_querier(user_id="u", access_loader=_access, runner=runner)(
+        knowledge_source("opencti"), "Storm-1516", ""
     )
     assert "stixDomainObjects" in runner.calls[0][0]
     assert out.findings_count == 1
@@ -164,8 +166,8 @@ async def test_a_name_is_looked_up_among_the_threats():
 @pytest.mark.asyncio
 async def test_without_an_opencti_the_step_says_so_and_asks_nothing():
     runner = _runner([])
-    out = await make_opencti_querier(user_id="u", access_loader=_no_access, runner=runner)(
-        opencti_source(), "a.example", ""
+    out = await make_querier(user_id="u", access_loader=_no_access, runner=runner)(
+        knowledge_source("opencti"), "a.example", ""
     )
     assert out.error_type == "not_found"
     assert out.detail_code == "source.opencti_unavailable"
@@ -174,8 +176,8 @@ async def test_without_an_opencti_the_step_says_so_and_asks_nothing():
 
 @pytest.mark.asyncio
 async def test_an_opencti_error_fails_the_step_only():
-    out = await make_opencti_querier(user_id="u", access_loader=_access, runner=_runner([], err="Forbidden"))(
-        opencti_source(), "a.example", ""
+    out = await make_querier(user_id="u", access_loader=_access, runner=_runner([], err="Forbidden"))(
+        knowledge_source("opencti"), "a.example", ""
     )
     assert out.error_type == "invalid_response"
 
@@ -192,16 +194,16 @@ def test_with_opencti_the_pack_checks_it_first_and_at_every_hop():
     pack = disinfo_infrastructure_pack(VT, OCTI)
     assert _names(pack, "domain", "yerevantimes.am")[0] == "OpenCTI knowledge"
     passive = next(s for s in pack.sources if s.name == "VirusTotal passive DNS")
-    assert passive.hop_opencti is True
+    assert passive.hop_knowledge == "opencti"
     pivot = pivot_leads(passive, "208.109.215.186")
     assert [(s.name, s.subject, s.action) for s in pivot if s.kind == "opencti"] == [
         ("OpenCTI knowledge (IP)", "208.109.215.186", ACTION_PIVOT_NEIGHBOURS)
     ]
     co_hosted = next(s for s in pivot if s.kind == "passive_dns")
-    assert co_hosted.hop_opencti is True
-    neighbours = neighbour_leads(["a.am", "b.am"], opencti=co_hosted.hop_opencti)
+    assert co_hosted.hop_knowledge == "opencti"
+    neighbours = neighbour_leads(["a.am", "b.am"], knowledge=co_hosted.hop_knowledge)
     lookup = [s for s in neighbours if s.kind == "opencti"]
-    assert [(s.opencti_values, s.action) for s in lookup] == [(("a.am", "b.am"), ACTION_QUALIFY_NEIGHBOURS)]
+    assert [(s.lookup_values, s.action) for s in lookup] == [(("a.am", "b.am"), ACTION_QUALIFY_NEIGHBOURS)]
     assert "OpenCTI 'OpenCTI' is read as you" in pack.description
 
 
@@ -210,28 +212,76 @@ def test_without_opencti_nothing_asks_it():
     assert all(s.kind != "opencti" for s in pack.sources)
     passive = next(s for s in pack.sources if s.name == "VirusTotal passive DNS")
     assert all(s.kind != "opencti" for s in pivot_leads(passive, "1.2.3.4"))
-    assert all(s.kind != "opencti" for s in neighbour_leads(["a.am"], opencti=False))
+    assert all(s.kind != "opencti" for s in neighbour_leads(["a.am"]))
     assert "Connect OpenCTI" in pack.description
 
 
 def test_an_opencti_source_survives_its_stored_address():
-    source = opencti_source(
-        "OpenCTI knowledge of the co-hosted sites", action=ACTION_QUALIFY_NEIGHBOURS, values=["a.am", "b.am"]
+    source = knowledge_source(
+        "opencti", "OpenCTI knowledge of the co-hosted sites", action=ACTION_QUALIFY_NEIGHBOURS, values=["a.am", "b.am"]
     )
     rebuilt = SourceDefinition.from_ref(source.to_ref(), subject_types=source.subject_types)
-    assert rebuilt.opencti_values == ("a.am", "b.am")
+    assert rebuilt.lookup_values == ("a.am", "b.am")
     assert rebuilt.identity() == source.identity()
-    assert source.identity() != opencti_source(values=["c.am"]).identity(), "two lists are two lookups"
-    assert source.access_identity() == opencti_source().access_identity(), "one place: the caller's OpenCTI"
+    assert source.identity() != knowledge_source("opencti", values=["c.am"]).identity(), "two lists are two lookups"
+    assert source.access_identity() == knowledge_source("opencti").access_identity(), "one place: the caller's OpenCTI"
     passive = SourceDefinition(
-        name="VT", subject_types=("domain",), kind="passive_dns", integration_id=VT[0], hop_opencti=True
+        name="VT", subject_types=("domain",), kind="passive_dns", integration_id=VT[0], hop_knowledge="opencti"
     )
-    assert SourceDefinition.from_ref(passive.to_ref(), subject_types=("domain",)).hop_opencti is True
+    # The key and values of a stored address are read by runs written before this build.
+    assert passive.to_ref() == {
+        "kind": "passive_dns",
+        "name": "VT",
+        "integration_id": VT[0],
+        "hop_opencti": True,
+    }
+    assert source.to_ref() == {
+        "kind": "opencti",
+        "name": "OpenCTI knowledge of the co-hosted sites",
+        "action": ACTION_QUALIFY_NEIGHBOURS,
+        "values": ["a.am", "b.am"],
+    }
+    assert SourceDefinition.from_ref(passive.to_ref(), subject_types=("domain",)).hop_knowledge == "opencti"
+
+
+def test_the_names_a_product_source_is_stored_and_shown_under():
+    """Derived from the registry of the suite, and equal to what was written out: runs, packs and the
+    frontend's catalogs hold them."""
+    assert SOURCE_KINDS == (
+        "http",
+        "knowledge_base",
+        "mcp_tool",
+        "web_search",
+        "site_fingerprint",
+        "passive_dns",
+        "opencti",
+    )
+    assert default_action_for("opencti", is_lead=False) == "check_opencti"
+    check = DISINFO_GOAL.actions[0]
+    assert (check.slug, check.label, check.description) == (
+        "check_opencti",
+        "Check what OpenCTI already knows",
+        "Look the subject up in OpenCTI: is it known, in which reports, tied to which campaign or intrusion set?",
+    )
+    assert knowledge_source("opencti").action == "check_opencti"
+    assert knowledge_source("opencti").describe("a.am") == (
+        "OpenCTI: what is known about a.am (observables, containers, campaigns, intrusion sets)"
+    )
+    assert DETAIL_CODES[-3:] == ("source.opencti_unavailable", "source.opencti_known", "source.opencti_none_known")
+    assert [DETAIL_CODE_PARAMS[code] for code in DETAIL_CODES[-3:]] == [set(), {"known", "checked"}, {"checked"}]
+    catalog = builder_catalog()
+    assert catalog["kinds"][0] == {
+        "kind": "opencti",
+        "label": "OpenCTI knowledge",
+        "description": "What the registered OpenCTI already knows, read as the runner.",
+        "subject_types": ["domain", "url", "ip", "campaign", "threat_actor", "domain_list", "unknown"],
+    }
+    assert SourceSpec.model_json_schema()["properties"]["kind"]["enum"] == [kind["kind"] for kind in catalog["kinds"]]
 
 
 def test_a_value_list_belongs_to_an_opencti_source_only():
     with pytest.raises(ValueError, match="only an opencti source"):
-        SourceDefinition(name="x", subject_types=("domain",), url_template="https://x/{value}", opencti_values=("a",))
+        SourceDefinition(name="x", subject_types=("domain",), url_template="https://x/{value}", lookup_values=("a",))
 
 
 def test_the_check_is_the_plan_s_first_action():
@@ -239,7 +289,7 @@ def test_the_check_is_the_plan_s_first_action():
 
     for subject_type in ("domain", "ip", "campaign"):
         path = DISINFO_GOAL.plan(DISINFO_GOAL.initial_state(subject_type))
-        assert path[0].slug == ACTION_CHECK_OPENCTI
+        assert path[0].slug == "check_opencti"
 
 
 # ── What the agent records ──────────────────────────────────────────────────

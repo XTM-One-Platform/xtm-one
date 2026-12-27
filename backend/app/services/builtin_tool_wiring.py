@@ -37,6 +37,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.services.evaluation.github_dataset_import import DATASET_IMPORT_TOOLS
+
 #: Group -> sub-suite key -> the functions the sub-suite wires, in wiring order.
 GROUP_SUB_SUITES: dict[str, dict[str, tuple[str, ...]]] = {
     "observability": {
@@ -244,10 +246,7 @@ GROUP_SUB_SUITES: dict[str, dict[str, tuple[str, ...]]] = {
             "get_placebo_comparison",
             "compare_evaluation_runs",
             "get_agent_feedback",
-            "inspect_github_repository",
-            "read_github_file",
-            "preview_github_dataset_conversion",
-            "import_github_dataset",
+            *DATASET_IMPORT_TOOLS,
             "list_training_plan",
             "get_training_job",
             "next_training_job",
@@ -340,11 +339,8 @@ PLATFORM_ADMIN_FUNCTIONS: frozenset[str] = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
-        # The GitHub dataset import (#3420): the dataset routes are an administrator's.
-        "inspect_github_repository",
-        "read_github_file",
-        "preview_github_dataset_conversion",
-        "import_github_dataset",
+        # The dataset import (#3420): the dataset routes are an administrator's.
+        *DATASET_IMPORT_TOOLS,
         # The Training planning board: training jobs are an administrator's (dev-docs/training.md).
         "list_training_plan",
         "get_training_job",

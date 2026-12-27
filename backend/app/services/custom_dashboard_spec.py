@@ -54,6 +54,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.core.suite_products import ProductId
 from app.services.dashboard_grid import fill_layouts, reading_order, reflow, width_columns, width_of
 from app.services.dashboard_platform import PLATFORM_VIEWS
 
@@ -435,7 +436,7 @@ class PlatformWidget(_WidgetBase):
     """
 
     kind: Literal["platform"]
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     integration_id: uuid.UUID
     view: Literal[PLATFORM_VIEWS] | None = None  # type: ignore[valid-type]
     size: Literal["s", "m", "l"] = "m"

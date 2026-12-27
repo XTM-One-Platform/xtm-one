@@ -117,9 +117,9 @@ def _offer(resources: CallerResources, kb_rows: Sequence[tuple[str, str, list]])
             "; ".join(f"{sid}: {_item(name)}, {_item(tool)}" for sid, name, tool, _arg in resources.mcp_tools) or "none"
         ),
         "This person "
-        + ("has" if resources.virustotal else "has NO")
+        + ("has" if resources.passive_dns else "has NO")
         + " VirusTotal and "
-        + ("can" if resources.opencti else "can NOT")
+        + ("can" if resources.knowledge else "can NOT")
         + " read an OpenCTI: a source they lack is still allowed "
         "(whoever runs the pack uses their own), but say so in the reply.",
     ]

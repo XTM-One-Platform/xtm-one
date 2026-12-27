@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.suite_products import PRODUCT_IDS
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.integration_user_credentials import (
     credential_holder_id,
@@ -38,7 +39,7 @@ from app.services.integration_user_credentials import (
 )
 
 #: The Filigran modules whose calls must carry the acting person's identity.
-MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq"})
+MODULE_PROVIDERS: frozenset[str] = frozenset(PRODUCT_IDS)
 
 
 def acts_as(holder: Any, acting_user_id: Any) -> bool:

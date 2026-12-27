@@ -48,6 +48,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
+from app.core.suite_products import PRODUCT_NAMES
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -91,10 +93,8 @@ STOPPED_REASONS: Final[dict[str, str]] = {
 }
 
 
-#: The one module checks skill (#1943): shared rules and report, then one ``## <Label>`` section per module.
+#: The one module checks skill (#1943): shared rules and report, then one ``## <product name>`` section per module.
 MODULE_CHECKS_SKILL_SLUG: Final = "health-module-checks"
-#: The section heading of each module in :data:`MODULE_CHECKS_SKILL_SLUG`.
-MODULE_SECTION_LABELS: Final[dict[str, str]] = {"opencti": "OpenCTI", "openaev": "OpenAEV", "opencrq": "OpenCRQ"}
 
 
 def module_playbook(module: str) -> str:
@@ -106,11 +106,11 @@ def module_playbook(module: str) -> str:
     from app.agents.seed import SEED_DATA_DIR
 
     path = SEED_DATA_DIR / "skill_content" / f"{MODULE_CHECKS_SKILL_SLUG}.md"
-    label = MODULE_SECTION_LABELS.get(module)
+    label = PRODUCT_NAMES.get(module)
     if label is None or not path.is_file():
         return ""
     text = path.read_text(encoding="utf-8")
-    headings = {f"## {name}" for name in MODULE_SECTION_LABELS.values()}
+    headings = {f"## {name}" for name in PRODUCT_NAMES.values()}
     shared: list[str] = []
     own: list[str] = []
     current: list[str] | None = shared

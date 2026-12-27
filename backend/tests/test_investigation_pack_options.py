@@ -24,7 +24,7 @@ from app.api.v1.chat import (
     pack_options_from_frame,
 )
 from app.services import deep_investigation_chat as dic
-from app.services import investigation_queriers as queriers
+from app.services import investigation_passive_dns as passive_dns
 from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
 from app.services.investigation_packs import (
     DISINFO_INFRASTRUCTURE_SLUG,
@@ -46,7 +46,7 @@ from .test_deep_investigation_chat import metering  # noqa: F401
 from .test_investigation_orchestrator import _StubSession
 
 VT = ("11111111-1111-1111-1111-111111111111", "Team VirusTotal")
-OCTI = ("22222222-2222-2222-2222-222222222222", "OpenCTI")
+OCTI = {"opencti": ("22222222-2222-2222-2222-222222222222", "OpenCTI")}
 LIST_SOURCE = "VirusTotal passive DNS of the seeds"
 LANG = Path(__file__).resolve().parents[2] / "frontend" / "src" / "i18n" / "lang"
 EVERY_IP = {DISINFO_INFRASTRUCTURE_SLUG: {"ip_pivot": "all"}}
@@ -144,7 +144,7 @@ async def _seeds(answers: dict[str, list[str]], scope: str):
         domain = request.url.path.split("/")[-2]
         return httpx.Response(200, json={"data": [_resolution(domain, ip) for ip in answers[domain]]})
 
-    querier = queriers.make_passive_dns_querier(
+    querier = passive_dns.make_passive_dns_querier(
         user_id="u", key_loader=_key, client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
     )
     pack = disinfo_infrastructure_pack(VT, OCTI).with_options({"ip_pivot": scope}, "domain_list")

@@ -16,7 +16,7 @@ write cap, and session-scoped delete so it cleans up its OWN mess).
 
 These tests pin that contract:
 
-* ``is_openaev_orchestrator_agent`` is true only for the built-in
+* ``is_run_orchestrator_agent`` is true only for the built-in
   ``openaev-attack-path-orchestrator``.
 * ``is_orchestrator_forbidden_arsenal_action`` is inert unless the run marker is
   on; then ONLY ``bulk_delete`` is refused (its filter scope cannot be bounded
@@ -42,8 +42,8 @@ import inspect
 import app.integrations.providers.openaev.threat_arsenal as threat_arsenal_mod
 import app.services.agent_chat as agent_chat_mod
 from app.services.builtin_tools import (
-    is_openaev_orchestrator_agent,
     is_orchestrator_forbidden_arsenal_action,
+    is_run_orchestrator_agent,
     narrow_orchestrator_arsenal_tools,
     orchestrator_may_delete_action,
     record_orchestrator_session_action,
@@ -120,11 +120,11 @@ def _make_tool(name: str) -> ToolDefinition:
 
 
 def test_orchestrator_agent_is_only_the_builtin_slug():
-    assert is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=True)
-    assert not is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=False)
-    assert not is_openaev_orchestrator_agent("openaev-payload-creator", is_builtin=True)
-    assert not is_openaev_orchestrator_agent("openaev-scenario-creator", is_builtin=True)
-    assert not is_openaev_orchestrator_agent(None, is_builtin=True)
+    assert is_run_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=True)
+    assert not is_run_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=False)
+    assert not is_run_orchestrator_agent("openaev-payload-creator", is_builtin=True)
+    assert not is_run_orchestrator_agent("openaev-scenario-creator", is_builtin=True)
+    assert not is_run_orchestrator_agent(None, is_builtin=True)
 
 
 def test_orchestrator_guard_is_inert_when_contextvar_off():
@@ -310,7 +310,7 @@ class TestOrchestratorArsenalWiring:
 
     def test_run_agent_chat_keys_gate_on_current_agent(self):
         src = self.RUN_AGENT_CHAT_SOURCE
-        assert "is_openaev_orchestrator_agent" in src
+        assert "is_run_orchestrator_agent" in src
         assert "narrow_orchestrator_arsenal_tools" in src
         assert "set_orchestrator_arsenal_writes" in src
         assert "reset_orchestrator_arsenal_writes" in src
