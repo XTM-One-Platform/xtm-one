@@ -1403,7 +1403,9 @@ async def _basis_changed(db: AsyncSession, case_id: Any, route: Route, actor: st
         return False
     reason, evidence = rows[0]
     # #6724: an older wording of the same count is not another reason: no case gets an event for it.
-    return bool(worded(reason) != worded(route.reason) or _unreconciled_of(evidence) != _unreconciled_of(route.evidence()))
+    return bool(
+        worded(reason) != worded(route.reason) or _unreconciled_of(evidence) != _unreconciled_of(route.evidence())
+    )
 
 
 def _unreconciled_of(evidence: object) -> tuple[list[str], str]:

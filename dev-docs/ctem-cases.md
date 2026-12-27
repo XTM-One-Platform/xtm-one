@@ -1521,7 +1521,7 @@ then the existing AI assessment and facts grid unchanged.
   event of each open case read by `ctem_case_owner.count_bases`; an `asset` basis counts as `asset_group`,
   `primary_asset` counts only cases routed before routing version 7), and edits the default case owner through
   PATCH. The asset record's `owner` (the device user an endpoint source fills) is never a candidate. The `owner` case
-  event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
+  event carries the reason (`asset group: All MacOS x86_64 (12 of 15 devices of the case)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
   and the contributors; the case read answers them as `owner_reason` and `owner_contributors`. The sweep's owner
   pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep whose routing mark
@@ -1529,7 +1529,7 @@ then the existing AI assessment and facts grid unchanged.
   its organization's owners changed (`owner_fingerprint`: the `organization_asset_owners` rows with a reference,
   the instance default; a sync that suggests the same owners keeps it). Routing version 7 (#5148) re-routes every
   open system-routed case once on the owner references; the reason of an owner set on the asset itself reads
-  `asset owner (3 of 4 affected assets)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
+  `asset owner (3 of 4 devices of the case)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
   or the owning team changes, or when the same owner is found for another reason, or with other unreconciled names,
   than the case's newest system `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
   on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
@@ -1539,14 +1539,22 @@ then the existing AI assessment and facts grid unchanged.
   (`decision_assets`: a Defender signal names its host only there), over every signal of the case, as the title reads
   them (#6596); the assets running the product (`running_asset_names`) only when the signals name no asset at all
   (#5114).
-- **One device count (#5924, #6596)**: the devices of a case are those its members name, open or closed at source. A
-  patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`) and
-  `asset_table.member_count` count them; `open_asset_count` is the devices an open member still names (0 on a closed
-  case, null when `aggregates_restricted`). `asset_table.total` counts every row, so it can be higher: the rows no
-  member names are counted apart, in `joined_count` (the inventory runs them below the fix), `finding_only_count`
-  (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no member names, another
-  device or another record of the same one, never merged on a guess) and `validation_only_count` (`added_by`
-  `validation`); `count_note` says it in words, null when every row is a member. `asset_count` reads what the viewer
+- **One device count (#5924, #6596, #6724)**: the devices of a case are those its members name, open or closed at
+  source. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
+  `asset_table.total` and `member_count` count them; `open_asset_count` is the devices an open member still names (0 on
+  a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). `to_act_on` is
+  how many of them nothing settles yet. The rows no member names carry `on_case` false and are counted in
+  `asset_table.added` (`total`, `to_act_on`, `affected_count`, `open_at_source`, `state_counts`, and `unread` when the
+  case is past one inventory read), per reason in `joined_count` (the inventory runs them below the fix),
+  `finding_only_count` (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no
+  member names, another device or another record of the same one, never merged on a guess) and `validation_only_count`
+  (`added_by` `validation`); `count_note` says it in words, null when every row is a member. They are on none of the
+  case's issues, not on its ticket and not covered by a risk accepted on it. `affected_count`, `state_counts` and
+  `closing.counts` are the case's alone; `open_at_source` counts both groups, since it says what contradicts a closed
+  case. A case whose members name no device is about its rows (`_mark_case_rows`: the hosts its validations ran on,
+  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. An owner
+  reason says "N of M devices of the case": the fixed ones count, so they are not called affected; a reason stored
+  before #6724 is read in today's words (`ctem_case_owner.worded`). `asset_count` reads what the viewer
   sees; the title and the owner ratio read every signal. One lookup says which inventory assets a name matches
   (`ctem_case_assets.name_candidates`: the inventory matcher, else the source records of that name, else the name
   without apostrophes, hyphens and spaces), whatever the number of names, and one rule joins names
@@ -2080,10 +2088,18 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (an open finding's `installed_version`), is compared with that fix. A case in
   `accepted_risk` gets a `closing` with `accepted` true and `accepted_until`:
   the sentence says until when the acceptance holds and that the case reopens
-  then, never "closes at its next check". The table counts `joined_count` (rows
-  `joined` from the inventory below the fix, `joined_from` inventory) apart from
-  `member_count` (the devices the case's signals name, the scope its running
-  versions count).
+  then, never "closes at its next check". A row `joined` from the inventory below
+  the fix (`joined_from` inventory, `joined_count`) is not on the case (#6724): the
+  acceptance does not cover it, and the sentence says so.
+- What the close waits for beside the case (#6724, `holds_close`): a device the
+  inventory adds below the fix, unless its old reading set it aside (#6723), and a
+  device only a finding of the case names, while that finding is open. A host only a
+  validation ran on holds a case its checks close, no other. `closing` counts them in
+  `added_holding` (`added_joined`, `added_finding`, `added_validation`), the ones that
+  do not hold it in `added_free`, and every one still to act on in `added_left`. The
+  pass that closes a case waits for the same devices: `ctem_case_unaffected_close`
+  reads the open findings from this table (`_open_beside`) once nothing else holds the
+  case, and findings it cannot read hold it.
 - One version comparison for every product (#6750, `services/ctem_version_verdict.py`):
   the gate and the case ask `verdict`, which is given versions and ranges and never
   a product to recognise. The affected ranges the sources state decide first, each on
@@ -2233,12 +2249,13 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
   a search or a State filter is on, and when the Source filter names a source
   only settled rows have: the switch is then on and locked, and says why. The
-  closing line and the total read every row, whatever is shown. When the
-  header's number of assets is `member_count` and other rows are listed, a
-  sentence says what added them, from `finding_only_count`, `joined_count` and
-  `validation_only_count` (translated; `count_note` is for agents). The numbers
-  of the switch and of the sentence are compact from 1,000 (`formatCount`), the
-  exact ones in their tooltips.
+  closing line and the total read every device of the case, whatever is shown. The
+  devices that are not on the case (`on_case` false, #6724) are a second table in a
+  group under the first, "Not on this case (N)", each with what added it. The group
+  is open while one of them is still to act on, folded when all are settled, and
+  not drawn when there is none. Past the read's cap (`added.unread`) a line says
+  they were not looked for, never "0". The numbers of the switch, of the total and
+  of the group are compact from 1,000 (`formatCount`), the exact ones in a tooltip.
 - The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
   #6693) take the larger of `kev_count` and the distinct CVEs of the visible
   open KEV issues (`kev_cves` when the issue has them, else its `cve`), never

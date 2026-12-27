@@ -623,6 +623,7 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
           cell: (r) => <span className="whitespace-nowrap">{t_i18n(addedReason(r) ?? "")}</span>,
           sortValue: (r) => addedReason(r) ?? "",
           csv: (r) => t_i18n(addedReason(r) ?? ""),
+          hideable: true,
         },
       ];
     return c.key === "cvss" || c.key === "epss" ? [{ ...c, defaultHidden: true }] : [c];
@@ -757,7 +758,7 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
         />
         {addedTotal > 0 && (
           // Open while one of its devices is still to act on: a device below the fix is never one click away (#6724).
-          <details open={addedToActOn > 0} className="border-t border-default pt-3" data-testid="ctem-case-asset-added">
+          <details open={addedToActOn > 0} className="border-t border-elevation-subtle-soft pt-3" data-testid="ctem-case-asset-added">
             <DisclosureSummary size="block" className="w-fit px-1 font-medium">
               {t_i18n("Not on this case ({count})", { count: formatCount(intl.locale, addedTotal) })}
             </DisclosureSummary>

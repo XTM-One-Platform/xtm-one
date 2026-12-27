@@ -214,7 +214,9 @@ def test_a_case_its_checks_close_weighs_the_hosts_they_ran_on() -> None:
         now=NOW,
     )
     assert out["led_by_checks"] is True and _sizes(out) == (1, 1, 1, 1)
-    assert out["closing"]["text"].endswith("The close also waits for 1 device not on this case: 1 a check has not cleared.")
+    assert out["closing"]["text"].endswith(
+        "The close also waits for 1 device not on this case: 1 a check has not cleared."
+    )
     assert consistency.table_contradictions(out, remediation_kind="restore_control") == ([], {})
 
 
@@ -234,11 +236,15 @@ def test_the_owner_reason_counts_the_devices_of_the_case_never_affected_ones() -
     """A case of 6 devices, 2 of them fixed: nothing calls 6 devices affected."""
     old, new = (f"asset group: Laptops (6 of 6 {w})" for w in ("affected assets", "devices of the case"))
     assert owner_of.worded(old) == owner_of.worded(new) == new
-    assert owner_of.basis_of(old) == owner_of.basis_of(new) == {
-        "kind": "asset_group",
-        "name": "Laptops",
-        "assets": 6,
-        "affected": 6,
-    }
+    assert (
+        owner_of.basis_of(old)
+        == owner_of.basis_of(new)
+        == {
+            "kind": "asset_group",
+            "name": "Laptops",
+            "assets": 6,
+            "affected": 6,
+        }
+    )
     assert owner_of.worded("set by hand (6 of 6 affected assets)") == "set by hand (6 of 6 affected assets)"
     assert owner_of.worded(None) is None

@@ -114,4 +114,3 @@ async def test_an_owner_reason_in_the_older_wording_is_no_other_reason() -> None
         for count, moved in ((6, False), (5, True)):
             route = owner_of.Route(uuid.uuid4(), f"asset owner ({count} of {count} devices of the case)")
             assert await owner_of._basis_changed(session, case.id, route, "system") is moved
-

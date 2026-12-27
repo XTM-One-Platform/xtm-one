@@ -291,8 +291,9 @@ async def test_closed_members_count_and_rows_no_member_names_are_counted_apart()
     assert (table["joined_count"], table["finding_only_count"], table["added"]["total"]) == (1, 1, 2)
     assert {r["name"] for r in table["rows"] if not r["on_case"]} == {"ws-joined", "ws-finding"}
     # The title, the tile and the table count the case, and the closing line names both groups.
-    assert "The close also waits for 2 devices not on this case: 1 the inventory reads below the fix, " in (
-        table["closing"]["text"]
+    assert (
+        "The close also waits for 2 devices not on this case: 1 the inventory reads below the fix, "
+        in (table["closing"]["text"])
     )
     assert table["count_note"] == (
         "3 named by the issues of the case (its device count), plus 1 the inventory runs below the fix, "
