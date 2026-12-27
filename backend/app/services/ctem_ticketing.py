@@ -893,19 +893,28 @@ async def ticket_origin(
     return origin
 
 
-async def _written_digest(adapter: Any, key: str) -> str:
-    """The digest of the description just written on *key*, read back as the tracker stored it (#6448).
+async def _written_body(adapter: Any, key: str) -> dict[str, Any]:
+    """What a sync record keeps of the description just written on *key*, read back as the tracker stored it (#6448).
 
-    ``""`` when it cannot be read: a later rewrite then compares the text itself.
+    Its digest (``""`` when it cannot be read: a later rewrite then compares the text itself) and the one of each
+    part that follows the case (#6865, :func:`ctem_ticket_ownership.part_digests`).
     """
+    text = await _read_back(adapter, key)
+    if text is None:
+        return {"body_digest": "", "parts_written": None}
+    return {"body_digest": ownership.body_digest(text), "parts_written": ownership.part_digests(text)}
+
+
+async def _read_back(adapter: Any, key: str) -> str | None:
+    """The description of *key* right after a write, ``None`` when it cannot be read: the write itself went well."""
     read = getattr(adapter, "read_body", None)
     if read is None:
-        return ""
+        return None
     try:
-        return ownership.body_digest((await read(key)).text)
+        return str((await read(key)).text or "")
     except TicketingError as exc:
         logger.info("CTEM ticket %s: the description written was not read back: %s", key, exc)
-        return ""
+        return None
 
 
 #: #6608: a severity a description took from the case's shown priority (:func:`ticket_severity`).
@@ -979,16 +988,16 @@ async def _replace_body(
     earlier: Sequence[Mapping[str, Any]] = (),
     case_ids: Collection[str] = (),
     plans: Sequence[Sequence[str]] = (),
-) -> tuple[str, str]:
+) -> tuple[str, dict[str, Any]]:
     """Write *draft*'s description on a ticket the sync created, unless a person's words would be lost (#6448).
 
-    Answers why the description was kept (:func:`_keep_reason`, ``""`` when written) and the digest of what was
-    written. *with_fields* writes the title and the fields too, first: a description is the last write, so a refusal
-    never leaves one nobody kept the digest of.
+    Answers why the description was kept (:func:`_keep_reason`, ``""`` when written) and what the record keeps of
+    what was written. *with_fields* writes the title and the fields the sync may write too, first: a description is
+    the last write, so a refusal never leaves one nobody kept the digest of.
     """
     read = getattr(adapter, "read_body", None)
     if read is None:
-        return ownership.KEPT_UNREAD, ""
+        return ownership.KEPT_UNREAD, {}
     current = await read(key)
     draft = _with_shown_severity(draft, current.text or "")
     reason = await _keep_reason(
@@ -1003,11 +1012,13 @@ async def _replace_body(
         plans=plans,
     )
     if reason:
-        return reason, ""
+        return reason, {}
+    stored: dict[str, Any] = {}
     if with_fields:
-        await adapter.update(key, draft, status=None)
+        fields = await _own_fields(adapter, key, draft, records)
+        stored = fields.recorded(await adapter.update(key, fields.draft, status=None))
     await adapter.rewrite_body(key, draft)
-    return "", await _written_digest(adapter, key)
+    return "", {**stored, **await _written_body(adapter, key)}
 
 
 async def _say_kept(
@@ -1128,7 +1139,7 @@ async def _render_group(
             correlation,
         )
     records = [entry.get("sync") or {} for _member, entry in group]
-    kept, digest = await _replace_body(
+    kept, stored = await _replace_body(
         adapter,
         key,
         draft,
@@ -1147,7 +1158,7 @@ async def _render_group(
             db,
             group,
             now,
-            {"body_format": BODY_FORMAT, "body_digest": digest, "body_kept": "", **_describes(draft)},
+            {"body_format": BODY_FORMAT, "body_kept": "", **stored, **_describes(draft)},
             plans=plans,
         )
         _stamp_title(_followers(case, ticket, others), draft.title)
@@ -1809,6 +1820,8 @@ def _target_extra(target: str) -> dict[str, str]:
 #: #6695: ``title_written`` is the title the sync last wrote on the ticket (:func:`follow_title`).
 #: #6865: ``rendered`` is the digest of the case values the description says, ``description_outdated`` why it no longer
 #: says them (:func:`follow_description`), ``policy_waived`` a ticket a person opened with every asset of the case.
+#: ``parts_written`` are the digests of the parts of the description that follow the case, as the sync last wrote
+#: them; ``fields_written`` the value it last wrote on each field, ``fields_asked`` what the case asked of them then.
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1824,6 +1837,9 @@ _ORIGIN_KEYS = (
     "title_written",
     "rendered",
     "policy_waived",
+    "parts_written",
+    "fields_written",
+    "fields_asked",
 )
 _PIN_KEYS = (
     "pinned",
@@ -2339,7 +2355,8 @@ async def ensure_ticket(
             "origin": ownership.CREATED,
             # #5688: a ticket this call wrote is in the current format; one found by correlation is rewritten once.
             "body_format": BODY_FORMAT,
-            "body_digest": await _written_digest(adapter, remote.key),
+            **await _written_body(adapter, remote.key),
+            **await _fields_opened(adapter, draft, remote),
             "title_written": draft.title,
             **_describes(draft),
             # #6865: a person's ticket lists every asset of the case, and still does when it follows the case.
@@ -2635,7 +2652,8 @@ async def push_case_state(
                     **{k: v for k, v in _pin_extra(ticket).items() if k in ("pinned", "moved_from")},
                     origin=ownership.CREATED,
                     body_format=BODY_FORMAT,
-                    body_digest=await _written_digest(adapter, linked.key),
+                    **await _written_body(adapter, linked.key),
+                    **await _fields_opened(adapter, fresh, linked),
                     title_written=fresh.title,
                     **_plan_record(plan),
                 ),
@@ -2645,7 +2663,10 @@ async def push_case_state(
             return outcome
         # #5871: a ticket shared with a sibling case may already be open again; only the push that reopens it comments.
         moved = reopen and (await adapter.read_status(str(ticket["key"]))).status != "open"
-        remote = await adapter.update(str(ticket["key"]), draft, status="open" if reopen else wanted)
+        # #6865: a priority, a due date or a mapped field a person set stays, on a closure too.
+        records = [entry.get("sync") or {} for _member, entry in _followers(case, ticket, others)]
+        fields = await _own_fields(adapter, str(ticket["key"]), draft, records)
+        remote = await adapter.update(str(ticket["key"]), fields.draft, status="open" if reopen else wanted)
         if moved:
             # #4935: every automatic reopen says on the ticket which case and why.
             try:
@@ -2682,10 +2703,12 @@ async def push_case_state(
             priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
             **_target_extra(ticket_target(ticket)),
-            **_with_title(_pin_extra(ticket), draft.title),
+            **{**_with_title(_pin_extra(ticket), draft.title), **fields.recorded(remote)},
         ),
     )
     _stamp_title(_followers(case, ticket, others)[1:], draft.title)
+    if others and fields.recorded(remote):
+        _stamp_record(_followers(case, ticket, others)[1:], **fields.recorded(remote))
     await _note_refused_fields(db, case, adapter, remote, now, comment=False)
     outcome.updated = True
     return outcome
@@ -2942,8 +2965,8 @@ async def deliver_steps(
                 if before is not None
                 else [*await approved_steps(db, case.id), *await _unapproved_on(db, case, ticket)]
             )
-            kept, digest = await _replace_body(adapter, key, draft, [record], replaced=old, plans=[before or []])
-            written = {**_plan_record(plan), "body_format": BODY_FORMAT, "body_digest": digest, "body_kept": ""}
+            kept, stored = await _replace_body(adapter, key, draft, [record], replaced=old, plans=[before or []])
+            written = {**_plan_record(plan), "body_format": BODY_FORMAT, "body_kept": "", **stored}
             written |= _describes(draft)
         if not kept:
             _delivered(db, case, ticket, now, **written)
@@ -3120,7 +3143,7 @@ async def rewrite_body_once(
             draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
         record = ticket.get("sync") or {}
         draft = _on_correlation(draft, str(record.get("correlation") or ""))
-        kept, digest = await _replace_body(adapter, key, draft, [record], plans=[recorded_plan(ticket) or []])
+        kept, stored = await _replace_body(adapter, key, draft, [record], plans=[recorded_plan(ticket) or []])
         if kept and kept != record.get("body_kept"):
             await _say_kept(adapter, key, kept, [case], base_url=base_url)
     except TicketingError as exc:
@@ -3131,7 +3154,7 @@ async def rewrite_body_once(
         # Settled for these case values: :func:`follow_description` only says, right after the read, whether it is stale.
         written |= {"rendered": draft.facts, "description_outdated": ownership.OUTDATED_KEPT}
     else:
-        written |= {"body_digest": digest, **_plan_record(plan), **_describes(draft)}
+        written |= {**stored, **_plan_record(plan), **_describes(draft)}
     case_loop.record_ticket(
         db,
         case,
@@ -3399,6 +3422,8 @@ def _mark(
 #: system refused with its error and fix, ``remote_title`` the ticket's own when a person renamed it since, and
 #: ``title_noted`` the one of those the case history already names.
 _TITLE_KEYS = ("title_written", "title_refused", "remote_title", "title_noted")
+#: The reason of the case note that names the fields a ticketing system refused when the case changed.
+FIELDS_REFUSED_REASON = "ticket fields refused #6865"
 #: The reason of the case note that says a ticket was renamed in the ticketing system.
 TICKET_RENAMED_REASON = "ticket renamed #6695"
 
@@ -3549,6 +3574,7 @@ async def _keep_title(
     *,
     now: datetime,
     target: str = "",
+    others: Sequence[CtemCase] | None = None,
     read_after: datetime | None = None,
 ) -> None:
     """The title step of one sync (#6695), last, so whatever the sync wrote before is not written twice."""
@@ -3556,10 +3582,181 @@ async def _keep_title(
     if ticket is None:
         return
     error, notes = await follow_title(
-        db, case, ticket, adapter, now=now, remote_title=outcome.remote_title, read_after=read_after
+        db, case, ticket, adapter, now=now, others=others, remote_title=outcome.remote_title, read_after=read_after
     )
     outcome.error = outcome.error or error
     outcome.notes += notes
+
+
+# --- The ticket's fields (#6865) ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Fields:
+    """What the sync may write on the priority, the due date and the mapped fields of one ticket."""
+
+    #: The draft with those it may write alone.
+    draft: TicketDraft
+    #: The value to write on each of them.
+    write: Mapping[str, str]
+    #: The ones that hold a value the sync did not write: they stay.
+    left: tuple[str, ...] = ()
+    #: What the sync is known to have written on the others.
+    known: Mapping[str, str] = field(default_factory=dict)
+
+    def recorded(self, remote: RemoteTicket | None = None, refused: Collection[str] = ()) -> dict[str, Any]:
+        """What the sync record keeps once they are written, the refused ones aside."""
+        gone = {*refused, *(getattr(remote, "refused", ()) or ())}
+        values = {**self.known, **{name: value for name, value in self.write.items() if name not in gone}}
+        return {"fields_written": values} if values else {}
+
+
+def _fields_asked(draft: TicketDraft) -> str:
+    """The digest of what the case asks of the fields of its ticket (pure); a breached SLA asks no date (#5410)."""
+    due = "" if draft.due_breached else draft.due_date
+    return _facts_digest([draft.priority, draft.severity, due, *(f"{name}={value}" for name, value in draft.fields)])
+
+
+async def _fields_opened(adapter: Any, draft: TicketDraft, remote: RemoteTicket) -> dict[str, Any]:
+    """What the record of a ticket just opened from *draft* keeps of its fields."""
+    fields_of = getattr(adapter, "fields_of", None)
+    if fields_of is None:
+        return {}
+    opened = _Fields(draft, await fields_of(draft))
+    return {**opened.recorded(remote), "fields_asked": _fields_asked(draft)}
+
+
+async def _own_fields(adapter: Any, key: str, draft: TicketDraft, records: Sequence[Mapping[str, Any]]) -> _Fields:
+    """The fields of *draft* the sync may write on the ticket *key* it created, *records* being its sync records.
+
+    One is written while it holds what the sync last wrote on it. With no such value (a record from before the rule,
+    a field mapped since), the history of the ticket must show that nobody changed it (the adapter's
+    ``changed_fields``); a ticketing system with no history gives an empty field only. A system whose adapter does
+    not read its fields gets the whole *draft*, as before. Raises :class:`TicketingError`.
+    """
+    fields_of = getattr(adapter, "fields_of", None)
+    if fields_of is None:
+        return _Fields(draft, {})
+    asked = replace(draft, due_date="") if draft.due_breached else draft
+    wanted: dict[str, str] = await fields_of(asked)
+    known: dict[str, str] = {}
+    for record in reversed(records):
+        known |= record.get("fields_written") or {}
+    held = await adapter.read_fields(key, tuple(wanted)) if wanted else {}
+    write: dict[str, str] = {}
+    left: list[str] = []
+    changed: Collection[str] | None = None
+    if any(held.get(name, "") != value and name not in known for name, value in wanted.items()):
+        history = getattr(adapter, "changed_fields", None)
+        changed = await history(key) if history is not None else None
+    for name, value in wanted.items():
+        now_holds = held.get(name, "")
+        if now_holds == value:
+            known[name] = value
+        elif (
+            now_holds == known[name] if name in known else name not in changed if changed is not None else not now_holds
+        ):
+            write[name] = value
+        else:
+            left.append(name)
+    mine = replace(
+        asked,
+        priority=asked.priority if "priority" in write else "",
+        due_date=asked.due_date if "due_date" in write else "",
+        fields=tuple(row for row in asked.fields if row[0] in write),
+    )
+    return _Fields(mine, write, tuple(left), known)
+
+
+def _said_fields(names: Iterable[str]) -> str:
+    return ", ".join(name.replace("_", " ") for name in names)
+
+
+async def follow_fields(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: Any,
+    sync: Any,
+    *,
+    now: datetime,
+    target: str = "",
+    others: Sequence[CtemCase] | None = None,
+    budget: DescriptionBudget | None = None,
+) -> tuple[str, list[str]]:
+    """Give the priority, the due date and the mapped fields of an open ticket of the sync what its case asks (#6865).
+
+    Compared as asked, before anything is read (``fields_asked``): a case that did not change costs no call. Then
+    only the fields :func:`_own_fields` allows are written, alone; one a person set stays, whatever the case becomes.
+    A field the system refuses is said on the case and not tried again until the case or the settings ask another
+    value. A refused write is an ``error``, tried at the next sync. *budget* is the one of the descriptions: a
+    tracker tells every watcher of these writes too. Answers the refusal and the notes. The caller commits.
+    """
+    ticket = managed_ticket(case, target)
+    if ticket is None or getattr(adapter, "rewrite_fields", None) is None or not _is_followed(case, ticket):
+        return "", []
+    if others is None:
+        others = await linked_cases(db, case, ticket)
+    group = _followers(case, ticket, others)
+    if not _is_rendered(group):
+        return "", []
+    provider = str(getattr(adapter, "provider", ""))
+    shown = {member.id: await _shown_priority(db, member) for member, _entry in group}
+    draft = (
+        shared_draft([m for m, _e in group], sync, correlation="", provider=provider, now=now, shown=shown)
+        if others
+        else draft_of(case, sync, provider=provider, now=now, shown_priority=shown[case.id])
+    )
+    asked = _fields_asked(draft)
+    records = [entry.get("sync") or {} for _member, entry in group]
+    if all(r.get("fields_asked") == asked for r in records):
+        return "", []
+    key = str(ticket.get("key") or "")
+    try:
+        if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
+            return "", []
+        fields = await _own_fields(adapter, key, draft, records)
+    except TicketingError as exc:
+        logger.warning("CTEM ticket %s: its fields were not compared with the case: %s", key, exc)
+        return "", []
+    group = _followers(case, managed_ticket(case, target) or ticket, others)
+    if fields.write and budget is not None:
+        if budget.left <= 0:
+            return "", ["the ticket's fields are updated at a next sync: this one wrote as many as it may"]
+        budget.left -= 1
+    refused: tuple[str, ...] = ()
+    if fields.write:
+        try:
+            refused = tuple(await adapter.rewrite_fields(key, fields.draft))
+        except TicketingError as exc:
+            logger.warning("CTEM ticket %s keeps its former fields: %s", key, exc)
+            error = f"the ticket {key} keeps its former {_said_fields(fields.write)}: {exc}"[:300]
+            for member, entry in group:
+                if _read_well(entry.get("sync") or {}):
+                    _mark(db, member, entry, adapter, "error", now, error=error, fix=exc.fix, fix_code=exc.fix_code)
+            return error, [f"{_said_fields(fields.write)}: not written, the ticketing system refused it"]
+    _stamp_record(group, **fields.recorded(refused=refused), fields_asked=asked)
+    notes: list[str] = []
+    written = [name for name in fields.write if name not in refused]
+    if written:
+        notes.append(f"the ticket's {_said_fields(written)} updated to what the case asks")
+    if fields.left:
+        notes.append(f"the ticket's {_said_fields(fields.left)} left as set in the ticketing system")
+    if refused:
+        said = f"the ticket {key}: the ticketing system refused {_said_fields(refused)}, set it by hand"
+        notes.append(said)
+        for member, entry in group:
+            db.add(
+                CtemCaseEvent(
+                    case_id=member.id,
+                    actor="system",
+                    kind="note",
+                    at=now,
+                    to_value=said[: case_loop.COLUMN_MAX],
+                    reason=FIELDS_REFUSED_REASON,
+                    evidence=f"{entry.get('integration')}:{key}",
+                )
+            )
+    return "", notes
 
 
 # --- The ticket's description (#6865) ----------------------------------------
@@ -3620,8 +3817,8 @@ async def _current_draft(
     return _on_correlation(draft, correlation)
 
 
-def _stamp_description(group: Sequence[tuple[CtemCase, dict[str, Any]]], **values: Any) -> None:
-    """Record *values* about the description on every record of the ticket the *group* follows together."""
+def _stamp_record(group: Sequence[tuple[CtemCase, dict[str, Any]]], **values: Any) -> None:
+    """Record *values* on every record of the ticket the *group* follows together (#6865)."""
     for member, entry in group:
         before = entry.get("sync") or {}
         record = {k: v for k, v in {**before, **values}.items() if k not in values or v}
@@ -3638,6 +3835,7 @@ async def follow_description(
     base_url: str = "",
     target: str = "",
     asset_lines: Sequence[str] = (),
+    others: Sequence[CtemCase] | None = None,
     budget: DescriptionBudget | None = None,
 ) -> tuple[str, list[str]]:
     """Give an open ticket of the sync the description its case, or its cases, have now, when it changed (#6865).
@@ -3645,8 +3843,10 @@ async def follow_description(
     The case values are compared, not the text (``rendered``), so neither a tracker that reformats what it stores nor
     a release that rewords the template causes a write. When they changed, the description is read: one that already
     says them is recorded and not written, one the sync wrote (:func:`_keep_reason`) is written, with the steps it
-    was written with and no comment. One a person changed is left as it is, and the case says when it no longer
-    matches (``description_outdated``, :func:`_state_after_read`) until somebody corrects it.
+    was written with and no comment. In one a person changed, only the parts still as the sync wrote them
+    (``parts_written``: the severity and SLA line, the title under Why, the assets) are replaced, by the adapter's
+    ``rewrite_parts``, on a ticket of one case; the rest is left as it is, and the case says when it no longer matches
+    (``description_outdated``, :func:`_state_after_read`) until somebody corrects it.
     A record from before #6865 holds no ``rendered``: the first pass reads its ticket once. *budget* bounds the
     writes of a scheduled pass. A linked or a closed ticket is never written, nor is a ticket whose set of cases
     changed, which :func:`render_shared` renders. Answers the refusal and the notes. The caller commits.
@@ -3656,21 +3856,18 @@ async def follow_description(
         ticket is None
         or getattr(adapter, "rewrite_body", None) is None
         or getattr(adapter, "read_body", None) is None
-        or case.state not in OPEN_STATES
-        or str(ticket.get("status") or "open") not in ("open", "in_progress")
-        or not ticket.get("sync")
+        or not _is_followed(case, ticket)
         # Its format is compared first (:func:`rewrite_body_once`), at the next sync when that could not be done.
         or body_rewrite_due(ticket)
     ):
         return "", []
-    others = await linked_cases(db, case, ticket)
+    if others is None:
+        others = await linked_cases(db, case, ticket)
     group = _followers(case, ticket, others)
-    records = [entry.get("sync") or {} for _member, entry in group]
-    signature = shared_signature([member for member, _entry in group]) if others else ""
-    if ownership.shared_origin(entry for _member, entry in group) == ownership.LINKED or any(
-        str(r.get("shared_signature") or "") != signature for r in records
-    ):
+    if not _is_rendered(group):
         return "", []
+    records = [entry.get("sync") or {} for _member, entry in group]
+    rewrite_parts = getattr(adapter, "rewrite_parts", None) if not others else None
     key = str(ticket.get("key") or "")
     provider = str(getattr(adapter, "provider", ""))
     plans = {member.id: await _plan_of(db, member, entry) for member, entry in group}
@@ -3692,13 +3889,24 @@ async def follow_description(
 
     draft = await _draft()
     compared = all(r.get("rendered") == draft.facts for r in records)
-    if compared and not any(r.get("description_outdated") for r in records):
+    # A record from before the parts were recorded: they are learnt once, while the text is still the sync's.
+    learn = rewrite_parts is not None and not all(r.get("parts_written") for r in records)
+    settled = compared and not any(r.get("description_outdated") for r in records)
+    if settled and not learn:
         return "", []
     try:
         if await ticket_origin(case, ticket, adapter, others=others) != ownership.CREATED:
             return "", []
         group = _followers(case, managed_ticket(case, target) or ticket, others)
         current = await adapter.read_body(key)
+        ours = ownership.body_digest(current.text) in {r.get("body_digest") for r in records if r.get("body_digest")}
+        if learn:
+            known = ownership.part_digests(current.text if ours else "")
+            _stamp_record(group, parts_written=known)
+            group = _followers(case, managed_ticket(case, target) or ticket, others)
+            records = [entry.get("sync") or {} for _member, entry in group]
+        if settled:
+            return "", []
         # Steps never recorded are the decision's only when the ticket lists them: a refresh brings no step.
         unlisted = [
             member.id
@@ -3710,15 +3918,14 @@ async def follow_description(
             draft = await _draft()
         draft = _with_shown_severity(draft, current.text or "")
         forms = [draft.description, markdown_to_plain(draft.description)]
-        ours = ownership.body_digest(current.text) in {r.get("body_digest") for r in records if r.get("body_digest")}
         # The first look at a ticket from before #6865: one listed by team or not since is not written for that alone.
         if ownership.same_facts(current.text, forms, by_team=all(r.get("rendered") for r in records)):
-            _stamp_description(group, **_describes(draft))
+            _stamp_record(group, **_describes(draft))
             return "", []
         if compared and not ours:
             # Kept already for these values: only whether somebody corrected it since is asked.
             stale = ownership.stale_facts(current.text, forms)
-            _stamp_description(group, description_outdated=ownership.OUTDATED_KEPT if stale else None)
+            _stamp_record(group, description_outdated=ownership.OUTDATED_KEPT if stale else None)
             return "", []
         kept = await _kept_apart(db, group) or await _keep_reason(
             adapter,
@@ -3729,9 +3936,16 @@ async def follow_description(
             case_ids=[str(member.id) for member, _entry in group],
             plans=[recorded_plan(entry) or [] for _member, entry in group],
         )
-        if kept:
+        # Steps nobody approved keep the whole text as it is (#6637).
+        parts: Mapping[str, str] = (records[0].get("parts_written") or {}) if rewrite_parts is not None else {}
+        partial = (
+            bool(kept)
+            and kept != ownership.KEPT_UNAPPROVED
+            and all(ownership.refresh_parts(current.text, form, parts)[1] for form in forms)
+        )
+        if kept and not partial:
             stale = ownership.stale_facts(current.text, forms)
-            _stamp_description(
+            _stamp_record(
                 group,
                 **_CHECKED,
                 body_kept=kept,
@@ -3741,30 +3955,79 @@ async def follow_description(
             return "", [
                 f"the ticket's description no longer matches the case and was left as it is: {kept}"
             ] if stale else []
-        if ownership.lists_assets(current.text) and not ownership.lists_assets(draft.description) and not others:
+        if (
+            not kept
+            and not others
+            and ownership.lists_assets(current.text)
+            and not ownership.lists_assets(draft.description)
+        ):
             # An inventory that did not answer reads as no asset: the list is never emptied on that.
-            _stamp_description(group, description_outdated=ownership.OUTDATED_NO_ASSETS)
+            _stamp_record(group, description_outdated=ownership.OUTDATED_NO_ASSETS)
             return "", ["the ticket's description was left as it is: the case lists no affected asset now"]
         if budget is not None and budget.left <= 0:
-            _stamp_description(group, description_outdated=ownership.OUTDATED_WAITING)
+            _stamp_record(group, description_outdated=ownership.OUTDATED_WAITING)
             return "", ["the ticket's description is updated at a next sync: this one wrote as many as it may"]
     except TicketingError as exc:
         logger.warning("CTEM ticket %s: its description was not compared with the case: %s", key, exc)
         return "", []
     if budget is not None:
         budget.left -= 1
+    replaced: list[str] = []
     try:
-        await adapter.rewrite_body(key, draft)
+        if partial and rewrite_parts is not None:
+            replaced = list(await rewrite_parts(key, draft, parts))
+        else:
+            await adapter.rewrite_body(key, draft)
     except TicketingError as exc:
         logger.warning("CTEM ticket %s keeps its former description: %s", key, exc)
-        _stamp_description(group, description_outdated=ownership.OUTDATED_REFUSED)
+        _stamp_record(group, description_outdated=ownership.OUTDATED_REFUSED)
         return f"the ticket {key} keeps its former description: {exc}"[:300], [
             "description: not written, the ticketing system refused it"
         ]
-    _stamp_description(
-        group, **_CHECKED, **_describes(draft), body_kept=None, body_digest=await _written_digest(adapter, key)
-    )
+    if partial:
+        text = await _read_back(adapter, key) if replaced else current.text
+        after = ownership.part_digests(text or "")
+        stale = text is None or ownership.stale_facts(text, forms)
+        # The digest of the whole text stays the one of what the sync wrote: what a person wrote is still theirs.
+        _stamp_record(
+            group,
+            **_CHECKED,
+            body_kept=kept,
+            rendered=draft.facts,
+            parts_written={**parts, **{name: after[name] for name in replaced}},
+            description_outdated=ownership.OUTDATED_KEPT if stale else None,
+        )
+        notes = [f"the ticket's description was edited: only its {_said_parts(replaced)} updated"] if replaced else []
+        if stale:
+            notes.append(f"the ticket's description no longer matches the case, the rest was left as it is: {kept}")
+        return "", notes
+    _stamp_record(group, **_CHECKED, **_describes(draft), body_kept=None, **await _written_body(adapter, key))
     return "", ["the ticket's description was updated to what the case says"]
+
+
+def _said_parts(names: Iterable[str]) -> str:
+    said = {"summary": "severity and due date", "why": "title", "assets": "affected assets"}
+    return ", ".join(said[name] for name in ownership.FACT_PARTS if name in names)
+
+
+def _is_followed(case: CtemCase, ticket: Mapping[str, Any]) -> bool:
+    """Whether the text and the fields of *ticket* follow *case* at all (pure, #6865): both open, and synced."""
+    return bool(
+        case.state in OPEN_STATES
+        and str(ticket.get("status") or "open") in ("open", "in_progress")
+        and ticket.get("sync")
+    )
+
+
+def _is_rendered(group: Sequence[tuple[CtemCase, dict[str, Any]]]) -> bool:
+    """Whether the ticket is the sync's own and rendered for this very *group* of cases (pure, #6865).
+
+    A linked one is never written, and one whose set of cases changed is :func:`render_shared`'s.
+    """
+    signature = shared_signature([member for member, _entry in group]) if len(group) > 1 else ""
+    return ownership.shared_origin(entry for _member, entry in group) != ownership.LINKED and all(
+        str((entry.get("sync") or {}).get("shared_signature") or "") == signature for _member, entry in group
+    )
 
 
 async def _kept_apart(db: AsyncSession, group: Sequence[tuple[CtemCase, dict[str, Any]]]) -> str:
@@ -3796,7 +4059,9 @@ async def _keep_current(
     read_after: datetime | None = None,
     budget: DescriptionBudget | None = None,
 ) -> None:
-    """The last steps of one sync whose read went well: the description (#6865), then the title (#6695)."""
+    """The last steps of one sync whose read went well: the description, the fields (#6865), then the title (#6695)."""
+    ticket = managed_ticket(case, target)
+    others = await linked_cases(db, case, ticket) if ticket is not None and _is_followed(case, ticket) else None
     error, notes = await follow_description(
         db,
         case,
@@ -3806,11 +4071,15 @@ async def _keep_current(
         base_url=base_url,
         target=target,
         asset_lines=asset_lines,
+        others=others,
         budget=budget,
     )
     outcome.error = outcome.error or error
     outcome.notes += notes
-    await _keep_title(db, case, adapter, outcome, now=now, target=target, read_after=read_after)
+    error, notes = await follow_fields(db, case, adapter, sync, now=now, target=target, others=others, budget=budget)
+    outcome.error = outcome.error or error
+    outcome.notes += notes
+    await _keep_title(db, case, adapter, outcome, now=now, target=target, others=others, read_after=read_after)
 
 
 # --- The scheduled pass (services/autonomous.py, after the case sweep) --------
@@ -4970,7 +5239,8 @@ async def _move_ticket(
             )
             if owned:
                 draft = draft_of(case, target.sync, provider=adapter.provider)
-                await adapter.update(str(ticket["key"]), draft, status="cancelled")
+                fields = await _own_fields(adapter, str(ticket["key"]), draft, [ticket.get("sync") or {}])
+                await adapter.update(str(ticket["key"]), fields.draft, status="cancelled")
                 _stamp_title([(case, ticket)], draft.title)
                 ticket = managed_ticket(case, target_id) or ticket
         except TicketingError as exc:
