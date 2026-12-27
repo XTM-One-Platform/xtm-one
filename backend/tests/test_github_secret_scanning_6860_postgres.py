@@ -116,7 +116,9 @@ async def _deliver(db: ScratchDatabase, number: int, action: str = "created") ->
 async def _findings(db: ScratchDatabase) -> dict[str, str]:
     async with db.sessions() as session:
         rows = (await session.execute(select(F))).scalars().all()
-        assert SECRET_VALUE not in json.dumps([{c.name: str(getattr(r, c.name)) for c in F.__table__.columns} for r in rows])
+        assert SECRET_VALUE not in json.dumps(
+            [{c.name: str(getattr(r, c.name)) for c in F.__table__.columns} for r in rows]
+        )
         return {str(row.external_id): str(row.state) for row in rows}
 
 

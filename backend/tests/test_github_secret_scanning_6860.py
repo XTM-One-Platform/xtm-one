@@ -90,7 +90,7 @@ def test_a_webhook_without_the_event_is_incomplete_on_that_source_alone() -> Non
         ]
     }
 
-    def _integration(path: str, name: str) -> dict[str, Any]:
+    def _integration(path: str, name: str) -> Any:
         row = next(s for s in sources.path_sources(path, bound) if s["provider"] == "github" and s["name"] == name)
         assert "secret_scanning_alert" in row["provider_webhook_events"]
         return row["integrations"][0]
@@ -162,9 +162,7 @@ async def test_the_reader_says_the_secret_gap_apart_from_its_error(monkeypatch: 
         runs.append(status)
 
     record = AsyncMock(return_value={"recorded": 0, "closed": 0})
-    db = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(id=integration, user_id=None)), commit=AsyncMock()
-    )
+    db = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(id=integration, user_id=None)), commit=AsyncMock())
     monkeypatch.setitem(sync.READER, "read", _reader)
     monkeypatch.setattr(sources, "platform_connected_ids", AsyncMock(return_value={"github": {integration}}))
     monkeypatch.setattr(sources, "excluded_integrations", AsyncMock(return_value={}))

@@ -519,9 +519,7 @@ async def record_findings(
             )
 
             excluded = await excluded_sources(db, organization_id)
-            route = not is_excluded(
-                excluded, spec.trigger_path, spec.provider, spec.source_kind, spec.source_name
-            )
+            route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind, spec.source_name)
             if route and spec.source_name:
                 # #6860: the caller asked for its own source, never for the one this spec records under.
                 taken_off = await excluded_integrations(db, organization_id)

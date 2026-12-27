@@ -1125,9 +1125,7 @@ async def record(
                     ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
                     ExposureFinding.asset_key.in_(written_assets),
                 )
-                if covers is not None and (
-                    kept := await finding_issues.keep_uncovered(db, replaced, covers, now=at)
-                ):
+                if covers is not None and (kept := await finding_issues.keep_uncovered(db, replaced, covers, now=at)):
                     replaced = (*replaced, ExposureFinding.id.not_in(kept))
                 await db.execute(delete(ExposureFinding).where(*replaced))
         except Exception:

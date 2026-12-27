@@ -88,7 +88,8 @@ def test_the_former_prefix_match_is_refused(event_key, selected):
 def test_no_selection_admits_every_event(selected):
     assert webhooks._event_selected("push", selected)
 
-def test_a_private_vulnerability_report_reaches_only_a_trigger_that_names_it():
+
+def test_a_private_vulnerability_report_reaches_only_a_trigger_that_names_it() -> None:
     """#6860: the CTEM webhooks deliver it too; a trigger that selects no event never receives its text."""
     assert not webhooks._event_selected("repository_advisory.reported", None)
     assert webhooks._event_selected("repository_advisory.published", None)

@@ -27,6 +27,7 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
   useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
   useGitHubWebhooksOf: (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.hooksOf[id]])),
   useCreateGitHubWebhook: () => ({ isPending: false, mutate: (body: unknown) => state.created.push(body) }),
+  useCompleteGitHubWebhookEvents: () => ({ isPending: false, mutate: () => undefined }),
   usePingGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
   useDeleteGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
   useIntegrationElements: () => ({ data: { elements: [] } }),

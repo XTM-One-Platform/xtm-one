@@ -668,7 +668,7 @@ async def complete_github_webhook_events(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> ManagedWebhook:
     """Add to a managed webhook the events the CTEM GitHub sources read and it does not send (#6860).
 
     Administrators only. The events it sends are read on GitHub first and all kept, the ones a person ticked there
