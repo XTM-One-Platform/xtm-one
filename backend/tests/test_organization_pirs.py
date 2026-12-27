@@ -273,49 +273,45 @@ def test_a_refused_read_tries_the_next_identity_then_says_why(monkeypatch):
     assert "no identity to read the PIRs with" in asyncio.run(pirs._read_integration(None, integration))
 
 
-def test_the_refresh_names_an_unnamed_opencti_and_reads_every_page(monkeypatch):
+def test_the_refresh_names_an_unnamed_opencti_and_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     import types
+    from typing import Any, cast
 
     integration = types.SimpleNamespace(id=OCTI, name="", provider="opencti")
-    asked: list[tuple[str, dict]] = []
+    asked: list[tuple[str, dict[str, Any]]] = []
+    added: list[OrganizationPir] = []
 
-    async def gql(query, variables):
+    async def gql(query: str, variables: dict[str, Any]) -> tuple[dict[str, Any], None]:
         asked.append((query, variables))
         last = variables["after"] is not None
         node = {"id": "pir-2" if last else "pir-1", "name": "P"}
         info = {"hasNextPage": not last, "endCursor": None if last else "c1"}
         return {"pirs": {"edges": [{"node": node}, {"node": {"id": " "}}], "pageInfo": info}}, None
 
-    async def integration_gql(_db, _integration, _user_id, *, timeout):
+    async def integration_gql(*_args: Any, timeout: int) -> tuple[Any, None]:
         return gql, None
 
-    async def policy_integrations(_db):
+    async def policy_integrations(_db: Any) -> list[Any]:
         return [integration]
 
-    async def identities(_db, _integration, _acting):
+    async def identities(*_args: Any) -> list[Any]:
         return [_user("a@example.com")]
 
-    class _Db:
-        added: list = []
-
-        async def execute(self, _query):
-            return types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=list))
-
-        def add(self, row):
-            self.added.append(row)
+    async def execute(_query: Any) -> Any:
+        return types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=list))
 
     monkeypatch.setattr(prov, "integration_gql", integration_gql)
     monkeypatch.setattr(opencti_pirs, "policy_integrations", policy_integrations)
     monkeypatch.setattr(pirs, "_identities", identities)
-    db = _Db()
+    db = cast("Any", types.SimpleNamespace(execute=execute, add=added.append))
     assert asyncio.run(pirs.refresh_all(db, now=NOW)) == {
         "read": 2,
         "added": 2,
         "errors": {},
         "names": {str(OCTI): "OpenCTI"},
     }
-    assert [r.pir_id for r in db.added] == ["pir-1", "pir-2"]
+    assert [r.pir_id for r in added] == ["pir-1", "pir-2"]
     assert [v for _q, v in asked] == [{"first": 100, "after": None}, {"first": 100, "after": "c1"}]
     assert "id name description pir_type pir_criteria { weight }" in asked[0][0]
 

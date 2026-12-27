@@ -609,7 +609,7 @@ def test_every_trigger_config_key_the_frontend_writes_is_classified():
     assert keys - classified == set(), f"unclassified trigger_config key(s): {sorted(keys - classified)}"
 
 
-def test_no_provisioning_state_follows_a_copy():
+def test_no_provisioning_state_follows_a_copy() -> None:
     """The ids a trigger provisioner wrote belong to the publisher's assignment, whatever the provider."""
     provisioned = {
         "opencti_provisioning": {"trigger_id": "t"},
