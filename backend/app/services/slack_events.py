@@ -68,7 +68,6 @@ from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
-from app.services.agent_posts import is_agent_slack_post
 from app.services.agentic_gate import refusal_code
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.assignment_engine import queue_busy_integration_event, trigger_assignment
@@ -81,6 +80,7 @@ from app.services.integration_credentials import (
     oauth_credentials_usable_clause,
 )
 from app.services.slack_conversations import conversation_key as slack_conversation_key
+from app.services.slack_posts import is_agent_slack_post
 from app.services.trigger_integration_access import (
     TriggerIntegrationVisibility,
     assignment_acting_user_id,

@@ -61,6 +61,7 @@ _BOT_FORM: dict[str, Any] = {
 ADAPTER = ChannelProfile(
     label="Discord",
     bot_provider="discord_bot",
+    flow_position=3,
     max_chars=2000,
     reply_rules="You are responding in Discord. Use Discord Markdown:\n"
     "- Bold: **bold**, Italic: *italic*, Underline: __text__\n"

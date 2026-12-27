@@ -40,10 +40,6 @@
       "what": "a vendor is named where any integration is connected, scoped or refreshed",
       "replaced_by": "a field of its catalog entry or a hook its adapter registers"
     },
-    "single_sign_on": {
-      "what": "one identity provider is named in the sign-in of any provider",
-      "replaced_by": "a field of the SSO configuration"
-    },
     "inventory_sources": {
       "what": "an inventory source or a product is named where any source is read or matched",
       "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
@@ -54,28 +50,6 @@
     }
   },
   "modules": {
-    "a2a/client/registration.py": {
-      "family": "integration_connection",
-      "literals": {
-        "entra_a2a": 1
-      }
-    },
-    "a2a/federation.py": {
-      "family": "integration_connection",
-      "literals": {
-        "https://graph.microsoft.com": 1
-      }
-    },
-    "a2a/providers.py": {
-      "family": "integration_connection",
-      "literals": {
-        "a2a-entra-": 1,
-        "a2a-google-": 1,
-        "entra_a2a": 1,
-        "google_a2a": 1,
-        "oauth_a2a": 1
-      }
-    },
     "agents/fleet_opt_in.py": {
       "family": "suite_products",
       "literals": {
@@ -93,65 +67,6 @@
         "anthropic": 1,
         "openaev-assistant": 1,
         "opencti-assistant": 1
-      }
-    },
-    "api/auth_sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": 1,
-        "https://graph.microsoft.com/.default": 1,
-        "https://graph.microsoft.com/v1.0": 1,
-        "microsoft": 1
-      }
-    },
-    "api/oauth_callbacks.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/integrations?error=no_github_credentials": 1,
-        "LinkedIn-Version": 1,
-        "defender": 1,
-        "facebook": 1,
-        "github": 5,
-        "github-app-install": 1,
-        "github-app-install-installation": 1,
-        "github_app_install": 1,
-        "https://api.linkedin.com/rest/organizationAcls": 1,
-        "https://github.com/login/oauth/access_token": 1,
-        "https://graph.facebook.com/v21.0/me/accounts": 1,
-        "jira": 1,
-        "linkedin": 2,
-        "purview": 1,
-        "sentinel": 1,
-        "slack": 2
-      },
-      "imports": [
-        "app.integrations.providers.github"
-      ]
-    },
-    "api/v1/activity.py": {
-      "family": "integration_events",
-      "literals": {
-        "github": 1,
-        "google": 1,
-        "microsoft": 1,
-        "notion": 1,
-        "opencti": 1,
-        "slack": 1,
-        "teams": 1,
-        "whatsapp": 1
-      }
-    },
-    "api/v1/assignments.py": {
-      "family": "integration_events",
-      "literals": {
-        "aikido": 1,
-        "airwallex": 1,
-        "github": 1,
-        "hubspot": 1,
-        "learnworlds": 1,
-        "openapi": 3,
-        "opencti": 1,
-        "perk": 1
       }
     },
     "api/v1/ctem_metrics.py": {
@@ -213,45 +128,6 @@
         "opencti": 1
       }
     },
-    "api/v1/integration_elements.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/teams/": 1,
-        "github": 2,
-        "https://api.atlassian.com/ex/jira/": 1,
-        "https://slack.com/api/conversations.list": 1,
-        "hubspot": 1,
-        "jira": 3,
-        "jira_project": 1,
-        "microsoft": 1,
-        "slack": 1,
-        "slack_channel": 1,
-        "teams_channel": 1
-      },
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.microsoft"
-      ]
-    },
-    "api/v1/integration_notifications.py": {
-      "family": "integration_events",
-      "literals": {
-        "/notifications/linkedin": 2,
-        "/notifications/microsoft": 1,
-        "/notifications/slack": 1,
-        "X-Slack-Request-Timestamp": 1,
-        "X-Slack-Signature": 1,
-        "linkedin": 6,
-        "linkedin-unverified": 1,
-        "linkedin_comment": 4,
-        "linkedin_like": 1,
-        "linkedin_mention": 1,
-        "linkedin_share": 1,
-        "linkedin_social_action": 3,
-        "microsoft": 3,
-        "new_teams_message": 1
-      }
-    },
     "api/v1/integration_openapi.py": {
       "family": "integration_connection",
       "literals": {
@@ -272,32 +148,6 @@
         "preview_openapi_spec": 2
       },
       "imports": [
-        "app.integrations.providers.openapi"
-      ]
-    },
-    "api/v1/integration_testing.py": {
-      "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.defender"
-      ]
-    },
-    "api/v1/integrations.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/{integration_id}/notion-webhook": 1,
-        "defender": 1,
-        "linkedin": 2,
-        "oauth_a2a": 1,
-        "openapi": 1,
-        "purview": 1,
-        "sentinel": 1
-      },
-      "imports": [
-        "app.integrations.providers.entra_a2a",
-        "app.integrations.providers.google_a2a",
-        "app.integrations.providers.lmstudio",
-        "app.integrations.providers.nova",
-        "app.integrations.providers.oauth_a2a",
         "app.integrations.providers.openapi"
       ]
     },
@@ -422,18 +272,6 @@
         "opencti-custom-view": 1
       }
     },
-    "api/v1/schemas/sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
-    },
-    "api/v1/secret_vaults.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
-      }
-    },
     "api/v1/security_audit.py": {
       "family": "integration_connection",
       "literals": {
@@ -445,7 +283,6 @@
         "channels.teams_graph_notifications_unverified": 1,
         "channels.teams_graph_notifications_verified": 1,
         "discord_bot": 1,
-        "hubspot": 1,
         "integrations.linkedin_notifications_dropped": 1,
         "integrations.linkedin_notifications_unverified": 1,
         "integrations.linkedin_notifications_verified": 1,
@@ -454,7 +291,7 @@
         "integrations.slack_integrations_polled": 1,
         "integrations.slack_integrations_unverified": 1,
         "integrations.slack_signing_secret_unusable": 1,
-        "linkedin": 4,
+        "linkedin": 3,
         "new_slack_message": 2,
         "sentinel": 1,
         "slack": 2,
@@ -463,69 +300,6 @@
       },
       "imports": [
         "app.channels.teams"
-      ]
-    },
-    "api/v1/settings_sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
-    },
-    "api/v1/users.py": {
-      "family": "integration_connection",
-      "literals": {
-        "linkedin": 1
-      }
-    },
-    "api/v1/webhooks.py": {
-      "family": "integration_events",
-      "literals": {
-        "X-GitHub-Delivery": 1,
-        "X-GitHub-Event": 3,
-        "X-HubSpot-Request-Timestamp": 1,
-        "X-HubSpot-Signature": 2,
-        "X-HubSpot-Signature-v2": 2,
-        "X-HubSpot-Signature-v3": 2,
-        "X-OpenAEV-Token": 1,
-        "X-Slack-Request-Timestamp": 2,
-        "X-Slack-Signature": 2,
-        "_hubspot_event": 2,
-        "_openaev_event": 1,
-        "_opencti_event": 2,
-        "dealhub": 1,
-        "docusign": 1,
-        "drata": 1,
-        "github": 6,
-        "hubspot": 5,
-        "hubspot:": 1,
-        "jira": 1,
-        "learnworlds": 2,
-        "linkedin": 3,
-        "linkedin.": 1,
-        "linkedin.social_action": 2,
-        "notion": 1,
-        "openaev": 6,
-        "opencti": 8,
-        "opencti:": 1,
-        "rydoo": 1,
-        "slack:": 1,
-        "wordsmith": 1,
-        "workramp": 1,
-        "x-hubspot-signature": 1,
-        "x-hubspot-signature-v2": 1,
-        "x-hubspot-signature-v3": 1,
-        "x-opencti-token": 1,
-        "x-slack-signature": 1,
-        "x_opencti_score": 1
-      },
-      "imports": [
-        "app.integrations.providers.aikido",
-        "app.integrations.providers.airwallex",
-        "app.integrations.providers.learnworlds",
-        "app.integrations.providers.rydoo",
-        "app.integrations.providers.spendesk",
-        "app.integrations.providers.wiz_webhooks",
-        "app.integrations.providers.workramp"
       ]
     },
     "core/module_versions.py": {
@@ -541,12 +315,6 @@
       "imports": [
         "app.integrations.providers.opencrq"
       ]
-    },
-    "core/sso_helpers.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
     },
     "core/utils.py": {
       "family": "content_sources",
@@ -568,28 +336,6 @@
       "family": "free_text_words",
       "word_lists": [
         "_GENERIC_WORDS"
-      ]
-    },
-    "integrations/directory.py": {
-      "family": "integration_connection",
-      "literals": {
-        "hibob": 1
-      },
-      "imports": [
-        "app.integrations.providers.hibob"
-      ]
-    },
-    "integrations/oauth.py": {
-      "family": "integration_connection",
-      "literals": {
-        "docusign": 2,
-        "google": 1,
-        "jira": 1,
-        "openapi": 1,
-        "slack": 1
-      },
-      "imports": [
-        "app.integrations.providers.openapi"
       ]
     },
     "llm/base.py": {
@@ -737,12 +483,6 @@
         "opencrq": 1
       }
     },
-    "models/sso_config.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 1
-      }
-    },
     "services/_sandbox_utils.py": {
       "family": "model_providers",
       "literals": {
@@ -762,22 +502,6 @@
       "family": "suite_products",
       "literals": {
         "openaev": 1
-      }
-    },
-    "services/agent_posts.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "microsoft_mail_draft": 2,
-        "microsoft_mail_sent": 1,
-        "slack": 4,
-        "teams": 2
-      }
-    },
-    "services/assignment_dispatch.py": {
-      "family": "integration_events",
-      "literals": {
-        "google": 1,
-        "microsoft": 1
       }
     },
     "services/autonomous_pentest.py": {
@@ -1057,14 +781,6 @@
         "opencti-widget": 1
       }
     },
-    "services/decision_answer_links.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "google_chat": 1,
-        "teams_channel": 1,
-        "teams_chat": 1
-      }
-    },
     "services/decision_ask.py": {
       "family": "free_text_words",
       "literals": {
@@ -1083,55 +799,11 @@
         "_UNREADABLE"
       ]
     },
-    "services/decision_card_delivery.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "teams:bot_conversation:{}": 1
-      },
-      "imports": [
-        "app.channels.teams"
-      ]
-    },
-    "services/decision_cards.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "application/vnd.microsoft.card.adaptive": 1,
-        "teams_card": 1
-      }
-    },
-    "services/decision_router.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "google_chat": 1,
-        "google_chat_card": 1,
-        "slack_card": 1,
-        "teams_card": 1,
-        "teams_channel": 1,
-        "teams_chat": 1,
-        "whatsapp_card": 1
-      }
-    },
-    "services/element_scope.py": {
-      "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.hubspot_scope",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.slack_scope"
-      ]
-    },
     "services/evaluation/framing.py": {
       "family": "agent_loop_phrases",
       "phrase_lists": [
         "_CHOICE_CUES"
       ]
-    },
-    "services/event_coalescing.py": {
-      "family": "integration_events",
-      "literals": {
-        "openaev": 1,
-        "opencti": 2
-      }
     },
     "services/event_poller.py": {
       "family": "integration_events",
@@ -1173,12 +845,6 @@
         "app.integrations.providers.odoo",
         "app.integrations.providers.quotapath"
       ]
-    },
-    "services/event_run_dedup.py": {
-      "family": "integration_events",
-      "literals": {
-        "microsoft": 2
-      }
     },
     "services/fleet_about.py": {
       "family": "free_text_words",
@@ -1254,31 +920,6 @@
         "openaev": 2,
         "opencrq": 2,
         "opencti": 2
-      }
-    },
-    "services/flow_catalog.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "Discord": 1,
-        "Slack": 1,
-        "Telegram": 1,
-        "WhatsApp": 1,
-        "discord": 1,
-        "github": 1,
-        "google_chat": 1,
-        "jira": 1,
-        "opencti": 2,
-        "slack": 2,
-        "teams": 1,
-        "telegram": 1,
-        "whatsapp": 1
-      }
-    },
-    "services/flow_runner.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "slack": 1,
-        "teams": 1
       }
     },
     "services/frictions.py": {
@@ -1406,46 +1047,6 @@
       "literals": {
         "opencti": 1
       }
-    },
-    "services/integration_tools.py": {
-      "family": "integration_connection",
-      "literals": {
-        "apply_opencti_draft": 1,
-        "defender": 2,
-        "github": 3,
-        "github_account_logins": 2,
-        "github_account_types": 2,
-        "github_installation_ids": 2,
-        "https://api.securitycenter.microsoft.com/.default": 1,
-        "https://graph.microsoft.com/.default": 1,
-        "https://purview.azure.net/.default": 1,
-        "hubspot": 1,
-        "microsoft": 5,
-        "notion": 1,
-        "openaev": 1,
-        "openapi": 1,
-        "openapi_runtime": 1,
-        "opencrq": 1,
-        "opencrq_manifest": 1,
-        "opencti": 5,
-        "platform_email": 1,
-        "purview": 2,
-        "sentinel": 2,
-        "slack": 1,
-        "teams": 1,
-        "teams_bot": 1,
-        "teams_channel_scope": 1,
-        "whatsapp": 2,
-        "whatsapp_bot": 1
-      },
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.hubspot_scope",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.openapi",
-        "app.integrations.providers.opencrq",
-        "app.integrations.providers.slack_scope"
-      ]
     },
     "services/inventory/asset_identity.py": {
       "family": "inventory_sources",
@@ -1872,31 +1473,6 @@
         "opencti": 2
       }
     },
-    "services/notification_feed.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "work_item_teams_not_sent": 1
-      }
-    },
-    "services/notify.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "google_chat": 1,
-        "https://slack.com/api/chat.postMessage": 1,
-        "https://slack.com/api/users.lookupByEmail": 1,
-        "slack": 1,
-        "slack_bot": 1,
-        "teams": 1,
-        "whatsapp": 1,
-        "whatsapp:": 1,
-        "whatsapp_bot": 1
-      },
-      "imports": [
-        "app.channels.google_chat",
-        "app.channels.teams",
-        "app.channels.whatsapp"
-      ]
-    },
     "services/nova_guard.py": {
       "family": "builtin_tool_names",
       "literals": {
@@ -2029,12 +1605,6 @@
         "nova": 1
       }
     },
-    "services/reaction_feedback.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "teams_agent_account": 1
-      }
-    },
     "services/readable_ids.py": {
       "family": "free_text_words",
       "phrase_lists": [
@@ -2163,24 +1733,6 @@
         "teams": 1
       }
     },
-    "services/vault/config.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 4
-      }
-    },
-    "services/vault/destinations.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
-      }
-    },
-    "services/vault/resolver.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
-      }
-    },
     "services/video_studio/templates.py": {
       "family": "suite_products",
       "literals": {
@@ -2203,13 +1755,6 @@
         "https://api.anthropic.com/v1": 1,
         "https://api.openai.com/v1": 1,
         "openai": 3
-      }
-    },
-    "services/webhook_refusals.py": {
-      "family": "integration_events",
-      "literals": {
-        "x-opencti-token": 1,
-        "x-slack-signature": 1
       }
     },
     "services/work_item.py": {
@@ -2238,26 +1783,6 @@
         "opencti_draft": 1,
         "threat/opencti:": 1,
         "threat/opencti:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$": 1
-      }
-    },
-    "services/work_item_notify.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "Microsoft": 1,
-        "create_microsoft_chat": 1,
-        "google": 1,
-        "google_chat": 2,
-        "microsoft": 3,
-        "send_google_chat_message": 2,
-        "send_microsoft_channel_message": 1,
-        "send_microsoft_chat_message": 1,
-        "send_microsoft_email": 1,
-        "teams": 1,
-        "teams_channel": 9,
-        "teams_dm": 6,
-        "update_microsoft_channel_message": 1,
-        "update_microsoft_chat_message": 1,
-        "work_item_teams_not_sent": 1
       }
     },
     "services/xtm_license.py": {

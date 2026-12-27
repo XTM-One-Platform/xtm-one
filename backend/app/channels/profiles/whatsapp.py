@@ -19,6 +19,13 @@ from typing import Any
 
 from app.channels.profile import ChannelProfile
 
+
+async def _notify_run(*args: Any) -> None:
+    from app.channels.whatsapp_run_notice import notify_run
+
+    await notify_run(*args)
+
+
 #: What an administrator reads and fills in to connect the bot.
 _BOT_FORM: dict[str, Any] = {
     "name": "WhatsApp",
@@ -57,6 +64,9 @@ _BOT_FORM: dict[str, Any] = {
 ADAPTER = ChannelProfile(
     label="WhatsApp",
     bot_provider="whatsapp_bot",
+    decision_card_surface="whatsapp_card",
+    flow_position=5,
+    notify_run=_notify_run,
     max_chars=4096,
     reply_rules="You are responding in WhatsApp. Use WhatsApp formatting:\n"
     "- Bold: *bold*\n"

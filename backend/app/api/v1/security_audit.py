@@ -64,9 +64,9 @@ from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.api.v1.webhooks import (
     UnreadableWebhookConfigError,
     decrypt_webhook_config,
-    hubspot_webhook_secret,
     provider_webhook_unverified_reason,
     reveal_webhook_client_secret,
+    stored_webhook_secret,
 )
 from app.core.config import settings
 from app.core.csp import permissive_frame_ancestor_sources
@@ -80,7 +80,7 @@ from app.core.registration_token import (
     registration_token_state,
 )
 from app.core.secret_refs import holds_secret_reference
-from app.core.security import UnusableSecretError, configured_secret, decrypt_stored_value
+from app.core.security import UnusableSecretError, decrypt_stored_value
 from app.core.security_controls import (
     UNREADABLE_ROW,
     configured_custom_tool_sandbox,
@@ -110,6 +110,7 @@ from app.core.undeclared_proxy import (
     undeclared_proxy_seen,
 )
 from app.core.utils import format_exception_message
+from app.integrations.webhook_adapter import webhook_adapter
 from app.models.a2a import A2AClientTarget, A2AExposure
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -329,9 +330,9 @@ class _StoredWebhookConfig:
     #: How a finding names it.
     label: str
     extra_config_enc: str | None
-    #: A HubSpot integration: verified with the app's client secret first.
-    hubspot: bool = False
-    #: The client secret the provider route decrypts too (LinkedIn), if any.
+    #: The provider of an integration, which may sign with a secret of its own; none for an OAuth default.
+    provider: str | None = None
+    #: The client secret the provider route decrypts too, for a provider that signs with it.
     client_secret_enc: str | None = None
 
 
@@ -342,11 +343,11 @@ def _provider_name(provider: str) -> str:
 async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig]:
     """Every stored configuration a webhook gate reads, OAuth defaults first.
 
-    The provider route reads an OAuth default's ``extra_config`` and, for
-    LinkedIn, the client secret LinkedIn signs with
-    (``_verify_linkedin_provider_signature``). The integration routes read an
-    integration's ``extra_config``, HubSpot's client secret first
-    (``_hubspot_secret``).
+    The provider route reads an OAuth default's ``extra_config`` and, for a
+    provider that signs with it, the client secret
+    (``_verify_client_secret_signature``). The integration routes read an
+    integration's ``extra_config``, the provider's own signing secret first
+    (``stored_webhook_secret``).
     """
     defaults = (
         await db.execute(
@@ -367,7 +368,9 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{_provider_name(row.provider)} OAuth default",
                 extra_config_enc=row.extra_config_enc,
-                client_secret_enc=row.client_secret_enc if row.provider == "linkedin" else None,
+                client_secret_enc=(
+                    row.client_secret_enc if webhook_adapter(row.provider).client_secret_signature is not None else None
+                ),
             )
             for row in defaults
         ),
@@ -375,7 +378,7 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{row.name} ({_provider_name(row.provider)}, {row.id})",
                 extra_config_enc=row.extra_config_enc,
-                hubspot=row.provider == "hubspot",
+                provider=row.provider,
             )
             for row in integrations
         ),
@@ -414,10 +417,7 @@ def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[
                 if holds_secret_reference(stored):
                     referenced.append(config.label)
         try:
-            if config.hubspot:
-                hubspot_webhook_secret(extra)
-            else:
-                configured_secret(extra.get("webhook_secret"))
+            stored_webhook_secret(config.provider, extra)
         except UnusableSecretError:
             unusable.append(config.label)
     return unreadable, unusable, referenced

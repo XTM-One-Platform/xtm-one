@@ -46,8 +46,8 @@ from app.channels.base import (
 from app.channels.router import handle_message
 from app.core.security import verify_slack_signature
 from app.core.utils import format_exception_message, is_graceful_shutdown_cancellation, markdown_to_slack
-from app.services.agent_posts import record_slack_post
 from app.services.channel_notices import notice, notice_language
+from app.services.slack_posts import record_slack_post
 from app.services.vault import reveal_field, reveal_json_field
 
 if TYPE_CHECKING:
