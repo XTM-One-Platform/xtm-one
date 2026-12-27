@@ -158,7 +158,7 @@ class WebhookDelivery:
     config: Callable[[], dict[str, Any]]
     #: The reading :attr:`config` is made of, for a configuration read again under a lock.
     #: Raises ``ValueError`` on an unreadable one.
-    decrypt_config: Callable[[str | None], dict[str, Any]]
+    decrypt_webhook_config: Callable[[str | None], dict[str, Any]]
 
 
 @dataclass(frozen=True)

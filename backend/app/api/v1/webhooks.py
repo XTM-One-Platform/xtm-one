@@ -3229,7 +3229,7 @@ def _webhook_delivery(
         payload=payload,
         context=context,
         config=lambda: _read_webhook_config(extra_config_enc, context=context),
-        decrypt_config=decrypt_webhook_config,
+        decrypt_webhook_config=decrypt_webhook_config,
     )
 
 

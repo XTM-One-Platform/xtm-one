@@ -11,6 +11,8 @@ from __future__ import annotations
 import itertools
 import json
 import time
+import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -225,6 +227,100 @@ def test_the_headers_a_stored_run_never_carries():
         "x-webhook-token",
         "x-wiz-webhook-token",
     } == webhooks._SENSITIVE_WEBHOOK_HEADERS
+
+
+class _Session:
+    """A session whose every read answers one integration."""
+
+    def __init__(self, integration: SimpleNamespace) -> None:
+        self._integration = integration
+
+    async def __aenter__(self) -> _Session:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> bool:
+        return False
+
+    async def execute(self, _query: object) -> SimpleNamespace:
+        return SimpleNamespace(scalar_one_or_none=lambda: self._integration)
+
+    async def get(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
+        return self._integration
+
+
+#: What an integration with no secret at all answers an unproven delivery on its URL.
+REFUSED_WITHOUT_A_SECRET = {
+    "dealhub": "Missing or invalid DealHub webhook token",
+    "docusign": "Missing or invalid DocuSign Connect signature",
+    "drata": "Missing or invalid Drata webhook token",
+    "jira": "Missing or invalid Jira webhook token",
+    "learnworlds": "Missing or invalid LearnWorlds webhook signature",
+    "notion": "Missing or invalid Notion signature",
+    "rydoo": "Missing or invalid Rydoo webhook token",
+    "workramp": "Missing or invalid WorkRamp webhook token",
+}
+
+#: The same on the URL of one assignment.
+REFUSED_ON_AN_ASSIGNMENT_URL = {"learnworlds": "Missing or invalid LearnWorlds webhook signature"}
+
+
+class _ClaimedError(Exception):
+    """The delivery passed its checks and reached the dedup cache."""
+
+
+@pytest.fixture
+def deliver(monkeypatch: pytest.MonkeyPatch):
+    """Post ``{}`` to a URL of an integration of *provider*, configured with nothing."""
+
+    async def _claim(*_args: object, **_kwargs: object) -> None:
+        raise _ClaimedError
+
+    async def _unlimited(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def _body() -> dict[str, object]:
+        return {"type": "http.request", "body": b"{}"}
+
+    async def _deliver(provider: str, *, assignment: bool = False) -> None:
+        integration = SimpleNamespace(
+            id=uuid.uuid4(), provider=provider, extra_config_enc=None, client_secret_enc=None, auth_type="api_key"
+        )
+        monkeypatch.setattr(webhooks, "async_session", lambda: _Session(integration))
+        monkeypatch.setattr("app.core.database.async_session", lambda: _Session(integration))
+        monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _claim)
+        monkeypatch.setattr(webhooks, "enforce_rate_limit", _unlimited)
+        request = Request({**_request().scope, "server": ("xtm.example", 443), "scheme": "https"}, _body)
+        if assignment:
+            await webhooks.receive_assignment_webhook(str(integration.id), str(uuid.uuid4()), request)
+        else:
+            await webhooks.receive_integration_webhook(str(integration.id), request)
+
+    return _deliver
+
+
+@pytest.mark.parametrize(("provider", "detail"), REFUSED_WITHOUT_A_SECRET.items())
+async def test_an_unproven_delivery_is_refused_before_the_dedup_cache_is_read(deliver, provider: str, detail: str):
+    with pytest.raises(HTTPException) as refused:
+        await deliver(provider)
+    assert (refused.value.status_code, refused.value.detail) == (401, detail)
+
+
+@pytest.mark.parametrize("provider", ["github", "hubspot", "slack", "opencti", "openaev", "perk", "not_a_provider"])
+async def test_a_provider_without_a_gate_of_its_own_is_accepted_while_no_secret_is_set(deliver, provider: str):
+    with pytest.raises(_ClaimedError):
+        await deliver(provider)
+
+
+@pytest.mark.parametrize("provider", [*REFUSED_WITHOUT_A_SECRET, "github", "hubspot", "not_a_provider"])
+async def test_the_gate_of_the_url_of_an_assignment(deliver, provider: str):
+    detail = REFUSED_ON_AN_ASSIGNMENT_URL.get(provider)
+    if detail is None:
+        with pytest.raises(_ClaimedError):
+            await deliver(provider, assignment=True)
+        return
+    with pytest.raises(HTTPException) as refused:
+        await deliver(provider, assignment=True)
+    assert (refused.value.status_code, refused.value.detail) == (401, detail)
 
 
 @pytest.mark.parametrize("provider", ["github", "slack", "not_a_provider"])
