@@ -16,10 +16,6 @@
       "what": "words of a document, a work item, a mail or a report decide its meaning",
       "replaced_by": "a structured field, a standard header or a structured answer of the model"
     },
-    "messaging_channels": {
-      "what": "a messaging vendor is named where any channel is served",
-      "replaced_by": "a capability or a method of the channel adapter, reached through channels.router"
-    },
     "inventory_sources": {
       "what": "an inventory source or a product is named where any source is read or matched",
       "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
@@ -132,14 +128,6 @@
       "imports": [
         "app.integrations.providers.github"
       ]
-    },
-    "services/channel_notices.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "openaev": 4,
-        "opencrq": 4,
-        "opencti": 4
-      }
     },
     "services/custom_tool_sources.py": {
       "family": "content_sources",

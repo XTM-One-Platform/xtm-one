@@ -45,10 +45,16 @@ import uuid
 from typing import Any
 
 from app.channels.profile import channel_profiles
+from app.core.suite_products import Role, product_for
 from app.core.utils import LANGUAGE_AUTO, normalize_language
 
 LANGUAGES: tuple[str, ...] = ("en", "es", "fr", "ja")
 DEFAULT_LANGUAGE = "en"
+
+#: The names of the suite's products, as the Enterprise Edition notice lists them.
+_INTELLIGENCE = product_for(Role.THREAT_INTELLIGENCE).name
+_VALIDATION = product_for(Role.EXPOSURE_VALIDATION).name
+_RISK = product_for(Role.RISK_QUANTIFICATION).name
 
 NOTICES: dict[str, dict[str, str]] = {
     # --- The channel router -------------------------------------------------
@@ -149,10 +155,10 @@ NOTICES: dict[str, dict[str, str]] = {
         "ja": "AI サービスは一時的に利用できません。しばらくしてからもう一度お試しください。",
     },
     "chat_unavailable_enterprise": {
-        "en": "Chat is unavailable on this deployment. Enterprise Edition required. AI is not activated on this Community Edition deployment: connect an Enterprise Edition OpenCTI, OpenAEV or OpenCRQ platform, or install a Filigran license. Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
-        "es": "El chat no está disponible en esta implementación. Se requiere Enterprise Edition. La IA no está activada en esta implementación Community Edition: conecte una plataforma OpenCTI, OpenAEV u OpenCRQ Enterprise Edition o instale una licencia Filigran. Solicite una prueba en https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ o contacte con ventas en https://filigran.io/contact/",
-        "fr": "Le chat est indisponible sur ce déploiement. Édition Enterprise requise. L'IA n'est pas activée sur ce déploiement Community Edition : connectez une plateforme OpenCTI, OpenAEV ou OpenCRQ en Édition Enterprise, ou installez une licence Filigran. Demandez un essai sur https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ ou contactez l'équipe commerciale sur https://filigran.io/contact/",
-        "ja": "このデプロイメントではチャットを利用できません。Enterprise Edition が必要です。この Community Edition のデプロイメントでは AI が有効になっていません。Enterprise Edition の OpenCTI、OpenAEV、または OpenCRQ プラットフォームを接続するか、Filigran ライセンスをインストールしてください。トライアルは https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ からお申し込みいただくか、https://filigran.io/contact/ から営業担当にお問い合わせください。",
+        "en": f"Chat is unavailable on this deployment. Enterprise Edition required. AI is not activated on this Community Edition deployment: connect an Enterprise Edition {_INTELLIGENCE}, {_VALIDATION} or {_RISK} platform, or install a Filigran license. Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
+        "es": f"El chat no está disponible en esta implementación. Se requiere Enterprise Edition. La IA no está activada en esta implementación Community Edition: conecte una plataforma {_INTELLIGENCE}, {_VALIDATION} u {_RISK} Enterprise Edition o instale una licencia Filigran. Solicite una prueba en https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ o contacte con ventas en https://filigran.io/contact/",
+        "fr": f"Le chat est indisponible sur ce déploiement. Édition Enterprise requise. L'IA n'est pas activée sur ce déploiement Community Edition : connectez une plateforme {_INTELLIGENCE}, {_VALIDATION} ou {_RISK} en Édition Enterprise, ou installez une licence Filigran. Demandez un essai sur https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ ou contactez l'équipe commerciale sur https://filigran.io/contact/",
+        "ja": f"このデプロイメントではチャットを利用できません。Enterprise Edition が必要です。この Community Edition のデプロイメントでは AI が有効になっていません。Enterprise Edition の {_INTELLIGENCE}、{_VALIDATION}、または {_RISK} プラットフォームを接続するか、Filigran ライセンスをインストールしてください。トライアルは https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ からお申し込みいただくか、https://filigran.io/contact/ から営業担当にお問い合わせください。",
     },
     "chat_unavailable_license": {
         "en": "Chat is unavailable on this deployment. A valid Filigran license is required. AI is not licensed on this deployment: install a Filigran license (paste the PEM in Settings or set ENTERPRISE_LICENSE). Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
