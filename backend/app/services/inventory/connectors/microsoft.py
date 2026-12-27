@@ -36,8 +36,11 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.failures import FailureKind, failure, kind_of
 from app.core.utils import format_exception_message
+from app.services.inventory.connectors.reading import READ_ALL, CredentialReader, DevicesRead
 
 logger = logging.getLogger(__name__)
 
@@ -960,3 +963,49 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+#: The fixed values of the endpoint filters (the APIs' own enumerations, #1251).
+FILTER_VALUES: dict[str, dict[str, tuple[str, ...]]] = {
+    INTUNE: {
+        "operating_system": ("Windows", "macOS", "iOS", "iPadOS", "Android", "Linux"),
+        "compliance": ("compliant", "noncompliant", "inGracePeriod", "conflict", "error", "unknown"),
+        "ownership": ("company", "personal"),
+        "last_seen_days": ("7", "30", "90"),
+        "include_owner": ("true",),
+    },
+    DEFENDER: {
+        "os_platform": (
+            "Windows11",
+            "Windows10",
+            "WindowsServer2022",
+            "WindowsServer2019",
+            "macOS",
+            "Linux",
+            "iOS",
+            "Android",
+        ),
+        "health_status": ("Active", "Inactive", "ImpairedCommunication", "NoSensorData"),
+        "exposure_level": ("High", "Medium", "Low", "None"),
+        "last_seen_days": ("7", "30", "90"),
+        "include_owner": ("true",),
+    },
+}
+
+
+class _MicrosoftReader(CredentialReader):
+    async def connection(self, db: AsyncSession, user_id: str, source: str) -> tuple[bool, str, str]:
+        return await connection_status(db, user_id, source)
+
+    async def credential(self, db: AsyncSession, user_id: str, source: str) -> tuple[str | None, str]:
+        return await access_token(db, user_id, source)
+
+    async def assets(self, token: str, source: str, filters: dict[str, Any]) -> DevicesRead:
+        reader = read_intune if source == INTUNE else read_defender
+        return await reader(token, filters, limit=READ_ALL)
+
+    def filter_values(self, source: str) -> Mapping[str, tuple[str, ...]]:
+        return FILTER_VALUES[source]
+
+
+READER = _MicrosoftReader("device")

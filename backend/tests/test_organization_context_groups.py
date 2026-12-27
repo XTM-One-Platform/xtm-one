@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import groups
+from app.services.inventory.connectors import groups, reading
 from app.services.organization.profile import AssetGroupEntry
 
 
@@ -266,7 +266,7 @@ def test_read_groups_keeps_only_whole_member_lists_and_names_the_member_source(m
         )
 
     monkeypatch.setattr(groups, "read_groups", _read)
-    read = asyncio.run(imp._read_groups(cast(Any, None), "u", "crowdstrike", {}))
+    read = asyncio.run(reading.read_groups(cast(Any, None), "u", "crowdstrike", {}))
     assert [r.external_id for r in read.rows] == ["a", "b"]
     assert read.members == {"a": ["m1"]}
     assert read.members_source == "crowdstrike"
