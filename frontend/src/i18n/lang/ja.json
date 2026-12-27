@@ -25486,7 +25486,7 @@
   "Risk accepted": "リスクを受容しました",
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "開いている間に別の人がこの受容したリスクを変更しました。何も保存されていません。このウィンドウを閉じて読み直してください。",
   "It never ends by itself: a person ends it.": "自動では終了しません。担当者が終了します。",
-  "On {date} their cases reopen as New and the signals held are judged again.": "{date}に各ケースは新規として再開され、保留中のシグナルは再評価されます。",
+  "{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}": "{count, plural, other {{date}にケース # 件が新規として再開され、保留中のシグナルは再評価されます。}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {現在該当するシグナルはありません。} other {現在のシグナル # 件が該当します。}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, other {該当する未完了のケース # 件は、開いたままです。}}",
   "It applies to what arrives from now on.": "今後届くものに適用されます。",
