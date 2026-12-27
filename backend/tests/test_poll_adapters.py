@@ -81,8 +81,7 @@ INTERVALS = {
 
 #: The events a poll reads, per provider.
 POLLED = {
-    "dealhub": "quote_draft quote_pending_approval quote_published quote_ready quote_recalled "
-    "quote_rejected quote_won",
+    "dealhub": "quote_draft quote_pending_approval quote_published quote_ready quote_recalled quote_rejected quote_won",
     "docusign": "envelope_completed envelope_declined envelope_voided recipient_completed",
     "google": "new_email",
     "jira": "comment_created issue_assigned issue_created issue_transitioned issue_updated",
@@ -166,11 +165,15 @@ def test_the_events_filtered_on_their_own_keys_are_left_whole():
 
 
 def _integration(**fields):
-    return SimpleNamespace(**{"id": "i", "extra_config_enc": None, "auth_type": "oauth", "client_id_enc": None, **fields})
+    return SimpleNamespace(
+        **{"id": "i", "extra_config_enc": None, "auth_type": "oauth", "client_id_enc": None, **fields}
+    )
 
 
 async def _credential(provider, holder, integration=None):
-    return await event_poller._poll_credential(provider, integration or _integration(), holder, db=object(), user_id="u")
+    return await event_poller._poll_credential(
+        provider, integration or _integration(), holder, db=object(), user_id="u"
+    )
 
 
 HOLDER = SimpleNamespace(access_token_enc=encrypt_value("stored"))
@@ -222,6 +225,8 @@ def test_which_providers_create_their_triggers():
     assert trigger_provisioning._provisioner("nope") is None
 
 
-@pytest.mark.parametrize(("provider", "label"), [("opencti", "OpenCTI"), ("openaev", "OpenAEV"), ("opencrq", "OpenCRQ")])
+@pytest.mark.parametrize(
+    ("provider", "label"), [("opencti", "OpenCTI"), ("openaev", "OpenAEV"), ("opencrq", "OpenCRQ")]
+)
 def test_the_name_a_poll_that_cannot_run_shows(provider, label):
     assert poll_adapter(provider).label == label

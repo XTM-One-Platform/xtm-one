@@ -137,6 +137,7 @@ _BOT_FORM: dict[str, Any] = {
     },
 }
 
+
 async def _notify_run(*args: Any) -> None:
     from app.channels.slack_run_notice import notify_run
 

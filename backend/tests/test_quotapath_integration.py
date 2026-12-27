@@ -470,7 +470,6 @@ class _Redis:
 async def test_the_poller_starts_from_now_then_reads_from_its_cursor(monkeypatch):
     from types import SimpleNamespace
 
-
     seen: dict = {}
 
     async def _list(api_key, event_type, since):

@@ -55,4 +55,4 @@ async def _read_organizations(target: Any, access_token: str) -> None:
         logger.warning("Failed to fetch LinkedIn organizations: %s", format_exception_message(exc))
 
 
-ADAPTER = ConnectionAdapter(after_authorize=_read_organizations, signs_with_client_secret=True)
+ADAPTER = ConnectionAdapter(after_authorize=_read_organizations)

@@ -32,14 +32,6 @@
       "what": "tools, agents or providers are listed by name in the layer that builds or filters every tool",
       "replaced_by": "a property of the ToolDefinition, the integration catalog or the agent"
     },
-    "integration_events": {
-      "what": "the events, webhooks or polls of a vendor are read in the generic path",
-      "replaced_by": "an event adapter per provider, registered as register_event_enricher does"
-    },
-    "integration_connection": {
-      "what": "a vendor is named where any integration is connected, scoped or refreshed",
-      "replaced_by": "a field of its catalog entry or a hook its adapter registers"
-    },
     "inventory_sources": {
       "what": "an inventory source or a product is named where any source is read or matched",
       "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"

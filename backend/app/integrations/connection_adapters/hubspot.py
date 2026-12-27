@@ -83,14 +83,4 @@ async def _list_object_types(token: str) -> list[dict[str, Any]]:
     return elements
 
 
-def _webhook_secret(extra: dict[str, Any]) -> Any:
-    """The app's client secret first."""
-    from app.api.v1.webhooks import hubspot_webhook_secret
-
-    return hubspot_webhook_secret(extra)
-
-
-ADAPTER = ConnectionAdapter(
-    webhook_secret=_webhook_secret,
-    element_listers={"crm_object_type": _list_object_types},
-)
+ADAPTER = ConnectionAdapter(element_listers={"crm_object_type": _list_object_types})

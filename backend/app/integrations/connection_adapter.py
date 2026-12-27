@@ -64,12 +64,6 @@ class ConnectionAdapter:
     #: Imports the provider's module, which registers its lifecycle hooks and its
     #: connection probe. For a provider with no agent tools: nothing else loads it.
     register: Callable[[], None] | None = None
-    #: Its notifications to the platform's shared URL are signed with the client
-    #: secret of the OAuth default.
-    signs_with_client_secret: bool = False
-    #: ``(extra_config)``: reads the secret its webhook deliveries are verified with,
-    #: when it is not ``webhook_secret`` alone. Raises on an unusable one.
-    webhook_secret: Callable[[dict[str, Any]], Any] | None = None
     #: The person behind an email, when the provider is a company directory.
     directory_lookup: DirectoryLookup | None = None
     #: ``(integration, access token)`` -> the token its element listers take.

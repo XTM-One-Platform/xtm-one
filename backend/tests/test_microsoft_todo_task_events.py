@@ -219,7 +219,9 @@ def test_lists_and_exclude_lists_match_names_ids_and_well_known_lists():
     keep_tasks = {"lists": ["Tasks"], "exclude_lists": ["Flagged Emails"]}
     assert graph_event_polls.todo_list_matches("id1", "To Do", "defaultList", keep_tasks)
     assert not graph_event_polls.todo_list_matches("id2", "Courses", "none", keep_tasks)
-    assert not graph_event_polls.todo_list_matches("id3", "Courrier marqué", "flaggedEmails", {"exclude_lists": ["flagged emails"]})
+    assert not graph_event_polls.todo_list_matches(
+        "id3", "Courrier marqué", "flaggedEmails", {"exclude_lists": ["flagged emails"]}
+    )
     assert graph_event_polls.todo_list_matches("id2", "Courses", "none", {"lists": ["ID2"]})
     assert graph_event_polls.todo_list_matches("id2", "Courses", "none", {})
 
