@@ -15,7 +15,7 @@
 conversion script, import the dataset it produces.
 
 The agent's half of ``services/evaluation/github_dataset_import.py``: each tool calls
-the dataset route a person's page calls (``api/v1/datasets.py``), as the calling user,
+the dataset route a person's page calls (``api/v1/datasets_github.py``), as the calling user,
 so the routes' rules (administrators only, the sandbox, the import's validation) are
 the tools' rules. The ``dataset-import-from-github`` skill says how to use them
 together: read the repository, explain what it holds and how it maps onto a dataset,
@@ -86,7 +86,7 @@ async def _admin(db: Any, user_id: str) -> User | str:
 
 def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, Any]]:
     """The tools' definitions and handlers, for ``build_evaluation_tools`` to register."""
-    from app.api.v1 import datasets as datasets_api
+    from app.api.v1 import datasets_github as datasets_api
     from app.api.v1.schemas.dataset import GitHubConversionPreviewRequest, GitHubImportRequest
 
     async def _inspect(repository: str, ref: str = "", path_prefix: str = "", limit: int = _DEFAULT_TREE_LIMIT) -> str:

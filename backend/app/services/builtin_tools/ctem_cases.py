@@ -3254,7 +3254,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             (moving and adopting) or detach or create or recreate or str(relink_key or "").strip()
         ):
             return "Refused: move_to and adopt_url each go alone, without create, relink_key, recreate or detach."
-        from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_ticketing
@@ -3318,7 +3317,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     shown[0],
                     create=bool(create),
                     events=pending,
-                    base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=opens and approved_by_person,
                     preconditions=preconditions,
                     steps=plan,
