@@ -89,9 +89,7 @@ def estate(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
     async def _nothing(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {}
 
-    async def _rescope(
-        _db: Any, *, cursor: str | None, seconds: float | None, clock: Any, **_k: Any
-    ) -> dict[str, Any]:
+    async def _rescope(_db: Any, *, cursor: str | None, seconds: float | None, clock: Any, **_k: Any) -> dict[str, Any]:
         world.seconds.append(seconds)
         rest = [c for c in cases if cursor is None or str(c) > cursor]
         end, read = None if seconds is None else clock() + seconds, 0

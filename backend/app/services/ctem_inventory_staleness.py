@@ -584,9 +584,7 @@ async def _coverage_passes(
     for name, step in steps:
         if name in results:
             continue
-        out = await step(
-            db, organization_id=organization_id, now=at, deadline=deadline, resume=position, keep=_reached
-        )
+        out = await step(db, organization_id=organization_id, now=at, deadline=deadline, resume=position, keep=_reached)
         if out.get("complete") is False:
             return {**results, name: out, "complete": False}
         results[name] = out
@@ -740,8 +738,8 @@ async def _run_due_pass(
     #3578: the daily slot stays taken only once the evaluation reached the end of the inventory and of its
     final part (#6834). A run stopped at its *deadline*, failed, or cancelled past its budget
     (``asyncio.CancelledError`` is a ``BaseException``) gives the slot back, so the next tick goes on from
-    the kept cursor instead of a day with no evaluation. Without a deadline (the purge resync, ``run_ctem_pass``) the evaluation
-    starts from the first record and runs to the end.
+    the kept cursor instead of a day with no evaluation. Without a deadline (the purge resync,
+    ``run_ctem_pass``) the evaluation starts from the first record and runs to the end.
     """
     completed = False
     try:
