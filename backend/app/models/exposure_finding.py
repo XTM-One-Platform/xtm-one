@@ -117,6 +117,13 @@ class ExposureFinding(Base):
             postgresql_using="gin",
             postgresql_where=text("other_issues IS NOT NULL"),
         ),
+        # #6858: and by the issues that left it, to find the finding of one that opens again (``reopen_issues``).
+        Index(
+            "ix_exposure_findings_ended_issues",
+            "ended_issues",
+            postgresql_using="gin",
+            postgresql_where=text("ended_issues IS NOT NULL"),
+        ),
         # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
         # (``ctem_primary_assets._endpoint_finding_versions``).
         Index(
@@ -182,9 +189,6 @@ class ExposureFinding(Base):
     trigger_path: Mapped[str | None] = mapped_column(String(30), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
-    #: #6867: when its source last listed it open, for a source that says apart when it last detected it
-    #: (``last_seen_at``): the retention keeps it on either. Null: its source gives no date of its own.
-    listed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: When it left the open state, whatever it ended in.
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #6632: since when its source no longer lists it with no proof of a fix (``exposure_finding_holds``): the state

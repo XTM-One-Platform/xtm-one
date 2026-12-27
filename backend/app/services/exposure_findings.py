@@ -381,10 +381,6 @@ class FindingRow:
     trigger_path: str = ""
     #: #6859: the other open issues of the source behind the finding, by id (``exposure_finding_issues``).
     other_issues: Mapping[str, Mapping[str, Any]] | None = None
-    #: #6867: when its source first and last detected it, when the source says so and lists it still; ``None``: a
-    #: reader that gives no date, the time of the write then stands for both.
-    first_seen_at: datetime | None = None
-    last_seen_at: datetime | None = None
 
     def values(self) -> dict[str, Any]:
         return {
@@ -601,6 +597,7 @@ def run_status(
     running: bool = False,
     routed: int | None = None,
     resume_from: str = "",
+    gaps: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
@@ -610,6 +607,7 @@ def run_status(
     its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
     stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
     #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
+    #6860: *gaps* says, per name of a signal source this read feeds too, what it could not read for it.
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -625,6 +623,8 @@ def run_status(
         out["routed"] = max(0, int(routed))
     if resume_from:
         out["resume_from"] = _text(resume_from, 40)
+    if told := {name: items for name, items in (gaps or {}).items() if items}:
+        out["gaps"] = told
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
@@ -970,7 +970,7 @@ async def record(
     written_before: int = 0,
     activity: Mapping[str, DeviceActivity] | None = None,
     settled: Mapping[str, Collection[str]] | None = None,
-    one_asset: bool = False,
+    covers: Callable[[str], bool] | None = None,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -992,9 +992,8 @@ async def record(
     #6859: an issue read under a new key takes its row with it before anything is closed, a delivery adds its issue
     to its row and a whole read replaces the row's issues (``exposure_finding_issues``).
 
-    #6867: a row that gives its own dates only moves the first one earlier and the last one later, and is stamped
-    ``listed_at``. *one_asset* (a delivery): an issue stands on one asset, so one stored under another asset key
-    takes its row with it.
+    #6860: *covers* tells the source issues the read speaks of, for a source whose alerts come from several lists: an
+    issue it refuses is on a list that was not read whole, so it stays open behind its row.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -1042,7 +1041,7 @@ async def record(
                     asset_key=asset,
                     whole=close_gone,
                     now=at,
-                    one_asset=one_asset,
+                    covers=covers,
                 )
                 unique = placed.rows
                 for start in range(0, len(unique), UPSERT_BATCH):
@@ -1052,9 +1051,6 @@ async def record(
                             **row.values(),
                             **common,
                             "ended_issues": placed.ended.get(row.finding_key) or None,
-                            "first_seen_at": min(row.first_seen_at or at, at),
-                            "last_seen_at": min(row.last_seen_at or at, at),
-                            "listed_at": at if row.last_seen_at else None,
                         }
                         for row in unique[start : start + UPSERT_BATCH]
                     ]
@@ -1065,18 +1061,10 @@ async def record(
                             k: stmt.excluded[k] for k in batch[0] if k not in keep | {"id", "asset_key", "finding_key"}
                         }
                         # #6859: a finding rebuilt from an older sighting never ages the row it joins.
-                        | {
-                            "last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at),
-                            "listed_at": func.coalesce(stmt.excluded.listed_at, ExposureFinding.listed_at),
-                        },
+                        | {"last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at)},
                     )
                     await db.execute(stmt)
-                for row in unique:
-                    if row.first_seen_at is not None:
-                        placed.first_seen[row.finding_key] = min(
-                            row.first_seen_at, placed.first_seen.get(row.finding_key, row.first_seen_at)
-                        )
-                for key in placed.first_seen.keys() | placed.last_used.keys():
+                for key, first_seen_at in placed.first_seen.items():
                     await db.execute(
                         update(ExposureFinding)
                         .where(
@@ -1086,11 +1074,7 @@ async def record(
                             ExposureFinding.asset_key == asset,
                             ExposureFinding.finding_key == key,
                         )
-                        # A date not given is null, which ``least`` and ``greatest`` leave out.
-                        .values(
-                            first_seen_at=func.least(ExposureFinding.first_seen_at, placed.first_seen.get(key)),
-                            last_used_at=func.greatest(ExposureFinding.last_used_at, placed.last_used.get(key)),
-                        )
+                        .values(first_seen_at=func.least(ExposureFinding.first_seen_at, first_seen_at))
                     )
                 if close_gone and result.skipped == 0:
                     seen = [row.finding_key for row in unique]
@@ -1101,6 +1085,12 @@ async def record(
                         ExposureFinding.asset_key == asset,
                         ExposureFinding.finding_key.not_in(seen) if seen else true(),
                     )
+                    if covers is not None and (
+                        kept := await finding_issues.keep_uncovered(
+                            db, (*unlisted, ExposureFinding.state == "open"), covers, now=at
+                        )
+                    ):
+                        unlisted = (*unlisted, ExposureFinding.id.not_in(kept))
                     if done_with := sorted((settled or {}).get(asset) or ()):
                         ended = await db.execute(
                             update(ExposureFinding)
@@ -1141,14 +1131,15 @@ async def record(
         # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
         try:
             async with db.begin_nested():
-                await db.execute(
-                    delete(ExposureFinding).where(
-                        ExposureFinding.organization_id == organization_id,
-                        ExposureFinding.source_provider == provider,
-                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
-                        ExposureFinding.asset_key.in_(written_assets),
-                    )
+                replaced: tuple[Any, ...] = (
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.source_provider == provider,
+                    ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
+                    ExposureFinding.asset_key.in_(written_assets),
                 )
+                if covers is not None and (kept := await finding_issues.keep_uncovered(db, replaced, covers, now=at)):
+                    replaced = (*replaced, ExposureFinding.id.not_in(kept))
+                await db.execute(delete(ExposureFinding).where(*replaced))
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
     if written_assets and close_gone:
@@ -1267,30 +1258,6 @@ async def mark_ids_used(
         return 0
 
 
-#: #6867: a finding its source still lists is stamped again only this long after its last stamp.
-LISTED_STAMP_EVERY = timedelta(hours=6)
-
-
-async def mark_listed(db: AsyncSession, ids: Collection[uuid.UUID], *, now: datetime | None = None) -> None:
-    """#6867: stamp the findings (by row id) their source lists still, unchanged; the caller commits.
-
-    ``last_seen_at`` stays the source's last detection: :func:`expire_unused` reads this stamp beside it.
-    """
-    from app.models.exposure_finding import ExposureFinding
-
-    at, wanted = now or _now(), list(ids)
-    for start in range(0, len(wanted), UPSERT_BATCH):
-        await db.execute(
-            update(ExposureFinding)
-            .where(
-                ExposureFinding.id.in_(wanted[start : start + UPSERT_BATCH]),
-                or_(ExposureFinding.listed_at.is_(None), ExposureFinding.listed_at < at - LISTED_STAMP_EVERY),
-            )
-            .values(listed_at=at)
-            .execution_options(synchronize_session=False)
-        )
-
-
 async def mark_fixed_at_source(
     db: AsyncSession,
     *,
@@ -1351,7 +1318,6 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
     #5204: only a finding on no inventory asset, and only once its link was resolved: a finding linked to an
     asset is kept whatever its age, and one the linker has not tried yet is kept until it has (the hourly pass
     links before it expires). A finding whose asset left the inventory is unlinked by that pass, then expires.
-    #6867: one its source still lists is kept, however long ago the source last detected it.
     """
     from app.core.config import settings
     from app.models.exposure_finding import ExposureFinding
@@ -1363,7 +1329,6 @@ async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datet
     done = await db.execute(
         delete(ExposureFinding).where(
             ExposureFinding.last_seen_at < cut,
-            or_(ExposureFinding.listed_at.is_(None), ExposureFinding.listed_at < cut),
             or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
             ExposureFinding.asset_id.is_(None),
             ExposureFinding.asset_linked_at.is_not(None),
