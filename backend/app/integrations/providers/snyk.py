@@ -53,9 +53,22 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+register_signal_sources(
+    "snyk",
+    SignalSource(
+        "code_flaw",
+        "sync",
+        "The Snyk issues read finds an open dependency vulnerability or code issue",
+        default_on=False,
+    ),
+    order=110,
+)
 
 _PROVIDER = "Snyk"
 _SOURCE = "integration:snyk"

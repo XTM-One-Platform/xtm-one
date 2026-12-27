@@ -126,15 +126,9 @@ def judge(
 def _family(finding: OldFinding) -> str | None:
     """The OS family the finding is about, ``None`` for any other product or when it names none (pure)."""
     from app.services.ctem_case_versions import os_family_of
-    from app.services.ctem_fixed_version import names_macos
 
-    vendor, product = finding.software_vendor.replace("_", " "), finding.software_product.replace("_", " ")
-    for label in (product, f"{vendor} {product}".strip()):
-        if family := os_family_of(label):
-            return family
-        if label and names_macos(label):
-            return "macOS"
-    return None
+    vendor, product = finding.software_vendor, finding.software_product
+    return os_family_of(product) or os_family_of(f"{vendor} {product}".strip())
 
 
 def read_version(

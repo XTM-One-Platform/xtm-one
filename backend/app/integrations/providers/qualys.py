@@ -47,10 +47,21 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3927 slice 2b: on by default, on the shared scanner finding model (installed and fixed versions from the
+# scanner's own output); a daily sync, nothing to set up.
+register_signal_sources(
+    "qualys",
+    SignalSource(
+        "new_vulnerability", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"
+    ),
+    order=60,
+)
 
 _PROVIDER = "Qualys"
 _SOURCE = "integration:qualys"

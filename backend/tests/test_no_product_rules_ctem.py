@@ -97,81 +97,10 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("services/ctem_validation_healthcheck.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
 }
 
-#: Rules on a product, a system, a framework or its vendor, to be replaced: occurrences per module and name.
-#: Lower a count with the rule you replace, never raise one.
-PRODUCT_RULES: dict[str, dict[str, int]] = {
-    "services/ctem_case_asset_table.py": {"windows": 7},
-    "services/ctem_case_gate_products.py": {
-        "centos": 1,
-        "debian": 1,
-        "linux": 4,
-        "oracle": 1,
-        "redhat": 1,
-        "ubuntu": 3,
-    },
-    "services/ctem_case_loop.py": {"macos": 1, "windows": 1},
-    "services/ctem_case_title_count.py": {"ios": 1, "macos": 1, "windows": 1},
-    "services/ctem_case_unaffected_close.py": {"windows": 1},
-    "services/ctem_case_versions.py": {
-        "android": 5,
-        "apple": 7,
-        "chrome os": 1,
-        "chromeos": 6,
-        "google": 2,
-        "google chrome": 1,
-        "ios": 5,
-        "ipados": 4,
-        "iphone os": 2,
-        "linux": 1,
-        "mac os": 2,
-        "mac os x": 2,
-        "macos": 11,
-        "microsoft edge": 4,
-        "microsoft windows": 1,
-        "windows": 10,
-    },
-    "services/ctem_detection_platform.py": {"google": 1, "microsoft": 1},
-    "services/ctem_fixed_version.py": {
-        "android": 2,
-        "apple": 4,
-        "chrome os": 1,
-        "chromeos": 3,
-        "ios": 4,
-        "ipados": 2,
-        "iphone os": 1,
-        "linux": 2,
-        "mac os": 5,
-        "mac os x": 3,
-        "macos": 19,
-        "os x": 2,
-        "osx": 1,
-        "windows": 2,
-    },
-    "services/ctem_primary_assets.py": {
-        "android": 1,
-        "apple": 3,
-        "chrome os": 1,
-        "chromeos": 1,
-        "darwin": 1,
-        "gnu linux": 1,
-        "golang": 1,
-        "ios": 1,
-        "ipados": 1,
-        "linux": 1,
-        "mac os": 1,
-        "mac os x": 1,
-        "macos": 3,
-        "microsoft": 3,
-        "microsoft windows": 1,
-        "os x": 1,
-        "osx": 1,
-        "php": 1,
-        "ruby": 1,
-        "rust": 1,
-        "windows": 1,
-    },
-    "services/ctem_validation_scopes.py": {"darwin": 1, "mac os": 1, "os x": 1, "osx": 1},
-}
+#: Rules on a product, a system, a framework or its vendor: occurrences per module and name. The last ones left with
+#: #6750. It stays empty: a name goes to the source that writes it, or to the inventory's table of operating systems
+#: (``services/inventory/systems.py``), where every system follows one rule.
+PRODUCT_RULES: dict[str, dict[str, int]] = {}
 
 #: Sources named in a module every source shares, to be declared by the source: occurrences per module and name.
 #: Lower a count with the name you remove, never raise one.
@@ -181,27 +110,6 @@ SOURCE_NAMES: dict[str, dict[str, int]] = {
     "services/ctem_detection_platform.py": {"flow": 1, "xdr": 1},
     "services/ctem_exposure_title.py": {"runzero": 1},
     "services/ctem_scope_gate.py": {"aikido": 2, "defender": 1, "github": 2},
-    "services/ctem_signal_sources.py": {
-        "aikido": 2,
-        "censys": 1,
-        "cloudflare": 3,
-        "crowdstrike": 3,
-        "defender": 4,
-        "entra": 3,
-        "github": 4,
-        "gti": 1,
-        "okta": 3,
-        "prisma cloud": 4,
-        "qualys": 2,
-        "rapid7": 3,
-        "runzero": 2,
-        "securityscorecard": 1,
-        "sentinelone": 2,
-        "shodan": 1,
-        "snyk": 2,
-        "tenable": 2,
-        "wiz": 7,
-    },
     "services/ctem_upgrade_repairs.py": {"aikido": 1},
 }
 

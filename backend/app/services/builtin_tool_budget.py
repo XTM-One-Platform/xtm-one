@@ -214,8 +214,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 518_000 for the carrier of the quota and cost of an agent or a fleet (#6669: get_cost_carriers
 #: and set_cost_carrier, platform_insights, admin only; on 26 Dec 2026), then to 520_100 for the departments,
 #: the main department and the quota of people (#6669: get_departments, update_departments,
-#: set_main_department, get_user_quota and set_user_quota, same group, admin only; on 26 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 520_100
+#: set_main_department, get_user_quota and set_user_quota, same group, admin only; on 26 Dec 2026), then to
+#: 523_300 for the accepted-risk ledger of the ``ctem`` group (#6744: list, get, record and update; on 27 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 523_300
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

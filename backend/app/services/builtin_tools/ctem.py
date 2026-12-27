@@ -30,7 +30,7 @@ the enriched ``get_ctem_case`` read (who opened it, why each empty section is
 empty), the administrator read ``list_ctem_attack_surface_passes`` and the
 administrator functions of ``ctem_admin.py`` (purge, passes now, evaluate,
 counts; #2830), and ``get_ctem_stage_assessment``, the acting person's stage
-assessments with their history (#2936), and the exposure findings reads of
+assessments with their history (#2936), the accepted-risk ledger (``ctem_accepted_risks.py``, #6744), and the exposure findings reads of
 ``ctem_findings.py`` (``list_exposure_findings``, ``get_exposure_finding``, #5188). The
 inventory is read with the organization inventory functions (``search_assets``),
 not here.
@@ -78,6 +78,7 @@ def signals_tool_names() -> tuple[str, ...]:
 
 def cases_tool_names() -> tuple[str, ...]:
     """The functions of the ``ctem`` tile (#5222): cases, stage assessment, ticket priorities, case settings."""
+    from .ctem_accepted_risks import RECORD_TOOL
     from .ctem_admin import TICKET_PRIORITIES_TOOL
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
     from .ctem_settings import CASES_SETTINGS_TOOL, CASES_SETTINGS_UPDATE_TOOL, TICKET_BEHAVIORS_TOOL
@@ -85,6 +86,7 @@ def cases_tool_names() -> tuple[str, ...]:
 
     return (
         *CTEM_CASE_TOOL_NAMES,
+        RECORD_TOOL,
         STAGE_ASSESSMENT_TOOL,
         TICKET_PRIORITIES_TOOL,
         CASES_SETTINGS_TOOL,
@@ -328,6 +330,11 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 
     stage_defs, stage_exec = build_ctem_stage_assessment_tools(user_id=user_id)
     executor.register(STAGE_ASSESSMENT_TOOL, stage_exec.handler(STAGE_ASSESSMENT_TOOL))  # type: ignore[arg-type]
+    # Recording an accepted risk of no case (#6744); the reads and the update of the ledger come with the case tools.
+    from .ctem_accepted_risks import RECORD_TOOL, build_accepted_risk_tools
+
+    risk_defs, risk_exec = build_accepted_risk_tools(user_id=user_id, agent_id=agent_id)
+    executor.register(RECORD_TOOL, risk_exec.handler(RECORD_TOOL))  # type: ignore[arg-type]
     # The CTEM settings reads (#5188); the inventory summary and the findings reads are the
     # inventory tile's (#5222, builtin_tools/inventory_tile.py).
     from .ctem_settings import CTEM_SETTINGS_TOOL_NAMES, build_ctem_settings_tools
@@ -368,6 +375,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         dataclasses.replace(passes, source=_SOURCE),
         *admin_defs,
         *stage_defs,
+        *(d for d in risk_defs if d.name == RECORD_TOOL),
         *(dataclasses.replace(d, source=_SOURCE) for d in settings_defs),
     ]
     return definitions, executor

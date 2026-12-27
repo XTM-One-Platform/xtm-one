@@ -10,13 +10,14 @@ next. Compared as written, a rule replaced under another spelling still read as 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, cast
 
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
-#: One-word catalog keys that name a vendor or a product class, never one detection platform by themselves.
-_GENERIC_KEYS: frozenset[str] = frozenset({"microsoft", "google", "xdr", "x", "flow"})
+#: One-word catalog keys that name a class of product or a common word, never one detection platform by themselves.
+_GENERIC_KEYS: frozenset[str] = frozenset({"xdr", "x", "flow"})
 
 
 def _words(text: str) -> tuple[str, ...]:
@@ -31,12 +32,17 @@ def _catalog() -> Mapping[str, Mapping[str, Any]]:
 
 @lru_cache(maxsize=1)
 def _catalog_names() -> dict[tuple[str, ...], str]:
-    """The words of each catalog key and product name, to the provider key."""
+    """The words of each catalog key and product name, to the provider key.
+
+    One word that opens the names of two other entries is a vendor of several products, never one platform.
+    """
+    written = {key: {_words(key), _words(str(entry.get("name") or ""))} - {()} for key, entry in _catalog().items()}
+    opened = Counter(word for said in written.values() for word in {words[0] for words in said if len(words) > 1})
     names: dict[tuple[str, ...], str] = {}
-    for key, entry in _catalog().items():
-        for text in (key, str(entry.get("name") or "")):
-            words = _words(text)
-            if words and not (len(words) == 1 and words[0] in _GENERIC_KEYS):
+    for key, said in written.items():
+        for words in sorted(said, key=lambda w: w != _words(key)):
+            others = opened[words[0]] - any(len(w) > 1 and w[0] == words[0] for w in said)
+            if len(words) > 1 or (words[0] not in _GENERIC_KEYS and others < 2):
                 names.setdefault(words, key)
     return names
 

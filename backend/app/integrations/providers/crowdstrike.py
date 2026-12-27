@@ -61,10 +61,22 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 logger = logging.getLogger(__name__)
+
+# #3927 slice 4: on by default like defender:sync (a vulnerability on a device the sensor measured, the
+# installed version read from the sensor). The cryptographic inventory read (#3976) follows this source.
+register_signal_sources(
+    "crowdstrike",
+    SignalSource(
+        "new_vulnerability", "sync", "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices"
+    ),
+    aliases=("falcon",),
+    order=80,
+)
 
 _PROVIDER = "CrowdStrike Falcon"
 _DEFAULT_TIMEOUT = 30

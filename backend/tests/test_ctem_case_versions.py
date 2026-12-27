@@ -84,7 +84,7 @@ def test_the_product_matches_on_the_label_or_vendor_and_product():
     assert versions.matches_case("Microsoft Windows", "", "microsoft  windows")
     assert not versions.matches_case("Microsoft Windows", "Microsoft", "Office")
     assert not versions.matches_case("nginx", "F5", "nginx plus")
-    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows")
+    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
     assert versions.product_keys("nginx") == ("nginx",)
     assert versions.product_keys(None) == ()
 

@@ -36,7 +36,8 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_verdict as versions_of
-from app.services.ctem_fixed_version import names_macos
+from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+from app.services.inventory import systems
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
 SOURCE_ORDER: tuple[str, ...] = ("manual", "rule", "opencrq")
@@ -291,27 +292,7 @@ def _haystack(ref: str) -> str:
 #: #2628: words that name a whole operating system or vendor family, never one product. As the
 #: needle of a match they name only themselves: ``windows`` (a device's OS family) is not
 #: ``Windows Server 2019``, ``linux`` is not ``Linux Kernel``, ``microsoft`` is not ``Microsoft Excel``.
-FAMILY_WORDS: frozenset[str] = frozenset(
-    {
-        "windows",
-        "microsoft",
-        "microsoft windows",
-        "linux",
-        "gnu linux",
-        "macos",
-        "mac os",
-        "mac os x",
-        "os x",
-        "osx",
-        "apple",
-        "ios",
-        "ipados",
-        "android",
-        "chromeos",
-        "chrome os",
-        "unix",
-    }
-)
+FAMILY_WORDS: frozenset[str] = systems.FAMILY_WORDS
 
 
 #: #2679: top-level domains that make a dotted label a host name (``tenant-my.sharepoint.com-1A2B``), not a product.
@@ -730,10 +711,14 @@ def reference_names(product: str, ref: str) -> bool | None:
 PACKAGE_SUFFIXES: frozenset[str] = frozenset(
     {"bin", "common", "data", "dev", "devel", "doc", "docs", "lib", "libs", "runtime", "utils"}
 )
-#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``.
-PACKAGE_PREFIXES: frozenset[str] = frozenset(
-    {"golang", "lib", "node", "perl", "php", "py", "python", "python2", "python3", "ruby", "rust"}
-)
+#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``. They
+#: are the names of the languages, never the registry's own (``hex``, ``npm``) unless it opens with the language's.
+PACKAGE_PREFIXES: frozenset[str] = frozenset({"lib", "perl", "py", "python2", "python3"}) | {
+    word
+    for registry, words in ECOSYSTEM_TARGETS.items()
+    for word in words
+    if word not in ECOSYSTEM_TARGETS or any(registry.startswith(w) and w != registry for w in words)
+}
 
 
 def label_names(ref: str, label: str) -> bool | None:
@@ -762,11 +747,6 @@ def label_names(ref: str, label: str) -> bool | None:
 #: #2777: a parenthesised aside of an inventory label (``Krita (git bd6e8d0)``): a build note, not the product.
 _ASIDE = re.compile(r"\([^()]*\)")
 
-#: #5321: the OS family words that open an operating system reference (``windows 10``, ``macos sonoma``).
-#: The vendor families (``microsoft``, ``apple``) are left out: ``Microsoft Office`` names no OS.
-_OS_REFERENCE_HEADS: tuple[str, ...] = tuple(
-    sorted((w for w in FAMILY_WORDS if w not in {"microsoft", "apple"}), key=len, reverse=True)
-)
 #: #5321: words of an inventory label that make it a software row built for an OS, never the OS itself
 #: (``Windows Software Development Kit - Windows 10.0.19041``, ``Windows App Runtime``).
 OS_COMPONENT_WORDS: frozenset[str] = frozenset(
@@ -782,12 +762,7 @@ def is_os_reference(product: str) -> bool:
     (``windows``, :func:`is_family_word`) is handled by its own rules and answers False.
     #6118: memoised (pure): the version recheck reached it once per product and reference pair.
     """
-    text = " ".join(_TOKEN.findall(_needle(str(product or ""))))
-    for vendor in ("microsoft ", "apple "):
-        if text.startswith(vendor):
-            text = text[len(vendor) :]
-            break
-    return any(text.startswith(head + " ") for head in _OS_REFERENCE_HEADS)
+    return systems.opens_with_system(" ".join(_TOKEN.findall(_needle(str(product or "")))))
 
 
 @lru_cache(maxsize=65536)
@@ -942,11 +917,6 @@ def product_matches(product: str, ref: str, *, family_exact: bool = True, ref_ex
     return contains_word(p, r)
 
 
-#: #2680: OS family strings an inventory import writes that name no platform word of
-#: ``ctem_fixed_version._PLATFORM_WORDS`` (``Darwin`` is the kernel name macOS reports).
-_OS_FAMILY_ALIASES: tuple[tuple[str, str], ...] = (("darwin", "macOS"),)
-
-
 def device_platform(os_family: str) -> str | None:
     """The platform a device's reported *os_family* names, else ``None`` (#2680).
 
@@ -954,15 +924,7 @@ def device_platform(os_family: str) -> str | None:
     ``Darwin``, ``macOS Sonoma``) are read to one of the platform names
     :func:`~app.services.ctem_fixed_version.platform_of_software` answers.
     """
-    text = " ".join(str(os_family or "").split()).casefold()
-    if not text:
-        return None
-    for word, platform in _OS_FAMILY_ALIASES:
-        if contains_word(word, text):
-            return platform
-    from app.services.ctem_fixed_version import platform_of_software
-
-    return platform_of_software(text, None, None)
+    return systems.reported(os_family)
 
 
 def _platform_of_ref(ref: str) -> str | None:
@@ -1725,22 +1687,20 @@ class PrimaryAssetIndex:
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
         named_assets = {id(self.reachers[i]) for i in self.named(keys)[0]}
-        only_macos = all(names_macos(ref) for ref in software)
+        alone = _one_system(software)
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
-            macos = names_macos(matched)
+            own_os = bool(matched) and (family or _own_system(matched, reacher.os_builds))
             fixes = fixed_version
             named = id(reacher) in named_assets
+            # #4282, #6609: the device reports its OS at or above the CVE's fix of its line: a hop not affected.
             fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
             fixed_build = fixed_os and named
-            if fixed_os and not macos and not named:
-                # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
-                continue
             # #6075: a row that does not carry the reference's product (one shared word, as ``Console`` for a
             # multi-word CPE) gives no version verdict (:func:`proven_rows`); #6558: nor does it stop another row's.
             # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
-            # #6609: macOS named beside its CPE is one reference: the OS version decides both.
-            versionable = macos or matched not in generic
+            # #6609: a system named beside its CPE is one reference: the OS version decides both.
+            versionable = own_os or matched not in generic
             basis, proven = proven_rows(reacher, matched, fixed_version=fixes) if versionable else ("", [])
             if family:
                 label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
@@ -1748,9 +1708,10 @@ class PrimaryAssetIndex:
                 seen = [*(running_versions or ()), *(v for c in cve_ids for v in reacher.cve_versions.get(c, ()))]
                 label = self._cited_label(reacher, matched, proven, seen, titles_by_word=titles_by_word) or matched
             # #6609: a finding verifies an OS reference too, unless the device's own version says it is fixed. It names
-            # no product, so for macOS only when the CVE names nothing else (Safari 26.5.2 is no macOS version).
-            if not basis and versionable and not fixed_os and (only_macos or not macos):
-                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
+            # no product, so a release number is the OS's only when the CVE names nothing else (Safari 26.5.2 is no
+            # macOS version).
+            if not basis and versionable and not fixed_os:
+                basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched, alone=alone)
             verified = bool(basis)
             if family and verified and not os_family_of(label):
                 # #6757: the device's OS build verified the family, never an installed product whose name holds its word.
@@ -1759,7 +1720,7 @@ class PrimaryAssetIndex:
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = not verified and (
                 (fixed_os and not named)
-                if macos
+                if own_os
                 else not family
                 and matched not in generic
                 and running_version_not_affected(reacher, matched, fixed_version=fixes)
@@ -1864,30 +1825,26 @@ class PrimaryAssetIndex:
         reached by 10,000 workstations reads 10,000, never the five chains kept (#1979).
         An asset reached only by a bare OS family reference is counted apart, in
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
-        #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
-        counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
-        #6609: a Mac at or above the fix of its line counts in ``not_affected``, the hop :meth:`reach` marks so.
+        #4282: with *fixed_version*, a device whose OS is below the fix of its line counts in ``assets``.
+        #6609: one at or above it counts in ``not_affected``, the hop :meth:`reach` marks so.
         *cves* as :meth:`reach`.
         #6610: a device *keys* name counts in ``assets``, or in ``family_only`` when its OS is at or above the fix.
         """
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
-        only_macos = all(names_macos(ref) for ref in software)
+        alone = _one_system(software)
         out: dict[str, dict[str, int]] = {}
         named_assets = {id(self.reachers[i]) for i in self.named(keys)[0]}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
-            macos = names_macos(matched)
             fixes = fixed_version
             named = id(reacher) in named_assets
             fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
-            if fixed_os and not macos and not named:
-                continue
             if named:
                 family_only = fixed_os
             elif family:
                 build = family_build_basis(reacher, matched, fixed_version=fixes)
-                if not build and (not macos or only_macos):
-                    build = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched)
+                if not build:
+                    build = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched, alone=alone)
                 family_only = build != "below_fix"
             else:
                 family_only = False
@@ -2004,24 +1961,17 @@ BUILD_FIXED = "fixed"
 
 
 def os_builds_of(fields: dict[str, Any]) -> set[str]:
-    """The full OS builds an inventory record reports (#4282), ``set()`` when none is a full build.
+    """What an inventory record reports of its OS (#4282): its full builds, else its ``os_version`` as written (#6609).
 
-    A bare build number (Defender's ``osBuild`` ``17763``) or a release name (``1809``) carries no
-    revision, so it is never compared with a fix such as ``10.0.17763.9487``.
-    #6609: a macOS record reports its ``os_version`` as it is written (``27.0.1 (26A434)``, ``Tahoe 26.5``).
+    ``27.0.1 (26A434)`` and ``Tahoe 26.5`` are read as written. A bare build number (Defender's ``osBuild``
+    ``17763``) or a release name (``1809``) carries no revision: beside a full build it says nothing more. The version
+    of a system whose distributions are each numbered on their own compares with no fix of it.
     """
-    out: set[str] = set()
-    macos = device_platform(_field_text(fields.get("os_family"))) == "macOS"
-    for name in _OS_BUILD_FIELDS:
-        text = _field_text(fields.get(name))
-        if not text:
-            continue
-        if macos:
-            if name == "os_version":
-                out.add(text)
-        else:
-            out.update(_OS_BUILD.findall(text))
-    return out
+    texts = {name: _field_text(fields.get(name)) for name in _OS_BUILD_FIELDS}
+    out = {build for text in texts.values() for build in _OS_BUILD.findall(text)}
+    if out or not systems.one_numbering(device_platform(_field_text(fields.get("os_family")))):
+        return out
+    return {texts["os_version"]} - {""}
 
 
 def _field_text(value: Any) -> str:
@@ -2032,27 +1982,47 @@ def _field_text(value: Any) -> str:
 
 
 def os_at_fix(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
-    """Whether *ref* is an operating system and *reacher* reports it at or above the CVE's fix of its line.
+    """Whether *ref* is the operating system of *reacher* and it reports it at or above the CVE's fix of its line.
 
-    A bare OS family (#4282), or macOS named by its word or its CPE (#6609).
+    A bare OS family (#4282), or the system named by its word or its CPE (#6609).
     """
     return family_build_basis(reacher, ref, fixed_version=fixed_version) == BUILD_FIXED
+
+
+def _one_system(software: Iterable[str]) -> bool:
+    """Whether every reference of a CVE names one same operating system (#6609)."""
+    families = {systems.family_of(ref) for ref in software}
+    return len(families) == 1 and None not in families
+
+
+def _own_system(ref: str | None, versions: Iterable[str]) -> bool:
+    """Whether *ref* names an operating system the OS *versions* a device reports decide on alone (#6609, #6750).
+
+    A name that says no release does (``macOS``, ``cpe:2.3:o:apple:macos``). One that says a release does when the
+    device numbers its system by releases (26.7.1), so the version says which one it runs. Numbered by builds, the
+    releases are products side by side (``Windows 10``), each read as one.
+    """
+    if systems.bare(ref):
+        return True
+    if not systems.named(ref):
+        return False
+    read = [text for v in versions if "." in (text := versions_of.read_version(v)[0])]
+    return bool(read) and not any(map(versions_of.on_a_build, read))
 
 
 def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> str:
     """How a reference to the device's own operating system stands on the version *reacher* reports (#4282, #6609).
 
-    A bare family (``Windows``) or macOS, its CPE included, whose installed rows report the version too. ``below_fix``
+    A bare family (``Windows``), its CPE included, whose installed rows report the version too. ``below_fix``
     when one version is below the fix of its line, :data:`BUILD_FIXED` when every one is at or above it, ``""`` when
     nothing is known. With no fix nor range known, an exact affected version the device runs is ``exact``.
     """
-    macos = names_macos(ref)
-    if not ref or not (macos or is_family_word(ref)):
+    if not ref or not (_own_system(ref, reacher.os_builds) or is_family_word(ref)):
         return ""
     running = set(reacher.os_builds)
-    if macos:
+    if family := systems.family_of(ref):
         for label in reacher.versioned:
-            if names_macos(label):
+            if systems.bare(label) == family:
                 running |= reacher.versions.get(label, set())
     return _own_os_basis(running, ref, flaw_versions(fixed_version))
 
@@ -2065,8 +2035,13 @@ def _own_os_basis(running: Iterable[str], ref: str, flaw: FlawVersions) -> str:
         if not bounds or not all(op in {"=", "=="} for op, _ in bounds):
             return ""
         return "exact" if any(all(_satisfies(v, op, want) for op, want in bounds) for v in reported) else ""
+    # Fixes numbered by builds say nothing of a version that leaves its revision out (``22H2``, ``10.0.26200``).
+    builds = any(map(versions_of.on_a_build, (*versions_of.parts_of(fixes), *versions_of.range_ends(ranges))))
     states = {
-        versions_of.system_reading(versions_of.verdict(v, fixes, ranges=ranges, partial=partial), v) for v in reported
+        versions_of.system_reading(versions_of.verdict(v, fixes, ranges=ranges, partial=partial), v)
+        if not builds or versions_of.says_revision(v)
+        else versions_of.UNKNOWN
+        for v in reported
     }
     if versions_of.BELOW in states:
         return "below_fix"
@@ -2085,9 +2060,9 @@ def proven_rows(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> t
     """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
 
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
-    #6609: nor for macOS itself, named by a CPE or not: the device's OS version decides.
+    #6609: nor for the device's own system, named by a CPE or not: the device's OS version decides.
     """
-    if ref and (names_macos(ref) or is_family_word(ref)):
+    if ref and (_own_system(ref, reacher.os_builds) or is_family_word(ref)):
         basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
         return (basis if basis != BUILD_FIXED else ""), []
     if not ref or is_generic_word(ref):
@@ -2111,24 +2086,28 @@ def proven_rows(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> t
     return best, rows
 
 
-def finding_version_basis(reacher: Reacher, cves: Iterable[str], *, fixed_version: Fixes = None, ref: str = "") -> str:
+def finding_version_basis(
+    reacher: Reacher, cves: Iterable[str], *, fixed_version: Fixes = None, ref: str = "", alone: bool = False
+) -> str:
     """``below_fix`` when an endpoint finding on *reacher* for one of *cves* recorded a version below the fix (#5700).
 
     The running version a Defender (or another endpoint source's) vulnerability finding read on the device for
     the same CVE is compared with the CVE's fix as :func:`below_fix` does for an installed row. A version at or
     above the fix, one that does not compare, or no fix known: ``""`` (the #5238 path reads the installed rows).
-    #6609: *ref* an operating system compares the OS version of the finding with the fix of its release line.
+    #6609: *ref* an operating system compares the OS version of the finding with the fix of its release line. A
+    finding names no product: unless the CVE names that system *alone*, only a full OS build is surely the system's.
     """
     flaw = flaw_versions(fixed_version)
     if not reacher.cve_versions or not flaw.known(ref):
         return ""
-    macos, family = names_macos(ref), is_family_word(ref)
+    system = is_family_word(ref) or _own_system(ref, reacher.os_builds)
     for cve in cves:
         versions = reacher.cve_versions.get(cve)
-        if versions and family and not macos:
-            # A bare family compares full OS builds only: the finding may be on another product of the CVE.
+        if versions and system and not alone:
             versions = {v for v in versions if _OS_BUILD.fullmatch(v)}
-        if versions and below_fix(versions, flaw, ref=ref):
+        if versions and (
+            _own_os_basis(versions, ref, flaw) == "below_fix" if system else below_fix(versions, flaw, ref=ref)
+        ):
             return "below_fix"
     return ""
 
@@ -2140,9 +2119,9 @@ def running_version_not_affected(reacher: Reacher, ref: str, *, fixed_version: F
     reports installed versions, and each of them compares with the reference's range or the CVE's fix
     and is outside it (at or above the fix of its branch). A label run with no version read, a version
     that does not compare, a bare family or generic reference, or no fix and no range: ``False``
-    (unknown, never not affected). #6609: a macOS reference is read on the device's OS version.
+    (unknown, never not affected). #6609: a reference to the device's own system is read on its OS version.
     """
-    if names_macos(ref):
+    if _own_system(ref, reacher.os_builds):
         return os_at_fix(reacher, ref, fixed_version=fixed_version)
     if not ref or is_family_word(ref) or is_generic_word(ref):
         return False
@@ -2181,7 +2160,7 @@ def versions_not_affected(installed: Iterable[str], ref: str, *, fixed_version: 
     if not versions:
         return False
     flaw = flaw_versions(fixed_version)
-    if names_macos(ref) and flaw.known(ref):
+    if _own_system(ref, versions) and flaw.known(ref):
         return _own_os_basis(versions, ref, flaw) == BUILD_FIXED
     bounds = reference_versions(ref)
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
@@ -2295,7 +2274,7 @@ def version_basis(label: str, installed: Iterable[str] | None, ref: str, *, fixe
         return "range" if same else ""
     if known:
         # #6750: the version a reference or a label names is a release, not a patch level: the comparison decides.
-        if names_macos(ref):
+        if _own_system(ref, versions):
             return "below_fix" if _own_os_basis(versions, ref, flaw) == "below_fix" else ""
         below = [v for v in versions if flaw.reading(ref, v) == versions_of.BELOW]
         # #3044, #3162: an old exact reference nothing runs says nothing of the running version: ``below_fix`` says so.
@@ -2321,7 +2300,7 @@ def below_fix(installed: Iterable[str], fixed_version: Fixes, *, ref: str = "") 
     *ref* is the reference the versions are compared for: its own fixes and ranges alone count.
     """
     flaw = flaw_versions(fixed_version)
-    if ref and (names_macos(ref) or is_family_word(ref)):
+    if ref and (_own_system(ref, installed := list(installed)) or is_family_word(ref)):
         return _own_os_basis(installed, ref, flaw) == "below_fix"
     return any(flaw.reading(ref, str(v)) == versions_of.BELOW for v in installed)
 
@@ -2371,7 +2350,7 @@ class FlawVersions:
         if own:
             return list(dict.fromkeys(fix for p, fix in self.named if p in own))
         # A fix of another product the flaw is in says nothing of this one.
-        system = names_macos(ref) or is_family_word(ref)
+        system = is_family_word(ref) or systems.bare(ref) is not None
         elsewhere = [r for r in self.software if r != ref]
         others = {p for p in products if system or any(_own_products(r, [p])[0] for r in elsewhere)}
         taken = {fix for p, fix in self.named if p in others}
@@ -2411,8 +2390,8 @@ def flaw_versions(fixed_version: Fixes) -> FlawVersions:
 
 def _product_key(name: str) -> str:
     """The words *name* gives a product, its release kept: the products of one flaw are told apart by it."""
-    if names_macos(name):
-        return "macos"
+    if family := systems.bare(name):
+        return family.casefold()
     text = str(name or "").strip()
     return software_family(text) if text.lower().startswith("cpe:") else " ".join(_TOKEN.findall(text.lower()))
 

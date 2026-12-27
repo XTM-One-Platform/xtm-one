@@ -43,6 +43,10 @@ GATE = ctem_gate_answer.ACCEPT_RISK_GATE
 ISSUE = rules.SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
 AFFECTED = {"score": 72, "bar": 50, "relevant": True}
 ACCEPT = {"key": "accept", "label": "Accept the risk", "effect": "Accepts the risk for 90 days."}
+#: A card filed since #6752 says which option accepts; its words say nothing.
+UNTIL = (datetime.now(UTC) + timedelta(days=60)).date()
+DATED = {"key": "A", "label": "Leave it as it is", "effect": "The case closes.", "accepted_until": UNTIL.isoformat()}
+PATCH = {"key": "B", "label": "Patch now", "effect": "The patch is planned."}
 BY_KEY = {"key": "close_not_relevant", "label": "Close as not relevant"}
 BY_LABEL = {"key": "B", "label": "Close as not relevant now"}
 CHANNELS = ["web_card", "inbox", "chat", "link"]
@@ -70,7 +74,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Any:
     decision_hooks._HAS_TABLE.clear()
 
 
-async def _seed(sessions: Any, world: Any, close: dict[str, Any]) -> SimpleNamespace:
+async def _seed(sessions: Any, world: Any, close: dict[str, Any], accept: dict[str, Any] = ACCEPT) -> SimpleNamespace:
     """A case scoped proven affected, waiting on its accept-risk card, which also offers *close*."""
     now = datetime.now(UTC)
     async with sessions() as session:
@@ -99,7 +103,7 @@ async def _seed(sessions: Any, world: Any, close: dict[str, Any]) -> SimpleNames
             status="blocked",
             needs_human=True,
             blocked_reason="accept?",
-            ask={"question": "Accept the risk?", "options": [ACCEPT, close], "recommendation": "accept"},
+            ask={"question": "Accept the risk?", "options": [accept, close], "recommendation": accept["key"]},
             description="brief",
             correlation_key=f"ctem:accept-risk:{case.id}",
             payload={},
@@ -219,3 +223,39 @@ async def test_the_accept_of_the_same_card_still_accepts(world: Any, channel: st
             await _answer(db.sessions, ids, channel, "accept")
             case, _ = await _read(db.sessions, ids)
             assert case.state == "accepted_risk" and case.accepted_reason and case.accepted_until is not None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_option_that_carries_its_end_date_is_the_accept(world: Any, channel: str) -> None:
+    async with scratch_database("ctemacceptclose", tables=ALL_TABLES, extensions=("vector",)) as db:
+        ids = await _seed(db.sessions, world, PATCH, DATED)
+        async with _pointed_at_db(db.sessions):
+            await _answer(db.sessions, ids, channel, DATED["key"])
+            case, _ = await _read(db.sessions, ids)
+            assert case.state == "accepted_risk" and case.accepted_until is not None
+            assert case.accepted_until.astimezone(UTC).date() == UNTIL
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("accept", [ACCEPT, DATED], ids=["filed_before", "dated"])
+async def test_an_option_that_is_not_the_accept_is_left_to_the_run(
+    world: Any, channel: str, accept: dict[str, Any]
+) -> None:
+    async with scratch_database("ctemacceptclose", tables=ALL_TABLES, extensions=("vector",)) as db:
+        ids = await _seed(db.sessions, world, PATCH, accept)
+        async with _pointed_at_db(db.sessions):
+            await _answer(db.sessions, ids, channel, PATCH["key"])
+            async with db.sessions() as session:
+                item = await session.get(WorkItem, ids.item)
+                assert item is not None and item.status == "open", "the Gate answered run takes the answer"
+                counts = await ctem_gate_answer.repair(session)
+                await session.commit()
+            assert counts["missed_accepts_applied"] == 0
+            case, events = await _read(db.sessions, ids)
+            assert case.state != "accepted_risk" and case.accepted_until is None and case.accepted_reason is None
+            gates = [(e.to_value, e.evidence) for e in events if e.kind == "gate" and e.to_value != "waited"]
+            assert gates == [("answered", PATCH["key"])]
+            _defs, executor = build_ctem_case_tools(user_id=str(ids.person), agent_id=str(ids.agent))
+            args = {"case_id": str(ids.case), "state": "accepted_risk", "decision_item_id": str(ids.item)}
+            call = ToolCall(id=uuid.uuid4().hex, name="update_ctem_case", arguments=args)
+            assert "was not answered with an accept" in str((await executor.execute_tool(call)).content)

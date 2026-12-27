@@ -8,7 +8,7 @@ An accepted risk is a record of the CTEM loop: a decision a person took, with an
 - **Who**: `accepted_by_user_id` and `accepted_at`, apart from the owner (a person, a team, or a name). Unknown stays `None`; the owner is never used instead.
 - **How** (`accepted_via`): `card`, `case`, `bulk`, `agent` (applying a person's answer), `direct`, `policy` (moved from the exposure policy).
 - **Why** (`reason`, `reason_source`): the person's words, the card's text the person confirmed, or `none` when no reason was given.
-- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored.
+- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored. On the accept-risk card that field is also what makes the option the accept (`ctem-cases.md`, #6752).
 - **To confirm** (`to_confirm`): what the one-time fill could not establish. The entry does not cover it.
 - **History**: every change, with who, when, why and the values before and after.
 
@@ -28,7 +28,7 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 ## An entry and its case
 
 - Accepting a risk on a case writes the entry with what the case holds then. Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it.
-- A merge into an accepted case sends what its entry does not cover back to the scope gate. The entry of an accepted case that is merged or deleted stays in force with no case.
+- A merge into an accepted case is never refused: what its entry does not cover, a flaw or a device, goes back to the scope gate, and the answer names it (`not_covered`, on the page and in `merge_ctem_cases`). A merged case the entry does not cover whole gives it no priority, and a pin a merge brought is no acceptance (#6726). The entry of an accepted case that is merged or deleted stays in force with no case.
 - An accepted case takes no flaw its entry does not cover (`takes`, #6726).
 
 ## Changing an entry
@@ -36,6 +36,22 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 `ctem_accepted_risk_edit`: `impact` says what a change will do and writes nothing (signals held, signals judged again, current signals reached, case reopened); `apply` does it. Ending, narrowing or reaching the date sets `recheck_at`, and `ctem_settled_recheck.accepted_due` sends the held signals back through the gate. A change of date keeps a re-read already due; once it is done, `recheck_at` is the end date again. Moving a date, a reason or an owner moves no signal. Widening closes no open case. No delete: an ended entry stays readable.
 
 API `/api/v1/ctem-accepted-risks`: list (filters, search, sort, counts and facets on the server), read, add, `PATCH` (409 when the entry changed since it was read), `POST /{id}/impact`. Reading follows CTEM read access, and an entry of a case the reader does not see is counted in `hidden`. An entry of a case is changed by whoever may change that case; one of no case, or covering everywhere, by an administrator.
+
+## The agents' tools
+
+`services/builtin_tools/ctem_accepted_risks.py`, in the `ctem` group. The CTEM loop agents hold the two reads and the update by their slug; `record_ctem_accepted_risk` comes with the `ctem` tile only.
+
+| Tool | Does |
+|---|---|
+| `list_ctem_accepted_risks` | the entries, first to end first: filters on status, flaw or product, place, owner, case, `expires_before`, text; paged; `hidden` counts the entries of cases the person does not see. A place also finds the entries that cover everywhere |
+| `get_ctem_accepted_risk` | one entry whole: what it covers where, the person's words, its case, its history, the signals it holds |
+| `record_ctem_accepted_risk` | an entry of no case, from a person's answered decision, once per decision; administrators only |
+| `update_ctem_accepted_risk` | `end`, `remove`, `add`, the end date or the owner, with a reason; `dry_run` answers the impact alone |
+
+- They act for the person of the turn or run, with the rights of the API (`ctem_accepted_risk_edit.refusal`).
+- **Accepting less is the agent's own**: end, remove, an earlier date. **Accepting more applies a person's answer** (`decision_item_id`, `ctem_gate_answer.answered_acceptance`): the decision is on the case of the entry, on the entry itself (`ctem:accept-risk:<entry id>`), or on a grouped review that lists the entry in its payload (`accepted_risk_ids`). It applies once per entry, never past the date the card carried, never over a later change by a person, and only when the person who answered holds the right.
+- A person's words are never rewritten: no argument takes them. The agent's reason goes in the history, next to its id and the decision applied.
+- Which entry is a precedent, and what to propose before one ends, is the fleet's judgement: the two orchestrators are told to read them, no rule matches them.
 
 ## Background work
 

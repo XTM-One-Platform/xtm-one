@@ -40,10 +40,23 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3927 slice 4: on by default like defender:sync (a vulnerability on a device the sensor measured, the
+# installed version read from the sensor).
+register_signal_sources(
+    "sentinelone",
+    SignalSource(
+        "new_vulnerability",
+        "sync",
+        "The SentinelOne sync reads an application vulnerability on one of your devices",
+    ),
+    order=90,
+)
 
 _PROVIDER = "SentinelOne"
 _API_PREFIX = "/web/api/v2.1"

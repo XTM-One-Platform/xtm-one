@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The sources whose signals fire a CTEM trigger path (#6760).
+
+A provider declares here, when its package is imported, each trigger path it feeds: the
+kind of source, the line the Signal sources page shows, whether it is on by default and
+whether it measures weaknesses. ``app.services.ctem_signal_sources`` builds the table of
+the paths from these declarations and names no source.
+
+Light on purpose (no service import), so any provider package can declare.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class SignalSource:
+    """One way a provider fires one trigger path."""
+
+    #: The trigger path (a key of ``ctem_signal_sources.PATH_DESCRIPTIONS``).
+    path: str
+    #: How the signal arrives (``ctem_signal_sources.SOURCE_KINDS``). A ``pass`` declared here is the
+    #: attack-surface pass, which reads the provider.
+    kind: str
+    #: What fires it, in English: a catalog key of the UI.
+    event: str
+    #: Tells apart two sources of one provider and kind on one path (#2436).
+    name: str = ""
+    #: False: records nothing until an administrator includes it (every source added since #2436).
+    default_on: bool = True
+    #: False: what it reads is no scan of a weakness, so it never counts as a measuring source (#5173).
+    measures: bool = True
+
+
+@dataclass(frozen=True)
+class ProviderSignals:
+    """Everything one provider declares."""
+
+    sources: tuple[SignalSource, ...]
+    #: Product short names holding none of the provider key's words (``mde`` for ``defender``).
+    aliases: tuple[str, ...] = ()
+    #: The provider's place in the list of a path, lowest first; then by provider key.
+    order: int = 1000
+
+
+#: Replaced, never changed in place: a reader keeps what it built while this object is the same.
+_PROVIDERS: Mapping[str, ProviderSignals] = {}
+
+
+def register_signal_sources(
+    provider: str, *sources: SignalSource, aliases: tuple[str, ...] = (), order: int = 1000
+) -> None:
+    """Declare the *sources* of *provider*. Idempotent (last wins)."""
+    global _PROVIDERS
+    _PROVIDERS = {**_PROVIDERS, provider: ProviderSignals(sources, aliases, order)}
+
+
+def signal_sources() -> Mapping[str, ProviderSignals]:
+    """Every declaration by provider; a new object after each registration."""
+    return _PROVIDERS
+
+
+def attack_surface_sources() -> tuple[SignalSource, ...]:
+    """The three paths the attack-surface pass feeds from any provider it reads."""
+    return (
+        SignalSource("new_exposure", "pass", "The attack-surface pass sees a declared asset answer on a new port"),
+        SignalSource("stale_asset", "pass", "The attack-surface pass sees a name resolve to nothing or a host unseen"),
+        SignalSource("surface_drift", "pass", "The attack-surface pass sees an undeclared host or a new port"),
+    )

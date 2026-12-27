@@ -40,7 +40,6 @@ from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import (
     compare_versions,
     fold_by_platform,
-    names_macos,
     smallest_fixing_every,
 )
 from app.services.ctem_version_verdict import FIXED, build_line, case_verdict
@@ -630,12 +629,14 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     running version (or one per-platform fix) cannot be compared. Per-platform fixes count too: the
     highest of them must be at or below every running version. An unknown is never read as fixed.
     """
+    from app.services.ctem_case_asset_table import own_lines
+
     running = [str(v).strip() for v in running or ()]
     fixes = [(issue.fixed_version or "").strip(), *(str(v).strip() for _p, v in issue.fixed_versions)]
     fixes = [f for f in fixes if f]
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
-    if names_macos(issue.product):
+    if own_lines(issue.product, fixes):
         # #6694: an operating system keeps several maintained lines: 27.1 is not fixed by the 26.7.3 of another one.
         return all(case_verdict(version, fixes, own_os=True).status == FIXED for version in running)
     for fixed in fixes:
@@ -764,10 +765,17 @@ def plan_recompute(
     cases = list(cases)
     issues = list(issues)
     closed_ids = set(closed)
+    by_member = {i.member_id: i for i in issues}
     pinned: dict[str, str] = {}
+    leaves: dict[str, set[str]] = {}
     for case in cases:
         for member_id in case.pinned_issues:
-            pinned[member_id] = case.id
+            issue = by_member.get(member_id)
+            if case.accepted is not None and issue is not None and not case.accepted.covers(issue):
+                # #6726: a merge brought it: a pin is no acceptance.
+                leaves.setdefault(case.id, set()).add(member_id)
+            else:
+                pinned[member_id] = case.id
     grouping = group_issues(i for i in issues if i.member_id not in pinned)
 
     key_owner: dict[str, CaseSnapshot] = {}
@@ -783,7 +791,6 @@ def plan_recompute(
     plans: list[CasePlan] = []
     taken_keys: dict[str, list[str]] = {}
     retarget: dict[str, Remediation] = {}
-    leaves: dict[str, set[str]] = {}
     for key, members in grouping.groups.items():
         # #6726: an acceptance keeps the flaws it covers; the others go on as if its case did not hold the key.
         accepting = [c for c in cases if c.accepted is not None and _of_fix(key, c)]
@@ -834,7 +841,6 @@ def plan_recompute(
             continue
         seen_open[owner.id].update(m.member_id for m in members)
 
-    by_member = {i.member_id: i for i in issues}
     for case in cases:
         plan = CasePlan(case_id=case.id, remediation=retarget.get(case.id), add_keys=taken_keys.get(case.id, []))
         plan.leave = sorted(leaves.get(case.id, set()) - seen_open[case.id])

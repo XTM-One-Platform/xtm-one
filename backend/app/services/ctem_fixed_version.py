@@ -31,6 +31,8 @@ from collections.abc import Iterable
 from functools import lru_cache
 from typing import Any
 
+from app.services.inventory import systems
+
 #: Reason recorded on a member OpenCTI does not relate to the declared version.
 NOT_AFFECTED_PREFIX = "not affected: version"
 #: Reason recorded on a member whose vulnerable Software names only platforms no asset runs (#2152).
@@ -48,29 +50,6 @@ _UPGRADE_COA = re.compile(
     re.IGNORECASE,
 )
 _MAX_PARTS = 16
-#: Words naming an operating system, and the ``os_family`` the asset inventory
-#: stores for it (``organization_context_microsoft.os_family`` names), first match wins.
-_PLATFORM_WORDS: tuple[tuple[str, str], ...] = (
-    ("ipados", "iPadOS"),
-    ("iphone_os", "iOS"),
-    ("ios", "iOS"),
-    ("android", "Android"),
-    ("windows", "Windows"),
-    ("macos", "macOS"),
-    ("mac_os", "macOS"),
-    ("mac os", "macOS"),
-    ("os x", "macOS"),
-    ("osx", "macOS"),
-    ("chrome_os", "ChromeOS"),
-    ("chromeos", "ChromeOS"),
-    ("linux", "Linux"),
-)
-#: Words read only in a CPE ``target_sw`` / ``target_hw`` field: in a Software name
-#: or version the bare ``ios`` also names Cisco IOS (``Cisco IOS``, ``ios_xe``), not Apple's.
-_CPE_ONLY_WORDS = frozenset({"ios"})
-_PLATFORM_RES = tuple(
-    (re.compile(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])"), f, w in _CPE_ONLY_WORDS) for w, f in _PLATFORM_WORDS
-)
 #: CPE 2.3 fields: ``cpe:2.3:part:vendor:product:version:update:edition:language:sw_edition:target_sw:target_hw:other``.
 _CPE_TARGET_SW, _CPE_TARGET_HW = 10, 11
 
@@ -195,76 +174,6 @@ def smallest_fixing_every(versions: Iterable[str]) -> str | None:
     return max(known, key=lambda v: parse_version(v) or ())
 
 
-#: #6609: the marketing names of macOS releases an OpenCTI Software or a Defender label may carry, and the release
-#: line each one names (#6694). A longer name comes before the one it ends with.
-_MACOS_RELEASE_LINES: dict[str, tuple[int, ...]] = {
-    "tahoe": (26,),
-    "sequoia": (15,),
-    "sonoma": (14,),
-    "ventura": (13,),
-    "monterey": (12,),
-    "big sur": (11,),
-    "catalina": (10, 15),
-    "mojave": (10, 14),
-    "high sierra": (10, 13),
-    "sierra": (10, 12),
-    "el capitan": (10, 11),
-    "yosemite": (10, 10),
-    "mavericks": (10, 9),
-}
-MACOS_RELEASES: tuple[str, ...] = tuple(_MACOS_RELEASE_LINES)
-_MACOS_RELEASES = "|".join(MACOS_RELEASES)
-_MACOS_WORDS = r"(?:apple\s+)?(?:mac\s?os(?:\s+x)?|os\s+x)"
-#: #6609: a reference naming macOS itself: a release name, a version or a closing range may follow, no other word
-#: (``macOS Server`` and ``Safari for macOS`` are other products).
-_MACOS_PRODUCT = re.compile(
-    rf"{_MACOS_WORDS}(?:\s+(?P<release>{_MACOS_RELEASES}))?(?:\s+(?P<version>\d+(?:\.\d+)*))?(?:\s*[(\[<>=].*)?"
-)
-#: #6694: the folded names a source writes macOS under, no version named. ``macos`` first: the name they stand for.
-MACOS_NAMES: tuple[str, ...] = tuple(
-    prefix + name
-    for prefix in ("", "apple ", "apple_")
-    for name in ("macos", "mac os", "mac_os", "mac os x", "mac_os_x", "os x")
-)
-
-
-@lru_cache(maxsize=65536)
-def names_macos(product: str | None) -> bool:
-    """Whether *product* (a name or a CPE) is macOS itself, whatever its version (pure, #6609)."""
-    text = str(product or "").strip().lower()
-    if text.startswith("cpe:"):
-        parts = text.removeprefix("cpe:2.3:").removeprefix("cpe:/").split(":")
-        return parts[:2] == ["o", "apple"] and len(parts) > 2 and parts[2] in {"macos", "mac_os", "mac_os_x"}
-    return _MACOS_PRODUCT.fullmatch(" ".join(text.replace("_", " ").split())) is not None
-
-
-def _macos_text(value: str | None) -> str:
-    return " ".join(str(value or "").lower().replace("_", " ").split())
-
-
-@lru_cache(maxsize=65536)
-def names_macos_alone(product: str | None) -> bool:
-    """Whether *product* is a name of macOS that says no version, release or range (pure, #6694).
-
-    ``macOS``, ``mac_os`` and ``Apple Mac OS X`` are one product; ``macOS 26`` and ``macOS Tahoe`` name a release
-    line (:func:`macos_named_line`) and never stand for every macOS device.
-    """
-    return _macos_text(product) in _MACOS_ALONE
-
-
-_MACOS_ALONE = frozenset(name.replace("_", " ") for name in MACOS_NAMES)
-
-
-def macos_named_line(product: str | None) -> tuple[int, ...] | None:
-    """The first number of the release a macOS product name says (``macOS 26``, ``macOS Tahoe 26.5``), else ``None``."""
-    match = _MACOS_PRODUCT.fullmatch(_macos_text(product))
-    if match is None:
-        return None
-    if match["version"]:
-        return (int(match["version"].split(".")[0]),)
-    return _MACOS_RELEASE_LINES.get(match["release"] or "", ())[:1] or None
-
-
 def fixes_of_product(value: Any) -> list[str]:
     """The fixed versions one product's entry of a case's ``fixed_versions`` holds (pure, #3954).
 
@@ -277,7 +186,7 @@ def fixes_of_product(value: Any) -> list[str]:
 
 
 def product_fixes(raw: Any) -> dict[str, list[str]]:
-    """A case's stored ``fixed_versions`` as ``{product: fixes}``, every name of macOS on one product (pure, #6694).
+    """A case's stored ``fixed_versions`` as ``{product: fixes}``, every name of one system on one product (pure, #6694).
 
     A map stored with both ``mac_os`` and ``macOS`` holds the release lines of one product: it reads as the first of
     those names with every line, so no stored case needs an edit. Any other product is returned as stored.
@@ -285,29 +194,17 @@ def product_fixes(raw: Any) -> dict[str, list[str]]:
     from app.services.ctem_version_verdict import highest_per_system_line
 
     out: dict[str, list[str]] = {}
-    macos: str | None = None
+    first: dict[str, str] = {}
     for name, value in raw.items() if isinstance(raw, dict) else ():
         product, fixes = str(name or "").strip(), fixes_of_product(value)
         if not product:
             continue
-        if names_macos_alone(product):
-            if macos is None:
-                macos = product
-            else:
-                product, fixes = macos, highest_per_system_line([*out[macos], *fixes])
+        if family := systems.bare(product):
+            held = first.setdefault(family, product)
+            if held in out:
+                product, fixes = held, highest_per_system_line([*out[held], *fixes])
         out[product] = fixes
     return out
-
-
-def _platforms_named(text: str, *, cpe_field: bool = False) -> set[str]:
-    low = (text or "").strip().lower()
-    found: set[str] = set()
-    for pattern, family, cpe_only in _PLATFORM_RES:
-        if cpe_only and not cpe_field:
-            continue
-        if pattern.search(low):
-            found.add(family)
-    return found
 
 
 def platform_of_software(name: str | None, version: str | None, cpe: str | None) -> str | None:
@@ -315,18 +212,19 @@ def platform_of_software(name: str | None, version: str | None, cpe: str | None)
 
     The CPE ``target_sw`` (then ``target_hw``) wins when it names an operating
     system; else the name and the version are read, and a platform counts only
-    when exactly one is named ("Chrome for Windows and macOS" names none). The
-    bare word ``ios`` counts only in the CPE target fields ("Cisco IOS" is not iOS).
+    when exactly one is named ("Chrome for Windows and macOS" names none). A name two
+    publishers share counts only in the CPE target fields ("Cisco IOS" is not Apple's).
     """
     parts = (cpe or "").strip().lower().split(":")
     if len(parts) > _CPE_TARGET_SW and parts[0] == "cpe" and parts[1] == "2.3":
         for index in (_CPE_TARGET_SW, _CPE_TARGET_HW):
             if index < len(parts) and parts[index] not in ("*", "-", ""):
-                named = _platforms_named(parts[index], cpe_field=True)
+                named = systems.platforms_in(parts[index], cpe_field=True)
                 if len(named) == 1:
                     return next(iter(named))
-    named = _platforms_named(f"{name or ''} {version or ''}")
-    return next(iter(named)) if len(named) == 1 else None
+    text = f"{name or ''} {version or ''}"
+    named = systems.platforms_in(text)
+    return next(iter(named)) if len(named) == 1 and not systems.says_shared_name(text) else None
 
 
 def fixes_by_platform(fixes: Iterable[tuple[str | None, str | None]], installed: str | None) -> dict[str, str]:

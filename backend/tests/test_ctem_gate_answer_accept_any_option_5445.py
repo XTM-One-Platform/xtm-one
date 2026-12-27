@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#5445: an answer on the dedicated ``ctem.accept_risk`` gate accepts the risk, whatever the option is named.
+"""#5445, #6752: on the ``ctem.accept_risk`` gate the option that carries ``accepted_until`` accepts the risk.
 
 Before, an option such as ``set_now`` ("Set it now") was read as an accept only when its key or label
 said "accept", and only from the web card: the case moved ``waiting_decision`` -> ``analyzing``
 (``GATE_NEXT["ctem.accept_risk"]`` is ``None``, turned into ``analyzing`` by a fallback) and the
-person's acceptance was lost. Now every option of that gate but a decline, a park or a close accepts,
-on every channel that records the answer as a person; a gate whose next step is none never moves the
+person's acceptance was lost. #5445 made every option of that gate but a decline, a park or a close the accept,
+"Patch now" included; since #6752 the card says which one accepts, and only the words of a card filed before
+that are read. It accepts on every channel that records the answer as a person; a gate whose next step is none never moves the
 case by code; the boot repair applies the accepts answered before the fix.
 """
 
@@ -32,6 +33,16 @@ PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 GATE = answer.ACCEPT_RISK_GATE
 SET_NOW = {"key": "set_now", "label": "Set it now"}
 DECLINE = {"key": "decline", "label": "Do not accept: keep the case open"}
+#: Options the gate recorded as an acceptance until #6752.
+NOT_ACCEPTS = [
+    ("B", "Patch now"),
+    ("patch", "Patch now"),
+    ("fix", "Fix it instead"),
+    ("ask_owner", "Ask the owner"),
+    ("B", "Close once patched"),
+    ("close_retired", None),
+    ("close_not_relevant", "Close as not relevant"),
+]
 
 
 class _Result:
@@ -185,8 +196,65 @@ async def _answer(option: dict[str, Any], *, by: str = PERSON, from_card: bool =
         ("B", "Close the case - accept the risk", True),
     ],
 )
-def test_every_option_of_the_accept_gate_but_a_refusal_accepts(key: str, label: str | None, accepts: bool) -> None:
+def test_the_words_of_a_card_filed_before_6752_say_what_accepts(key: str, label: str | None, accepts: bool) -> None:
+    card = {"options": [{"key": key, "label": label}, DECLINE]}
+    assert answer.accepts_on_gate(GATE, key, label, ask=card) is accepts
     assert answer.accepts_on_gate(GATE, key, label) is accepts
+
+
+@pytest.mark.parametrize(("key", "label"), NOT_ACCEPTS)
+@pytest.mark.parametrize("filed_before", [True, False])
+def test_an_option_that_is_not_the_accept_accepts_nothing(key: str, label: str | None, filed_before: bool) -> None:
+    accept = {"key": "accept", "label": "Accept the risk", **({} if filed_before else {"accepted_until": "2027-03-31"})}
+    card = {"options": [accept, {"key": key, "label": label}]}
+    assert not answer.accepts_on_gate(GATE, key, label, ask=card)
+    assert answer.accepts_on_gate(GATE, "accept", "Accept the risk", ask=card)
+
+
+@pytest.mark.parametrize("until", ["2027-03-31", answer.NO_END_DATE])
+@pytest.mark.parametrize(
+    ("key", "label"), [("A", "Until the end of March"), ("set_now", "Set it now"), ("wait", "Wait")]
+)
+def test_the_option_that_carries_accepted_until_accepts_whatever_its_name(key: str, label: str, until: str) -> None:
+    card = {"options": [{"key": key, "label": label, "accepted_until": until}, {"key": "B", "label": "Accept it all"}]}
+    assert answer.accepts_on_gate(GATE, key.upper(), label, ask=card)
+    assert not answer.accepts_on_gate(GATE, "B", "Accept it all", ask=card), "the card says which one accepts"
+    assert not answer.accepts_on_gate(GATE, "unknown", None, ask=card)
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ([{"key": "accept", "label": "Accept the risk"}, DECLINE], "set accepted_until on it"),
+        ([], "set accepted_until on it"),
+        ([{"key": "accept", "label": "Accept", "accepted_until": "2026-12-13"}, DECLINE], "has passed"),
+        ([{"key": "B", "label": "Close as not relevant", "accepted_until": "2027-03-31"}], "a refusal or a close"),
+        ([{**DECLINE, "accepted_until": "none"}], "a refusal or a close"),
+        ([{"key": "accept", "label": "Accept", "accepted_until": "2026-12-14"}, DECLINE], None),
+        ([{"key": "A", "label": "Keep the risk accepted", "accepted_until": "none"}, DECLINE], None),
+        ([{"key": "A", "label": "Close as accepted risk", "accepted_until": "2027-03-31"}, DECLINE], None),
+    ],
+)
+def test_a_card_that_does_not_say_what_accepts_is_refused(options: list[dict[str, Any]], problem: str | None) -> None:
+    said = answer.accept_card_problem(f"ctem:accept-risk:{uuid.UUID(PERSON)}", {"options": options}, now=NOW)
+    assert (said is None) if problem is None else (said is not None and problem in said)
+    assert answer.accept_card_problem(f"ctem:remediation:{uuid.UUID(PERSON)}", {"options": options}, now=NOW) is None
+
+
+def test_the_write_of_an_agent_is_refused_with_what_to_add() -> None:
+    from app.services.ctem_card_quality import refuse_low_quality
+
+    key = f"ctem:accept-risk:{uuid.UUID(PERSON)}"
+    accept = {"key": "accept", "label": "Accept the risk", "effect": "The case closes until the end date."}
+    card = {
+        "question": "Accept the exposure of the portal?",
+        "context": "The portal runs an old release and no fix exists yet.",
+        "options": [accept, {**DECLINE, "effect": "The case stays open and the patch is planned."}],
+        "recommendation": "accept",
+    }
+    with pytest.raises(ValueError, match=re.escape(answer.ACCEPT_CARD_NEEDS_DATE)):
+        refuse_low_quality(key, card)
+    refuse_low_quality(key, {**card, "options": [{**accept, "accepted_until": "none"}, card["options"][1]]})
 
 
 def test_other_gates_still_need_the_option_to_say_accept() -> None:
@@ -363,3 +431,19 @@ def test_the_repair_version_is_bumped() -> None:
     # At least this rule's version, so a later bump does not break the test.
     assert int(answer.UPGRADE_REPAIR_VERSION) >= 5445
     assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
+
+
+@pytest.mark.asyncio
+async def test_the_boot_repair_reads_the_card_the_person_answered(writes: list[dict[str, Any]]) -> None:
+    # #6752: the same key on a later card is another option; the option the person read decides.
+    case = _case("analyzing")
+    answered_at = NOW - timedelta(days=2)
+    events = [_gate(case, "answered", answered_at, option="B")]
+    later = {"options": [{"key": "B", "label": "Accept until March", "accepted_until": "2027-03-31"}]}
+    said = {"option": "B", "label": "Patch now", "answered_at": answered_at.isoformat()}
+    db = _Session([], [{"answer": said}], [(later, None)])
+    assert not await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
+    assert not writes
+    db = _Session([], [{"answer": {**said, "label": "Accept until March"}}], [(later, None)])
+    assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
+    assert case.accepted_until == datetime(2027, 3, 31, 23, 59, 59, tzinfo=UTC)

@@ -24,6 +24,7 @@ as actor. The answers are the API's own shapes (``api/v1/ctem_cases.py``).
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import re
@@ -44,6 +45,7 @@ from app.services.time_after_write import times_after, write_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
+from .ctem_accepted_risks import LOOP_TOOL_NAMES, build_accepted_risk_tools
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -74,6 +76,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "list_ctem_case_header_texts",
     "rewrite_ctem_case_header_texts",
     "find_ctem_case_owner",
+    *LOOP_TOOL_NAMES,
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -3326,7 +3329,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         survivor keeps its state, owner and scoping verdict and takes the keys,
         members, history and signals of the others, so a reconcile maps them to
         it. It takes the most urgent priority and its earliest SLA, except from a
-        case scoped proven not affected (#5690, #6450).
+        case scoped proven not affected (#5690, #6450). What an accepted survivor
+        does not cover is named and goes back to the scope gate (#6726).
         """
         from app.core.database import async_session
         from app.models.user import User
@@ -3342,6 +3346,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if len(raw) > 50:
             return "At most 50 cases at once."
         target: uuid.UUID | None = _uuid(target_id)
+        left: list[dict[str, Any]] = []
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
@@ -3371,10 +3376,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     audit_user=await db.get(User, scope) if scope else None,
                     # #4379: an agent's merge leaves an item a run holds to that run.
                     actor_kind="agent",
+                    not_covered=left,
                 )
                 await db.commit()
                 shown = await _shown(db, target, org_id, vertical)
-                return _dump({"merged": [str(s) for s in sources], "into": shown[2] if shown else {"id": str(target)}})
+                answer = {"merged": [str(s) for s in sources], "into": shown[2] if shown else {"id": str(target)}}
+                if left:
+                    answer["not_covered"] = {
+                        "count": len(left),
+                        "issues": [{**i, "devices": i["devices"][:20]} for i in left[:20]],
+                        "note": "Outside the accepted risk: each goes back to the scope gate and is decided on its own.",
+                    }
+                return _dump(answer)
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
@@ -5873,4 +5886,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             source=_SOURCE,
         ),
     ]
+    # The accepted risks are the precedents of a case's decision (#6744): their reads and the update come with it.
+    risk_defs, risk_exec = build_accepted_risk_tools(user_id=user_id, agent_id=agent_id)
+    for name in LOOP_TOOL_NAMES:
+        executor.register(name, risk_exec.handler(name))  # type: ignore[arg-type]
+    definitions += [dataclasses.replace(d, source=_SOURCE) for d in risk_defs if d.name in LOOP_TOOL_NAMES]
     return definitions, executor

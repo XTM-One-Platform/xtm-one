@@ -53,9 +53,19 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+register_signal_sources(
+    "okta",
+    SignalSource(
+        "credential_leak", "sync", "The Okta risk read finds an identity Okta rates at risk", default_on=False
+    ),
+    order=115,
+)
 
 _PROVIDER = "Okta"
 _SOURCE = "integration:okta"

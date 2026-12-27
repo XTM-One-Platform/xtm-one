@@ -25,6 +25,10 @@ exist and the last check passed (#2434): an enabled platform signal source
 enabled assignment holding a provisioned trigger on that integration. A
 connected integration alone never reads connected.
 
+Each provider declares the paths it feeds in its own package
+(``app.integrations.signal_sources``, #6760): this module builds the table and names
+no source beyond XTM One's own platforms.
+
 A path with no source at all is recorded by agents and the API only: it never
 reads connected. No model call; read-only.
 
@@ -46,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -53,10 +58,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.signal_sources import ProviderSignals, signal_sources
+
 logger = logging.getLogger(__name__)
 
-#: The providers a scheduled pass reads, by the profile field that switches it on.
-ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
+#: The providers the evidence health pass reads (:func:`attack_surface_providers`: the other pass).
 EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 
 #: ``webhook``: a generic signed webhook source an administrator creates on one path
@@ -126,6 +132,7 @@ class Source:
 
     ``name`` tells apart two sources of one provider and kind on one path (#2436);
     ``default_on`` false: the source records nothing until an administrator includes it.
+    ``measures``: what it reads is a scan of a weakness (#5173), as its provider declares.
     """
 
     provider: str
@@ -133,6 +140,7 @@ class Source:
     event: str
     name: str = ""
     default_on: bool = True
+    measures: bool = False
 
     @property
     def key(self) -> str:
@@ -162,243 +170,171 @@ PATH_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "credential_leak": ("application_security",),
 }
 
-_ATTACK_SURFACE = tuple((p, "pass") for p in ATTACK_SURFACE_PROVIDERS)
 #: The inventory evaluation of path 6 (#2642): XTM One's own records, on wherever XTM One runs.
 INVENTORY_PASS: tuple[str, str] = ("xtm_one", "pass")
 
-#: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
-#: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
-PATH_SOURCES: dict[str, tuple[Source, ...]] = {
+#: What XTM One and its own platforms feed, per path, each with its place among the providers'
+#: (``ProviderSignals.order``). Every other provider declares its sources in its own package.
+_OWN_SOURCES: dict[str, tuple[tuple[int, Source], ...]] = {
     "new_vulnerability": (
-        Source("opencti", "listener", "A vulnerability is created or updated, or linked to one of your assets"),
-        Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs"),
-        Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
-        Source("github", "listener", "A security advisory is published on one of your repositories"),
-        # #3927: on by default, it mirrors the OpenCTI cases reader (a vulnerability on your inventory
-        # software) with the version Defender measured, and records only after a Defender asset sync.
-        Source("defender", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
-        # #3927 slice 2: on by default for the same reason (a vulnerability on an asset the scanner
-        # measured, installed and fixed versions from its own output); a daily sync, nothing to set up.
-        Source("tenable", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"),
-        # #3976 slice 4b: the daily cryptographic inventory read of Cloudflare (ctem_crypto_sync),
-        # on once the provider is connected like the other syncs; its switch takes an integration off.
-        Source(
-            "cloudflare", "sync", "The Cloudflare crypto sync reads the TLS settings and certificates of your zones"
-        ),
-        # #3927 slice 2b: Qualys and Rapid7 InsightVM on the same shared finding model and for the same reason.
-        Source("qualys", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"),
-        Source("rapid7", "sync", "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets"),
-        # #3927 slice 4: the EDRs on the same model and for the same reason as defender:sync (a vulnerability
-        # on a device its sensor measured, the installed version read from the sensor). The CrowdStrike
-        # cryptographic inventory read (#3976) already follows crowdstrike:sync, so on keeps it running.
-        Source("crowdstrike", "sync", "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices"),
-        Source("sentinelone", "sync", "The SentinelOne sync reads an application vulnerability on one of your devices"),
-        # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
-        # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
-        # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
-        Source(
-            "wiz",
-            "listener",
-            "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
-            name="vulnerability",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "prisma_cloud",
-            "sync",
-            "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource",
-            default_on=False,
-        ),
+        (0, Source("opencti", "listener", "A vulnerability is created or updated, or linked to one of your assets")),
+        (0, Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs")),
+        (0, Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software")),
     ),
     "relevant_threat": (
-        Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated"),
-        Source("opencti", "pir_playbook", "The PIR playbook flags a threat in one of your PIRs"),
-        Source(
-            "opencti",
-            "listener",
-            "An indicator is sighted in your data",
-            name="indicator_sighting",
-            default_on=False,
-        ),
-    ),
-    "code_flaw": (
-        Source("aikido", "listener", "A new issue, an SLA breach, a failed CI gate or an image scan with issues"),
-        Source("github", "listener", "A Dependabot alert is opened or reopened on one of your repositories"),
-        Source(
-            "github",
-            "listener",
-            "A code scanning alert is opened or reopened on one of your repositories",
-            name="code_scanning",
-            default_on=False,
-        ),
-        Source(
-            "wiz",
-            "listener",
-            "A Wiz automation rule reports a cloud configuration finding",
-            name="configuration",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "snyk",
-            "sync",
-            "The Snyk issues read finds an open dependency vulnerability or code issue",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "prisma_cloud",
-            "sync",
-            "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource",
-            default_on=False,
+        (0, Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated")),
+        (0, Source("opencti", "pir_playbook", "The PIR playbook flags a threat in one of your PIRs")),
+        (
+            0,
+            Source(
+                "opencti",
+                "listener",
+                "An indicator is sighted in your data",
+                name="indicator_sighting",
+                default_on=False,
+            ),
         ),
     ),
     "proven_exploitable": (
-        Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
-        Source("openaev", "cases_reader", "The cases recompute reads a CVE finding on one of your assets"),
+        (0, Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset")),
+        (0, Source("openaev", "cases_reader", "The cases recompute reads a CVE finding on one of your assets")),
     ),
     "new_exposure": (
-        Source("openaev", "listener", "A reachability assertion failed: a target that should not answer answers"),
-        Source(
-            "openaev",
-            "listener",
-            "A finding is created on one of your assets",
-            name="finding_created",
-            default_on=False,
-        ),
-        Source(
-            "wiz",
-            "listener",
-            "A Wiz automation rule reports a cloud resource exposed to the internet",
-            name="exposure",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "prisma_cloud",
-            "sync",
-            "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource",
-            default_on=False,
-        ),
-        *(
-            Source(p, k, "The attack-surface pass sees a declared asset answer on a new port")
-            for p, k in _ATTACK_SURFACE
+        (0, Source("openaev", "listener", "A reachability assertion failed: a target that should not answer answers")),
+        (
+            0,
+            Source(
+                "openaev",
+                "listener",
+                "A finding is created on one of your assets",
+                name="finding_created",
+                default_on=False,
+            ),
         ),
     ),
     "stale_asset": (
-        Source("openaev", "listener", "An asset turned stale in OpenAEV"),
-        *(
-            Source(p, k, "The attack-surface pass sees a name resolve to nothing or a host unseen")
-            for p, k in _ATTACK_SURFACE
-        ),
+        (0, Source("openaev", "listener", "An asset turned stale in OpenAEV")),
         # #2642: the inventory as it stands, daily and at the resync of a purge (ctem_inventory_staleness).
-        Source(
-            "xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
+        (
+            155,
+            Source(
+                *INVENTORY_PASS, "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
+            ),
         ),
     ),
     "surface_drift": (
-        *(Source(p, k, "The attack-surface pass sees an undeclared host or a new port") for p, k in _ATTACK_SURFACE),
-        Source(
-            "openaev",
-            "listener",
-            "An OpenAEV scan finds a new asset",
-            name="asset_created",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "runzero",
-            "sync",
-            "The runZero asset sync finds an asset that no other inventory source knows",
-            default_on=False,
+        (
+            155,
+            Source(
+                "openaev",
+                "listener",
+                "An OpenAEV scan finds a new asset",
+                name="asset_created",
+                default_on=False,
+            ),
         ),
     ),
-    "mitigation_regression": (Source("openaev", "listener", "A scenario's score degraded"),),
+    "mitigation_regression": ((0, Source("openaev", "listener", "A scenario's score degraded")),),
     "control_decay": tuple(
-        Source(p, "pass", "The evidence health pass finds evidence past its re-test delay")
+        (0, Source(p, "pass", "The evidence health pass finds evidence past its re-test delay"))
         for p in EVIDENCE_HEALTH_PROVIDERS
     ),
     "credential_leak": (
-        Source("aikido", "listener", "A leaked secret issue"),
-        Source("opencti", "listener", "An account or an email address of your domains is written by a leak source"),
-        Source(
-            "github",
-            "listener",
-            "A secret scanning alert is opened or reopened on one of your repositories",
-            name="secret_scanning",
-            default_on=False,
-        ),
-        Source(
-            "wiz",
-            "listener",
-            "A Wiz automation rule reports a secret on a cloud workload",
-            name="secret",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "okta",
-            "sync",
-            "The Okta risk read finds an identity Okta rates at risk",
-            default_on=False,
-        ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "prisma_cloud",
-            "sync",
-            "The Prisma Cloud Code Security read finds an open secret in one of your repositories",
-            default_on=False,
-        ),
-        # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "entra",
-            "sync",
-            "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
-            default_on=False,
+        (
+            15,
+            Source("opencti", "listener", "An account or an email address of your domains is written by a leak source"),
         ),
     ),
     "third_party_event": (
-        Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
-        # #3927 slice 5: new after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "securityscorecard",
-            "sync",
-            "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization",
-            default_on=False,
-        ),
+        (0, Source("opencti", "listener", "A report or incident names one of your tracked organizations")),
     ),
     "blind_spot": (
         *(
-            Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence")
+            (0, Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence"))
             for p in EVIDENCE_HEALTH_PROVIDERS
         ),
         # #3927 slice 4b: the daily inventory evaluation (ctem_sensor_coverage) finds a device no EDR sensor
         # reports. New after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "xtm_one",
-            "pass",
-            "The inventory evaluation finds a device that no EDR sensor reports",
-            default_on=False,
+        (
+            0,
+            Source(
+                *INVENTORY_PASS, "The inventory evaluation finds a device that no EDR sensor reports", default_on=False
+            ),
         ),
     ),
 }
+
+
+def _declared() -> Mapping[str, ProviderSignals]:
+    """What each provider declares (``app.integrations.signal_sources``, #6760)."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return signal_sources()
+
+
+class _DeclaredView[V](Mapping[str, V]):
+    """A read-only table built from the providers' declarations at its first read, and again when one changes.
+
+    Read lazily because a provider package may import a service that imports this module.
+    """
+
+    def __init__(self, build: Callable[[Mapping[str, ProviderSignals]], dict[str, V]]) -> None:
+        self._build = build
+        self._built: tuple[Mapping[str, ProviderSignals], dict[str, V]] | None = None
+
+    def _table(self) -> dict[str, V]:
+        declared = _declared()
+        built = self._built
+        if built is None or built[0] is not declared:
+            self._built = built = (declared, self._build(declared))
+        return built[1]
+
+    def __getitem__(self, key: str) -> V:
+        return self._table()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._table())
+
+    def __len__(self) -> int:
+        return len(self._table())
+
+
+def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Source, ...]]:
+    """The sources of each path, by declared order then provider key; a provider keeps the order of its own (pure)."""
+    rows = {path: list(_OWN_SOURCES.get(path, ())) for path in PATH_DESCRIPTIONS}
+    for provider, signals in declared.items():
+        for s in signals.sources:
+            if s.path not in rows:
+                # Never a KeyError: ``Mapping.get`` would swallow it and every path would read empty.
+                raise ValueError(f"{provider} declares a signal source on an unknown trigger path: {s.path}")
+            source = Source(provider, s.kind, s.event, name=s.name, default_on=s.default_on, measures=s.measures)
+            rows[s.path].append((signals.order, source))
+    return {
+        path: tuple(source for _order, source in sorted(row, key=lambda r: (r[0], r[1].provider)))
+        for path, row in rows.items()
+    }
+
+
+#: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
+#: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
+PATH_SOURCES: Mapping[str, tuple[Source, ...]] = _DeclaredView(_path_table)
+
+
+def attack_surface_providers() -> tuple[str, ...]:
+    """The providers the attack-surface pass reads: those declaring a ``pass`` source."""
+    return tuple(p for p, signals in _declared().items() if any(s.kind == "pass" for s in signals.sources))
 
 
 #: #4815: the subject prefix of a coverage gap that names a source as an inventory feed that is missing.
 INVENTORY_SOURCE_SUBJECT = "inventory:source:"
 
 
-#: #5161: product short names an agent writes for a signal provider that hold none of its key's words.
-#: A vendor or product prefix or suffix around the key (``microsoft_defender_tvm``, ``tenable_io``) is
-#: matched by :func:`signal_provider_key` without an entry here.
-SIGNAL_PROVIDER_ALIASES: dict[str, str] = {
-    "mde": "defender",
-    "mdatp": "defender",
-    "falcon": "crowdstrike",
-    "insightvm": "rapid7",
-    "aad": "entra",
-}
+#: #5161: product short names an agent writes for a signal provider that hold none of its key's words, as
+#: each provider declares them. A vendor or product prefix or suffix around the key
+#: (``microsoft_defender_tvm``, ``tenable_io``) is matched by :func:`signal_provider_key` without an alias.
+SIGNAL_PROVIDER_ALIASES: Mapping[str, str] = _DeclaredView(
+    lambda declared: {alias: provider for provider, signals in declared.items() for alias in signals.aliases}
+)
 
 _PROVIDER_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
@@ -964,7 +900,8 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
 
     primary = await get_primary(db)
     if primary is not None:
-        platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
+        attack_surface = attack_surface_providers()
+        platform = await platform_connected_ids(db, attack_surface + EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
         profile = await org_context.settings_profile(db, version)
         bound.excluded = parse_excluded(profile)
@@ -981,7 +918,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             bound.excluded, bound.excluded_integrations = routed
         surface = profile.attack_surface
         ids = {i for i in [surface.integration, *surface.integrations] if i}
-        for provider in ATTACK_SURFACE_PROVIDERS:
+        for provider in attack_surface:
             if surface.enabled and ids & platform.get(provider, set()):
                 bound.add((provider, "pass"))
             elif platform.get(provider):
@@ -1034,8 +971,6 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
 
 #: #5173: the paths whose sources measure a weakness a control_decay case asks for (a scanner's findings).
 MEASURING_PATHS: tuple[str, ...] = ("code_flaw", "new_vulnerability")
-#: #5173: providers of those paths that are no scanner of the organization (threat intelligence, simulations).
-_NOT_SCANNERS = frozenset({"opencti", "openaev", "cloudflare"})
 
 
 def measuring_source_keys(connected: Any, excluded: dict[str, set[tuple[str, ...]]] | None = None) -> list[str]:
@@ -1043,14 +978,14 @@ def measuring_source_keys(connected: Any, excluded: dict[str, set[tuple[str, ...
 
     A source counts when its provider is *connected* (a listener or a sync needs nothing else) and it is
     not excluded from the path; a default-off source counts only once routed or included, which *excluded*
-    says (:func:`parse_excluded` lists every default-off source). Threat intelligence and simulation
-    providers are no scanner.
+    says (:func:`parse_excluded` lists every default-off source). A source that says it ``measures`` nothing
+    is no scanner: threat intelligence, simulations, and what a provider declares so.
     """
     excluded = excluded or {}
     keys: set[str] = set()
     for path in MEASURING_PATHS:
         for s in PATH_SOURCES.get(path, ()):
-            if s.provider in _NOT_SCANNERS or s.kind not in {"listener", "sync"} or s.provider not in connected:
+            if not s.measures or s.kind not in {"listener", "sync"} or s.provider not in connected:
                 continue
             if _key_tuple(s.key) in excluded.get(path, set()):
                 continue
