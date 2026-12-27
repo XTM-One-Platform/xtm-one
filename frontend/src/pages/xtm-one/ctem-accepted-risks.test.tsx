@@ -171,6 +171,20 @@ describe("the list", () => {
     await waitFor(() => expect(screen.getByTestId("at").textContent).toContain("ar_f_ends=none"));
     await waitFor(() => expect(listReads().some((path) => path.includes("ends=none"))).toBe(true));
   });
+
+  it.each([
+    [0, /^On .* the signals held are judged again\.$/],
+    [1, /^On .* 1 case reopens as New and the signals held are judged again\.$/],
+    [2, /^On .* 2 cases reopen as New and the signals held are judged again\.$/],
+  ])("promises a reopened case on a new end date only for the risks that have one: %i", async (cases, sentence) => {
+    listed = [RISK, { ...RISK, id: CASE, title: "Another risk" }];
+    post.mockResolvedValue({ changes: 2, refused: [], held: 0, judged_again: 0, more: false, reopens: 0, cases, widens: true });
+    open(ACCEPTED_RISKS_PATH);
+    await screen.findByText(RISK.title);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    fireEvent.click(await screen.findByTestId("ctem-accepted-risks-bulk-date"));
+    expect(await within(await screen.findByTestId("ctem-accepted-risk-dialog")).findByText(sentence)).toBeTruthy();
+  });
 });
 
 describe("one accepted risk", () => {
@@ -221,6 +235,33 @@ describe("one accepted risk", () => {
     open(`${ACCEPTED_RISKS_PATH}/${ID}`);
     fireEvent.click(await screen.findByTestId("ctem-accepted-risk-end"));
     expect(await within(await screen.findByTestId("ctem-accepted-risk-dialog")).findByText(sentence)).toBeTruthy();
+  });
+
+  it.each([
+    ["end", {}, "No case reopens. 3 signals held are judged again: other cases may open."],
+    ["end", { held: 1204, judged_again: 1204 }, "No case reopens. 1.2K signals held are judged again: other cases may open."],
+    ["covers", { judged_again: 1 }, "1 signal held is judged again: another case may open."],
+  ])("says what was done to the signals once it is saved: %s %o", async (kind, figures, sentence) => {
+    const done = { ...IMPACT, reopens_case_id: null, ...figures };
+    detail = { ...DETAIL, origin: "direct", case: null };
+    post.mockResolvedValue(done);
+    patch.mockResolvedValue({ ...detail, impact: done });
+    open(`${ACCEPTED_RISKS_PATH}/${ID}`);
+    if (kind === "end") {
+      fireEvent.click(await screen.findByTestId("ctem-accepted-risk-end"));
+    } else {
+      fireEvent.pointerDown((await screen.findAllByRole("button", { name: "More actions" }))[0], { button: 0, ctrlKey: false });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Change what it covers" }));
+    }
+    const dialog = within(await screen.findByTestId("ctem-accepted-risk-dialog"));
+    if (kind === "covers") {
+      fireEvent.click(dialog.getByRole("combobox", { name: "Devices, assets or groups to remove" }));
+      fireEvent.click(await screen.findByRole("option", { name: "srv-b" }));
+    }
+    fireEvent.change(dialog.getByLabelText(/Why this change/), { target: { value: "Patched" } });
+    await waitFor(() => expect((dialog.getByTestId("ctem-accepted-risk-confirm") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(dialog.getByTestId("ctem-accepted-risk-confirm"));
+    expect(await screen.findByText(sentence)).toBeTruthy();
   });
 
   it("tells the second of two people that nothing was saved", async () => {

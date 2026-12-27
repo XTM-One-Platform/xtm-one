@@ -164,7 +164,10 @@ export interface BulkRiskImpact {
   held: number;
   judged_again: number;
   more: boolean;
+  /** The cases that reopen as New at once: none on a change of date. */
   reopens: number;
+  /** The cases still accepted: they reopen when the risks end. */
+  cases: number;
   widens: boolean;
 }
 

@@ -308,9 +308,10 @@ async def impact_of_new(
 async def impact_together(
     db: AsyncSession, rows: Sequence[CtemAcceptedRisk], change: Change, *, now: datetime
 ) -> tuple[Impact, int]:
-    """What *change*, an end or a date, does to *rows* at once, and how many cases reopen; writes nothing.
+    """What *change*, an end or a date, does to *rows* at once, and how many of their cases are still accepted.
 
-    A signal two of them hold is judged again when both end, and counts once.
+    Writes nothing. Those cases reopen when the entries end: now, or on the date given. A signal two of them hold is
+    judged again when both end, and counts once.
     """
     if not rows:
         return Impact(), 0
@@ -318,9 +319,9 @@ async def impact_together(
     every = await ledger.entries_in_force(db, rows[0].organization_id, rows[0].vertical, now=now)
     others = [entry for entry in every if entry.id not in ids]
     held, again, more = await _held_by(db, rows, others=others, left=others if change.end else None, now=now)
-    reopened = sum([await live_case(db, row) is not None for row in rows]) if change.end else 0
+    cases = sum([await live_case(db, row) is not None for row in rows])
     wider = any(widens(row, change) for row in rows)
-    return Impact(held=held, judged_again=again, more=more, widens=wider), reopened
+    return Impact(held=held, judged_again=again, more=more, widens=wider), cases
 
 
 async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: Change, *, now: datetime) -> Impact:

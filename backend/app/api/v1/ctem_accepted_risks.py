@@ -149,8 +149,10 @@ class BulkImpactResponse(BaseModel):
     held: int
     judged_again: int
     more: bool
-    #: How many cases reopen as New.
+    #: How many cases reopen as New at once: none on a change of date.
     reopens: int
+    #: How many of their cases are still accepted: they reopen when the entries end.
+    cases: int
     widens: bool
 
 
@@ -361,14 +363,15 @@ async def read_bulk_impact(
             refused.append(BulkRefusal(id=str(risk_id), title=entry.title, reason=reason))
         else:
             kept.append(entry)
-    read, reopens = await edits.impact_together(db, kept, change, now=datetime.now(UTC))
+    read, cases = await edits.impact_together(db, kept, change, now=datetime.now(UTC))
     return BulkImpactResponse(
         changes=len(kept),
         refused=refused,
         held=read.held,
         judged_again=read.judged_again,
         more=read.more,
-        reopens=reopens,
+        reopens=cases if change.end else 0,
+        cases=cases,
         widens=read.widens,
     )
 

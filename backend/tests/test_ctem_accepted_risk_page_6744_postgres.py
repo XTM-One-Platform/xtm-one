@@ -151,7 +151,10 @@ async def test_several_risks_change_at_once_and_each_refusal_is_said(world: Any,
     end: dict[str, Any] = {"ids": ids, "end": True}
 
     said = await page.call(api.read_bulk_impact, api.BulkChange(**end), who="decide")
-    assert (said.changes, said.judged_again, said.reopens) == (1, 1, 1)
+    assert (said.changes, said.judged_again, said.reopens, said.cases) == (1, 1, 1, 1)
+    # A change of date reopens nothing now, and says that a case will: only the entry of a case has one.
+    dated = await page.call(api.read_bulk_impact, api.BulkChange(ids=[other, entry.id], no_end_date=True))
+    assert (dated.changes, dated.reopens, dated.cases) == (2, 0, 1)
     assert [r.id for r in said.refused] == [str(unknown), str(other)]
 
     # A refusal rolls back its own entry only: the next one is still saved.
@@ -168,7 +171,7 @@ async def test_one_date_for_several_risks(world: Any, page: _Page) -> None:
     until = NOW + timedelta(days=200)
     later = api.BulkChange(ids=ids, expires_at=until)
     said = await page.call(api.read_bulk_impact, later)
-    assert (said.changes, said.judged_again, said.reopens, said.widens) == (2, 0, 0, True)
+    assert (said.changes, said.judged_again, said.reopens, said.cases, said.widens) == (2, 0, 0, 0, True)
     await page.call(api.change_accepted_risks, api.BulkChangeRequest(**later.model_dump(), why="reviewed"))
     assert {row.expires_at for row in await _entries(world)} == {until}
 

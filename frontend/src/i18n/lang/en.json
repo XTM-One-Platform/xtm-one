@@ -25486,7 +25486,7 @@
   "Risk accepted": "Risk accepted",
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.",
   "It never ends by itself: a person ends it.": "It never ends by itself: a person ends it.",
-  "On {date} their cases reopen as New and the signals held are judged again.": "On {date} their cases reopen as New and the signals held are judged again.",
+  "{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}": "{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}",
   "It applies to what arrives from now on.": "It applies to what arrives from now on.",

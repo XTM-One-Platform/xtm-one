@@ -62,17 +62,19 @@ function refusalText(error: Error, t_i18n: Formatter["t_i18n"]): string {
     : error.message;
 }
 
-/** What happens on the end date chosen: to one case, to the cases of several risks, or to signals alone. */
-function endDateLine(end: EndChoice, of: "case" | "cases" | "signals", { t_i18n, intl }: Formatter): string {
+/** What happens on the end date chosen: to the case of one risk, to the `of` cases of several, or to signals alone. */
+function endDateLine(end: EndChoice, of: "case" | "signals" | number, { t_i18n, intl }: Formatter): string {
   if (end.none) return t_i18n("It never ends by itself: a person ends it.");
   const date = formatEndDay(intl, acceptanceEndOfDay(end.day));
   if (of === "case") return t_i18n("On {date} the case reopens as New and the signals held are judged again.", { date });
-  if (of === "cases") return t_i18n("On {date} their cases reopen as New and the signals held are judged again.", { date });
+  if (typeof of === "number" && of > 0)
+    return t_i18n("{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}", { count: of, date });
   return t_i18n("On {date} the signals held are judged again.", { date });
 }
 
 /** A sentence of the effect; `exact` is it with its whole figure, when the one drawn is compacted. */
 type ImpactLine = string | { text: string; exact: string };
+const lineText = (line: ImpactLine) => (typeof line === "string" ? line : line.text);
 
 /** The signals held that go back to the gate: a minimum when not all were compared, never a zero that was not read. */
 function judgedLine(read: Pick<AcceptedRiskImpact, "held" | "judged_again" | "more">, { t_i18n, intl }: Formatter): ImpactLine {
@@ -134,10 +136,10 @@ function Impact({ query, lines }: { query: { isLoading: boolean; error: Error | 
       <p className="content-caption text-default-secondary">{t_i18n("What this does")}</p>
       {lines ? (
         lines.map((line) => {
-          const { text, exact } = typeof line === "string" ? { text: line, exact: line } : line;
+          const text = lineText(line);
           return (
             <p key={text} className="content-base">
-              <ExactSentence text={text} exact={exact} />
+              <ExactSentence text={text} exact={typeof line === "string" ? line : line.exact} />
             </p>
           );
         })
@@ -313,7 +315,7 @@ function RiskChangeDialog({ risk, kind, onClose }: { risk: AcceptedRiskDetail; k
         onSuccess: ({ impact: done }) => {
           toast({
             title: kind === "end" ? t_i18n("Accepted risk ended") : t_i18n("Accepted risk changed"),
-            description: impactLines(kind, done, end, onCase, formatter).join(" "),
+            description: impactLines(kind, done, end, onCase, formatter).map(lineText).join(" "),
             variant: "success",
           });
           onClose();
@@ -519,7 +521,7 @@ function BulkDialog({ kind, ids, onClose, onDone }: { kind: "end" | "date"; ids:
           t_i18n("{count, plural, =0 {No case reopens.} one {# case reopens as New.} other {# cases reopen as New.}}", { count: read.reopens }),
           judgedLine(read, formatter),
         ]
-      : [t_i18n("Nothing reopens now."), endDateLine(end, "cases", formatter)]),
+      : [t_i18n("Nothing reopens now."), endDateLine(end, read.cases, formatter)]),
     ...read.refused.map((r) => t_i18n("Not changed: {title}. {reason}", { title: r.title || t_i18n("Accepted risk"), reason: r.reason })),
   ];
 
