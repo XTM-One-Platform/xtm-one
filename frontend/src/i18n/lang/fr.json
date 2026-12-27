@@ -6626,6 +6626,7 @@
   "via {name}": "via {name}",
   "vs last month": "vs mois dernier",
   "vs prev": "vs préc.",
+  "Was {value} {label}": "Avant : {value} ({label})",
   "vs previous period": "vs période précédente",
   "vs start of period": "vs début de période",
   "v{from} vs v{to}": "v{from} vs v{to}",
