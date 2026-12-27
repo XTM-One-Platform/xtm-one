@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -692,7 +693,7 @@ def test_a_self_recipient_without_the_chat_tool_ends_naming_the_alternative(agen
     "status, permanent",
     [(400, True), (404, True), (422, True), (401, False), (403, False), (429, False), (500, False), (503, False)],
 )
-def test_a_refusal_no_retry_fixes_is_permanent(agent_send, status, permanent):
+def test_a_refusal_no_retry_fixes_is_permanent(agent_send: Any, status: int, permanent: bool) -> None:
     """Through the tool executor, as a failed request answers; the words never decide."""
     import asyncio
 
@@ -711,7 +712,7 @@ def test_a_refusal_no_retry_fixes_is_permanent(agent_send, status, permanent):
     assert isinstance(raised.value, notify_mod.PermanentNotifyError) is permanent
 
 
-def test_an_id_the_tool_refuses_before_any_call_is_permanent():
+def test_an_id_the_tool_refuses_before_any_call_is_permanent() -> None:
     from app.integrations.providers.microsoft import _teams
 
     for refusal in (
@@ -720,7 +721,7 @@ def test_an_id_the_tool_refuses_before_any_call_is_permanent():
         _teams._validate_teams_channel_ids("0f1e2d3c-0000-4000-8000-000000000001", "", "t"),
         _teams._validate_teams_message_id("", "t"),
     ):
-        assert notify_mod.is_permanent_refusal(refusal), refusal
+        assert refusal and notify_mod.is_permanent_refusal(refusal), refusal
     assert not notify_mod.is_permanent_refusal("Error: chat_id is missing or invalid ('x').")
     assert not notify_mod.is_permanent_refusal("")
 
