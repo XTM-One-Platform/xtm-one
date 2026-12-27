@@ -25601,5 +25601,10 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "Le contexte de l'organisation ne contient pas : {fields}. La source n'est pas provisionnée sans cela.",
   "Fill the missing fields of the organization context.": "Renseignez les champs manquants du contexte de l'organisation.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Les mêmes métriques lues au regard du contexte de votre organisation : actifs primaires, logiciels, secteur, régions et PIR. Plus il est complet, plus le score tient.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "vs prev. 6 months": "vs 6 mois précédents",
+  "vs prev. month": "vs mois précédent",
+  "vs prev. quarter": "vs trimestre précédent",
+  "vs prev. week": "vs semaine précédente",
+  "vs prev. year": "vs année précédente"
 }
