@@ -25603,7 +25603,7 @@
   "{sentence}.": "{sentence}.",
   "Description outdated": "Descripción desactualizada",
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "El caso ha cambiado, pero el sistema de tickets rechazó la nueva descripción. La próxima sincronización lo intentará de nuevo.",
-  "The case changed. The ticket's description is updated at a next sync.": "El caso ha cambiado. La descripción del ticket se actualizará en una próxima sincronización.",
+  "The case changed. The ticket's description will be updated at an upcoming sync.": "El caso ha cambiado. La descripción del ticket se actualizará en una próxima sincronización.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "El caso ya no incluye ningún activo afectado. Los activos del ticket se dejaron como estaban: revíselos en el sistema de tickets.",
   "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La descripción del ticket ya no coincide con el caso. Contiene texto que XTM One no reemplaza: revísela y corríjala en el sistema de tickets."
 }
