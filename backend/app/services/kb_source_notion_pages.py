@@ -56,8 +56,9 @@ def is_recheck_run(config: dict[str, Any]) -> bool:
 
     Shared trigger predicate between :func:`pages_to_skip` (decides whether
     to bypass the skip list) and the scheduler (tells
-    :func:`track_missing_pages` that quarantined pages were probed so recovered ones can be unquarantined).  Both read the same persisted counter value, so the
-    decision is deterministic within one run.
+    :func:`track_missing_pages` that quarantined pages were probed so
+    recovered ones can be unquarantined).  Both read the same persisted
+    counter value, so the decision is deterministic within one run.
     """
     _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
     has_skips = isinstance(_skip_raw, list) and any(isinstance(p, str) for p in _skip_raw)
@@ -241,8 +242,8 @@ def pages_to_skip(config: dict[str, Any], *, source_id: str | None) -> frozenset
 
     A corrupted value (not a list, items that are not text) never crashes a
     sync, nor skips a page by mistake. Every Nth run reads the skipped pages
-    again: :func:`track_missing_pages` then removes the ones that came back, and the others
-    stay quarantined.
+    again: :func:`track_missing_pages` then removes the ones that came back,
+    and the others stay quarantined.
     """
     raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
     skipped = frozenset(p for p in raw if isinstance(p, str)) if isinstance(raw, list) else frozenset()
