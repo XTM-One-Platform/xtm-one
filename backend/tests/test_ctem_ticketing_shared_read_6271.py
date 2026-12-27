@@ -26,6 +26,15 @@ class FailingAdapter(Adapter):
         raise tk.TicketingError("Jira answered 503", fix="check the Jira site", fix_code="check_integration")
 
 
+@pytest.fixture(autouse=True)
+def _no_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _none(*_a: object, **_k: object) -> list[str]:
+        return []
+
+    for name in ("approved_steps", "unapproved_steps"):
+        monkeypatch.setattr(tk, name, _none)
+
+
 def _pair(adapter: Adapter) -> tuple[CtemCase, CtemCase, Session]:
     a = _case("Patch .NET Framework on the web farm", 0)
     b = _case("Close the exposure of admin.example.com", 1)

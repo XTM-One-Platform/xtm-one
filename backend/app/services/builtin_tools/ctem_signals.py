@@ -44,6 +44,11 @@ CTEM_SIGNAL_TOOL_NAMES: tuple[str, ...] = (
 #: Rows one ``record_ctem_signals`` call takes; a sweep pages above it.
 MAX_BULK_SIGNALS = 100
 _SOURCE = "builtin:ctem_signals"
+#: #6880: what a list that ran past the statement timeout answers, apart from a read error: the agent can narrow it.
+LIST_TIMED_OUT = (
+    "Error: the signals list timed out; narrow it with state, trigger_path, source_provider or since, or retry. "
+    "Say so; do not guess the signals."
+)
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
     "Facts and a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
@@ -690,8 +695,12 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 )
         except signals.SignalError as exc:
             return f"Refused: {exc}."
-        except Exception:
+        except Exception as exc:
+            from app.core.utils import is_statement_timeout
+
             logger.warning("CTEM signal list failed", exc_info=True)
+            if is_statement_timeout(exc):
+                return LIST_TIMED_OUT
             return "Error: the signals could not be read right now. Say so; do not guess them."
 
     async def _source_activity(db: Any) -> dict[str, Any]:

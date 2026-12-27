@@ -221,7 +221,7 @@ async def test_the_comment_names_no_csv_the_ticket_does_not_have() -> None:
     case, tracker = _case(), Tracker()
     await _relink(case, tracker)
     lines, csv_text = tt.assets_block([tt.AssetFacts(f"host-{n:02}") for n in range(60)], base_url=BASE)
-    assert csv_text and any("attached CSV" in line for line in lines)
+    assert csv_text and not any("CSV" in line for line in lines)
     db = cast(AsyncSession, Session(case))
     await tk.deliver_steps(db, case, tracker, SYNC, STEPS, base_url=BASE, now=NOW, asset_lines=lines)
     assert "CSV" not in tracker.comments[0] and "more assets, listed on the case (60 in all)." in tracker.comments[0]
