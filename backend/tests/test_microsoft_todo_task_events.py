@@ -20,7 +20,7 @@ import pytest
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.tasks import appended_body, task_line
-from app.services import agent_posts, graph_event_polls
+from app.services import agent_posts, graph_event_polls, microsoft_posts
 from app.services.graph_event_subscriptions import parse_todo_resource, subscription_plan
 from app.services.integration_event_filters import FILTER_SIGNALS_KEY, event_filter_reason
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -100,6 +100,7 @@ def redis(monkeypatch):
         return server
 
     monkeypatch.setattr(agent_posts, "redis_client", _client)
+    monkeypatch.setattr(microsoft_posts, "redis_client", _client)
     return server
 
 
@@ -164,7 +165,7 @@ async def test_update_task_sets_status_and_appends_a_note(monkeypatch, redis):
     content = patch["json"]["body"]["content"]
     assert content.startswith("Old notes\n[") and content.endswith("] Missing: the IBAN")
     # The write is recorded (outside a run: the platform wrote it).
-    assert await agent_posts.todo_writer(redis, "T1", "M1") == agent_posts.TODO_WRITER_PLATFORM
+    assert await microsoft_posts.todo_writer(redis, "T1", "M1") == microsoft_posts.TODO_WRITER_PLATFORM
 
 
 @pytest.mark.asyncio
@@ -199,14 +200,14 @@ async def test_list_tasks_by_status(monkeypatch, redis):
 async def test_a_run_write_is_its_own_only(redis):
     token = agent_posts.set_posting_assignment("wf-a")
     try:
-        await agent_posts.record_todo_write({"id": "T1", "lastModifiedDateTime": "M1"})
+        await microsoft_posts.record_todo_write({"id": "T1", "lastModifiedDateTime": "M1"})
     finally:
         agent_posts.reset_posting_assignment(token)
-    assert await agent_posts.is_own_todo_write(redis, "T1", "M1", "wf-a")
-    assert not await agent_posts.is_own_todo_write(redis, "T1", "M1", "wf-b")
-    assert await agent_posts.is_own_todo_write(redis, "T1", "M1", "wf-b", exclude_self=True)
+    assert await microsoft_posts.is_own_todo_write(redis, "T1", "M1", "wf-a")
+    assert not await microsoft_posts.is_own_todo_write(redis, "T1", "M1", "wf-b")
+    assert await microsoft_posts.is_own_todo_write(redis, "T1", "M1", "wf-b", exclude_self=True)
     # A person's later edit is nobody's write.
-    assert not await agent_posts.is_own_todo_write(redis, "T1", "M2", "wf-a", exclude_self=True)
+    assert not await microsoft_posts.is_own_todo_write(redis, "T1", "M2", "wf-a", exclude_self=True)
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +322,7 @@ async def test_poll_seeds_from_now_then_tells_created_updated_completed(redis):
 async def test_poll_skips_the_platform_own_writes_with_exclude_self(redis):
     lists = [{"id": "L1", "displayName": "Tasks", "wellknownListName": "defaultList"}]
     await redis.set("event_cursor:wf-todo", "2026-11-07T06:00:00Z")
-    await agent_posts.record_todo_write({"id": "T9", "lastModifiedDateTime": "2026-11-07T06:30:00Z"})
+    await microsoft_posts.record_todo_write({"id": "T9", "lastModifiedDateTime": "2026-11-07T06:30:00Z"})
     task = {
         "id": "T9",
         "title": "Created by the agent",
