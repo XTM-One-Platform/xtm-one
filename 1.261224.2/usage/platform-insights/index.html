@@ -4295,6 +4295,7 @@
 <li><strong>Departments never overlap; groups do.</strong> A person counts for one department, so department rows add up to the platform total. Groups are current membership: a trace counts for the groups its user belongs to today, and a person in several groups counts in each of them, so group totals can add up to more than the platform total. Ask for org units only to leave access and distribution lists out.</li>
 <li><strong>Unattributed and ungrouped usage.</strong> Usage nobody is behind - the platform's own calls, or a run whose agent was deleted since - and people in no group are reported apart, never dropped.</li>
 <li><strong>Missing prices.</strong> Usage of a model with no price has no cost, and every cost total leaves it out. The result names those models; set their price in Settings &gt; Observability &gt; Model pricing.</li>
+<li><strong>Interrupted runs.</strong> A run cut before any of its model calls reported a usage has no known cost either, and the warning counts it. See <a href="../../deployment/monitoring/#the-cost-of-an-interrupted-run">The cost of an interrupted run</a>.</li>
 <li><strong>Stale aggregation.</strong> When the daily analytics aggregation has not run for more than 48 hours, older days may still move once it catches up.</li>
 <li><strong>Coverage start.</strong> A window that reaches further back than the oldest data the platform still holds is flagged: the missing days are missing data, not zero activity. The daily aggregates outlive the trace retention, so a monthly series reaches further back than the traces.</li>
 <li><strong>Hidden costs.</strong> When cost data is hidden on the platform, every cost is reported as unavailable, never as zero, and no chart is drawn of it.</li>
@@ -4363,7 +4364,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 01:24:53 UTC"><span class="timeago" datetime="2026-12-26T01:24:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 01:24:53 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 17:22:52 UTC"><span class="timeago" datetime="2026-12-27T17:22:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 17:22:52 UTC">2026-12-27</span>
   </span>
 
     

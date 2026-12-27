@@ -1011,6 +1011,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#the-cost-of-an-interrupted-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cost of an interrupted run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#group-managers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4306,6 +4317,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#the-cost-of-an-interrupted-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cost of an interrupted run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#group-managers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4956,6 +4978,14 @@
 <p>The mapping is also available from the API (administrators): <code>GET</code> and <code>PUT /api/v1/insights/departments</code>, <code>GET /api/v1/insights/departments/preview</code>, <code>POST /api/v1/insights/departments/directory</code> (<code>{"entries": [{"email", "department"}]}</code>) and <code>POST /api/v1/insights/departments/history</code>. <code>GET /api/v1/insights/analytics/export</code> returns the CSV of an analytics read - the analytics tool's arguments as query parameters - for a spreadsheet or a warehouse load.</p>
 <h3 id="models-without-a-price">Models without a price</h3>
 <p>A trace of a model with no price is stored without a cost, and every cost total leaves it out. Once a day, the administrators are told in the notification bell of the models the last 7 days of traces ran on without a price, once per model. Add the price in <code>Settings → Observability → Model pricing</code> with the date it applies from, then reprice with <code>Only from the price's effective date</code> to fill the cost of the traces since that date.</p>
+<h3 id="the-cost-of-an-interrupted-run">The cost of an interrupted run</h3>
+<p>A turn or a run that ends on an error, a cancel or a server restart costs what its model calls used before the end. Its trace adds them up, each call at the price of the model that served it, sub-agents with a trace of their own left to theirs.</p>
+<ul>
+<li><strong>A call was cut before it reported its usage.</strong> The provider may still bill it, so the cost shown is a lower bound. The trace's metadata says so: <code>cost_basis</code> holds <code>lower_bound: true</code>, the number of model calls and how many of them reported no usage.</li>
+<li><strong>No call reported a usage.</strong> The cost is unknown: the trace has none, the cost totals leave it out and the figures count it among the traces with no known cost.</li>
+<li><strong>No model call was made.</strong> The cost is 0.</li>
+</ul>
+<p>Earlier versions stored these traces at 0. After the upgrade, the platform corrects the ones it still holds once, in the background, from the cost recorded with each model call, and rebuilds the daily totals of their days: the cost of past days rises. Nothing is priced again, and a trace whose model calls are no longer stored stays at 0. Quotas do not change.</p>
 <h3 id="group-managers">Group managers</h3>
 <p>An administrator can make a user the <strong>manager</strong> of a group, so they follow how the group's members use AI without becoming an administrator. Open <code>Administration &gt; Users and groups &gt; Groups</code>, the group, then its <code>Managers</code> tab, and pick the people in <code>Add a manager</code>. A manager does not have to be a member of the group, and a group can have several managers. Adding and removing a manager is recorded in the audit log (<code>bind</code> and <code>unbind</code> on the group, with the role <code>manager</code>).</p>
 <p>A manager gets <code>Model usage</code> under <code>Administration</code> in the navigation, scoped to their team - the <strong>current</strong> members of the groups they manage, administrators excepted:</p>
@@ -5100,7 +5130,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 12:19:44 UTC"><span class="timeago" datetime="2026-12-26T12:19:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 12:19:44 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 17:22:52 UTC"><span class="timeago" datetime="2026-12-27T17:22:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 17:22:52 UTC">2026-12-27</span>
   </span>
 
     
