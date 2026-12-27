@@ -241,6 +241,7 @@ export const STATE_REASON = {
   undatedBelowAnon: "A retest read {version} on {date}, below the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
   undatedFixed: "{source} read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
   undatedFixedAnon: "A retest read {version} on {date}, at or above the fix. The inventory reads {running}, and no date says which is newer: not proven fixed",
+  undatedCleared: "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed",
   belowFix: "Runs a version below the fix",
   oldReading: "Last read below the fix on {date}: the device needs a new reading",
   oldReadingSeen: "Last read below the fix on {date}. {seenBy} saw the device on {seen}: it needs a new reading",
@@ -344,8 +345,8 @@ export function stateReason(
       if (otherOpen) return { key: STATE_REASON.otherOpenAnon };
       if (retest?.status === "below_fixed")
         return retestBy
-          ? { key: STATE_REASON.retestBelow, values: { source: retestBy, version: retest.version } }
-          : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version } };
+          ? { key: STATE_REASON.retestBelow, values: { source: retestBy, version: retest.version ?? "" } }
+          : { key: STATE_REASON.retestBelowAnon, values: { version: retest.version ?? "" } };
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyBelowFix, STATE_REASON.copyBelowFixIn);
       if (open) return { key: STATE_REASON.sourceOpen, values: { source: source(open.provider) } };
       if (severalAssets(row)) return { key: STATE_REASON.severalAssetsBelow, values: matches };
@@ -355,7 +356,10 @@ export function stateReason(
       const undated = row.validated;
       if (undated?.unsettled_by?.length) {
         const by = undated.provider ? source(undated.provider) : null;
-        const facts = { version: undated.version, date: undated.at ? date(undated.at) : "", running: list(undated.unsettled_by) };
+        const when = { date: undated.at ? date(undated.at) : "", running: list(undated.unsettled_by) };
+        // A check that proves the software was removed read no version (#6839).
+        if (!undated.version) return { key: STATE_REASON.undatedCleared, values: { source: by ?? "", ...when } };
+        const facts = { version: undated.version, ...when };
         const below = undated.status === "below_fixed";
         if (by) return { key: below ? STATE_REASON.undatedBelow : STATE_REASON.undatedFixed, values: { source: by, ...facts } };
         return { key: below ? STATE_REASON.undatedBelowAnon : STATE_REASON.undatedFixedAnon, values: facts };
@@ -385,8 +389,8 @@ export function stateReason(
     case "fixed":
       if (retest?.status === "fixed")
         return retestBy
-          ? { key: STATE_REASON.retestFixed, values: { source: retestBy, version: retest.version } }
-          : { key: STATE_REASON.retestFixedAnon, values: { version: retest.version } };
+          ? { key: STATE_REASON.retestFixed, values: { source: retestBy, version: retest.version ?? "" } }
+          : { key: STATE_REASON.retestFixedAnon, values: { version: retest.version ?? "" } };
       if (row.version_status === "fixed" || fixedAt?.settled_by === "version") return { key: STATE_REASON.atFix };
       // Our rule settled it from the device's current record: the source never reported it fixed (#6688).
       if (fixedAt) return { key: fixedAt.settled_by ? STATE_REASON.currentClean : STATE_REASON.sourceFixed, values: { source: source(fixedAt.provider) } };

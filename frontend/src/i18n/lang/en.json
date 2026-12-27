@@ -25262,6 +25262,7 @@
   "A check by {source} failed without naming which asset is exposed": "A check by {source} failed without naming which asset is exposed",
   "A check by {source} found it not exposed": "A check by {source} found it not exposed",
   "A check by {source} no longer finds the exposure": "A check by {source} no longer finds the exposure",
+  "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed": "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed",
   "A check by {source} proved a mitigation, not the permanent fix": "A check by {source} proved a mitigation, not the permanent fix",
   "A check by {source} proved the exposure": "A check by {source} proved the exposure",
   "A test by {source} failed on this asset": "A test by {source} failed on this asset",

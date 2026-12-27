@@ -547,6 +547,11 @@ def unproven(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
 
 def _unsettled_reason(retest: Mapping[str, Any]) -> str:
     """Both facts of a *retest* the inventory's reading differs from with no date to order them (pure, #6749)."""
+    if retest.get("cleared"):
+        return (
+            f"{retest['provider'] or 'a check'} no longer found the exposure on {str(retest['at'])[:10]}, but the "
+            f"inventory reads {', '.join(retest['unsettled_by'])} and no date says which is newer: not proven fixed"
+        )
     read = f"{retest['provider'] or 'retest'} read {retest['version']} on {str(retest['at'])[:10]}"
     where = "below the fix" if retest["status"] == "below_fixed" else "at or above the fix"
     return (
@@ -574,6 +579,18 @@ TO_CHECK_REASON = "not checked yet: no conclusive check covers this asset"
 LISTED_REASON = "lists it, no open port read on it yet"
 UNNAMED_REASON = "failed on the case's assets without naming which one is exposed"
 TEST_FAILED_REASON = "ran a test that failed, which does not say whether the asset is still exposed"
+
+
+def _cleared_state(check: Mapping[str, Any]) -> tuple[str, str, Any]:
+    """``(state, reason, at)`` of a row a *check* cleared (pure, #6581, #6839)."""
+    from app.services import ctem_case_check_evidence as evidence
+
+    by, at = check["provider"] or "a check", check["at"]
+    if check["result"] == evidence.MITIGATED:
+        return "mitigated", f"{by} proved a mitigation, not the permanent fix", at
+    if check["result"] == evidence.NOT_EXPOSED:
+        return "not_exposed", f"{by} checked it: not exposed", at
+    return "fixed", f"{by} checked it: the exposure is gone", at
 
 
 def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
@@ -609,11 +626,7 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
         newest_open = _newest(open_sources)
         if open_sources and not evidence.is_before(newest_open, at):
             return None
-        if result == evidence.MITIGATED:
-            return "mitigated", f"{by} proved a mitigation, not the permanent fix", at
-        if result == evidence.NOT_EXPOSED:
-            return "not_exposed", f"{by} checked it: not exposed", at
-        return "fixed", f"{by} checked it: the exposure is gone", at
+        return _cleared_state(check)
     if open_sources or row.get("version_status") == "below_fixed":
         return None
     return "to_check", f"{by} {UNNAMED_REASON if result == evidence.UNNAMED else TEST_FAILED_REASON}", at
@@ -654,7 +667,9 @@ def row_state(
       retest and an inventory reading that differ, when no date says which is newer (:func:`_current_retest`).
     - ``old_reading`` (#6723): the newest reading runs it below the fix, but its source no longer returns the device
       or the reading is past the staleness threshold (``ctem_old_reading``). No proof of a fix, no current exposure.
-    - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed.
+    - ``fixed``: the newest reading runs it at or above the fix, or every source reports it fixed. #6839: also a
+      conclusive check that cleared the device with no version to give (the software was removed), under the rules of
+      a retest at the fix; ``mitigated`` or ``not_exposed`` when that is what it proved.
     - ``not_affected``: the inventory reads the device and the product is not on it.
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
       runs, beside a copy on the fix, an older one whose release line has no known fix (#6720).
@@ -703,6 +718,8 @@ def row_state(
     ):
         if kept_open:
             return kept_open
+        if validated.get("cleared"):
+            return _cleared_state(validated["cleared"])
         return (
             "fixed",
             f"{validated['provider'] or 'retest'} read {validated['version']}, at or above the fix",
@@ -1049,7 +1066,11 @@ def closing(
         added, joined_more=joined_more, led_by_checks=led_by_checks, closed=case_state in _CLOSED_STATES
     )
     added_holding = added_counts["added_holding"]
-    checks: dict[str, Any] | None = {**check_counts(rows), "closed": False, "unproven": 0} if led_by_checks else None
+    # #6839: a check can also prove a mitigation on a case its versions close: its permanent fix is still owed.
+    owed = case_state not in _CLOSED_STATES and any(r["state"] == "mitigated" for r in rows)
+    checks: dict[str, Any] | None = None
+    if led_by_checks or owed:
+        checks = {**check_counts(rows), "closed": False, "unproven": 0}
     past_cap = max(0, int(not_listed or 0))
     past_cap_blocker = (
         f"{past_cap} device{'s' if past_cap != 1 else ''} not read past the {cap}-device cap"
@@ -1477,6 +1498,13 @@ def _validated_by_asset(
     return out
 
 
+def _as_retest(check: Mapping[str, Any]) -> dict[str, Any]:
+    """The *check* that cleared a device with no version read, as the retest at the fix it stands for (pure, #6839)."""
+    at = str(check["at"] or "")
+    said = {"provider": check["provider"], "ref": check["ref"], "at": at}
+    return {**said, "version": None, "status": "fixed", "cleared": check}
+
+
 #: How a reading stands against the fix, and a version on a release line the case holds no fix for.
 _PLACED = frozenset({"below_fixed", "fixed"})
 _NO_LINE = "no_line"
@@ -1517,7 +1545,11 @@ def _current_retest(
         return retest
     status, at, read_at = retest["status"], retest["at"], row["reading_at"]
     build, read, every = _device_build(retest["version"], retest.get("product")), list(builds), list(labels)
-    if build:
+    cleared = retest.get("cleared")
+    if cleared:
+        # #6839: a check that read no version is about every product of the case on the device.
+        mine = every
+    elif build:
         mine = [label for label in every if _is_system(label)] if read else []
     elif len(set(fix_keys.values())) <= 1:
         mine = every
@@ -1549,6 +1581,9 @@ def _current_retest(
     if (copy := row.get("_second_copy")) and str(retest["version"]) in copy["fixed"]:
         # #6720: both read the copy on the fix; the older one beside it is what decides the row.
         return retest
+    if cleared and cleared["result"] == "mitigated":
+        # A mitigation leaves the version there: the reading below the fix stands until a date says the check is newer.
+        return None
     return {**retest, "unsettled_by": mine}
 
 
@@ -1587,7 +1622,9 @@ def fold(
 
     #6581: *remediation_kind* says whether a version can close the case at all
     (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
-    speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``.
+    speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``. #6839: on a
+    patch or upgrade case only a row a check cleared with no version read carries them
+    (``ctem_case_check_evidence.clearing_check``), the table keeps its version rules.
 
     #6688: *contacts* is each inventory asset's last contact, replaced records left out: the row's ``last_seen``.
 
@@ -1601,6 +1638,7 @@ def fold(
     from app.services import ctem_case_versions as case_versions
     from app.services import ctem_version_verdict as verdicts
     from app.services.ctem_case_assets import PROVENANCE_ISSUE
+    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
 
     given = [(p, _fixes(f)) for p, f in products]
     # #6694: every fix of an operating system numbered by its releases, whatever name or release line it was recorded
@@ -1782,6 +1820,7 @@ def fold(
             for r in rows.values()
         ),
     )
+    version_case = str(remediation_kind or "") in VERSION_REMEDIATIONS
     if not led_by_checks:
         # #6698: only a check settles an asset nothing was read open on; any other case keeps its source's word.
         for row in rows.values():
@@ -1793,6 +1832,7 @@ def fold(
         row["key"] = key
         names = [_key(row["name"]), *aliases.get(key, [])]
         row["validated"] = next((validated[n] for n in names if n in validated), None)
+        other_names = sorted({n for n in names if n != _key(row["name"])})
         # #6338: a member the inventory holds no reading of, but whose source names the version it runs
         # (an open finding's installed version), is compared with that product's fix. #6694: the version is the one
         # the source gave, never the displayed label.
@@ -1867,15 +1907,14 @@ def fold(
         on_line = by_build and any(verdicts.build_line(b) for b in builds)
         if reading is None and (on_line or reason == case_versions.FIX_NOT_KNOWN_FOR_LINE):
             reading = _NO_LINE
-        row["validated"] = retest = _current_retest(
-            row,
-            builds,
-            reading=reading if not by_source or row["reading_at"] else None,
-            contact=(contacts or {}).get(str(row["asset_id"])),
-            labels=inventory_labels.get(key) or [label for label, _v, _of in given_readings],
-            fix_keys=fix_keys,
-            flaw=flaw,
-        )
+        placed: dict[str, Any] = {
+            "reading": reading if not by_source or row["reading_at"] else None,
+            "contact": (contacts or {}).get(str(row["asset_id"])),
+            "labels": inventory_labels.get(key) or [label for label, _v, _of in given_readings],
+            "fix_keys": fix_keys,
+            "flaw": flaw,
+        }
+        row["validated"] = retest = _current_retest(row, builds, **placed)
         if isinstance(target, str) and not own_lines(product, target) and status != "not_comparable":
             row["fixed_version"] = target
         else:
@@ -1885,11 +1924,10 @@ def fold(
                 status, _reason, line_fix = _status_of(product or fix_product, [retest["version"]], target, flaw)
             # The fix of the version's own line; every line while no version is read, none on a line without a fix.
             row["fixed_version"] = line_fix or (None if status else _fix_text(target))
-        row.pop("_read_since")
         row.pop("_closed_on")
         checked = None
         if led_by_checks:
-            row["aliases"] = sorted({n for n in names if n != _key(row["name"])})
+            row["aliases"] = other_names
             row["check"] = evidence.check_of(
                 validations, row, kind=remediation_kind, total=case_total, case_names=by_name
             )
@@ -1903,6 +1941,23 @@ def fold(
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
+        if version_case and row["state"] not in SETTLED_STATES:
+            # #6839: a check that proves the software was removed has no version to give.
+            cleared = evidence.clearing_check(
+                validations, {**row, "aliases": other_names}, total=case_total, case_names=by_name
+            )
+            if cleared:
+                proof = _current_retest({**row, "validated": _as_retest(cleared)}, builds, **placed)
+                answer = row_state({**row, "validated": proof, "_unproven": unproven}, now=now)
+                decides = answer == _cleared_state(cleared)
+                # A mitigation that does not decide says nothing against an older reading of the version.
+                if decides or cleared["result"] != evidence.MITIGATED:
+                    row["state"], row["state_reason"], row["state_at"] = answer
+                    undated = proof if proof and proof.get("unsettled_by") else {}
+                    row["validated"] = {k: v for k, v in undated.items() if k != "cleared"} or None
+                if decides:
+                    row["check"], row["by_check"], row["aliases"] = cleared, True, other_names
+        row.pop("_read_since")
         row.pop("_in_part")
         if row["state"] != "fix_unknown":
             row["missing_fix_lines"], row["affected_no_fix"] = [], []

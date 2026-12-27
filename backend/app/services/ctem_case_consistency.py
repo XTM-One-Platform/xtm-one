@@ -9,7 +9,8 @@ contradicts (#6749), a row counted affected while its state says it is not, a he
 count, a closing line that says "every device is fixed" over an exposed row, and a case resolved while a source
 still reports the finding open. #6581: on a
 case its checks close (an exposed port, a control to restore), a row that contradicts the newest check that
-speaks for its asset (:func:`contradicts_check`).
+speaks for its asset (:func:`contradicts_check`). #6839: a patch or upgrade case resolved as fixed whose own device
+reads exposed with no newer evidence (:func:`fixed_over_exposed`).
 
 :func:`report` runs them over the cases of a live platform, read only (no write, no commit), and
 answers the counts with the breakdown per contradiction, so the counts before and after a deploy can
@@ -51,6 +52,7 @@ TABLE_CONTRADICTIONS = (
     "state_counts_mismatch",
     "closing_says_fixed_over_open",
     "resolved_over_open",
+    "fixed_over_exposed",
 )
 #: The states that say the device needs nothing more.
 _DONE = frozenset({"fixed", "not_exposed", "not_affected", "accepted"})
@@ -196,6 +198,44 @@ def contradicts_check(row: Mapping[str, Any], check: Mapping[str, Any] | None) -
     return state in {"exposed", "mitigated", "not_exposed"} or (state == "fixed" and not row.get("sources"))
 
 
+def _still_cleared(row: Mapping[str, Any], check: Mapping[str, Any] | None) -> bool:
+    """Whether *check*, read again from the case, gives *row* its state with no newer reading below the fix (pure, #6839)."""
+    if not check or row.get("state") != _STATE_OF_CHECK[check["result"]]:
+        return False
+    at, seen = str(check["at"] or ""), row.get("last_seen")
+    newer = row.get("version_status") == "below_fixed" and str(row.get("reading_at") or "") > at
+    # A device last seen before its check sent no newer reading: the date is the one of the inventory's sync.
+    return not newer or bool(seen and str(seen) < at)
+
+
+def fixed_over_exposed(answer: Mapping[str, Any], validations: Any) -> bool:
+    """Whether a device of a case resolved as fixed reads exposed on evidence no newer than its last pass (pure, #6839).
+
+    A finding still open at a source is ``resolved_over_open``. An exposure with no date is not said older.
+    """
+    from app.services import ctem_case_asset_table as table
+    from app.services import ctem_case_check_evidence as evidence
+    from app.services.ctem_cases import passing
+
+    entries = [dict(v) for v in validations or () if isinstance(v, Mapping)]
+    fixed_at: Any = None
+    for at in (evidence.own_date(v) for v in entries if passing(v) and not v.get("mitigation_only")):
+        fixed_at = at if fixed_at is None or evidence.is_before(fixed_at, at) else fixed_at
+    if fixed_at is None:
+        return False
+    # A row that rests on a version a check read is dated by its recording: the observation is what orders it.
+    observed = {str(v.get("at")): evidence.own_date(v) for v in entries}
+    return any(
+        r.get("state") == "exposed"
+        and table.on_case(r)
+        and r.get("state_at")
+        and not _open(r.get("sources") or ())
+        and not _sub_open(r)
+        and not evidence.is_before(fixed_at, observed.get(str(r["state_at"]), r["state_at"]))
+        for r in answer.get("rows") or []
+    )
+
+
 def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str | None) -> set[int]:
     """The positions of the rows of *answer* that contradict the case's *validations* (pure, #6581).
 
@@ -203,13 +243,17 @@ def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str
     """
     from app.services import ctem_case_check_evidence as evidence
 
-    if not (answer.get("led_by_checks") or kind in CHECK_KINDS):
-        return set()
     rows = list(answer.get("rows") or [])
-    # Every row but the joined ones, as the fold counts the assets a check must cover.
-    total = sum(int(answer.get(c) or 0) for c in ("member_count", "finding_only_count", "validation_only_count"))
-    total += int((answer.get("ids_only") or {}).get("count") or 0)
-    names = {" ".join(str(n).split()).casefold() for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
+    total = evidence.assets_of_table(answer)
+    names = {evidence.name_key(n) for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
+    if not (answer.get("led_by_checks") or kind in CHECK_KINDS):
+        # #6839: a patch or upgrade case rests a row on a check only when that check read no version on it.
+        return {
+            i
+            for i, r in enumerate(rows)
+            if r.get("by_check")
+            and not _still_cleared(r, evidence.clearing_check(validations, r, total=total, case_names=names))
+        }
     return {
         i
         for i, r in enumerate(rows)
@@ -221,6 +265,7 @@ def table_contradictions(
     answer: Mapping[str, Any],
     *,
     case_state: str | None = None,
+    resolution_kind: str | None = None,
     validations: Any = None,
     remediation_kind: str | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
@@ -269,6 +314,13 @@ def table_contradictions(
         out.append("closing_says_fixed_over_open")
     if case_state == "resolved" and int(answer.get("open_at_source") or 0) > 0:
         out.append("resolved_over_open")
+    if (
+        case_state == "resolved"
+        and resolution_kind == "fixed"
+        and remediation_kind in VERSION_KINDS
+        and fixed_over_exposed(answer, validations)
+    ):
+        out.append("fixed_over_exposed")
     return out, per_row
 
 
@@ -298,7 +350,11 @@ def add_to_report(
 ) -> None:
     """Count one case's table in *report* (pure, in place)."""
     codes, per_row = table_contradictions(
-        answer, case_state=case_state, validations=validations, remediation_kind=remediation_kind
+        answer,
+        case_state=case_state,
+        resolution_kind=resolution_kind,
+        validations=validations,
+        remediation_kind=remediation_kind,
     )
     report["cases_read"] += 1
     report["rows_read"] += len(answer.get("rows") or [])
@@ -322,12 +378,14 @@ def add_to_report(
 
 
 async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
-    """The assets a case its checks close is about, with no viewer (#6581): the ones its signals name.
+    """The assets of a case, with no viewer (#6581): the ones its signals name.
 
-    Such a case holds no finding, so its table read with no inventory input has no row and the report would
-    check nothing. A patch or upgrade case answers ``None``: its rows come from its findings, as before.
+    A case its checks close holds no finding, so its table read with no inventory input has no row and the report
+    would check nothing. #6839: the same is true of a patch or upgrade case whose devices have no finding attached,
+    but each read costs several inventory statements: only the ones resolved as fixed, whose devices must agree,
+    are read; any other answers ``None`` and its rows come from its findings, as before.
     """
-    if case.remediation_kind in VERSION_KINDS:
+    if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_asset_table as table
@@ -350,8 +408,8 @@ async def report(
     Each case is read with ``ctem_case_asset_table.read`` (its signals, their findings, the accepted
     copies); the inventory input is the one the case page builds from the viewer's issues, which a
     report has no viewer for, so a row the inventory alone names is not read here on a patch or upgrade
-    case; any other case is read with the assets its signals name (:func:`_assets_of`). A case whose read
-    fails is counted in ``cases_unread``, never as consistent.
+    case, unless it is resolved as fixed (#6839); that one and any other case are read with the assets their
+    signals name (:func:`_assets_of`). A case whose read fails is counted in ``cases_unread``, never as consistent.
     """
     from app.models.ctem_case import CtemCase
     from app.services import ctem_case_asset_table as table
