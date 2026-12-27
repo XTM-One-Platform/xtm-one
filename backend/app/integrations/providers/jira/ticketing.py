@@ -14,7 +14,6 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from app.integrations.ticketing import CREATE_PERMISSION_CODE
 from app.services import ctem_ticket_ownership as ownership
 from app.services.ctem_ticket_contract import (
     SEVERITY_RANK,
@@ -42,6 +41,7 @@ NO_SITE = "the Jira integration has no site or token"
 DEFAULT_PRIORITY = {"P1": "Highest", "P2": "High", "P3": "Medium"}
 #: Status category keys (``statusCategory.key``) to a case ticket status.
 STATUS_CATEGORIES = {"new": "open", "indeterminate": "in_progress", "done": "done"}
+CREATE_PERMISSION_CODE = "grant_jira_create_permission"
 #: The fixes a settings save refuses on (``target_problem``, #2887): the target is
 #: wrong, not the connection. A credential or a network failure never blocks a save.
 TARGET_FIX_CODES = frozenset({"fix_ticketing_project", CREATE_PERMISSION_CODE})
@@ -864,8 +864,9 @@ class JiraTicketing(TicketingProvider):
 
     key: ClassVar[str] = "jira"
     name: ClassVar[str] = "Jira"
-    #: The text field of an issue holds 32,767 characters.
+    #: The text field of an issue holds 32,767 characters, and so does a comment.
     description_limit = 32000
+    comment_limit = 32000
     default_priorities = DEFAULT_PRIORITY
     default_record_type = "Task"
     fix_codes = ("reconnect_jira", "map_jira_status", CREATE_PERMISSION_CODE)

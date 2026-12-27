@@ -13,7 +13,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 from urllib.parse import quote
 
-from app.integrations.ticketing import CREATE_PERMISSION_CODE
 from app.services.ctem_ticket_contract import (
     RemoteTicket,
     TargetCheck,
@@ -24,8 +23,9 @@ from app.services.ctem_ticket_contract import (
 )
 from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody, refresh_parts
 
-#: A comment body past 65,536 characters is refused.
-COMMENT_LIMIT = 65_000
+CREATE_PERMISSION_CODE = "grant_jira_create_permission"
+#: GitHub refuses the body of an issue or of a comment past 65,536 characters.
+TEXT_LIMIT = 65_000
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 
@@ -247,11 +247,6 @@ class GitHubIssuesAdapter:
                 path = f"{self._issue_path(key)}/labels/{quote(label, safe='')}"
                 await self._call("delete", path, f"unlabel {key}")
 
-    async def attach(self, key: str, filename: str, text: str) -> None:
-        """GitHub issues take no file through the API: the CSV is a comment, cut to the comment limit."""
-        room = COMMENT_LIMIT - len(filename) - 20
-        await self.comment(key, f"{filename}:\n```csv\n{text[:room]}\n```")
-
     async def read_status(self, key: str) -> Any:
         return self._remote(await self._call("get", self._issue_path(key), f"read {key}"))
 
@@ -261,6 +256,8 @@ class GitHubTicketing(TicketingProvider):
 
     key: ClassVar[str] = "github"
     name: ClassVar[str] = "GitHub"
+    description_limit = TEXT_LIMIT
+    comment_limit = TEXT_LIMIT
     has_priority = False
     #: The stored code of a missing create permission, shared with the first system that named it.
     fix_codes = (CREATE_PERMISSION_CODE,)
