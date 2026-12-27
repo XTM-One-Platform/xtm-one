@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -291,6 +292,129 @@ async def test_a_source_read_whole_is_left_to_its_next_read(db: ScratchDatabase)
         await session.commit()
     await repair.rebuild(db.sessions)
     assert set(await _stored(db)) == {"code:lodash"}
+
+
+async def test_the_rebuild_never_reads_a_whole_read_source_per_signal(
+    db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reopened: asked per signal whether its source delivers, one batch read every Defender finding 5,184 times."""
+    # On 190,000 signals and 320,000 findings PostgreSQL walks the signals one by one by itself. On the volume a test
+    # holds it does with a small batch, some delivered findings and no other join allowed (below).
+    monkeypatch.setattr(repair, "BATCH", 5)
+    findings, signals = 20_000, 2_000
+    await _record(db, _finding("6", "code:lodash", "low"))
+    async with db.engine.begin() as conn:
+        await conn.execute(
+            sa.text(
+                "INSERT INTO exposure_findings (id, organization_id, source_provider, source_kind, integration_id,"
+                " asset_key, finding_key, kind, state, identity_keys, asset_quality, external_id,"
+                " first_seen_at, last_seen_at, created_at, updated_at)"
+                " SELECT gen_random_uuid(), :org, CASE WHEN n % 40 = 0 THEN 'opencti' ELSE 'defender' END,"
+                " CASE WHEN n % 40 = 0 THEN 'listener' ELSE 'sync' END, 'd', 'dev-' || n % 100, 'CVE-2026-' || (10000 + n),"
+                " 'vulnerability', 'open', '[]', 'weak', 'd:' || n, :now, :now, :now, :now"
+                " FROM generate_series(1, CAST(:rows AS int)) AS n"
+            ),
+            {"org": ORG, "now": NOW, "rows": findings},
+        )
+        await conn.execute(
+            sa.text(
+                "INSERT INTO ctem_signals (id, organization_id, trigger_path, lens, source_provider, source_external_id,"
+                " subject_kind, subject_ref, dedupe_key, state, recorded_via, recorded_by, evidence, seen_count,"
+                " observed_at, first_seen_at, last_seen_at, created_at, updated_at)"
+                " SELECT gen_random_uuid(), :org, 'new_vulnerability', 'inside', 'defender', 'd:' || n, 'asset',"
+                " 'dev-' || n % 100, 'defender:' || n, 'watchlist', 'listener', 'system', '{}', 1, :now, :now, :now, :now, :now"
+                " FROM generate_series(1, CAST(:rows AS int)) AS n"
+            ),
+            {"org": ORG, "now": NOW, "rows": signals},
+        )
+    async with db.sessions() as session:
+        session.add_all([_signal("1", "high"), _signal("6", "low")])
+        await session.commit()
+    async with db.engine.connect() as conn:
+        autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        for table in ("exposure_findings", "ctem_signals"):
+            await autocommit.execute(sa.text(f"ANALYZE {table}"))
+
+    rows_read: list[int] = []
+
+    @asynccontextmanager
+    async def counted() -> AsyncIterator[Any]:
+        async with db.sessions() as session:
+            commit = session.commit
+
+            async def _count() -> None:
+                fetched = sa.text(
+                    "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relname = 'exposure_findings'"
+                )
+                rows_read.append(int(await session.scalar(fetched) or 0))
+
+            async def _commit() -> None:
+                await _count()
+                await commit()
+
+            session.commit = _commit
+            for plan in ("hashjoin", "mergejoin", "material", "memoize"):
+                await session.execute(sa.text(f"SET LOCAL enable_{plan} = off"))
+            yield session
+            await _count()
+
+    totals = await repair.rebuild(counted)
+    assert totals == {"signals": 2, "rebuilt": 1, "rekeyed": 1, "no_asset": 0}
+    assert max(rows_read) <= 2 * findings, rows_read
+
+
+async def test_a_rebuild_cut_midway_goes_on_from_the_last_signal_read(
+    db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core import redis as core_redis
+
+    class _Redis:
+        def __init__(self) -> None:
+            self.values: dict[str, str] = {}
+
+        async def exists(self, key: str) -> bool:
+            return key in self.values
+
+        async def get(self, key: str) -> str | None:
+            return self.values.get(key)
+
+        async def set(self, key: str, value: str) -> None:
+            self.values[key] = value
+
+        async def delete(self, key: str) -> None:
+            self.values.pop(key, None)
+
+    client = _Redis()
+
+    async def _client() -> _Redis:
+        return client
+
+    monkeypatch.setattr(core_redis, "redis_client", _client)
+    monkeypatch.setattr(repair, "BATCH", 2)
+    await _record(db, _finding("6", "code:lodash", "low"), now=NOW - timedelta(days=6))
+    async with db.sessions() as session:
+        session.add_all(_signal(str(n), "low") for n in range(1, 7))
+        await session.commit()
+
+    batch, read = repair.rebuild_batch, []
+
+    async def _cut(session: Any, after: uuid.UUID | None, sources: Any) -> Any:
+        read.append(after)
+        if len(read) == 2:
+            raise RuntimeError("canceling statement due to statement timeout")
+        return await batch(session, after, sources)
+
+    monkeypatch.setattr(repair, "rebuild_batch", _cut)
+    assert await repair.run_upgrade_repair() == {}
+    assert set(client.values) == {repair.UPGRADE_PROGRESS_KEY}
+
+    totals = await repair.run_upgrade_repair()
+    # The second start asks for the batch the first one lost, never for the first one again.
+    assert read[0] is None and read[2] == read[1] is not None
+    assert totals == {"signals": 6, "rebuilt": 5, "rekeyed": 1, "no_asset": 0}
+    assert set(await _stored(db)) == {f"code:AIKIDO-2026-{n}/lodash" for n in range(1, 7)}
+    assert set(client.values) == {repair.UPGRADE_MARKER_KEY}
+    assert await repair.run_upgrade_repair() == {}
 
 
 async def test_every_issue_behind_a_finding_finds_it_by_index(db: ScratchDatabase) -> None:

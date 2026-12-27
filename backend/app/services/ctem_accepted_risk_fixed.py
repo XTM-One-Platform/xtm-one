@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, or_, select, true
+from sqlalchemy import Select, String, and_, cast, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
@@ -38,6 +38,7 @@ from app.models.ctem_signal import CtemSignal
 
 if TYPE_CHECKING:
     from app.services.ctem_accepted_risks import Reading
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -503,7 +504,12 @@ def _expired_event() -> Any:
 
 
 async def _batch(db: AsyncSession, after: uuid.UUID | None) -> list[uuid.UUID]:
-    """The next cases, in id order: accepted, or back to ``new`` at their end date, with members and none open."""
+    """One batch of :func:`_nothing_open`."""
+    return list((await db.execute(_nothing_open(after).limit(PASS_BATCH))).scalars().all())
+
+
+def _nothing_open(after: uuid.UUID | None) -> Select[tuple[uuid.UUID]]:
+    """The cases after *after*, in id order: accepted, or back to ``new`` at their end date, with members and none open."""
     member = select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == CtemCase.id)
     expired = select(CtemCaseEvent.id).where(CtemCaseEvent.case_id == CtemCase.id, _expired_event())
     query = select(CtemCase.id).where(
@@ -514,7 +520,7 @@ async def _batch(db: AsyncSession, after: uuid.UUID | None) -> list[uuid.UUID]:
     )
     if after is not None:
         query = query.where(CtemCase.id > after)
-    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
+    return query.order_by(CtemCase.id)
 
 
 async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
@@ -531,22 +537,34 @@ async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
 
 
 async def close_fixed_acceptances(
-    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    events: Any = None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Resolve the accepted cases with nothing left open; how many. The caller commits and publishes *events*.
 
-    With *deadline* (a ``time.monotonic()`` value) the pass stops before the next case past it.
+    With *deadline* (a ``time.monotonic()`` value) the pass stops before the next case past it. *run* (#6914) says
+    after which case to start and is told where the pass stopped.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
+    run = run or PassRun()
     resolved = 0
-    after: uuid.UUID | None = None
-    while ids := await _batch(db, after):
+    while ids := await _batch(db, run.after):
         for case_id in ids:
             if loop._past_deadline(deadline):
-                logger.info("CTEM #6841: the sweep reached its deadline; the accepted cases left wait for the next one")
+                run.cut = True
+                logger.info(
+                    "CTEM #6841: the sweep reached its deadline; %d accepted case(s) left wait for the next one",
+                    await cases_left(db, _nothing_open(run.after), CtemCase.id),
+                )
                 return resolved
+            run.after = case_id
             try:
                 async with db.begin_nested():
                     case = await loop.locked_case(db, case_id)
@@ -559,7 +577,6 @@ async def close_fixed_acceptances(
                 logger.warning("CTEM #6841: accepted case %s not read", case_id, exc_info=True)
         if len(ids) < PASS_BATCH:
             break
-        after = ids[-1]
     await wake_returned(db, now=now)
     return resolved
 
