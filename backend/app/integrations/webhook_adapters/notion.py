@@ -36,7 +36,7 @@ async def _store_verification_token(delivery: WebhookDelivery, token: str) -> bo
         integration = await db.get(Integration, uuid.UUID(delivery.integration_id), with_for_update=True)
         if integration is None or integration.provider != notion_webhooks.PROVIDER:
             return False
-        config = delivery.decrypt_config(integration.extra_config_enc)
+        config = delivery.decrypt_webhook_config(integration.extra_config_enc)
         if notion_webhooks.stored_token(config):
             return False
         config[notion_webhooks.TOKEN_FIELD] = token
