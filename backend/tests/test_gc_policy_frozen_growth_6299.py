@@ -240,6 +240,64 @@ def test_the_heap_is_not_measured_while_another_long_job_runs() -> None:
     assert worker.thaws_after(180) == 1 and worker.collector.frozen == MILLION
 
 
+MIB = 1024 * 1024
+
+
+def _job_that_leaves(worker: _Worker, resident: int, seconds: float = 600) -> None:
+    """A long job whose heap stays under the frozen limit and after which the process holds *resident* bytes."""
+    with worker.policy.long_job():
+        worker.now += seconds
+        worker.policy._resident = lambda: resident
+
+
+def test_the_memory_a_long_job_left_is_collected_once_its_caches_expired(caplog: pytest.LogCaptureFixture) -> None:
+    """ctem.one, 27 Dec 2026: 850 MiB more for an hour after the syncs, 400,000 frozen objects, under every limit."""
+    worker = _Worker(live=1_650_000)
+    worker.policy._resident = lambda: 1070 * MIB
+    _job_that_leaves(worker, 1920 * MIB)
+    worker.froze(400_000, dead=400_000)
+    assert worker.thaws_after(gc_policy.JOB_MEMORY_AFTER_SECONDS - 60) == 0
+    with caplog.at_level("INFO", logger="app.gc_policy"):
+        assert worker.thaws_after(120) == 1
+    assert worker.collector.frozen == 1_650_000
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("1070 MiB before its long jobs, 1920 MiB 15 min after" in line for line in lines)
+    assert any("(job memory), 400000 unreachable" in line for line in lines)
+
+
+def test_jobs_one_after_the_other_are_measured_from_before_the_first() -> None:
+    """The sync loop looks every minute: its empty looks between two syncs never move the starting point."""
+    worker = _Worker(live=MILLION)
+    worker.policy._resident = lambda: 1000 * MIB
+    for resident in (1300, 1600):
+        _job_that_leaves(worker, resident * MIB)
+        for _ in range(5):
+            assert worker.thaws_after(60) == 0
+            _job_that_leaves(worker, resident * MIB, seconds=0)
+    assert worker.thaws_after(gc_policy.JOB_MEMORY_AFTER_SECONDS) == 1
+
+
+def test_memory_alive_for_good_is_walked_once_and_a_small_rise_never() -> None:
+    worker = _Worker(live=MILLION)
+    worker.policy._resident = lambda: 1000 * MIB
+    _job_that_leaves(worker, 1400 * MIB)
+    assert worker.thaws_after(3600) == 0
+    _job_that_leaves(worker, 2000 * MIB)
+    assert worker.thaws_after(3600) == 1
+    for _ in range(12):
+        _job_that_leaves(worker, 2000 * MIB)
+        assert worker.thaws_after(3600) == 0
+
+
+def test_the_memory_of_a_job_is_not_measured_while_another_runs() -> None:
+    worker = _Worker(live=MILLION)
+    worker.policy._resident = lambda: 1000 * MIB
+    _job_that_leaves(worker, 2000 * MIB)
+    with worker.policy.long_job():
+        assert worker.thaws_after(3600) == 0
+    assert worker.thaws_after(gc_policy.JOB_MEMORY_AFTER_SECONDS + 60) == 1
+
+
 def test_a_process_with_an_interval_thaw_ignores_the_end_of_a_job() -> None:
     worker = _Worker(live=MILLION, thaw_interval_seconds=7200)
     with worker.policy.long_job():

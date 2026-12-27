@@ -59,8 +59,11 @@ it.
    :data:`LONG_JOB_SECONDS` or more run under :func:`long_job` asks for that
    collection when it ends: a growth thaw in the middle of it took its working set
    for the live heap, and what it left dead then stayed under the raised limit.
+   :data:`JOB_MEMORY_AFTER_SECONDS` after the last job, a process that still holds
+   :data:`JOB_KEPT_BYTES` more than before it is collected and counted once more.
 5. **Heap census** (#6299). A memory or growth thaw, at most every
-   :data:`HEAP_CENSUS_SPACING_SECONDS`, counts the live heap by type between its
+   :data:`HEAP_CENSUS_SPACING_SECONDS`, and every collection that follows a long job,
+   counts the live heap by type between its
    collection and the freeze that follows (the one instant ``gc.get_objects()``
    sees the whole heap, alive), with the process's own resident set: the worker
    container runs three interpreters, and a working set near the limit is then
@@ -127,6 +130,17 @@ FROZEN_GROWTH_MIN_OBJECTS = 1_000_000
 LONG_JOB_SECONDS = 60.0
 #: #6299: why a whole-heap collection runs when a long job ended.
 JOB_END = "job end"
+#: #6299: this long after the last long job ended, the process looks at its memory once: the caches the job filled
+#: have expired by then (ten minutes, the longest of the CTEM gate). When it kept :data:`JOB_KEPT_BYTES` or more over
+#: what it held before the job, its heap is collected and counted: on ctem.one (27 Dec 2026) the process of the syncs
+#: kept 850 MiB for an hour, under the frozen limit, and no line said whether it was alive, dead or free.
+JOB_MEMORY_AFTER_SECONDS = 900.0
+JOB_KEPT_BYTES = 512 * 1024 * 1024
+#: #6299: why a whole-heap collection runs for the memory a long job left.
+JOB_MEMORY = "job memory"
+#: #6299: the collections that follow a long job, and every one after which freed memory goes back to the system.
+JOB_REASONS = (JOB_END, JOB_MEMORY)
+RECLAIM_REASONS = ("memory", "growth", *JOB_REASONS)
 #: #6299: the frozen objects are counted at most this often (the collector walks their list to count them).
 FROZEN_COUNT_EVERY_SECONDS = 60.0
 #: #4671: the container's memory files are read at most this often. Each read is an ``open`` on
@@ -142,13 +156,15 @@ _CGROUP_MEMORY = (
 #: #6299: the generation a full collection reports to ``gc.callbacks``.
 FULL_GENERATION = 2
 #: #6299: a memory or growth thaw counts the live heap by type at most this often (the count walks it once more).
+#: A collection that follows a long job counts whatever the time since the last one: on ctem.one (27 Dec 2026) a
+#: growth thaw ten minutes before the end of the syncs kept it silent, and what they left had no name.
 HEAP_CENSUS_SPACING_SECONDS = 900.0
 #: #6299: every this often from install, whatever the pressure, a memory sample line (resident, blocks, frozen).
 MEMORY_SAMPLE_INTERVAL_SECONDS = 600.0
 #: #6299: a process with no interval thaw gives the memory it freed back to the system this often.
 MEMORY_RELEASE_INTERVAL_SECONDS = 600.0
 #: #6299: the types the census names, largest first.
-HEAP_CENSUS_TOP = 12
+HEAP_CENSUS_TOP = 20
 _PROC_STATM = "/proc/self/statm"
 #: cgroup v1 writes "no limit" as a page-rounded 2^63: anything past this is none.
 _NO_LIMIT = 1 << 60
@@ -273,6 +289,9 @@ class GcPolicy:
         self._settled_floor = 0
         self._long_jobs = 0
         self._job_ended = False
+        #: #6299: the resident set before the last long jobs, and when to compare it with what they left (``None``: never).
+        self._resident_before_jobs: int | None = None
+        self._job_memory_at: float | None = None
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -428,7 +447,7 @@ class GcPolicy:
         reason = self.thaw_reason(now)
         if reason:
             self.thaw(reason)
-        if reason in ("memory", "growth", JOB_END):
+        if reason in RECLAIM_REASONS:
             self._give_back(now, f"after a {reason} collection")
         elif not self.thaw_interval and now - self._released_at >= MEMORY_RELEASE_INTERVAL_SECONDS:
             self._give_back(now, "periodic")
@@ -502,11 +521,13 @@ class GcPolicy:
         )
 
     def thaw_reason(self, now: float | None = None) -> str | None:
-        """Why a whole-heap collection is due now (``interval``, ``memory``, ``growth``, ``job end``), or ``None``."""
+        """Why a whole-heap collection is due now: ``interval`` or one of :data:`RECLAIM_REASONS`, or ``None``."""
         if not self._installed:
             return None
         if self._job_end_due(self._clock() if now is None else now):
             return JOB_END
+        if self._job_memory_due(self._clock() if now is None else now):
+            return JOB_MEMORY
         if self.freezes == self._freezes_at_thaw and self.pressure_skips == self._pressure_skips_at_thaw:
             # Nothing was frozen since the last whole-heap collection, and no slow collection was left unfrozen
             # under memory pressure (#6119: the heap a memory thaw froze again can hold cycles that died since; a
@@ -535,6 +556,8 @@ class GcPolicy:
     def long_job(self) -> Iterator[None]:
         """#6299: run a job whose working set may be frozen while it runs, and look at the heap when it ends."""
         started = self._clock()
+        if not self.thaw_interval and not self._long_jobs and self._job_memory_at is None:
+            self._resident_before_jobs = self._resident()
         self._long_jobs += 1
         try:
             yield
@@ -542,6 +565,7 @@ class GcPolicy:
             self._long_jobs -= 1
             if not self.thaw_interval and self._clock() - started >= LONG_JOB_SECONDS:
                 self._job_ended = True
+                self._job_memory_at = self._clock() + JOB_MEMORY_AFTER_SECONDS
 
     def _job_end_due(self, now: float) -> bool:
         """#6299: whether a long job that ended left the frozen heap past the limit of the heap measured without one.
@@ -554,6 +578,29 @@ class GcPolicy:
         self._job_ended = False
         frozen = self._frozen_objects()
         return frozen is not None and frozen >= self._limit_over(self._settled_floor)
+
+    def _job_memory_due(self, now: float) -> bool:
+        """#6299: whether the process still holds :data:`JOB_KEPT_BYTES` more than before the long jobs that ended.
+
+        Asked once per run of jobs, with none running. What it holds then is where the next jobs are measured from,
+        so memory that is alive for good is walked once, never after each job.
+        """
+        if self._job_memory_at is None or now < self._job_memory_at or self._long_jobs:
+            return False
+        if now - self._last_thaw_at < MEMORY_THAW_SPACING_SECONDS:
+            return False
+        self._job_memory_at = None
+        before, held = self._resident_before_jobs, self._resident()
+        if before is None or held is None:
+            return False
+        logger.info(
+            "Garbage collection policy '%s': process resident %.0f MiB before its long jobs, %.0f MiB %.0f min after",
+            self.name,
+            before / 1048576,
+            held / 1048576,
+            JOB_MEMORY_AFTER_SECONDS / 60,
+        )
+        return held - before >= JOB_KEPT_BYTES
 
     @staticmethod
     def _limit_over(floor: int) -> float:
@@ -582,7 +629,7 @@ class GcPolicy:
         frozen = self._frozen_objects()
         if frozen is None:
             return
-        if reason == JOB_END and not self._long_jobs:
+        if reason in JOB_REASONS and not self._long_jobs:
             self._frozen_floor = self._settled_floor = frozen
             self.thaw_backoff = 1
             return
@@ -689,13 +736,15 @@ class GcPolicy:
         That instant is the one where ``gc.get_objects()`` sees every tracked object of the process (a frozen
         object is invisible to it) and where what it sees is alive (the collection just ran). It runs under
         memory pressure or after a growth (#6299), at most every :data:`HEAP_CENSUS_SPACING_SECONDS`: a working
-        set that climbs is then measured by what holds it, by type, by process, every half hour, in the logs.
+        set that climbs is then measured by what holds it, by type, by process, in the logs. A collection
+        that follows a long job always counts: the ones before it saw the job's own objects, it sees what is left.
         """
         get_objects = getattr(self._gc, "get_objects", None)
-        if reason not in ("memory", "growth", JOB_END) or get_objects is None:
+        if reason not in RECLAIM_REASONS or get_objects is None:
             return None
         now = self._clock()
-        if self._census_at is not None and now - self._census_at < HEAP_CENSUS_SPACING_SECONDS:
+        spaced = self._census_at is None or now - self._census_at >= HEAP_CENSUS_SPACING_SECONDS
+        if reason not in JOB_REASONS and not spaced:
             return None
         self._census_at = now
         started = self._cpu_clock()
