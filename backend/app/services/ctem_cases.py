@@ -38,14 +38,12 @@ from typing import Any
 from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
 from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import (
-    MACOS_FIXED,
     compare_versions,
     fold_by_platform,
-    macos_status,
     names_macos,
     smallest_fixing_every,
-    windows_build_line,
 )
+from app.services.ctem_version_verdict import FIXED, build_line, case_verdict
 
 #: Actor of the transitions recompute and the expiry sweep make.
 SYSTEM_ACTOR = "system"
@@ -55,7 +53,7 @@ SIGNAL_HELD_CLOSED = "held_closed"
 SIGNAL_HELD_ACCEPTED = "held_accepted"
 #: Every ``to`` of a ``signal`` event that is no join: a new hold value goes here, so no reader counts it (#6729).
 SIGNAL_HELD: tuple[str, ...] = (SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED)
-#: Accepted risk lasts at most this long without a policy saying otherwise.
+#: How long an accepted risk lasts when the person named no date; a later date, or none, is theirs to give (#6744).
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
 ONLY_A_PERSON_ACCEPTS = "only a person accepts risk"
@@ -348,6 +346,10 @@ class SourceIssue:
     #: #4295: per name of ``assets`` that is an inventory asset, the other names the source gave that
     #: same asset (hostname, FQDN, IP), folded away from ``assets``: ``((name, (alias, ...)), ...)``.
     asset_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: A signal member (#6688): the id its source gives the one device it is about, ``""`` when it names none.
+    device_id: str = ""
+    #: #6688: per name of ``assets`` a device id decided against its name, the inventory asset it is.
+    asset_ids: tuple[tuple[str, str], ...] = ()
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
@@ -377,8 +379,6 @@ class SourceIssue:
     #: its device is told from another product's.
     products: tuple[str, ...] = ()
     cves: tuple[str, ...] = ()
-    #: A signal member (#6705): the source device id its evidence carries, which tells two devices of one name apart.
-    device_id: str | None = None
     #: A signal member (#6705): the code repository its evidence names; a repository runs no version itself.
     repository: str | None = None
 
@@ -554,28 +554,23 @@ def group_issues(all_issues: Iterable[SourceIssue]) -> Grouping:
 
 @dataclass(frozen=True)
 class AcceptedFlaws:
-    """What an acceptance covers besides its devices (#6726), read by ``ctem_decision_devices.accepted_flaws``.
+    """What the ledger entry of an accepted case covers of the source issues (#6726, #6744).
 
-    *cves*, upper case, and *members*, the case's member ids, as they were when the risk was accepted. *subjects*
-    are the ``(kind, ref)`` its signals were about, for what names no CVE.
+    *cves*: upper case, each with the folded asset names it is accepted on, ``None`` for everywhere. *members*: the ids
+    of the issues it was accepted on. An asset under another name goes to the scope gate, which reads the inventory.
     """
 
-    cves: frozenset[str] = frozenset()
+    cves: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
     members: frozenset[str] = frozenset()
-    subjects: frozenset[tuple[str, str]] = frozenset()
 
     def covers(self, issue: SourceIssue) -> bool:
-        return issue.member_id in self.members or (issue.cve or "").strip().upper() in self.cves
-
-    def outside(self, cves: Iterable[str], refs: Iterable[str], subject: tuple[str, str] = ("", "")) -> list[str]:
-        """The names of what a signal is about that the acceptance does not cover; *refs* are its member ids."""
-        refs = [ref for ref in refs if ref]
-        if self.members.intersection(refs):
-            return []
-        cves = list(cves)
-        if cves:
-            return [cve for cve in cves if cve not in self.cves]
-        return [] if subject[1] and subject in self.subjects else [subject[1] or ", ".join(refs)]
+        if issue.member_id in self.members:
+            return True
+        cve = (issue.cve or "").strip().upper()
+        if cve not in self.cves:
+            return False
+        places = self.cves[cve]
+        return places is None or {" ".join(a.split()).casefold() for a in issue.assets} <= places
 
 
 @dataclass
@@ -641,12 +636,12 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
     if names_macos(issue.product):
-        # #6694: macOS keeps two maintained lines: 27.1 is not fixed by the 26.7.3 of another line.
-        return all(macos_status(version, fixes) == MACOS_FIXED for version in running)
+        # #6694: an operating system keeps several maintained lines: 27.1 is not fixed by the 26.7.3 of another one.
+        return all(case_verdict(version, fixes, own_os=True).status == FIXED for version in running)
     for fixed in fixes:
         for version in running:
-            if windows_build_line(fixed) is not None and windows_build_line(version) != windows_build_line(fixed):
-                return False  # #6721: a Windows build is the fix of its own release line only
+            if build_line(fixed) is not None and build_line(version) != build_line(fixed):
+                return False  # #6721: a fix numbered by a build is the one of its own release line only
             cmp = compare_versions(version, fixed)
             if cmp is None or cmp < 0:
                 return False
@@ -998,7 +993,7 @@ def check_transition(
     evidence: str | None = None,
     accepted_until: datetime | None = None,
     now: datetime,
-    max_acceptance: timedelta = DEFAULT_MAX_ACCEPTANCE,
+    no_end_date: bool = False,
     validation_plan: bool = False,
     validations: Iterable[dict[str, Any]] | None = None,
     resolution_kind: str | None = None,
@@ -1037,6 +1032,7 @@ def check_transition(
     ``ctem_not_relevant_close.held`` gives (#6415, #6646): the newest scoping is proven affected or not settled
     below the bar, or a check proved the exposure, and no person decided this close; a person's own close stays
     allowed.
+    *no_end_date* (#6744): the person said the accepted risk has none; never a default.
     The same answered accept edits the reason and the review date of a case already in
     ``accepted_risk`` (``accepted_risk`` to ``accepted_risk``, #5966); any other move to the current state
     is refused.
@@ -1099,15 +1095,10 @@ def check_transition(
             raise CaseRuleError("accepting risk needs an owner")
         if not reason:
             raise CaseRuleError("accepting risk needs a reason")
-        if accepted_until is None:
-            raise CaseRuleError("accepting risk needs an expiry date")
-        if accepted_until <= now:
+        if accepted_until is None and not no_end_date:
+            raise CaseRuleError("accepting risk needs an expiry date, or a person saying that it has none")
+        if accepted_until is not None and accepted_until <= now:
             raise CaseRuleError("the expiry date must be in the future")
-        if accepted_until.date() > (as_utc(now) + max_acceptance).date():
-            # The limit is a calendar day (UTC), its end included: the dialogs
-            # send the end of the picked day, so the default (today + 90) stays
-            # valid at any hour (#2490).
-            raise CaseRuleError(f"the expiry date is at most {max_acceptance.days} days away")
     if (
         target in OPEN_STATES
         and current in ("resolved", "accepted_risk", "mitigated_watching")

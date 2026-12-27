@@ -4,14 +4,14 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 
+from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
@@ -19,7 +19,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_scope_gate_store as gate_store
-from app.services.ctem_decision_devices import COVERED_KIND, FLAWS_ISSUE, accepted_flaws
+from app.services.ctem_accepted_risk_fill import fill_cases
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -66,7 +66,7 @@ async def _recompute(world: Any, *issues: rules.SourceIssue, days: float = 1, cl
 
 
 async def _accept(world: Any, *issues: rules.SourceIssue, recorded: bool = True) -> uuid.UUID:
-    """The case a recompute opened on *issues*, accepted by a person; *recorded* off: before #6726."""
+    """The case a recompute opened on *issues*, accepted by a person; *recorded* off: before the ledger, for :func:`_fill`."""
     await _recompute(world, *issues, days=-1)
     async with world.sessions() as session:
         owner = User(email=f"{uuid.uuid4().hex}@example.com", full_name="Owner")
@@ -79,10 +79,19 @@ async def _accept(world: Any, *issues: rules.SourceIssue, recorded: bool = True)
         )  # fmt: skip
         if not recorded:
             await session.flush()
-            await session.execute(delete(CtemCaseEvent).where(CtemCaseEvent.kind == COVERED_KIND))
+            await session.execute(delete(CtemAcceptedRisk))
         await session.commit()
         held: uuid.UUID = case.id
         return held
+
+
+async def _fill(world: Any) -> set[str]:
+    """Write the acceptances the ledger does not hold; every CVE it covers."""
+    async with world.sessions() as session:
+        await fill_cases(session, now=NOW + timedelta(hours=2))
+        await session.commit()
+        rows = (await session.execute(select(CtemAcceptedRisk))).scalars()
+        return {cve for row in rows for item in row.covers for cve in item.get("cves", [])}
 
 
 async def _members(world: Any) -> dict[uuid.UUID, dict[str, bool]]:
@@ -122,6 +131,7 @@ async def _wrongly_joined(world: Any, case_id: uuid.UUID, *, is_open: bool) -> u
 @pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "from the history"])
 async def test_a_new_flaw_opens_a_case_of_its_own_and_stays_there(world: Any, recorded: bool) -> None:
     accepted = await _accept(world, ONE, recorded=recorded)
+    await _fill(world)
     before = await _case(world, accepted)
     for days in (1, 2, 3):
         await _recompute(world, ONE, TWO, days=days)
@@ -158,6 +168,7 @@ async def test_a_flaw_that_joined_earlier_and_comes_back_goes_to_the_gate(world:
 async def test_an_open_flaw_that_joined_earlier_leaves_once_and_the_history_says_so(world: Any) -> None:
     accepted = await _accept(world, ONE, recorded=False)
     await _wrongly_joined(world, accepted, is_open=True)
+    assert await _fill(world) == {A}
     for days in (1, 2):
         await _recompute(world, ONE, TWO, days=days)
         members = await _members(world)
@@ -204,10 +215,10 @@ async def test_a_new_end_date_accepts_no_new_flaw(world: Any) -> None:
             acceptance_answered=True,
         )  # fmt: skip
         await session.commit()
-        marks = select(CtemCaseEvent).where(CtemCaseEvent.kind == COVERED_KIND, CtemCaseEvent.issue == FLAWS_ISSUE)
-        [mark] = (await session.execute(marks)).scalars().all()
-        assert json.loads(mark.evidence or "")["cves"] == [A] and mark.to_value
-        assert (await accepted_flaws(session, [case]))[accepted].cves == {A}
+        [entry] = (await session.execute(select(CtemAcceptedRisk))).scalars().all()
+        assert entry.expires_at == NOW + timedelta(days=80) and entry.reason == "renewed"
+        assert [line["change"] for line in entry.history] == ["created", "edited"]
+    assert await _fill(world) == {A}
 
 
 async def test_a_cve_recorded_on_an_accepted_case_is_not_accepted(world: Any) -> None:
@@ -218,7 +229,7 @@ async def test_a_cve_recorded_on_an_accepted_case_is_not_accepted(world: Any) ->
         at = NOW + timedelta(hours=1)
         assert loop.record_mapped_cves(session, case, [{"cve": B}], actor="agent", history=[], now=at) == [B]
         await session.commit()
-        assert (await accepted_flaws(session, [case]))[accepted].cves == {A}
+    assert await _fill(world) == {A}
     await _recompute(world, ONE, TWO)
     assert (await _members(world))[accepted] == {"opencti:a": True}
 
@@ -227,7 +238,7 @@ async def test_a_signal_joins_an_accepted_case_only_on_a_covered_flaw(world: Any
     accepted = await _accept(world, ONE)
     async with world.sessions() as session:
         case = await session.get(CtemCase, accepted)
-        same, other = world.signal(cve=A), world.signal(cve=B)
+        same, other = (world.signal(cve=cve, evidence={"cvss": 5.0, "epss": None}) for cve in (A, B))
         session.add_all([same, other])
         await session.flush()
         assert await loop.join_case(session, same, case, now=NOW) is True
@@ -287,16 +298,19 @@ async def _merge(world: Any, target: uuid.UUID, *others: uuid.UUID) -> None:
         await session.commit()
 
 
-@pytest.mark.parametrize(
-    ("cve", "host", "named"), [(B, "srv-a", B), (A, "lap-c", "lap-c")], ids=["another flaw", "another device"]
-)
-async def test_a_merge_the_acceptance_does_not_cover_is_refused(world: Any, cve: str, host: str, named: str) -> None:
+@pytest.mark.parametrize(("cve", "host"), [(B, "srv-a"), (A, "lap-c")], ids=["another flaw", "another device"])
+async def test_a_merge_sends_back_what_the_acceptance_does_not_cover(world: Any, cve: str, host: str) -> None:
     accepted = await devices._accept(world, "srv-a")
     other = await _duplicate(world, cve, host)
-    with pytest.raises(rules.CaseRuleError, match=named):
-        await _merge(world, accepted, other)
-    assert await world.count(CtemCase) == 2
-    assert (await _case(world, accepted)).keys == [f"patch:vulnerability/{A.lower()}"]
+    await _merge(world, accepted, other)
+    async with world.sessions() as session:
+        [signal] = (await session.execute(select(CtemSignal).where(CtemSignal.case_id.is_(None)))).scalars().all()
+        assert signal.state == "confirmed" and await session.get(CtemCase, other) is None
+        opened = await loop.open_from_signal(session, signal, now=NOW)
+        assert opened is not None and opened.state == "new" and opened.id != accepted
+    assert (await _case(world, accepted)).state == "accepted_risk"
+    note = CtemCaseEvent.reason == f"{cve}: {store.LEFT_NOTE}"
+    assert await world.count(CtemCaseEvent, CtemCaseEvent.case_id == accepted, note) == 1
 
 
 async def test_a_duplicate_on_the_accepted_devices_and_a_closed_flaw_still_merge(world: Any) -> None:
@@ -307,70 +321,11 @@ async def test_a_duplicate_on_the_accepted_devices_and_a_closed_flaw_still_merge
     assert await world.count(CtemCase) == 1 and (await _case(world, accepted)).state == "accepted_risk"
 
 
-@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "from the history"])
-async def test_a_flaw_its_source_closed_still_merges(world: Any, recorded: bool) -> None:
-    """The signal's own row stays open when the source closes the issue: the issue says it."""
-    accepted = await _accept(world, ONE, recorded=recorded)
-    await _recompute(world, ONE, TWO)
-    [other] = [case for case in await _members(world) if case != accepted]
-    async with world.sessions() as session:
-        # The merged case is older than the acceptance: its events move with their own times.
-        older = update(CtemCaseEvent).where(CtemCaseEvent.case_id == other).values(at=NOW - timedelta(days=3))
-        await session.execute(older)
-        await session.commit()
-    with pytest.raises(rules.CaseRuleError, match=B):
-        await _merge(world, accepted, other)
-    await _recompute(world, ONE, days=2, closed=("opencti:b",))
-    await _merge(world, accepted, other)
-    assert await _members(world) == {accepted: {"opencti:a": True, "opencti:b": False}}
-    # Merged closed, it was never accepted: it goes to the gate when its source lists it again.
-    await _recompute(world, ONE, TWO, days=3)
-    assert (await _members(world))[accepted] == {"opencti:a": True, "opencti:b": False}
-    assert await world.count(CtemCase) == 2
-
-
-@pytest.mark.parametrize(
-    ("cve", "said"),
-    [(B, B), (A, None), (None, "open issues that name no flaw .1.")],
-    ids=["other", "covered", "no signal"],
-)
-async def test_an_open_issue_is_judged_on_its_signal_wherever_it_is(
-    world: Any, cve: str | None, said: str | None
-) -> None:
-    """The signal of a member may be in no case: it still names the flaw, never its internal id."""
+async def test_an_acceptance_merged_into_an_open_case_still_holds(world: Any) -> None:
     accepted = await devices._accept(world, "srv-a")
-    other = await _duplicate(world, A, "srv-a")
+    survivor = await _duplicate(world, B, "lap-c")
+    await _merge(world, survivor, accepted)
     async with world.sessions() as session:
-        session.add(CtemCaseIssue(case_id=other, source="opencti", external_id="late", open=True))
-        if cve:
-            loose = world.signal("srv-a", cve=cve, evidence={"source_issue": "opencti:late"})
-            loose.source_provider, loose.source_external_id = "opencti", "late"
-            session.add(loose)
-        await session.commit()
-    if said is None:
-        await _merge(world, accepted, other)
-        return
-    with pytest.raises(rules.CaseRuleError, match=said) as refused:
-        await _merge(world, accepted, other)
-    assert "opencti:late" not in str(refused.value)
-
-
-async def test_a_merge_waits_for_the_inventory(world: Any) -> None:
-    accepted, other = await devices._accept(world, "srv-a"), await _duplicate(world, A, "lap-c")
-    world.unreadable = True
-    with pytest.raises(rules.CaseRuleError, match="inventory"):
-        await _merge(world, accepted, other)
-
-
-async def test_any_flaw_merges_into_an_open_case(world: Any) -> None:
-    await _merge(world, await _duplicate(world, A, "srv-a"), await _duplicate(world, B, "lap-c"))
-    assert await world.count(CtemCase) == 1
-
-
-async def test_an_automatic_fold_the_acceptance_refuses_is_skipped(world: Any) -> None:
-    accepted, other = await devices._accept(world, "srv-a"), await _duplicate(world, B, "lap-c")
-    async with world.sessions() as session:
-        survivor, folded = await session.get(CtemCase, accepted), await session.get(CtemCase, other)
-        assert not await loop._fold_keeping_urgency(session, world.org, "cyber", survivor, [folded], "same fix", NOW)
-        await session.commit()
-    assert await world.count(CtemCase) == 2
+        [entry] = (await session.execute(select(CtemAcceptedRisk))).scalars().all()
+        assert (entry.case_id, entry.ended_at, entry.expires_at) == (None, None, UNTIL)
+    assert await world.open(world.signal("srv-a")) is None

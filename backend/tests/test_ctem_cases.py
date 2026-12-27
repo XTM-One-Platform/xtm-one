@@ -306,24 +306,12 @@ def test_accepted_risk_needs_owner_reason_and_expiry():
         _check(target="accepted_risk", reason="r", accepted_until=None)
 
 
-def test_accepted_risk_expiry_is_in_the_future_and_bounded():
+def test_an_accepted_risk_ends_in_the_future_on_the_date_given_or_never_when_a_person_says_so():
+    """#6744: 90 days is the default, no longer a limit; no end date is said, never assumed."""
     with pytest.raises(cc.CaseRuleError, match="future"):
         _check(target="accepted_risk", reason="r", accepted_until=NOW)
-    with pytest.raises(cc.CaseRuleError, match="90 days"):
-        _check(target="accepted_risk", reason="r", accepted_until=NOW + timedelta(days=91))
-
-
-@pytest.mark.parametrize("hour, minute", [(0, 1), (12, 0), (23, 59)])
-def test_accepted_risk_limit_is_the_whole_last_day(hour, minute):
-    """The default the dialog sends (end of today + 90, UTC) is accepted at any hour (#2490)."""
-    now = datetime(2026, 11, 26, hour, minute, tzinfo=UTC)
-    last_day = (now + timedelta(days=90)).date()
-    end_of_last_day = datetime(last_day.year, last_day.month, last_day.day, 23, 59, 59, tzinfo=UTC)
-    _check(target="accepted_risk", reason="r", accepted_until=end_of_last_day, now=now)
-    with pytest.raises(cc.CaseRuleError, match="at most 90 days away"):
-        _check(target="accepted_risk", reason="r", accepted_until=end_of_last_day + timedelta(seconds=1), now=now)
-    with pytest.raises(cc.CaseRuleError, match="at most 90 days away"):
-        _check(target="accepted_risk", reason="r", accepted_until=end_of_last_day + timedelta(days=1), now=now)
+    _check(target="accepted_risk", reason="r", accepted_until=NOW + timedelta(days=900))
+    _check(target="accepted_risk", reason="r", accepted_until=None, no_end_date=True)
 
 
 def test_an_agent_cannot_accept_risk():
