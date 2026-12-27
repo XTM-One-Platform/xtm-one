@@ -23,6 +23,7 @@ from app.services import ctem_case_unaffected_close as unaffected
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases_store as store
 from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem_scoped_join import JOINED_SCOPED_CASE_CODE
 from app.services.exposure_findings import mark_fixed_at_source
 from tests import test_ctem_accepted_flaws_6726_postgres as issues
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -303,9 +304,7 @@ async def test_a_member_a_person_closed_keeps_it(risk: _Risk) -> None:
     await risk.accept(("f1", "srv-a"))
     await risk.as_before()
     async with risk.world.sessions() as session:
-        event = (
-            await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.kind == "issue_closed"))
-        ).scalar_one()
+        event = (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.kind == "issue_closed"))).scalar_one()
         event.actor = risk.owner
         await session.commit()
     assert await risk.sweep(2) == 0 and await risk.state() == OPEN
@@ -480,6 +479,29 @@ async def test_a_check_proves_nothing_over_a_finding_its_source_still_lists(risk
         )
         await session.commit()
     assert await risk.state() == OPEN
+
+
+async def test_a_misplaced_finding_keeps_the_case(risk: _Risk) -> None:
+    """#6828: a check of the fix of this case says nothing of a finding the scoped join put there with another one."""
+    await risk.accept(
+        ("f1", "srv-a"), ("f2", "srv-a", OTHER), stored=False, validation_plan=True, remediation_kind="restore_control",
+        keys=[f"patch:vulnerability/{CVE.lower()}"],
+    )  # fmt: skip
+    async with risk.world.sessions() as session:
+        query = select(CtemSignal).where(CtemSignal.source_external_id == "f2")
+        signal = (await session.execute(query)).scalar_one()
+        params = {"case_id": str(risk.case_id)}
+        joined = {"reason_code": JOINED_SCOPED_CASE_CODE, "reason_params": params}
+        signal.decision = {**(signal.decision or {}), "joined_case": joined}
+        await session.flush()
+        case = await loop.locked_case(session, risk.case_id)
+        why = await fixed.left_open(session, case, now=_at(1), checked=True)
+        assert why == "a finding of another fix is open on the case"
+        await loop.record_validation(
+            session, case, provider="openaev", kind="simulation", ref="run-1", result="passed", now=_at(1)
+        )
+        await session.commit()
+    assert await risk.sweep(2) == 0 and await risk.state() == OPEN
 
 
 # ── no source finding: the inventory ────────────────────────────────────
