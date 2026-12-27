@@ -25600,5 +25600,11 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "組織コンテキストに{fields}がありません。これがないとソースはプロビジョニングされません。",
   "Fill the missing fields of the organization context.": "組織コンテキストの不足している項目を入力してください。",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "同じ指標を組織コンテキスト(主要資産、ソフトウェア、業種、地域、PIR)に照らして評価します。入力が多いほど、スコアの信頼性が高まります。",
-  "{sentence}.": "{sentence}。"
+  "{sentence}.": "{sentence}。",
+  "NodeZero tripwire alert": "NodeZero トリップワイヤーのアラート",
+  "NodeZero tripwire event, test or not unknown": "NodeZero トリップワイヤーのイベント（テストかどうか不明）",
+  "NodeZero tripwire test": "NodeZero トリップワイヤーのテスト",
+  "Triggered by a tripwire event that does not say whether it is a test": "テストかどうかを示さないトリップワイヤーのイベントで発生します",
+  "Triggered when a tripwire NodeZero placed is tripped, tests left out": "NodeZero が設置したトリップワイヤーが作動したときに発生します（テストは除く）",
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "誰かが NodeZero のトリップワイヤーをテストしたときに発生します。実際の侵入では発生しません"
 }
