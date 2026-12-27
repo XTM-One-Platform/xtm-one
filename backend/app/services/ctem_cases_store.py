@@ -1153,9 +1153,8 @@ async def update_case(
         # No flush here: the routing savepoint (begin_nested) flushes the new owner first, and a
         # failure there is logged, never raised, so the owner change cannot fail on routing.
         await decision_routing.move_pending_cards(db, case, now=now)
-    shown_due = case_due.due_of(case)
     # #6869: confirming the date shown (the SLA) chooses it too: it no longer moves with the SLA.
-    if due_at is not None and (due_at != shown_due or not case_due.is_chosen(case)):
+    if due_at is not None and (due_at != (shown_due := case_due.due_of(case)) or not case_due.is_chosen(case)):
         db.add(
             _event(
                 case.id,
