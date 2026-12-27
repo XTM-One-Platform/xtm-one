@@ -725,7 +725,7 @@ The tech stack inventory (9.3) counts SBOM software like any other.
 Software is a first-class object of the store, aligned with the STIX 2.1 Software SCO (name, vendor,
 CPE, plus `x_opencti_product`) so a later pivot to OpenCTI converts it field for field. Three tables,
 kept across the rebuilds of the store (their ids are stable), filled by `organization_software_store.sync_software`
-at the end of every rebuild:
+at the end of every rebuild, and of every row write that replaces or writes an asset with software (#6822):
 
 - `organization_software`: one per organization, vendor, product (case-folded keys) and `ecosystem`: the purl type
   of a language package (`npm`, `cargo`, `pypi`...; empty for any other software), so same-name packages of two

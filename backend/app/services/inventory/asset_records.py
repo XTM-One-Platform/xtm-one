@@ -19,7 +19,9 @@ never the whole organization:
 - :func:`refresh_clusters` runs the identity engine on that closure, replaces
   its canonical assets (an asset whose canonical key is unchanged keeps its id)
   and recomputes the weak-key hints (an IP shared with another asset) of the
-  assets it wrote and of their neighbours. The answer equals a full
+  assets it wrote and of their neighbours. The software entity is derived again,
+  from the whole organization, only when one of the assets replaced or written
+  has software (#6822). The answer equals a full
   :func:`rebuild_from_records` (``tests/test_organization_asset_records_postgres.py``
   checks it on random writes).
 
@@ -41,7 +43,7 @@ from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.models.organization_asset import OrganizationAsset
+from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
 from app.models.organization_asset_record import (
     OrganizationAssetChange,
     OrganizationAssetGroup,
@@ -1816,6 +1818,8 @@ async def refresh_clusters(
                 )
             ).all()
         )
+    had_software = await _hold_software(db, old_assets)
+    if old_assets:
         await db.execute(
             update(OrganizationAssetRecord)
             .where(OrganizationAssetRecord.asset_id.in_(old_assets))
@@ -1824,7 +1828,14 @@ async def refresh_clusters(
         await db.execute(delete(OrganizationAsset).where(OrganizationAsset.id.in_(old_assets)))
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
-    await _sync_software(db, organization_id)
+    if had_software or await _hold_software(db, written):
+        await _sync_software(db, organization_id)
+    else:
+        # No installation left or came (#6822): the software entity stands. What is cached from the
+        # inventory and the software store together is dropped all the same.
+        from app.services.inventory import software_store
+
+        software_store.invalidate_for_write(db, organization_id)
     await _follow_moves(db, organization_id, records, was, known)
     await _drop_gone_owners(db, organization_id, known)
     return len(written)
@@ -2045,6 +2056,15 @@ def weak_key_hints(
                     keys.add(key)
                     bucket.append({"kind": kind, "value": value, "with": with_key})
     return hints
+
+
+async def _hold_software(db: AsyncSession, assets: Iterable[uuid.UUID]) -> bool:
+    """Whether one of *assets* has an installation: only then can a write to them change the software entity (#6822)."""
+    ids = list(assets)
+    if not ids:
+        return False
+    installed = select(OrganizationAssetSoftware.id).where(OrganizationAssetSoftware.asset_id.in_(ids)).limit(1)
+    return (await db.execute(installed)).first() is not None
 
 
 async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
