@@ -259,3 +259,72 @@ async def test_a_case_leaves_a_shared_ticket_and_the_others_keep_it(monkeypatch)
             entry = tk.managed_ticket(rows[0])
             assert [case.id for case, _entry in await tk.left_cases(session, rows[0], entry)] == [first_id]
             assert [case.id for case in await tk.linked_cases(session, rows[0], entry)] == [other_ids[1]]
+
+
+async def test_the_pass_gives_an_open_ticket_the_description_of_its_changed_case(monkeypatch):
+    """#6865: one write for the change, recorded on the stored row, and none at the next pass."""
+    from tests import test_ctem_ticket_leave_shared_6692 as shared
+
+    tracker = shared.Tracker("ITS")
+    async with _database() as sessions:
+        async with sessions() as session:
+            org_id, case_id = await _mobilized_case(session)
+        _declare(monkeypatch, org_id, tracker)  # type: ignore[arg-type]
+        await _mobilize(sessions, case_id)
+        assert "**Severity:** P1" in tracker.issues["ITS-1"].body
+        async with sessions() as session:
+            (await session.get(CtemCase, case_id)).severity = "P3"
+            await session.commit()
+        written: list[str] = []
+        write = tracker.rewrite_body
+
+        async def _rewrite(key: str, draft: tk.TicketDraft) -> None:
+            written.append(key)
+            await write(key, draft)
+
+        monkeypatch.setattr(tracker, "rewrite_body", _rewrite)
+        for minutes in (5, 10):
+            async with sessions() as session:
+                await tk.sync_cases(session, now=NOW + timedelta(minutes=minutes))
+                await session.commit()
+        assert written == ["ITS-1"] and "**Severity:** P3" in tracker.issues["ITS-1"].body
+        async with sessions() as session:
+            sync = (await session.get(CtemCase, case_id)).tickets[0]["sync"]
+            assert sync["state"] == "in_sync" and sync["rendered"] and not sync.get("description_outdated")
+
+
+async def test_the_shown_priority_is_known_only_when_every_open_member_is_a_scored_signal():
+    """#6865: read from the stored members, as the page of a case with no severity ranks them."""
+    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+
+    async with _database() as sessions, sessions() as session:
+        org_id, case_id = await _mobilized_case(session)
+        case = await session.get(CtemCase, case_id)
+        # Its one member is an OpenCTI vulnerability: only a reader's own view ranks it.
+        assert await store.shown_priority(session, case) == ""
+        for row in (await store._members(session, [case_id]))[case_id]:
+            row.open = False
+        signal = CtemSignal(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            trigger_path="new_vulnerability",
+            lens="inside",
+            source_provider="opencti",
+            subject_kind="software",
+            subject_ref="cpe:/a:f5:nginx",
+            dedupe_key=f"d-{uuid.uuid4().hex[:8]}",
+            state="case_opened",
+            case_id=case_id,
+            recorded_via="listener",
+            recorded_by="system",
+            evidence={"cvss": 9.8},
+        )
+        session.add_all(
+            [signal, CtemCaseIssue(case_id=case_id, source="signal", external_id=str(signal.id), open=True)]
+        )
+        await session.flush()
+        assert await store.shown_priority(session, case) == "critical"
+        signal.evidence = {}
+        await session.flush()
+        assert await store.shown_priority(session, case) == ""

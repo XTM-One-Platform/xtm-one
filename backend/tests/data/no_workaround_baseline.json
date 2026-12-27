@@ -2224,21 +2224,6 @@
         "_STOP_WORDS"
       ]
     },
-    "services/run_outcome.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "INTERRUPTION_MARKERS"
-      ]
-    },
-    "services/sandbox_workspace/commands.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_LOSS_CAUSES"
-      ],
-      "word_lists": [
-        "_OOM"
-      ]
-    },
     "services/sandbox_workspace/detect.py": {
       "family": "tool_name_words",
       "word_lists": [

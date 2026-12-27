@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import release_db_connection_before_loop
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message, safe_uuid
 from app.llm.provider_access import pinned_models, queued_models_pinned
 from app.models.assignment import AssignmentRun
@@ -346,8 +347,9 @@ async def fair_share_deal(
 
 
 #: What a run dead-lettered after a take-back from a worker gone fails with.
-WORKER_GONE_DEAD_LETTER_ERROR = (
-    "Assignment run was abandoned by the orchestration engine: its worker was lost with no attempt left."
+WORKER_GONE_DEAD_LETTER_ERROR = failure(
+    "Assignment run was abandoned by the orchestration engine: its worker was lost with no attempt left.",
+    FailureKind.INTERRUPTED,
 )
 
 

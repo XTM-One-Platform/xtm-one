@@ -83,6 +83,17 @@ def test_only_a_source_close_counts_as_one() -> None:
     assert not is_source_close(None, None, None)
 
 
+def test_a_source_close_that_wrote_its_own_evidence_is_told_by_its_mark() -> None:
+    written = ("issue_closed", "system", "alert fixed at GitHub: acme/portal alert 4")
+    assert is_source_close(*written, at=READ, mark=READ.isoformat())
+    # The mark of an earlier source close says nothing of this one, nor does no mark.
+    for mark in ((READ - timedelta(days=1)).isoformat(), None):
+        assert not is_source_close(*written, at=READ, mark=mark)
+    marked: dict[str, Any] = {"at": READ, "mark": READ.isoformat()}
+    assert not is_source_close("issue_closed", "system", "asset archived: acme/portal", **marked)
+    assert not is_source_close("issue_closed", str(uuid.UUID(int=2)), written[2], **marked)
+
+
 # ── the asset table ───────────────────────────────────────────────────────
 
 

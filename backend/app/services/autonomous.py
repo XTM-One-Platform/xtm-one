@@ -61,6 +61,7 @@ from sqlalchemy.orm import InstanceState
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.egress import egress_client, egress_route
+from app.core.failures import FailureKind, FailureText, failure
 from app.core.metrics import get_or_create_counter
 from app.core.utils import (
     chat_processing_key,
@@ -541,6 +542,11 @@ RECONCILED_COMPLETED_RESULT_SUMMARY = (
 )
 
 
+def _stale_cleanup_error(cause: str) -> FailureText:
+    """The error of a run a sweep fails: the platform interrupted it, for *cause*."""
+    return failure(f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} {cause}"[:2000], FailureKind.INTERRUPTED)
+
+
 async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
     """Finalize assignment runs orphaned in an active status with no live execution.
 
@@ -816,9 +822,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
                 continue
             prior_status = run.status
             run.status = "failed"
-            run.error = (f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in '{prior_status}' because {missed}.")[
-                :2000
-            ]
+            run.error = _stale_cleanup_error(f"The run sat in '{prior_status}' because {missed}.")
             run.completed_at = now
             cleaned += 1
             _STALE_RUNS_FINALIZED.labels(outcome="failed", orphan_class="missed_auto_resume").inc()
@@ -928,12 +932,11 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
             if not run.result_summary:
                 run.result_summary = RECONCILED_COMPLETED_RESULT_SUMMARY
         else:
-            run.error = (
-                f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} "
+            run.error = _stale_cleanup_error(
                 f"The run sat in '{prior_status}' for ~{age}s because {reason}. "
                 "This usually means the backend or worker was restarted or "
                 "interrupted before the run record was finalized."
-            )[:2000]
+            )
         run.completed_at = now
         cleaned += 1
         _STALE_RUNS_FINALIZED.labels(outcome=terminal_run_status, orphan_class=orphan_class).inc()
@@ -1168,9 +1171,7 @@ async def fail_orphaned_in_process_runs(db: AsyncSession, run_ids: set[str] | No
             if not run.result_summary:
                 run.result_summary = RECONCILED_COMPLETED_RESULT_SUMMARY
         else:
-            run.error = (
-                f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in '{prior_status}' for ~{age}s because {reason}."
-            )[:2000]
+            run.error = _stale_cleanup_error(f"The run sat in '{prior_status}' for ~{age}s because {reason}.")
         run.completed_at = now
         finalized += 1
         logger.info(

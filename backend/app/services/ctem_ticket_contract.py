@@ -89,6 +89,9 @@ class TicketDraft:
     #: #5410: the case SLA was already past when the draft was built: ``due_date`` is now plus the
     #: breached lead, set at create only; an update never sends it, so a ticket's due date never slides.
     due_breached: bool = False
+    #: #6865: the digest of the case values the description says, its wording left out, so a release that rewords the
+    #: template rewrites no open ticket.
+    facts: str = ""
 
 
 @dataclass(frozen=True)

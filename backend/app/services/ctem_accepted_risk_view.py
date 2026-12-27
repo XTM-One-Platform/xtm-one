@@ -317,12 +317,14 @@ async def read_rows(
     (names, agents), counts = await _names(db, shown), await signals_held(db, organization_id)
     cves = {cve for entry in shown for raw in entry.covers or [] for cve in ledger.item_of(raw).cves}
     flags = exploited_flags(view.issues.values(), cves) if view is not None else {}
+    listed = {e.case_id: source_issues(members.get(e.case_id, [])) for e in shown if e.case_id is not None}
+    by_source = await _closed_by_source(db, [m for issues in listed.values() for m in issues])
     out = []
     for entry in shown:
         case = cases.get(entry.case_id) if entry.case_id else None
         rows = members.get(entry.case_id, []) if entry.case_id else []
-        issues = source_issues(rows)
-        open_items = (sum(1 for r in issues if is_open(r, view)), len(issues)) if issues else None
+        issues = listed[entry.case_id] if entry.case_id else []
+        open_items = (sum(1 for r in issues if is_open(r, view, by_source)), len(issues)) if issues else None
         held = counts[str(entry.id)] + (counts[str(entry.case_id)] if entry.case_id else 0)
         out.append(
             row_of(
@@ -345,10 +347,27 @@ def source_issues(members: Sequence[Any]) -> list[Any]:
     return [m for m in members if m.source != SIGNAL_SOURCE] or list(members)
 
 
-def is_open(member: Any, view: Any) -> bool:
-    """Whether the source still lists the issue *member* open: as *view* read it, else as the case last did (pure)."""
+async def _closed_by_source(db: AsyncSession, issues: Iterable[Any]) -> set[tuple[uuid.UUID, str]]:
+    """Which signals of *issues* their source closed last, for :func:`is_open`: read once for the whole list."""
+    from app.services.ctem_source_reopen import source_closed
+
+    closed = {(m.case_id, f"{m.source}:{m.external_id}") for m in issues if m.source == SIGNAL_SOURCE and not m.open}
+    return await source_closed(db, closed) if closed else set()
+
+
+def is_open(member: Any, view: Any, by_source: Collection[tuple[uuid.UUID, str]]) -> bool:
+    """Whether the source still lists the issue *member* open: as *view* read it, else as the case last did (pure).
+
+    The view holds every signal the reader may read, closed or not: a signal is open until its source closes it
+    (*by_source*, #6882). One another module closed (an inventory proof, a retirement) may still be listed there.
+    """
     key = f"{member.source}:{member.external_id}"
-    return key in view.open_ids if view is not None and key in view.issues else bool(member.open)
+    read = view is not None and key in view.issues
+    if read and key not in view.open_ids:
+        return False
+    if member.source == SIGNAL_SOURCE:
+        return bool(member.open) or (member.case_id, key) not in by_source
+    return read or bool(member.open)
 
 
 def _primary_asset(members: Sequence[Any], view: Any) -> str:
@@ -371,7 +390,8 @@ async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -
     query = select(CtemCaseIssue).where(CtemCaseIssue.case_id == entry.case_id)
     members = list((await db.execute(query)).scalars()) if entry.case_id else []
     issues = source_issues(members)
-    states = {f"{m.source}:{m.external_id}": is_open(m, view) for m in issues}
+    by_source = await _closed_by_source(db, issues)
+    states = {f"{m.source}:{m.external_id}": is_open(m, view, by_source) for m in issues}
     alone = [key for m in issues if m.source == SIGNAL_SOURCE and (key := ledger.person_id(m.external_id))]
     found = (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(alone)))).scalars() if alone else ()
     signals = [(f"{SIGNAL_SOURCE}:{signal.id}", member_of(signal)) for signal in found]

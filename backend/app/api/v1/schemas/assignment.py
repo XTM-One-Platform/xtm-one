@@ -37,7 +37,6 @@ from app.models.assignment import (
     assignment_text_length_error,
 )
 from app.services.element_scope import parse_scope_enforcement
-from app.services.run_outcome import run_outcome
 
 
 def _refuse_former_event_key(trigger_type: str | None, trigger_config: dict | None) -> None:
@@ -574,15 +573,10 @@ class _RunOutcome(BaseModel):
     """``outcome``: what the run's end says about its agent
     (``run_outcome.run_outcome``): ``interrupted`` for a run the
     platform ended (a rollout cut, a restart), which keeps its ``failed``
-    status and is listed, but never counts as the agent failing."""
+    status and is listed, but never counts as the agent failing. Written by
+    the route, from the run's row."""
 
     outcome: str | None = None
-
-    @model_validator(mode="after")
-    def _derive_outcome(self):
-        if self.outcome is None:
-            self.outcome = run_outcome(getattr(self, "status", None), getattr(self, "error", None))
-        return self
 
 
 class AssignmentRunResponse(_RunOutcome, _ShownAsRead):

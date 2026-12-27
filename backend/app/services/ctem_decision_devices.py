@@ -99,7 +99,8 @@ def member_of(row: Any) -> Member:
         about=subject_of(row.subject_kind, row.subject_ref),
         cves=frozenset(loop.signal_cves(row)),
         devices=named_devices(row.subject_kind, row.subject_ref, row.evidence, row.decision),
-        facts=signal_facts(row.evidence, row.decision, row.trigger_path),
+        # #6885: with who gave each score, so another source's figure is not read as a rise.
+        facts=signal_facts(row.evidence, row.decision, row.trigger_path, getattr(row, "source_provider", "")),
         fixed_version=fixed_version_of(row.evidence),
     )
 
@@ -177,6 +178,7 @@ async def case_members(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID
                 CtemSignal.evidence,
                 CtemSignal.decision,
                 CtemSignal.trigger_path,
+                CtemSignal.source_provider,
             ).where(CtemSignal.case_id.in_([case.id for case in cases]))
         )
     ).all()
@@ -218,6 +220,7 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
         evidence=before,
         decision=row.decision,
         trigger_path=row.trigger_path,
+        source_provider=row.source_provider,
     )
     db.add(
         CtemCaseEvent(
