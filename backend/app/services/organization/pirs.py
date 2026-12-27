@@ -6,7 +6,8 @@ Every connected OpenCTI's PIRs are read in the background (:func:`refresh_all`,
 called by the scheduler tick through :func:`refresh_if_due`) and stored as
 :class:`~app.models.organization_pir.OrganizationPir` rows: no sync to
 configure, no import to run. A PIR OpenCTI no longer answers keeps its row,
-marked gone; it is never dropped from the policy silently.
+marked gone; it is never dropped from the policy silently. Which integrations hold
+PIRs and how they are read is OpenCTI's own module (``organization/opencti_pirs.py``).
 
 The organization's policy lives on the same rows: the question, owner, review
 cadence and primary assets served (the former profile ``pir_details``), the PIR's
@@ -33,8 +34,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import product_name
 from app.core.utils import format_exception_message
 from app.models.organization_pir import PIR_REVIEW_CADENCES, OrganizationPir
+from app.services.organization import opencti_pirs
 
 logger = logging.getLogger(__name__)
 
@@ -42,17 +45,6 @@ logger = logging.getLogger(__name__)
 REFRESH_INTERVAL = timedelta(hours=1)
 #: The minimum score a PIR first seen in OpenCTI gets (the former threat-activity default).
 DEFAULT_MIN_SCORE = 75
-#: Pages of 100 PIRs read at most per OpenCTI.
-MAX_PAGES = 50
-
-_PIRS_QUERY = """
-query XtmIntelligencePolicyPirs($first: Int, $after: ID) {
-  pirs(first: $first, after: $after) {
-    edges { node { id name description pir_type pir_criteria { weight } } }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"""
 
 _last_refresh: datetime | None = None
 
@@ -69,17 +61,6 @@ def criteria_summary(criteria: object) -> str:
     count = f"{len(weights)} criterion" if len(weights) == 1 else f"{len(weights)} criteria"
     low, high = min(weights), max(weights)
     return f"{count}, weight {low}" if low == high else f"{count}, weights {low}-{high}"
-
-
-def pir_nodes(data: object) -> list[dict[str, Any]]:
-    """The PIR nodes of one ``pirs`` page, each once, with an id. Pure."""
-    edges = ((data or {}).get("pirs") or {}).get("edges") if isinstance(data, Mapping) else None
-    nodes: list[dict[str, Any]] = []
-    for edge in edges if isinstance(edges, list) else []:
-        node = edge.get("node") if isinstance(edge, Mapping) else None
-        if isinstance(node, Mapping) and str(node.get("id") or "").strip():
-            nodes.append(dict(node))
-    return nodes
 
 
 def apply_read(
@@ -189,7 +170,7 @@ async def _identities(db: AsyncSession, integration: Any, acting_user_id: uuid.U
             await db.execute(
                 select(CtemSignalSource.run_as_user_id)
                 .where(
-                    CtemSignalSource.provider == "opencti",
+                    CtemSignalSource.provider == integration.provider,
                     CtemSignalSource.integration_id == integration.id,
                     CtemSignalSource.run_as_user_id.is_not(None),
                 )
@@ -218,29 +199,6 @@ async def _identities(db: AsyncSession, integration: Any, acting_user_id: uuid.U
     )
 
 
-async def _read_as(db: AsyncSession, integration: Any, user_id: Any) -> list[dict[str, Any]] | str:
-    """Every PIR one OpenCTI integration answers to *user_id*, or why it could not be read."""
-    from app.services.opencti_trigger_provisioning import integration_gql
-
-    connection = await integration_gql(db, integration, user_id, timeout=30)
-    if isinstance(connection, str):
-        return connection
-    gql = connection[0]
-    nodes: list[dict[str, Any]] = []
-    after: str | None = None
-    for _ in range(MAX_PAGES):
-        data, err = await gql(_PIRS_QUERY, {"first": 100, "after": after})
-        if err:
-            # PIRs are Enterprise Edition: an OpenCTI without them answers an error here.
-            return f"PIRs unreadable: {str(err)[:200]}"
-        nodes += pir_nodes(data)
-        info = ((data or {}).get("pirs") or {}).get("pageInfo") or {}
-        after = info.get("endCursor")
-        if not info.get("hasNextPage") or not after:
-            break
-    return nodes
-
-
 async def _read_integration(
     db: AsyncSession, integration: Any, acting_user_id: uuid.UUID | None = None
 ) -> list[dict[str, Any]] | str:
@@ -248,7 +206,7 @@ async def _read_integration(
     reasons: list[str] = []
     for person in await _identities(db, integration, acting_user_id):
         try:
-            nodes = await _read_as(db, integration, person.id)
+            nodes = await opencti_pirs.read_policy_pirs(db, integration, person.id)
         except Exception as exc:  # one identity's failure never stops the next one
             nodes = f"unreachable: {format_exception_message(exc)[:200]}"
         if not isinstance(nodes, str):
@@ -260,26 +218,6 @@ async def _read_integration(
             "or refresh as an administrator who has an OpenCTI account"
         )
     return "; ".join(reasons)[:1000]
-
-
-async def _opencti_integrations(db: AsyncSession) -> list[Any]:
-    from app.models.integration import Integration
-
-    return list(
-        (
-            await db.execute(
-                select(Integration)
-                .where(
-                    Integration.provider == "opencti",
-                    # access_restricted: bypass - scheduled system refresh of the platform-wide PIR policy, no acting user.
-                    Integration.is_company_managed.is_(True),
-                )
-                .order_by(Integration.created_at)
-            )
-        )
-        .scalars()
-        .all()
-    )
 
 
 async def refresh_all(
@@ -298,8 +236,8 @@ async def refresh_all(
     read = added = 0
     errors: dict[str, str] = {}
     names: dict[str, str] = {}
-    for integration in await _opencti_integrations(db):
-        names[str(integration.id)] = str(getattr(integration, "name", "") or "OpenCTI")
+    for integration in await opencti_pirs.policy_integrations(db):
+        names[str(integration.id)] = str(getattr(integration, "name", "") or product_name(integration.provider))
         try:
             nodes = await _read_integration(db, integration, acting_user_id)
         except Exception as exc:  # one OpenCTI never stops the refresh of another

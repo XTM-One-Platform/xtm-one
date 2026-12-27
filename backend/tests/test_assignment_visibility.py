@@ -537,7 +537,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the company-wide OpenCTI an administrator's identity link and PIR sync write against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization/pirs.py", "_opencti_integrations"): (
+    ("services/organization/opencti_pirs.py", "policy_integrations"): (
         "the company-wide OpenCTIs the scheduled Intelligence policy refresh reads PIRs from, "
         "with no acting user; lists nothing to a caller, never a caller tier (#2435)"
     ),

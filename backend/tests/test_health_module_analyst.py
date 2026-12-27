@@ -36,6 +36,61 @@ def _defined_tools(provider: str) -> set[str]:
     return names
 
 
+def test_the_allow_list_of_each_module_is_the_one_reviewed() -> None:
+    """A security boundary: a tool joins it, or moves in it, on purpose only (#6761)."""
+    assert list(module_analyst.MODULE_CHECKER_TOOLS.items()) == [
+        (
+            "opencti",
+            (
+                "get_opencti_platform_version",
+                "list_opencti_playbook_states",
+                "list_opencti_background_tasks",
+                "get_opencti_managers",
+                "get_opencti_platform_queues",
+                "list_opencti_stream_consumers",
+                "get_opencti_licence",
+                "get_opencti_data_health",
+                "get_opencti_data_completeness",
+                "get_opencti_error_rate",
+                "get_opencti_entity_stats",
+                "query_opencti_activity",
+                "list_opencti_drafts",
+            ),
+        ),
+        (
+            "openaev",
+            (
+                "search_openaev_exercises",
+                "get_openaev_exercise",
+                "search_openaev_scenarios",
+                "search_openaev_findings",
+                "search_openaev_assets",
+                "search_openaev_asset_groups",
+                "get_openaev_platform_health",
+                "list_openaev_expectations_due",
+                "get_openaev_data_health",
+                "get_openaev_error_rate",
+            ),
+        ),
+        (
+            "opencrq",
+            (
+                "get_opencrq_platform_version",
+                "list_opencrq_jobs",
+                "get_opencrq_job",
+                "list_opencrq_crq_run_history",
+                "get_opencrq_crq_run",
+                "get_opencrq_crq_settings",
+                "list_opencrq_risk_scenarios",
+                "get_opencrq_tef_input",
+                "get_opencrq_financial_profile",
+                "get_opencrq_data_health",
+                "get_opencrq_platform_health",
+            ),
+        ),
+    ]
+
+
 def test_the_allow_list_covers_exactly_the_module_providers() -> None:
     assert set(module_analyst.MODULE_CHECKER_TOOLS) == set(module_analyst.MODULE_PROVIDERS)
 
@@ -78,6 +133,18 @@ def test_an_allow_listed_read_runs_and_is_kept_in_order() -> None:
 
 def test_the_role_and_the_target_type_exist() -> None:
     assert "module_analyst" in HEALTH_ROLES
+    # Stored on the agents and their cycles: the exact names (#6761).
+    assert {
+        "orchestrator",
+        "memory_steward",
+        "quality_analyst",
+        "flow_lab",
+        "experimenter",
+        "opencti_checker",
+        "openaev_checker",
+        "opencrq_checker",
+        "module_analyst",
+    } == HEALTH_ROLES
     assert "module" in get_args(TargetType)
 
 
