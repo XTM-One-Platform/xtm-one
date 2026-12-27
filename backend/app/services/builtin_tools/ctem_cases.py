@@ -46,7 +46,6 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
 from .ctem_accepted_risks import LOOP_TOOL_NAMES, build_accepted_risk_tools
-from .ctem_retest import RETEST_TOOL, build_retest_tools
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -78,7 +77,6 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "rewrite_ctem_case_header_texts",
     "find_ctem_case_owner",
     *LOOP_TOOL_NAMES,
-    RETEST_TOOL,
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -3255,7 +3253,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             (moving and adopting) or detach or create or recreate or str(relink_key or "").strip()
         ):
             return "Refused: move_to and adopt_url each go alone, without create, relink_key, recreate or detach."
-        from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_ticketing
@@ -3319,7 +3316,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     shown[0],
                     create=bool(create),
                     events=pending,
-                    base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=opens and approved_by_person,
                     preconditions=preconditions,
                     steps=plan,
@@ -5400,7 +5396,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="get_ctem_case",
             description=(
-                "One CTEM case: fix, member issues, assets, primary assets, latest "
+                "One CTEM case: fix, member issues (source product, id), assets, primary assets, latest "
                 "history. Null count: unknown for you. asset_id is the inventory id; source_ids[].external_id "
                 "the product's."
             ),
@@ -5413,11 +5409,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "issue_fields": {
                         "type": "string",
                         "enum": list(_ISSUE_FIELDS),
-                        "description": "compact: id, name, CVE, scores.",
+                        "description": "compact: id, name, CVE and scores per issue.",
                     },
                     "history_offset": {
                         "type": "integer",
-                        "description": "History alone, from history_next_offset.",
+                        "description": "History alone, from this entry (history_next_offset).",
                     },
                     "history_limit": {"type": "integer", "description": "1 to 100 (default 20)."},
                     "history_kind": {"type": "string", "description": "E.g. applied_change."},
@@ -5431,7 +5427,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="create_ctem_case",
             description=(
                 "Split open issues (get_ctem_case source:external_id) into a manual case; it inherits "
-                "the context they agree on."
+                "the context its source cases agree on."
             ),
             input_schema={
                 "type": "object",
@@ -5572,7 +5568,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "id": {"type": "string"},
                             "assets": {
                                 "type": "string",
-                                "description": "Host names only, comma-separated",
+                                "description": "Host names only, separated by , ; or newline",
                             },
                             "status": {"type": "string", "enum": ["open", "answered"]},
                             "reader": {"type": "string", "enum": ["person", "agent", "none"]},
@@ -5680,7 +5676,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions. summary leads the card."
+                "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
             ),
             input_schema={
                 "type": "object",
@@ -5731,11 +5727,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "string",
                         "maxLength": _rd.SUMMARY_LIMIT,
                         "description": (
-                            "In plain words: what was observed (source, passive or active, when), what "
-                            "validation proved, why decide now."
+                            "The case facts in plain words, first on the card: what was observed (source, "
+                            "passive or active, when), what validation proved and how, why decide now."
                         ),
                     },
-                    "currency": {"type": "string"},
+                    "currency": {"type": "string", "description": "ISO code."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The key a person chose."},
                 },
@@ -5748,7 +5744,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             description=(
                 "Create (Mobilize gate), sync, relink, detach, move or adopt a CTEM ticket. "
                 "relink_key (key or owner/repo#N) follows a live ticket; recreate replaces it. "
-                "decision_item_id: the approving Mobilize answer."
+                "decision_item_id: the Mobilize answer whose words approve this."
             ),
             input_schema={
                 "type": "object",
@@ -5905,7 +5901,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="list_ctem_case_header_texts",
-            description="Header texts of every case and needs_rewrite: fields with an id or loop step.",
+            description="Header texts of every case (open, closed) and needs_rewrite: fields with an id or loop step.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -5935,8 +5931,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="find_ctem_case_owner",
             description=(
-                "Groups and people a CTEM case can be given to, by name or email (2+ chars): owner_group_id "
-                "or owner_user_id for update_ctem_case."
+                "Groups and people a CTEM case can be given to, by name or email (2+ chars), as the case "
+                "page's owner picker: owner_group_id or owner_user_id for update_ctem_case."
             ),
             input_schema={
                 "type": "object",
@@ -5951,8 +5947,4 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     for name in LOOP_TOOL_NAMES:
         executor.register(name, risk_exec.handler(name))  # type: ignore[arg-type]
     definitions += [dataclasses.replace(d, source=_SOURCE) for d in risk_defs if d.name in LOOP_TOOL_NAMES]
-    # The re-test on the platform that raised a finding (#6849).
-    retest_defs, retest_exec = build_retest_tools(user_id=user_id, agent_id=agent_id)
-    executor.register(RETEST_TOOL, retest_exec.handler(RETEST_TOOL))  # type: ignore[arg-type]
-    definitions += retest_defs
     return definitions, executor

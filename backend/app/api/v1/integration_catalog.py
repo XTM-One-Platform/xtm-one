@@ -7044,6 +7044,8 @@ PROVIDER_CATALOG = {
         # switch to "none") without a new key forgets it
         # (integration_state.forget_key_bound_elsewhere). Empty is the default Hub.
         "api_key_bound_to": {"field": "base_url", "default": settings.xtm_hub_default_url},
+        #: Dashboards are shared on it: ``platform_access`` reaches it as a person, as it does the platforms.
+        "shares_dashboards": True,
         "extra_fields_optional": True,
         "fields": ["api_key"],
         "extra_fields": {
@@ -7168,6 +7170,9 @@ PROVIDER_CATALOG = {
         "integration_types": ["threat_intel"],
         #: The route that opens any entity by its id, appended to the integration URL.
         "entity_link_route": "/dashboard/id/{id}",
+        #: What a request made outside its tools carries to read the live graph: without a draft
+        #: header OpenCTI works in the account's own UI draft (``opencti/_common._request_headers``).
+        "live_request_headers": {"opencti-draft-id": ""},
         "supports_assignment_webhooks": True,
         "supported_auth_types": ["api_key", "platform_managed"],
         "available_events": [
@@ -9902,77 +9907,6 @@ PROVIDER_CATALOG = {
             ),
         },
     },
-    "horizon3": {
-        "name": "Horizon3 NodeZero",
-        "description": "Autonomous pentesting - read pentests, proven weaknesses, attack paths and tripwire alerts; start pentests and 1-Click Verify",
-        "logo": "/logos/horizon3.svg",
-        "category": "integration",
-        "integration_category": "exposure_management",
-        "integration_types": ["adversarial_validation", "vulnerability_management"],
-        # An API key exchanged on POST /v1/auth for a one-hour JWT.
-        "auth_type": "api_key",
-        "supported_auth_types": ["api_key"],
-        "fields": ["api_key"],
-        "extra_fields": {
-            "region": "Region of your NodeZero Portal",
-            "webhook_secret": (
-                "Webhook token (optional - a long random secret you choose, for tripwire alerts; add it in the "
-                "NodeZero Portal as the header X-NodeZero-Webhook-Token)"
-            ),
-        },
-        "extra_field_options": {
-            "region": [
-                {"value": "us", "label": "US - horizon3ai.com"},
-                {"value": "eu", "label": "EU - horizon3ai.eu"},
-                {"value": "au", "label": "AU - horizon3ai.au"},
-            ],
-        },
-        "available_events": [
-            {
-                "event": "nodezero_tripwire_alert",
-                "label": "NodeZero tripwire alert",
-                "description": "Triggered when a tripwire NodeZero placed is tripped, tests left out",
-                "mechanism": "webhook",
-            },
-            {
-                "event": "nodezero_tripwire_test",
-                "label": "NodeZero tripwire test",
-                "description": "Triggered when someone tests a NodeZero tripwire, never by a real intrusion",
-                "mechanism": "webhook",
-            },
-            {
-                "event": "nodezero_tripwire_unlabelled",
-                "label": "NodeZero tripwire event, test or not unknown",
-                "description": "Triggered by a tripwire event that does not say whether it is a test",
-                "mechanism": "webhook",
-            },
-        ],
-        "setup_guide": {
-            "title": "Horizon3 NodeZero API Key Setup",
-            "url": "https://docs.horizon3.ai/api/getting_started/authenticate/",
-            "steps": [
-                "In the NodeZero Portal, open Settings > API Keys and create an API key.",
-                "Give it a read-only role to read pentests and feed CTEM; a role that may run pentests is needed to start one or to re-test a weakness.",
-                "Paste the key into the API Key field below and choose the region of your portal.",
-                "Click Test Connection (logs in and reads the account).",
-                "For tripwire alerts: in the NodeZero Portal, open Settings > Integrations > Add Integration > Tripwires Webhook, paste the webhook URL of this integration, add a header named X-NodeZero-Webhook-Token with the webhook token set below, then create a route for the Tripwires data set.",
-            ],
-            "permissions": [
-                {"scope": "Read-only role", "description": "Read pentests, weaknesses, attack paths and reports"},
-                {
-                    "scope": "User role",
-                    "description": "Start pentests and 1-Click Verify, manage templates and schedules",
-                },
-                {"scope": "Org Admin (portal)", "description": "Create the Tripwires Webhook connector"},
-            ],
-            "notes": (
-                "Horizon3 accepts a webhook only to a domain on its approved list: ask your Horizon3 "
-                "representative to add the domain of this platform. Starting a pentest or a re-test attacks "
-                "live systems and waits for a person's approval; bind the integration read-only to withhold "
-                "every write tool."
-            ),
-        },
-    },
     "prisma_cloud": {
         "name": "Prisma Cloud",
         "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
@@ -11662,8 +11596,6 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
-    # NodeZero's token is region||api_key.
-    "horizon3": "us||__dummy__",
     # Prisma Cloud's token is api_url||access_key_id||secret_key.
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
     # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
