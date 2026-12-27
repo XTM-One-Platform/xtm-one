@@ -1218,6 +1218,8 @@ async def _record_findings(
                     **source_keys,
                 },
                 dedupe_key=finding.dedupe_key,
+                # #6855: a finding that stops holding and comes back may be seen by another provider then.
+                joins_sources=True,
             ),
             recorded_via="listener",
             recorded_by=ctem_signals.SYSTEM_ACTOR,

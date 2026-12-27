@@ -1403,8 +1403,11 @@ export function useStartCtemSignalPurge() {
 /** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem_signals.py`). */
 export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day" | "recorded_hour";
 
-/** One row of the counts: the value of each dimension asked, and its count. */
-export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number };
+/**
+ * One row of the counts: the value of each dimension asked, and its count. Grouped by source, `providers` names each
+ * provider of the stored source (#6855), absent from an older API.
+ */
+export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number; providers?: string[] };
 
 /** The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). */
 export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string) {

@@ -131,6 +131,10 @@ async def count_ctem_signals(
     No primary organization (the organization context is optional, #5020): every signal belongs
     to one, so none exists yet and the answer is an empty count, never a 404 the home cards would
     show as a failed read. An unknown dimension still answers 422.
+
+    Grouped by ``source``, each row also names its ``providers`` (#6855): the stored source can join several
+    (``shodan+censys``) or hold an old spelling, and the Overview counts the row for each provider, as the
+    Sources table does.
     """
     _require_xtm_one()
     primary = await get_primary(db)
@@ -152,6 +156,8 @@ async def count_ctem_signals(
         )
     except signals.SignalError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "source" in group_by:
+        rows = [{**row, "providers": signals.stored_provider_keys(row["source"])} for row in rows]
     return {"total": total, "group_by": list(dict.fromkeys(group_by)), "rows": rows}
 
 
