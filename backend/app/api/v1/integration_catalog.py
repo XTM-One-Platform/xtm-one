@@ -809,8 +809,6 @@ _PLANHAT_GUIDE_PERMISSIONS = [
 ]
 
 
-# ``serves_assignment_webhook_url``: an assignment of the provider is served a webhook URL of its own. Read by the
-# assignments API alone; the catalog API serves ``supports_assignment_webhooks``, which the interface reads.
 PROVIDER_CATALOG = {
     # --- Direct LLM-query integrations (query/evaluate external LLMs as tools) ---
     "anthropic": {
@@ -1427,9 +1425,6 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
-                #: Its tools hold a selection as a boundary; how the refusals name it, and in which order.
-                "enforceable_as": "Microsoft Teams channels",
-                "enforceable_rank": 3,
                 "multiple": True,
             },
         ],
@@ -1923,15 +1918,12 @@ PROVIDER_CATALOG = {
                 "description": "Select specific GitHub repositories to focus on (private repos listed, type public repo names manually)",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
-                "enforceable_as": "GitHub repositories",
-                "enforceable_rank": 1,
                 "multiple": True,
                 "allow_manual_input": True,
             },
         ],
         "needs_shared_webhook": True,
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "supports_webhook_management": True,
         "auth_type": "oauth",
         # OAuth app or a personal access token in the API Key field, as the
@@ -2120,8 +2112,6 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Slack channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
-                "enforceable_as": "Slack channels",
-                "enforceable_rank": 2,
                 "multiple": True,
             },
         ],
@@ -2254,7 +2244,6 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["travel"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "trip_created",
@@ -2430,7 +2419,6 @@ PROVIDER_CATALOG = {
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["crm"],
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "entity_created",
@@ -2461,8 +2449,6 @@ PROVIDER_CATALOG = {
                 "description": "Scope the trigger to specific HubSpot entity types (Contact, Company, Deal, Ticket, ...). Leave empty to react to every entity type.",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
-                "enforceable_as": "HubSpot CRM object types",
-                "enforceable_rank": 4,
                 "multiple": True,
             },
         ],
@@ -5193,7 +5179,6 @@ PROVIDER_CATALOG = {
         # fleet and keeps it out of the Vulnerability scanner one (#1434).
         "integration_types": ["vulnerability_management", "application_security"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIKIDO_TRIGGER_EVENTS[event],
@@ -5284,7 +5269,6 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["finance"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIRWALLEX_TRIGGER_EVENTS[event],
@@ -5561,7 +5545,6 @@ PROVIDER_CATALOG = {
         # Each assignment gets its own URL; the receiver checks the school's
         # signature header on it as on the integration URL.
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": LEARNWORLDS_TRIGGER_EVENTS[event],
@@ -7061,6 +7044,8 @@ PROVIDER_CATALOG = {
         # switch to "none") without a new key forgets it
         # (integration_state.forget_key_bound_elsewhere). Empty is the default Hub.
         "api_key_bound_to": {"field": "base_url", "default": settings.xtm_hub_default_url},
+        #: Dashboards are shared on it: ``platform_access`` reaches it as a person, as it does the platforms.
+        "shares_dashboards": True,
         "extra_fields_optional": True,
         "fields": ["api_key"],
         "extra_fields": {
@@ -7185,8 +7170,10 @@ PROVIDER_CATALOG = {
         "integration_types": ["threat_intel"],
         #: The route that opens any entity by its id, appended to the integration URL.
         "entity_link_route": "/dashboard/id/{id}",
+        #: What a request made outside its tools carries to read the live graph: without a draft
+        #: header OpenCTI works in the account's own UI draft (``opencti/_common._request_headers``).
+        "live_request_headers": {"opencti-draft-id": ""},
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "supported_auth_types": ["api_key", "platform_managed"],
         "available_events": [
             {
@@ -11001,8 +10988,6 @@ PROVIDER_CATALOG = {
         # Personal accounts: Sign In + Share on LinkedIn products.
         # Page (organization) accounts: Community Management API + full org scopes.
         "scopes": "r_verify openid profile w_member_social email r_profile_basicinfo",
-        # ``scopes_<value>`` for the value of this extra field, ``scopes`` without one.
-        "scopes_by_extra_field": "account_type",
         "scopes_personal": "r_verify openid profile w_member_social email r_profile_basicinfo",
         "scopes_page": "r_member_postAnalytics r_organization_followers r_organization_social rw_organization_admin r_organization_social_feed w_member_social r_member_profileAnalytics w_organization_social r_basicprofile w_organization_social_feed w_member_social_feed r_1st_connections_size",
         "authorize_url": "https://www.linkedin.com/oauth/v2/authorization",

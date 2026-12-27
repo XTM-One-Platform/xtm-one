@@ -22,8 +22,9 @@ import pytest
 
 import app.integrations.providers.opencrq as opencrq
 import app.services.integration_tools as integration_tools
-from app.core import platform_identity
+from app.core import procedure_manifest as manifest_document
 from app.core.egress import current_route
+from app.core.procedure_manifest import reduce_schema
 from app.integrations.providers.opencrq import admin as opencrq_admin
 from app.integrations.providers.opencrq import procedure_manifest as pm
 from app.integrations.providers.opencrq.procedure_manifest import (
@@ -36,9 +37,7 @@ from app.integrations.providers.opencrq.procedure_manifest import (
     load_tool_procedures,
     parse_manifest,
     read_manifest,
-    reduce_schema,
 )
-from app.integrations.tool_build_adapters import opencrq as opencrq_build
 from app.services.integration_read_only import withhold_write_tools
 from app.services.integration_tools import BindingBasis, ToolBindings
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -170,7 +169,7 @@ def test_an_entry_of_a_type_xtm_one_never_calls_is_skipped_and_logged_once(caplo
             {"path": "things.stream", "type": "stream", "input": {"type": "object"}},
         ]
     )
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         manifest = parse_manifest(document)
     assert manifest is not None and manifest.fingerprint == FINGERPRINT
     assert set(manifest.procedures) == {"things.make", "things.list"}
@@ -188,7 +187,7 @@ def test_a_manifest_with_a_subscription_hides_no_tool_it_serves():
 
 
 def test_a_document_with_too_many_procedures_is_no_manifest(monkeypatch):
-    monkeypatch.setattr(pm, "_MAX_PROCEDURES", 2)
+    monkeypatch.setattr(manifest_document, "_MAX_PROCEDURES", 2)
     entries = [{"path": f"a.p{i}", "type": "query"} for i in range(3)]
     assert parse_manifest({"formatVersion": 1, "procedures": entries}) is None
     assert parse_manifest({"formatVersion": 1, "procedures": entries[:2]}) is not None
@@ -196,7 +195,7 @@ def test_a_document_with_too_many_procedures_is_no_manifest(monkeypatch):
 
 def test_an_input_nested_past_the_limit_rejects_the_document():
     deep: dict = {"type": "string"}
-    for _ in range(pm._MAX_SCHEMA_DEPTH + 2):
+    for _ in range(manifest_document._MAX_SCHEMA_DEPTH + 2):
         deep = {"type": "array", "items": deep}
     assert parse_manifest({"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query", "input": deep}]}) is None
 
@@ -214,7 +213,7 @@ def test_a_keyword_the_input_check_does_not_read_is_kept_and_logged_once(caplog)
             {"path": "a.c", "type": "query", "input": schema},
         ],
     }
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         manifest = parse_manifest(document)
     assert manifest is not None
     assert manifest.procedures["a.b"]["input"] == schema
@@ -223,7 +222,7 @@ def test_a_keyword_the_input_check_does_not_read_is_kept_and_logged_once(caplog)
 
 
 def test_a_manifest_that_uses_only_the_keywords_the_check_reads_logs_nothing(caplog):
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         assert parse_manifest(_document()) is not None
     assert not caplog.records
 
@@ -395,17 +394,17 @@ class _Session:
 
 
 async def test_an_integration_no_registration_owns_is_given_the_probe(monkeypatch):
-    monkeypatch.setattr(platform_identity, "platform_for_integration", AsyncMock(return_value=None))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    monkeypatch.setattr(integration_tools, "platform_for_integration", AsyncMock(return_value=None))
+    assert await integration_tools._opencrq_manifest(_Session(), "integration-1") is PROBE
 
 
 async def test_a_registered_integration_is_given_the_manifest_its_registration_holds(monkeypatch):
     stored = _manifest()
     owner = AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
     held = AsyncMock(return_value=stored)
-    monkeypatch.setattr(platform_identity, "platform_for_integration", owner)
-    monkeypatch.setattr(platform_identity, "registered_procedure_manifest", held)
-    assert await opencrq_build._manifest(_Session(), "integration-1") is stored
+    monkeypatch.setattr(integration_tools, "platform_for_integration", owner)
+    monkeypatch.setattr(integration_tools, "registered_procedure_manifest", held)
+    assert await integration_tools._opencrq_manifest(_Session(), "integration-1") is stored
     owner.assert_awaited_once()
     assert held.await_args.args[1] is owner.return_value
 
@@ -413,25 +412,25 @@ async def test_a_registered_integration_is_given_the_manifest_its_registration_h
 async def test_a_registered_integration_whose_manifest_decides_nothing_fails_open(monkeypatch):
     # None stored, or one the platform has moved past (its fingerprint is no longer the reported one).
     monkeypatch.setattr(
-        platform_identity, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
+        integration_tools, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
     )
-    monkeypatch.setattr(platform_identity, "registered_procedure_manifest", AsyncMock(return_value=None))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is None
+    monkeypatch.setattr(integration_tools, "registered_procedure_manifest", AsyncMock(return_value=None))
+    assert await integration_tools._opencrq_manifest(_Session(), "integration-1") is None
 
 
 async def test_a_manifest_that_cannot_be_read_leaves_the_probe_to_the_first_call(monkeypatch):
     monkeypatch.setattr(
-        platform_identity, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
+        integration_tools, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
     )
     monkeypatch.setattr(
-        platform_identity, "registered_procedure_manifest", AsyncMock(side_effect=RuntimeError("db down"))
+        integration_tools, "registered_procedure_manifest", AsyncMock(side_effect=RuntimeError("db down"))
     )
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    assert await integration_tools._opencrq_manifest(_Session(), "integration-1") is PROBE
 
 
 async def test_a_registration_that_cannot_be_read_leaves_the_probe_to_the_first_call(monkeypatch):
-    monkeypatch.setattr(platform_identity, "platform_for_integration", AsyncMock(side_effect=RuntimeError("db down")))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    monkeypatch.setattr(integration_tools, "platform_for_integration", AsyncMock(side_effect=RuntimeError("db down")))
+    assert await integration_tools._opencrq_manifest(_Session(), "integration-1") is PROBE
 
 
 # --- the probe, at call time ----------------------------------------------------------
@@ -752,7 +751,7 @@ async def _built_kwargs(monkeypatch, provider: str, auth_type: str):
     monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=TOKEN))
     monkeypatch.setattr(integration_tools, "platforms_reached_internally", AsyncMock(return_value={}))
     manifest = AsyncMock(return_value=PROBE)
-    monkeypatch.setattr(opencrq_build, "_manifest", manifest)
+    monkeypatch.setattr(integration_tools, "_opencrq_manifest", manifest)
     seen: list[dict] = []
 
     def _record(_token, _executor, **kwargs):
@@ -794,7 +793,7 @@ async def _built(monkeypatch, manifest):
     monkeypatch.setattr(integration_tools, "_parallel_refresh_expiring_tokens", AsyncMock(return_value=({}, set())))
     monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=TOKEN))
     monkeypatch.setattr(integration_tools, "platforms_reached_internally", AsyncMock(return_value={}))
-    monkeypatch.setattr(opencrq_build, "_manifest", AsyncMock(return_value=manifest))
+    monkeypatch.setattr(integration_tools, "_opencrq_manifest", AsyncMock(return_value=manifest))
     return await integration_tools.build_integration_tools(
         _Db(),
         ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
@@ -818,7 +817,7 @@ async def test_a_build_with_a_manifest_lacks_what_it_cannot_serve(monkeypatch, s
 
 
 async def _built_registered(monkeypatch, stored, served):
-    """The real tool-build loop, real manifest read, for an integration a registration owns."""
+    """The real tool-build loop, real ``_opencrq_manifest``, for an integration a registration owns."""
     integration_id = str(uuid.uuid4())
     row = SimpleNamespace(id=uuid.UUID(integration_id), name="I", description=None, auth_type="platform_managed")
 
@@ -830,9 +829,9 @@ async def _built_registered(monkeypatch, stored, served):
     monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=TOKEN))
     monkeypatch.setattr(integration_tools, "platforms_reached_internally", AsyncMock(return_value={}))
     monkeypatch.setattr(
-        platform_identity, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
+        integration_tools, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
     )
-    monkeypatch.setattr(platform_identity, "registered_procedure_manifest", AsyncMock(return_value=stored))
+    monkeypatch.setattr(integration_tools, "registered_procedure_manifest", AsyncMock(return_value=stored))
     return await integration_tools.build_integration_tools(
         _Db(),
         ToolBindings({"opencrq": [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
