@@ -41,6 +41,7 @@ from starlette.datastructures import Headers
 
 from app.api.v1 import webhooks
 from app.core.config import settings
+from app.integrations.webhook_adapters import hubspot as hubspot_webhooks
 
 
 def _make_request(headers: dict | None = None) -> SimpleNamespace:
@@ -709,7 +710,7 @@ def test_verify_hubspot_signature_missing_header_raises_401():
     """A configured client_secret with no HubSpot signature header at all
     must 401 instead of silently passing."""
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_hubspot_signature(b"{}", "client-secret", _make_request({}))
+        hubspot_webhooks.verify_signature(b"{}", "client-secret", _make_request({}))
     assert ei.value.status_code == 401
     assert "missing" in ei.value.detail.lower()
 
@@ -719,7 +720,7 @@ def test_verify_hubspot_signature_v3_without_timestamp_raises_401():
     through to the (absent) v2/v1 branches and pass — pin that it now 401s."""
     request = _make_request({"X-HubSpot-Signature-v3": "whatever"})
     with pytest.raises(HTTPException) as ei:
-        webhooks._verify_hubspot_signature(b"{}", "client-secret", request)
+        hubspot_webhooks.verify_signature(b"{}", "client-secret", request)
     assert ei.value.status_code == 401
 
 
@@ -759,7 +760,7 @@ def test_try_verify_valid_signature_passes(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _verify_linkedin_provider_signature (fail-closed for the LinkedIn provider)
+# _verify_client_secret_signature (fail-closed for the LinkedIn provider)
 #
 # LinkedIn signs with the OAuth ``clientSecret`` (separate from the generic
 # ``webhook_secret``) via ``X-LI-Signature``. The prior inline check only
@@ -773,15 +774,15 @@ async def test_linkedin_provider_missing_signature_raises_401(monkeypatch):
     must 401 instead of falling through to the dedup cache."""
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
     with pytest.raises(HTTPException) as ei:
-        await webhooks._verify_linkedin_provider_signature(b"{}", "linkedin", "enc-secret", _make_request({}))
+        await webhooks._verify_client_secret_signature(b"{}", "linkedin", "enc-secret", _make_request({}))
     assert ei.value.status_code == 401
 
 
 async def test_linkedin_provider_invalid_signature_raises_401(monkeypatch):
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
-    monkeypatch.setattr(webhooks, "verify_linkedin_signature", lambda *_a: False)
+    monkeypatch.setattr("app.integrations.webhook_adapters.linkedin.verify_linkedin_signature", lambda *_a: False)
     with pytest.raises(HTTPException) as ei:
-        await webhooks._verify_linkedin_provider_signature(
+        await webhooks._verify_client_secret_signature(
             b"{}", "linkedin", "enc-secret", _make_request({"X-LI-Signature": "bad"})
         )
     assert ei.value.status_code == 401
@@ -789,8 +790,8 @@ async def test_linkedin_provider_invalid_signature_raises_401(monkeypatch):
 
 async def test_linkedin_provider_valid_signature_passes(monkeypatch):
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
-    monkeypatch.setattr(webhooks, "verify_linkedin_signature", lambda *_a: True)
-    await webhooks._verify_linkedin_provider_signature(
+    monkeypatch.setattr("app.integrations.webhook_adapters.linkedin.verify_linkedin_signature", lambda *_a: True)
+    await webhooks._verify_client_secret_signature(
         b"{}", "linkedin", "enc-secret", _make_request({"X-LI-Signature": "good"})
     )
 
@@ -798,7 +799,7 @@ async def test_linkedin_provider_valid_signature_passes(monkeypatch):
 async def test_linkedin_provider_noop_without_client_secret():
     """No client secret configured → nothing to verify; an absent signature
     must NOT 401 (LinkedIn provider)."""
-    await webhooks._verify_linkedin_provider_signature(b"{}", "linkedin", None, _make_request({}))
+    await webhooks._verify_client_secret_signature(b"{}", "linkedin", None, _make_request({}))
 
 
 async def test_non_linkedin_provider_missing_signature_is_noop(monkeypatch):
@@ -806,16 +807,16 @@ async def test_non_linkedin_provider_missing_signature_is_noop(monkeypatch):
     is NOT LinkedIn-authenticated — it's a no-op (the generic webhook_secret
     path handles those providers), so it must not 401."""
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
-    await webhooks._verify_linkedin_provider_signature(b"{}", "github", "enc-secret", _make_request({}))
+    await webhooks._verify_client_secret_signature(b"{}", "github", "enc-secret", _make_request({}))
 
 
 async def test_non_linkedin_provider_present_signature_still_verified(monkeypatch):
     """Defense in depth: a non-LinkedIn provider that nonetheless sends an
     ``X-LI-Signature`` with a client secret configured still has it verified."""
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
-    monkeypatch.setattr(webhooks, "verify_linkedin_signature", lambda *_a: False)
+    monkeypatch.setattr("app.integrations.webhook_adapters.linkedin.verify_linkedin_signature", lambda *_a: False)
     with pytest.raises(HTTPException) as ei:
-        await webhooks._verify_linkedin_provider_signature(
+        await webhooks._verify_client_secret_signature(
             b"{}", "github", "enc-secret", _make_request({"X-LI-Signature": "bad"})
         )
     assert ei.value.status_code == 401
@@ -831,8 +832,11 @@ async def test_linkedin_provider_secret_read_from_a_vault_verifies(monkeypatch):
 
     seen: list[str] = []
     monkeypatch.setattr(webhooks, "reveal_ciphertext", _vault)
-    monkeypatch.setattr(webhooks, "verify_linkedin_signature", lambda _b, secret, _s: seen.append(secret) or True)
-    await webhooks._verify_linkedin_provider_signature(
+    monkeypatch.setattr(
+        "app.integrations.webhook_adapters.linkedin.verify_linkedin_signature",
+        lambda _b, secret, _s: seen.append(secret) or True,
+    )
+    await webhooks._verify_client_secret_signature(
         b"{}", "linkedin", "enc-reference", _make_request({"X-LI-Signature": "good"}), "od-1"
     )
     assert seen == ["client-secret"]
@@ -846,9 +850,9 @@ async def test_linkedin_provider_secret_its_vault_does_not_give_refuses_the_deli
         raise SecretUnavailableError("unreachable")
 
     monkeypatch.setattr(webhooks, "reveal_ciphertext", _vault)
-    monkeypatch.setattr(webhooks, "verify_linkedin_signature", lambda *_a: True)
+    monkeypatch.setattr("app.integrations.webhook_adapters.linkedin.verify_linkedin_signature", lambda *_a: True)
     with pytest.raises(HTTPException) as ei:
-        await webhooks._verify_linkedin_provider_signature(
+        await webhooks._verify_client_secret_signature(
             b"{}", "linkedin", "enc-reference", _make_request({"X-LI-Signature": "good"}), "od-1"
         )
     assert ei.value.status_code == 503

@@ -34,6 +34,7 @@ import json
 import time
 import uuid
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,6 +64,8 @@ from app.core.security import (
     verify_linkedin_signature,
     verify_slack_signature,
 )
+from app.integrations.webhook_adapter import webhook_adapter
+from app.integrations.webhook_adapters import hubspot as hubspot_webhooks
 from app.services.evaluation.resume_secret import stored_trigger_config
 from tests import app_sources
 
@@ -347,7 +350,7 @@ async def test_the_linkedin_provider_gate_refuses_a_delivery_signed_with_an_empt
     body = b'{"type":"ORGANIZATION_SOCIAL_ACTION_NOTIFICATIONS","notifications":[]}'
     request = _delivery(_wire(("X-LI-Signature", _linkedin_documented(body, "").encode())), body=body)
     with pytest.raises(HTTPException) as exc_info:
-        await webhooks._verify_linkedin_provider_signature(body, "linkedin", "enc", request)
+        await webhooks._verify_client_secret_signature(body, "linkedin", "enc", request)
     assert exc_info.value.status_code == 401
 
 
@@ -373,7 +376,7 @@ def test_a_hubspot_timestamp_too_long_for_a_float_is_a_401():
         ("X-HubSpot-Request-Timestamp", b"1" + b"0" * 400),
     )
     with pytest.raises(HTTPException) as exc_info:
-        webhooks._verify_hubspot_signature(b"[]", "client-secret", _delivery(headers))
+        hubspot_webhooks.verify_signature(b"[]", "client-secret", _delivery(headers))
     assert exc_info.value.status_code == 401
 
 
@@ -590,7 +593,7 @@ def test_the_integration_gate_refuses_every_hostile_header_with_a_401():
 def test_the_hubspot_verifier_refuses_every_hostile_header_with_a_401():
     headers = ["X-HubSpot-Signature-v3", "X-HubSpot-Signature-v2", "X-HubSpot-Signature"]
     for pairs in _hostile_deliveries(headers):
-        _always_refused(lambda request: webhooks._verify_hubspot_signature(_BODY, SECRET, request), pairs)
+        _always_refused(lambda request: hubspot_webhooks.verify_signature(_BODY, SECRET, request), pairs)
 
 
 def test_the_assignment_gate_refuses_every_hostile_header_with_a_401(monkeypatch):
@@ -615,13 +618,25 @@ def test_the_assignment_gate_refuses_every_hostile_header_with_a_401(monkeypatch
 
 
 class TestTheHubSpotSecret:
-    """``_hubspot_secret`` backs the four HubSpot checks (pre-claim and
-    handler, integration and per-assignment routes)."""
+    """``_verify_integration_signature`` backs the four HubSpot checks (pre-claim
+    and handler, integration and per-assignment routes)."""
 
     @staticmethod
-    def _read(monkeypatch, config: object) -> str | None:
+    def _checked_with(monkeypatch, extra_config_enc: str | None) -> str | None:
+        """The secret the signature is checked with, ``None`` when it is not checked."""
+        seen: list[str] = []
+        adapter = webhook_adapter("hubspot")
+        assert adapter.signature is not None
+        scheme = replace(adapter.signature, verify=lambda _body, secret, _request: seen.append(secret))
+        monkeypatch.setattr(webhooks, "webhook_adapter", lambda _provider: replace(adapter, signature=scheme))
+        webhooks._verify_integration_signature(
+            b"[]", "hubspot", extra_config_enc, _delivery(_wire()), context="integration=x"
+        )
+        return seen[0] if seen else None
+
+    def _read(self, monkeypatch, config: object) -> str | None:
         monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps(config))
-        return webhooks._hubspot_secret("enc", context="integration=x")
+        return self._checked_with(monkeypatch, "enc")
 
     def test_an_unreadable_config_refuses_the_delivery(self, monkeypatch):
         """Fail closed with the 503 every webhook gate answers; no
@@ -632,9 +647,9 @@ class TestTheHubSpotSecret:
 
         monkeypatch.setattr(webhooks, "decrypt_value", _unreadable)
         with pytest.raises(HTTPException) as exc_info:
-            webhooks._hubspot_secret("enc", context="integration=x")
+            self._checked_with(monkeypatch, "enc")
         assert exc_info.value.status_code == 503
-        assert webhooks._hubspot_secret(None, context="integration=x") is None
+        assert self._checked_with(monkeypatch, None) is None
 
     @pytest.mark.parametrize(
         ("config", "expected"),
@@ -691,9 +706,9 @@ async def test_every_hubspot_check_refuses_before_anything_is_read(monkeypatch, 
 
     with pytest.raises(HTTPException) as exc_info:
         if site == "batch-handler":
-            await webhooks._handle_hubspot_webhook(str(integration.id), integration, b"[]", [], request)
+            await webhooks._handle_webhook_batch(str(integration.id), integration, b"[]", [], request)
         elif site == "assignment-batch-handler":
-            await webhooks._handle_hubspot_assignment_webhook(
+            await webhooks._handle_assignment_webhook_batch(
                 str(integration.id), integration, b"[]", [], str(uuid.uuid4()), request
             )
         elif site == "integration-route":
@@ -734,7 +749,7 @@ def test_a_url_that_cannot_be_spelled_is_a_hubspot_mismatch_not_a_500(version):
     with pytest.raises(UnicodeDecodeError):
         str(request.url)
     with pytest.raises(HTTPException) as exc_info:
-        webhooks._verify_hubspot_signature(b"[]", "client-secret", request)
+        hubspot_webhooks.verify_signature(b"[]", "client-secret", request)
     assert (exc_info.value.status_code, exc_info.value.detail) == (
         401,
         f"Invalid HubSpot {version} signature",
@@ -747,7 +762,7 @@ def test_a_hubspot_signature_over_a_spellable_url_still_verifies():
     message = f"POST{request.url}{body.decode()}"
     signature = hashlib.sha256(("client-secret" + message).encode()).hexdigest()
     request = _starlette_request([(b"x-hubspot-signature-v2", signature.encode())], query=b"a=1")
-    webhooks._verify_hubspot_signature(body, "client-secret", request)
+    hubspot_webhooks.verify_signature(body, "client-secret", request)
 
 
 # ── Webhooks: the routes ────────────────────────────────────────────────────

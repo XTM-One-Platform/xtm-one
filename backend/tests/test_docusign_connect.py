@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from app.api.v1 import webhooks
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import docusign
+from app.integrations.webhook_adapter import webhook_adapter
 from app.services import docusign_connect
 from app.services.slack_events import claim_seen
 
@@ -146,15 +147,21 @@ async def test_the_webhook_refuses_a_docusign_delivery_without_a_key_or_a_valid_
 
     monkeypatch.setattr(docusign_connect, "dispatch_connect_delivery", _dispatch)
     signed = SimpleNamespace(headers={"X-DocuSign-Signature-1": docusign_connect.connect_signature(body, _KEY)})
+    receive = webhook_adapter("docusign").receive
+    assert receive is not None
+
+    def _delivery(request):
+        return webhooks._webhook_delivery(_INTEGRATION, "enc", request, body, _COMPLETED, "integration=x")
+
     with pytest.raises(HTTPException) as no_key:
-        await webhooks._handle_docusign_connect(_INTEGRATION, "enc", body, _COMPLETED, signed)
+        await receive(_delivery(signed))
     assert no_key.value.status_code == 401
     stored["connect_hmac_key"] = _KEY
     with pytest.raises(HTTPException) as unsigned:
-        await webhooks._handle_docusign_connect(_INTEGRATION, "enc", body, _COMPLETED, SimpleNamespace(headers={}))
+        await receive(_delivery(SimpleNamespace(headers={})))
     assert unsigned.value.status_code == 401
     assert dispatched == []
-    answer = await webhooks._handle_docusign_connect(_INTEGRATION, "enc", body, _COMPLETED, signed)
+    answer = await receive(_delivery(signed))
     assert answer["status"] == "ok" and dispatched == [_INTEGRATION]
 
 
