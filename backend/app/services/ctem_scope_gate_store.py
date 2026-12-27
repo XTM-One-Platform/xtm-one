@@ -390,8 +390,8 @@ async def _pass_related(db: AsyncSession, held: _DecidePass, row: Any) -> list[g
     if gate.marks_of(facts) != held.marks.get(id(row)):
         # #7007: its evidence changed since the read (a port stamped on it, #6698): the read did not look for it.
         return None
-    if sum(r.evidence is not None for _sid, _by, r in group) > RELATED_READ_LIMIT - gate.RELATED_SIGNALS_KEPT:
-        # #7007: nearly a full page of signals that may match one row or another: this row's may have been cut.
+    if sum(r.evidence is not None for _sid, _by, r in group) > RELATED_READ_LIMIT:
+        # #7007: so many signals may match one row or another that the page may lack some: the row reads its own.
         return None
     return _same_finding_first(facts, kept)
 
@@ -563,6 +563,15 @@ def _may_be_same_finding(marks: list[FindingMarks]) -> Any:
     return and_(_not_dismissed(), or_(*clauses)) if clauses else None
 
 
+def _related_page(key: tuple[Any, ...], rows_on_it: int) -> int:
+    """The signals one read takes on a subject: the per-row limit once the batch's rows on it are left out.
+
+    #7007: twice that on a device, so the signals that may match never take the place of the first others by id, and a
+    row lists the same context read alone or in a batch.
+    """
+    return RELATED_READ_LIMIT * (2 if key[1] == gate.DEVICE_KIND else 1) + rows_on_it
+
+
 async def _read_related(
     db: AsyncSession,
     groups: dict[tuple[Any, ...], int],
@@ -612,7 +621,7 @@ async def _read_related(
             part = part.where(may, CtemSignal.id > uuid.UUID(after))
         elif may is not None:
             order.insert(0, may.desc())
-        parts.append(part.order_by(*order).limit(RELATED_READ_LIMIT + rows_on_it))
+        parts.append(part.order_by(*order).limit(_related_page(key, rows_on_it)))
     statement = parts[0] if len(parts) == 1 else union_all(*parts)
     found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
     for item in (await db.execute(statement)).all():
@@ -667,9 +676,13 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
 
 
 def _same_finding_first(facts: gate.SignalFacts, related: list[gate.RelatedSignal]) -> list[gate.RelatedSignal]:
-    """#7007: *related* with the signals about the finding of *facts* first, each part by id, cut at the limit (pure)."""
+    """#7007: *related* with the signals about the finding of *facts* first, each part by id, cut at the limit (pure).
+
+    The others are context: their evidence, read for another row or only alike, is left out.
+    """
     same, others = gate.split_related(facts, related)
-    return [*same, *sorted(others, key=lambda r: r.id)][:RELATED_READ_LIMIT]
+    context = [replace(r, evidence=None, verdict="") for r in sorted(others, key=lambda r: r.id)]
+    return [*same, *context][:RELATED_READ_LIMIT]
 
 
 async def _device_related(
@@ -702,7 +715,7 @@ async def _device_related(
         found += [r for sid, _by, r in page if sid != str(row.id)]
         candidates = [sid for sid, _by, r in page if r.evidence is not None]
         finished = (
-            len(candidates) <= RELATED_READ_LIMIT or len(gate.split_related(facts, found)[0]) >= RELATED_READ_LIMIT
+            len(candidates) < _related_page(key, 1) or len(gate.split_related(facts, found)[0]) >= RELATED_READ_LIMIT
         )
         after = candidates[-1] if candidates else None
     if restore is not None:

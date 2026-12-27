@@ -149,6 +149,14 @@ async def test_more_matches_than_the_limit_answer_the_limit_in_both_reads() -> N
             assert len(related) == store.RELATED_READ_LIMIT
 
 
+@pytest.mark.parametrize("around", [1, 2])
+async def test_look_alikes_never_change_the_context(around: int) -> None:
+    """Fewer look-alikes than a page, by ids past the others': alone or in a batch, the context is the first by id."""
+    alike = [_signal(5000 + n, {"port": 22, "seen": [8443]}) for n in range(around * store.RELATED_READ_LIMIT - 10)]
+    async with _device(*_noise(), *alike, _signal(9001, {"port": 8443}), _signal(9002, {"port": 22})) as session:
+        await _both(session, [9001, 9002])
+
+
 async def test_a_recorder_reads_their_own_signals_on_a_device() -> None:
     mine, theirs = str(uuid.UUID(int=77)), str(uuid.UUID(int=78))
     signals = [
@@ -177,9 +185,10 @@ async def test_the_statement_timeout_is_given_back_and_a_late_read_defers(monkey
 async def test_the_device_read_is_one_index_descent() -> None:
     from sqlalchemy import event, text
 
-    async with _device(*_noise(), _signal(9001, {"port": 443})) as session:
+    elsewhere = [_signal(n, {}, subject_ref=f"host-{n}") for n in range(20_000, 23_000)]
+    async with _device(*_noise(), _signal(9001, {"port": 443}), *elsewhere) as session:
+        await session.execute(text("ANALYZE ctem_signals"))
         row = await session.get(CtemSignal, _id(9001))
-        await session.execute(text("SET LOCAL enable_seqscan = off"))
         plans: list[dict[str, Any]] = []
 
         def explain(conn: Any, _cur: Any, statement: str, parameters: Any, _ctx: Any, _many: Any) -> None:
