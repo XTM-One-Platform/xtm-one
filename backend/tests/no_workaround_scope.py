@@ -84,6 +84,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/snyk.py",
         "services/inventory/connectors/wiz.py",
     ),
+    "adapter: one vendor's answer to a kind of investigation source, reached through investigation_queriers": (
+        "services/investigation_passive_dns.py",
+    ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
         "services/dealhub_events.py",
@@ -138,7 +141,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/github_token_installations.py",
         "services/nova_calibration.py",
         "services/nova_engine.py",
-        "services/nova_guard.py",
         "services/nova_matching.py",
         "services/nova_rule_sync.py",
         "services/vault/gcp.py",
@@ -171,23 +173,10 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/outbound_opencrq.py",
         "services/inventory/outbound_opencti.py",
         "services/investigation_opencti.py",
-        "api/v1/organization_opencti.py",
-        "services/organization/opencrq_agent_tool.py",
+        "services/investigation_opencti_querier.py",
         "services/organization/opencti.py",
-        "services/organization/opencti_agent_tool.py",
         "services/organization/opencti_pirs.py",
-        # The draft cards of OpenCTI's PIR desk: their keys, links and threats, read out of OpenCTI's own ids.
-        "services/work_item_pir_desk_cards.py",
-        # The upgrade repair of those cards: every query of it is OpenCTI's or on the signals OpenCTI sent.
-        "services/pir_desk_case_fold.py",
-        "services/xtm_one_authorship/openaev.py",
-        "services/xtm_one_authorship/opencrq.py",
-        "services/xtm_one_authorship/opencti.py",
     ),
-    "adapter: the autonomous runs of one suite product, reached through the orchestration engine's adapters": (
-        "services/autonomous_pentest.py",
-    ),
-    "adapter: the platform's own add-in, served to one vendor's applications": ("services/office_addin.py",),
     "adapter: a published file format or standard": (
         "integrations/word_comments.py",
         "services/flow_import_n8n.py",
@@ -213,6 +202,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",
+        "services/investigation_public_lookups.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
     ),
@@ -290,8 +280,6 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
             "_resolve_token",
         }
     ),
-    # What each product's tools may do around its autonomous runs.
-    "integrations/run_policy.py": frozenset({"run_policies"}),
     # Test Connection, one call per provider.
     "api/v1/integration_testing.py": frozenset({"test_provider_connectivity"}),
     "api/v1/integrations.py": frozenset({"_test_integration"}),
@@ -308,8 +296,8 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
     "services/token_refresh.py": frozenset({"_JSON_REFRESH_PROVIDERS"}),
     # The poller and the webhook provisioning of each provider.
     "services/event_poller.py": frozenset({"POLL_INTERVALS", "_poll_provider"}),
-    # The routes of each adapter, mounted by the composition root, and what a channel runs next to them.
-    "main.py": frozenset({"CHANNEL_GATEWAYS", "CHANNEL_WORKERS", "application.include_router"}),
+    # The routes of each adapter, mounted by the composition root.
+    "main.py": frozenset({"application.include_router"}),
     # The tools each suite product may call over MCP: allow lists, a security boundary.
     "api/v1/mcp_platform.py": frozenset(
         {
@@ -323,38 +311,15 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
             "OPENCTI_MCP_TOOLS",
             "PLATFORM_MCP_DESCRIPTIONS",
             "PLATFORM_MCP_PROVIDERS",
-            "PLATFORM_MCP_SURFACES",
         }
     ),
-    # The page of an exposure finding in each product, one published field each.
-    "api/v1/exposure_findings.py": frozenset({"FINDING_PAGES"}),
-    # The key that signs each product's licences: a security boundary.
-    "enterprise/platform_license_validator.py": frozenset({"TRUST_ANCHORS"}),
 }
 
 #: Module -> literals spelled like a provider that name something else.
 NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # OpenCTI's own ``/dashboard/xtm-hub`` route section, in the table of
-    # OpenCTI routes a link may point at: a path segment, not the integration;
-    # and OpenAEV's own ``/admin/teams`` section, its teams of players.
-    "services/url_guard.py": frozenset({"teams", "xtm-hub"}),
-    # Published paths of the CTEM API, and a published field of the signal counts.
-    "api/v1/ctem_signals.py": frozenset(
-        {
-            "/openaev/asset-created/redecide",
-            "/openaev/finding-labels",
-            "/sources/legacy-opencti-objects",
-            "opencti_wait",
-        }
-    ),
-    "api/v1/exposure_findings.py": frozenset({"/destination-modules/opencti/markings"}),
-    # A published field of the autonomous run API and of the payload its runs are woken with.
-    "api/v1/platform.py": frozenset({"openaev_run_id"}),
-    "services/orchestration_adapters/autonomous.py": frozenset({"openaev_run_id"}),
-    # Published fields and an object type of the ``ctem_case.validation_*`` events.
-    "services/platform_events.py": frozenset(
-        {"openaev.event", "openaev.resource_id", "openaev.resource_type", "openaev_simulation"}
-    ),
+    # OpenCTI routes a link may point at: a path segment, not the integration.
+    "services/url_guard.py": frozenset({"xtm-hub"}),
     # Redis Sentinel, and a process sentinel; not Microsoft Sentinel.
     "core/queue.py": frozenset({"sentinel"}),
     "core/redis.py": frozenset({"sentinel"}),
@@ -410,7 +375,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
         {"x_opencti_aliases", "x_opencti_location_type"}
     ),
     "services/evaluation/bundle_review.py": frozenset({"x_opencti_aliases"}),
-    "services/investigation_queriers.py": frozenset({"x_opencti_score"}),
     # The error details of the published google.rpc.Status, and the format markers
     # of an imported flow, dashboard or card.
     "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),
@@ -424,10 +388,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # A kind of integration in the catalog's taxonomy, and the platform's own tool.
     "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
-    # The key a service saved before #5263 still holds in a stored profile, dropped when it is read.
-    "services/organizations.py": frozenset({"opencrq_asset_id"}),
-    # The box drawn above the suite in the example of an architecture slide.
-    "services/presentation_guidance.py": frozenset({"XTM Hub"}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
     # The claim URIs of the SAML and WS-Federation profile.
@@ -460,13 +420,13 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
     },
     "the syntax of a published format, protocol or command-line tool": {
         "core/index_maintenance.py": frozenset({"_CREATE_INDEX_RE"}),
-        # The keywords of JSON Schema.
-        "core/procedure_manifest.py": frozenset({"UNDERSTOOD_KEYWORDS", "VALUE_KEYWORDS"}),
         "integrations/ci_logs.py": frozenset({"_CUE", "_GIT_HEADER"}),
         "services/builtin_tools/image_assets.py": frozenset({"_SVG_ATTR_RE"}),
         "services/csp_reports.py": frozenset({"_BLOCKED_KEYWORDS"}),
         "services/email_html.py": frozenset({"_MARGIN_RE"}),
+        "services/nova_guard.py": frozenset({"_SECTION_RE"}),
         "services/output_schema_validation.py": frozenset({"_NON_MONOTONE_KEYWORDS"}),
+        "services/pir_desk_case_fold.py": frozenset({"_THREAT_TYPE_PREFIXES"}),
         "services/platform_chat_artifacts.py": frozenset({"_PARTIAL_MARKER_RE"}),
         "services/sandbox_workspace/affected.py": frozenset({"SCHEMA_KEYWORDS"}),
         "services/sandbox_workspace/checks.py": frozenset({"_COVERAGE_START", "_MISSING_FILE", "_VITEST_TOTALS"}),
