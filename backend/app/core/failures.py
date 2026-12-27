@@ -41,7 +41,8 @@ class FailureKind(StrEnum):
     UNREACHABLE = "unreachable"
     #: The platform's own database or Redis: a statement stopped by a timeout or a lock, a cut connection.
     STORE = "store"
-    #: The platform ended the work itself: a rollout, a restart, a worker lost, a caller gone first.
+    #: The platform ended the work itself: a rollout, a restart, a worker lost, a caller gone first. Not in
+    #: ``PASSING``: whoever started the work decides whether it runs again.
     INTERRUPTED = "interrupted"
 
 
