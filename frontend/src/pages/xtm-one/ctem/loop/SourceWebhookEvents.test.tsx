@@ -72,6 +72,11 @@ describe("SourceWebhookEvents (#6860)", () => {
     expect(screen.getByTestId("ctem-path-source-webhook-by-hand-events").textContent).toContain("check that secret_scanning_alert is ticked");
   });
 
+  it("gives a reader no step to take on a webhook made by hand", () => {
+    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ managed_webhooks: 0 })} isAdmin={false} />);
+    expect(screen.queryByTestId("ctem-path-source-webhook-events")).toBeNull();
+  });
+
   it("says why the open alerts were not read", () => {
     renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ read_gaps: [{ reason: "permission", count: 4, names: ["acme/a", "acme/b", "acme/c"], permission: "Secret scanning alerts: read" }] })} isAdmin />);
     expect(screen.getByTestId("ctem-path-source-read-gap").textContent).toBe(

@@ -40,7 +40,8 @@ export function SourceWebhookEvents({
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const incomplete = integration.incomplete_webhooks ?? [];
   const events = source.webhook_events ?? [];
-  const byHand = events.length > 0 && !integration.managed_webhooks && !!integration.last_delivery_at;
+  // Only an administrator can act on it, so a reader is not told to.
+  const byHand = isAdmin && events.length > 0 && !integration.managed_webhooks && !!integration.last_delivery_at;
   const gaps = integration.read_gaps ?? [];
   if (!incomplete.length && !byHand && !gaps.length && !message) return null;
 
