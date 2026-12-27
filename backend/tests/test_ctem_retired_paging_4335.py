@@ -1,4 +1,4 @@
-"""The retired-asset close reads its candidates page by page in signal id order (#4335).
+"""The retired-asset close reads its candidates page by page in case order (#4335).
 
 Before, the candidate read ended in an unordered ``.limit(PASS_BATCH)``: with more open live members
 than one batch, a retired asset's member could stay outside the batch on every sweep and never close.
