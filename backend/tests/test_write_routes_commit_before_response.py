@@ -173,9 +173,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6703: the selects of the valid acceptances of a flaw, of their signals and of the CVEs and fix each covers; "
         "reads only"
     ),
-    r"depth limit at assets_by_device in app\.services\.ctem_case_signal_devices\.signal_names": (
-        "#6688: the inventory asset of each device id the case's signals carry, one SELECT per batch inside "
-        "begin_nested; a read only, nothing written through the session"
+    r"depth limit at (assets_by_device|_renamed) in app\.services\.ctem_case_signal_devices\.signal_names": (
+        "#6688, #6773: the inventory asset of each device id the case's signals carry and of each name that leads to a "
+        "renamed computer, SELECTs inside begin_nested; a read only, nothing written through the session"
     ),
     r"depth limit at (matches_of_names|_record_names|_source_ids) in "
     r"app\.services\.ctem_case_assets\.(lookup_names|matches_of_names)": (

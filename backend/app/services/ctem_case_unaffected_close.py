@@ -445,10 +445,10 @@ async def read_case_rows(
 
 
 async def _names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNames:
-    """The names of the case's *signals* (#6688); raises when a device cannot be told: nothing closes on a guess."""
+    """The names of the case's *signals* (#6688, #6773); raises when a device cannot be told: nothing closes on a guess."""
     from app.services.ctem_case_signal_devices import signal_names
 
-    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True)
+    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True, former=True)
 
 
 def _given(signal: Any, named: SignalNames | None) -> Iterable[str]:
