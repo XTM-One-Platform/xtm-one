@@ -26,10 +26,10 @@ def test_empty_window_has_one_zero_bucket_per_day():
 
 def test_counts_success_failure_and_skips_interruptions():
     rows = [
-        (NOW - timedelta(hours=1), "completed", None),
-        (NOW - timedelta(hours=2), "failed", "Tool crashed"),
-        (NOW - timedelta(hours=3), "failed", "Run marked as failed by stale-assignment-run cleanup."),
-        (NOW - timedelta(days=1), "running", None),
+        (NOW - timedelta(hours=1), "completed", False),
+        (NOW - timedelta(hours=2), "failed", False),
+        (NOW - timedelta(hours=3), "failed", True),
+        (NOW - timedelta(days=1), "running", False),
     ]
     stats = run_stats(rows, awaiting_approval=2, now=NOW)
     assert (stats.runs, stats.succeeded, stats.failed, stats.awaiting_approval) == (4, 1, 1, 2)
@@ -51,9 +51,9 @@ def test_last_summary_is_one_line_and_bounded():
 
 def test_rows_outside_the_window_are_ignored_and_naive_dates_read_as_utc():
     rows = [
-        (NOW - timedelta(days=RUN_STATS_DAYS), "completed", None),
-        (NOW + timedelta(days=1), "completed", None),
-        ((NOW - timedelta(days=RUN_STATS_DAYS - 1)).replace(tzinfo=None), "completed", None),
+        (NOW - timedelta(days=RUN_STATS_DAYS), "completed", False),
+        (NOW + timedelta(days=1), "completed", False),
+        ((NOW - timedelta(days=RUN_STATS_DAYS - 1)).replace(tzinfo=None), "completed", False),
     ]
     stats = run_stats(rows, awaiting_approval=0, now=NOW)
     assert stats.runs == 1

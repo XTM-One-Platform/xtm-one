@@ -53,7 +53,7 @@ def test_the_fleet_runs_count_over_1000_in_the_about_window():
     module = _module()
     now = datetime.now(UTC)
     rows = module.run_rows("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", now)
-    stats = run_stats(((r["created_at"], r["status"], r["error"]) for r in rows), awaiting_approval=0, now=now)
+    stats = run_stats(((r["created_at"], r["status"], False) for r in rows), awaiting_approval=0, now=now)
     assert stats.runs == module.FLEET_RUNS > 1000
     assert 0 < stats.failed < stats.runs
     for count in (module.HOME_AGENTS, module.HOME_CONVERSATIONS, module.HOME_DOCUMENTS):

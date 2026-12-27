@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.services.autonomous import STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX
+from app.core.failures import failure, is_interruption
+from app.models.assignment import AssignmentRun
+from app.services.autonomous import _stale_cleanup_error
 from app.services.consult_watchdog import (
     CONSULT_CANCELLED_ERROR,
     CONSULT_ROLLOUT_ERROR,
@@ -21,21 +23,22 @@ from app.services.run_outcome import (
     OUTCOME_OK,
     OUTCOME_OTHER,
     RunFact,
-    is_interruption,
     member_verdict,
     run_outcome,
 )
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
-ROLLOUT_CUT = str(ConsultCutError("child run 1", "its server process is stopping (stop, SIGTERM)"))
-STALE_CLEANUP = (
-    f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in 'running' for ~900s because it was interrupted."
-)
+_CUT = ConsultCutError("child run 1", "its server process is stopping (stop, SIGTERM)")
+#: As the consult's own handler writes it: the text of the exception, cut to length, with its kind.
+ROLLOUT_CUT = failure(str(_CUT)[:500], _CUT)
+STALE_CLEANUP = _stale_cleanup_error("The run sat in 'running' for ~900s because it was interrupted.")
 
 
 def _runs(*specs: tuple[str, str | None], step: timedelta = timedelta(minutes=10)) -> list[RunFact]:
     """Runs newest first, *step* apart, from ``(status, error)`` pairs."""
-    return [RunFact(created_at=NOW - step * i, status=s, error=e) for i, (s, e) in enumerate(specs)]
+    return [
+        RunFact(created_at=NOW - step * i, status=s, interrupted=is_interruption(e)) for i, (s, e) in enumerate(specs)
+    ]
 
 
 def test_every_platform_interruption_error_is_recognised() -> None:
@@ -50,17 +53,30 @@ def test_every_platform_interruption_error_is_recognised() -> None:
     assert not is_interruption(None)
     assert not is_interruption("")
     assert not is_interruption("Tool call failed: 500 from the GitHub API")
+    # An agent's own failure that quotes such words is still its failure.
+    assert not is_interruption("The report says the sync was cut by a rollout")
 
 
-def test_a_run_outcome_reads_its_status_then_its_error() -> None:
-    assert run_outcome("completed", None) == OUTCOME_OK
-    assert run_outcome("failed", "context overflow") == OUTCOME_FAILED
+def test_a_run_keeps_the_mark_of_its_last_error() -> None:
+    run = AssignmentRun(status="failed", error=ROLLOUT_CUT)
+    assert run.interrupted is True
+    run.error = "boom"
+    assert run.interrupted is False
+    run.error = STALE_CLEANUP
+    assert run.interrupted is True
+    run.error = None
+    assert run.interrupted is False
+
+
+def test_a_run_outcome_reads_its_status_then_its_mark() -> None:
+    assert run_outcome("completed", False) == OUTCOME_OK
+    assert run_outcome("failed", False) == OUTCOME_FAILED
     assert run_outcome("failed", None) == OUTCOME_FAILED
-    assert run_outcome("failed", ROLLOUT_CUT) == OUTCOME_INTERRUPTED
-    assert run_outcome("running", None) == OUTCOME_ACTIVE
-    assert run_outcome("awaiting_human", None) == OUTCOME_ACTIVE
-    assert run_outcome("cancelled", None) == OUTCOME_OTHER
-    assert run_outcome("skipped", None) == OUTCOME_OTHER
+    assert run_outcome("failed", True) == OUTCOME_INTERRUPTED
+    assert run_outcome("running", False) == OUTCOME_ACTIVE
+    assert run_outcome("awaiting_human", False) == OUTCOME_ACTIVE
+    assert run_outcome("cancelled", True) == OUTCOME_OTHER
+    assert run_outcome("skipped", False) == OUTCOME_OTHER
 
 
 def test_a_real_failure_makes_the_member_fail() -> None:
@@ -115,7 +131,7 @@ def test_a_mixed_window_judges_the_newest_run_not_interrupted() -> None:
 
 def test_the_window_bounds_the_verdict() -> None:
     # A failure older than the window no longer counts.
-    old = [RunFact(created_at=NOW - HEALTH_WINDOW - timedelta(minutes=1), status="failed", error="boom")]
+    old = [RunFact(created_at=NOW - HEALTH_WINDOW - timedelta(minutes=1), status="failed")]
     verdict = member_verdict(old, now=NOW)
     assert not verdict.failing
     assert verdict.last_run_at == old[0].created_at
