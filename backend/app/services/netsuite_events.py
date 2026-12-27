@@ -14,7 +14,7 @@ the changes of the NetSuite account its integration is connected to:
   locked or unlocked.
 
 NetSuite posts no change notification without a script of the customer's, so
-the poller (``event_poller._poll_netsuite_changes``, every
+the poller (``integrations/poll_adapters/netsuite.py``, every
 ``POLL_INTERVAL_SECONDS``) reads them with SuiteQL:
 
 * transactions: the records of the event's types whose ``lastmodifieddate``

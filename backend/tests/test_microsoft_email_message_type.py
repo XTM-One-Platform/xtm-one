@@ -16,7 +16,7 @@ from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft._message_type import message_type
 from app.integrations.providers.microsoft.mail import format_email_line
-from app.services.event_poller import microsoft_mail_payload
+from app.services.graph_event_polls import microsoft_mail_payload
 from app.services.integration_event_filters import event_filter_reason
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
