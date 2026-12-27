@@ -1035,7 +1035,7 @@ async def read_code_findings(
                 async with sem:
                     found = await _github_alerts(http, api, headers, row)
                 if gap := found.gaps.pop(SECRET_SCANNING, ""):
-                    result.secrets_unread[row["name"]] = gap
+                    result.secrets_unread[row["name"]] = gap.removeprefix(f"{SECRET_SCANNING}: ")
                 if found.gaps:
                     result.unread[row["name"]] = "; ".join(found.gaps.values())
                 if found.read:

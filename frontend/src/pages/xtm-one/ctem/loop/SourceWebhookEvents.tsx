@@ -89,7 +89,7 @@ export function SourceWebhookEvents({
       {gap && (
         <span className="flex min-w-0 items-start gap-1.5" data-testid="ctem-path-source-read-gap">
           <Icon name="triangle-alert" size={16} className="mt-0.5 shrink-0 text-feedback-warning-primary" aria-hidden />
-          <span className="min-w-0 break-words">{t_i18n("Alerts already open were not all read. {reason}", { reason: gap })}</span>
+          <span className="min-w-0 break-words">{t_i18n("Alerts already open were not all read: {reason}", { reason: gap })}</span>
         </span>
       )}
       {message && (
