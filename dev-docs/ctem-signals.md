@@ -1335,11 +1335,28 @@ the inventory evaluation's outcome for `stale_asset`) and `quiet_reason` when
 the path counted nothing; per source `count_30d` and `last_signal_at`
 (`source_activity`), under the caller's scope.
 
-`list_ctem_signals` takes a `reason_code` filter (the same JSON read of
-`decision.reason_code`). `list_ctem_signals` and `count_ctem_signals` take a
-`cve` filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched
-in `subject_ref`, `subject_label` and the evidence text, never a longer id;
-anything but a CVE id is refused.
+`list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
+(`decision.reason_code`, `ctem_signals.reason_code_condition`) and a `cve`
+filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched in
+`subject_ref`, `subject_label` and the evidence text, never a longer id;
+anything but a CVE id (4 to 19 digits after the year) is refused. The `cve`
+filter is wider than `signal_cve_ids`, which the gate decides on: it also finds
+an advisory's CVE, a CVE in a free text and one in a display label.
+
+Both filters, and the counts grouped by `reason_code`, read two small indexed
+columns, never the decision or evidence records (#6880,
+`services/ctem_signal_filter_keys.py`): `ctem_signals.reason_code` and
+`ctem_signals.named_cves` (every CVE id in those three texts, upper case). One
+row trigger derives them on every insert and on every update of the subject, the
+label, the evidence or the decision, whoever writes: no writer sets them, and
+they are read in SQL only. `named_cves` is `NULL` on a row written before the
+trigger; the filters read that row's records instead, so an answer is right
+while the worker fills them at its start (`ctem_upgrade_repairs`,
+`ctem-signal-filter-keys`; `updated_at` does not move). A new filter or count on
+the reason code uses these helpers, not `decision ->> 'reason_code'`.
+
+Past the statement timeout, both functions say so and name the filters that
+narrow the call; any other error keeps the generic message.
 
 The `state` filter of `list_ctem_signals` and `count_ctem_signals` takes every
 state key of `counts` (`SIGNAL_FILTER_STATES`, #6741): `case_opened` keeps the
