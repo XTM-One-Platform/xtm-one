@@ -178,7 +178,7 @@ async def test_an_unread_state_changes_nothing_whatever_its_age(world: _World) -
     await world.case("1")
     await world.finding("1")
     run = await world.check({}, error="Error: HTTP 401")
-    assert (run["read"], run["unknown"], run["error"]) == (0, 1, "Error: HTTP 401")
+    assert (run["read"], run["unknown"], run["error"]) == (0, 1, "HTTP 401")
 
     async def broken(*_a: Any, **_kw: Any) -> StateRead:
         raise RuntimeError("down")

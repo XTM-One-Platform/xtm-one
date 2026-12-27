@@ -147,7 +147,7 @@ async def check(
         "unknown": sum(f.open and f.id not in read.states for f in held),
         **{name: done[name] for name in ("fixed", "ignored", "deleted", "reopened", "failed")},
         "after": read.after,
-        "error": read.error[:300],
+        "error": read.error.removeprefix("Error: ")[:300],
     }
     async with open_session() as db:
         await record_run(db, integration_id, provider, run, key=RUN_KEY)
