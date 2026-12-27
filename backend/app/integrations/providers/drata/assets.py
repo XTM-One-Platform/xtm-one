@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -202,6 +203,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_assets",
+            effects=Effects.READ,
             description="List registered assets in Drata. Optionally filter by asset class type or asset type.",
             input_schema={
                 "type": "object",
@@ -234,6 +236,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_asset",
+            effects=Effects.READ,
             description="Get full details of a specific asset including device and owner.",
             input_schema={
                 "type": "object",
@@ -247,6 +250,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_asset",
+            effects=Effects.ADDS,
             description="Manually create a new asset. asset_class_types is a CSV of class enum values.",
             input_schema={
                 "type": "object",
@@ -273,6 +277,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_asset",
+            effects=Effects.CHANGES,
             description="Update an existing asset. Only provided fields are changed.",
             input_schema={
                 "type": "object",
@@ -291,6 +296,7 @@ def register(
         ),
         ToolDefinition(
             name="remove_drata_asset",
+            effects=Effects.REMOVES,
             description="Remove (delete) a manually-added or virtual asset. This is unrecoverable.",
             input_schema={
                 "type": "object",

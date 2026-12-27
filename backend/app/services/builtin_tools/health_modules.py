@@ -44,6 +44,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from .health_quality import RefusalError, build_group, parse_uuid, untrusted_json
 
@@ -376,6 +377,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_module_findings",
+            effects=Effects.READ,
             description=(
                 "Open health findings of one registered module (a platform registration id), most severe first: "
                 "check, category, severity, subject, evidence, the deterministic recommendation, and the latest "
@@ -393,6 +395,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="record_finding_recommendation",
+            effects=Effects.ASKS,
             description=(
                 "Attach a recommendation to an open finding of the module this cycle investigates: what explains "
                 "it and what to do, the module reads that show it, and how sure you are. One per finding and "
@@ -426,6 +429,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="record_module_check_report",
+            effects=Effects.READ,
             description=(
                 "Store verdicts as reached, in the same turn as your next reads; the newest per check wins. "
                 "Recommendation on warn/fail, reason on not_run. Warn/fail opens its finding, pass resolves it."

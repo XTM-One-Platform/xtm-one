@@ -84,6 +84,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1885,6 +1886,7 @@ def build_tools(
         # -- 0. Issues (read) ----------------------------------------------
         ToolDefinition(
             name="list_wiz_issues",
+            effects=Effects.READ,
             description=(
                 "List Wiz cloud security Issues (correlated risk findings). "
                 "Filter by severity (CRITICAL, HIGH, MEDIUM, LOW, "
@@ -1957,6 +1959,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_wiz_issue",
+            effects=Effects.READ,
             description=(
                 "Get a Wiz Issue's full detail and evidence: the source rule "
                 "with its description and remediation recommendation, "
@@ -1974,6 +1977,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_wiz_posture_summary",
+            effects=Effects.READ,
             description=(
                 "Get a one-shot Wiz cloud security posture summary: open "
                 "issue counts by severity (critical/high/medium/low), open "
@@ -1990,6 +1994,7 @@ def build_tools(
         # -- 1. Issues (write) ----------------------------------------------
         ToolDefinition(
             name="update_wiz_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Wiz Issue: change status (OPEN, IN_PROGRESS, "
                 "RESOLVED, REJECTED), set a due date, or record the "
@@ -2037,6 +2042,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_wiz_issue_note",
+            effects=Effects.ADDS,
             description=(
                 "Append an investigation note (comment) to a Wiz Issue. "
                 "Notes are visible to the security team in the Wiz portal - "
@@ -2056,6 +2062,7 @@ def build_tools(
         # -- 2. Vulnerabilities (read) ---------------------------------------
         ToolDefinition(
             name="list_wiz_vulnerability_findings",
+            effects=Effects.READ,
             description=(
                 "List Wiz vulnerability findings (CVE detections on cloud "
                 "workloads). Filter by CVE ID(s), vendor_severity (CRITICAL, "
@@ -2127,6 +2134,7 @@ def build_tools(
         # -- 3. Inventory (read) ----------------------------------------------
         ToolDefinition(
             name="search_wiz_cloud_resources",
+            effects=Effects.READ,
             description=(
                 "Search the Wiz Security Graph for cloud resources by graph "
                 "entity type - e.g. VIRTUAL_MACHINE, CONTAINER, BUCKET, "
@@ -2178,6 +2186,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_wiz_cloud_accounts",
+            effects=Effects.READ,
             description=(
                 "List the cloud accounts/subscriptions connected to Wiz with "
                 "their provider, external ID, connection status, linked "
@@ -2209,6 +2218,7 @@ def build_tools(
         # -- 4. Governance (read) ---------------------------------------------
         ToolDefinition(
             name="list_wiz_projects",
+            effects=Effects.READ,
             description=(
                 "List Wiz projects (the organizational grouping of cloud "
                 "resources) with business unit, business impact rating, and "
@@ -2237,6 +2247,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_wiz_security_frameworks",
+            effects=Effects.READ,
             description=(
                 "List Wiz security/compliance frameworks (CIS, NIST, "
                 "PCI DSS, SOC 2, Wiz built-ins, custom frameworks) with "
@@ -2262,6 +2273,7 @@ def build_tools(
         # -- 5. Findings beyond issues (read) --------------------------------
         ToolDefinition(
             name="list_wiz_configuration_findings",
+            effects=Effects.READ,
             description=(
                 "List Wiz cloud and Kubernetes configuration findings "
                 "(posture rule results per resource). Filter by severity, "
@@ -2303,6 +2315,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_wiz_secret_findings",
+            effects=Effects.READ,
             description=(
                 "List secrets Wiz found exposed on workloads (keys, tokens, "
                 "passwords in files): type, file path, resource, status and "
@@ -2334,6 +2347,7 @@ def build_tools(
         # -- 6. Graph context (read) -----------------------------------------
         ToolDefinition(
             name="get_wiz_issue_evidence",
+            effects=Effects.READ,
             description=(
                 "Get the Security Graph evidence behind a Wiz Issue: the "
                 "entities of its toxic combination (for example internet "
@@ -2350,6 +2364,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_wiz_resource_exposure",
+            effects=Effects.READ,
             description=(
                 "Get the network exposure of a cloud resource from Wiz: paths "
                 "from the internet, from other cloud accounts and from other "
@@ -2370,6 +2385,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_wiz_resource_technologies",
+            effects=Effects.READ,
             description=(
                 "List the technologies Wiz detected on a cloud resource "
                 "(operating system, runtimes, servers, databases, libraries) "
@@ -2391,6 +2407,7 @@ def build_tools(
         # -- 7. Automation rules ------------------------------------------
         ToolDefinition(
             name="list_wiz_automation_rules",
+            effects=Effects.READ,
             description=(
                 "List the Wiz Automation Rules (what each fires on, its project "
                 "scope, enabled or not), e.g. the rule that posts to the XTM One "
@@ -2408,6 +2425,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_wiz_automation_rule",
+            effects=Effects.READ,
             description="Read one Wiz Automation Rule with its trigger, filters and project scope.",
             input_schema={
                 "type": "object",
@@ -2419,6 +2437,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_wiz_automation_rule_enabled",
+            effects=Effects.CHANGES,
             description="Turn a Wiz Automation Rule on or off (needs update:automation_rules).",
             input_schema={
                 "type": "object",

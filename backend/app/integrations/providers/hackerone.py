@@ -61,6 +61,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -1519,9 +1520,11 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
         properties: dict[str, Any],
         required: list[str],
         priority: int = 2,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={
                 "type": "object",
@@ -1576,6 +1579,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             },
             ["program"],
             priority=1,
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_report",
@@ -1583,6 +1587,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             {"report_id": {"type": "string"}},
             ["report_id"],
             priority=1,
+            effects=Effects.READ,
         ),
         _td(
             "download_hackerone_report_pdf",
@@ -1605,6 +1610,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             },
             ["report_id"],
             priority=1,
+            effects=Effects.READ,
         ),
         _td(
             "create_hackerone_report",
@@ -1624,6 +1630,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "source": {"type": "string"},
             },
             ["team_handle", "title", "vulnerability_information", "impact"],
+            effects=Effects.ADDS,
         ),
         _td(
             "comment_hackerone_report",
@@ -1635,6 +1642,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "internal": {"type": "boolean", "default": True},
             },
             ["report_id", "message"],
+            effects=Effects.ASKS,
         ),
         _td(
             "change_hackerone_report_state",
@@ -1646,6 +1654,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "message": {"type": "string"},
             },
             ["report_id", "state"],
+            effects=Effects.CHANGES,
         ),
         _td(
             "assign_hackerone_report",
@@ -1661,6 +1670,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "message": {"type": "string"},
             },
             ["report_id"],
+            effects=Effects.CHANGES,
         ),
         _td(
             "award_hackerone_bounty",
@@ -1672,6 +1682,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "message": {"type": "string"},
             },
             ["report_id", "amount"],
+            effects=Effects.ASKS,
         ),
         _td(
             "manage_hackerone_report",
@@ -1685,6 +1696,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             "delete_attachments.",
             {"report_id": {"type": "string"}, **_MANAGE_COMMON_PROPS},
             ["report_id", "action"],
+            effects=Effects.CHANGES,
         ),
         # ── Programs ──────────────────────────────────────────────────────
         _td(
@@ -1694,42 +1706,49 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             {},
             [],
             priority=1,
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_program",
             "Get a program's details (members, groups, custom fields, settings).",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_program_weaknesses",
             "List the weakness (CWE) types configured for a program.",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_structured_scopes",
             "List a program's structured scopes (assets in scope).",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_program_members",
             "List the organization members who have access to a program.",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_common_responses",
             "List a program's saved common (canned) responses.",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_program_balance",
             "Get a program's available balance for bounty payments.",
             {"program_id": {"type": "string"}},
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_program_transactions",
@@ -1740,6 +1759,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "year": {"type": "integer"},
             },
             ["program_id"],
+            effects=Effects.READ,
         ),
         _td(
             "manage_hackerone_program",
@@ -1759,6 +1779,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 **_MANAGE_COMMON_PROPS,
             },
             ["program_id", "action"],
+            effects=Effects.CHANGES,
         ),
         # ── Organizations & Assets ────────────────────────────────────────
         _td(
@@ -1768,12 +1789,14 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             {},
             [],
             priority=1,
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_organization_programs",
             "List all programs that belong to an organization.",
             {"organization_id": {"type": "string"}},
             ["organization_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_assets",
@@ -1785,6 +1808,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "page_number": {"type": "integer", "default": 1},
             },
             ["organization_id"],
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_asset",
@@ -1794,6 +1818,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "asset_id": {"type": "string"},
             },
             ["organization_id", "asset_id"],
+            effects=Effects.READ,
         ),
         _td(
             "manage_hackerone_assets",
@@ -1811,6 +1836,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 **_MANAGE_COMMON_PROPS,
             },
             ["organization_id", "action"],
+            effects=Effects.CHANGES,
         ),
         _td(
             "manage_hackerone_organization",
@@ -1825,6 +1851,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 **_MANAGE_COMMON_PROPS,
             },
             ["organization_id", "action"],
+            effects=Effects.CHANGES,
         ),
         _td(
             "manage_hackerone_automations",
@@ -1838,6 +1865,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 **_MANAGE_COMMON_PROPS,
             },
             ["organization_id", "action"],
+            effects=Effects.CHANGES,
         ),
         _td(
             "manage_hackerone_findings",
@@ -1852,6 +1880,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 **_MANAGE_COMMON_PROPS,
             },
             ["organization_id", "action"],
+            effects=Effects.CHANGES,
         ),
         # ── Analytics, Activities, Users ──────────────────────────────────
         _td(
@@ -1892,12 +1921,14 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             ["key", "start_at", "end_at", "organization_id"],
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_activity",
             "Get a single activity (timeline event) by its ID.",
             {"activity_id": {"type": "string"}},
             ["activity_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_hackerone_incremental_activities",
@@ -1911,6 +1942,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "page_number": {"type": "integer", "default": 1},
             },
             ["handle"],
+            effects=Effects.READ,
         ),
         _td(
             "get_hackerone_user",
@@ -1918,5 +1950,6 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
             "private programs they participate in that you can see).",
             {"username": {"type": "string"}},
             ["username"],
+            effects=Effects.READ,
         ),
     ]

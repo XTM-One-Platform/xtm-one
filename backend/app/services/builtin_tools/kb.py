@@ -38,6 +38,7 @@ from app.services.kb_document_errors import (
 )
 from app.services.kb_sections import Heading, SectionError, find_section, insert_after, parse_outline, replace_section
 from app.tools.base import CallableToolExecutor, ToolDefinition, register_fetched_file
+from app.tools.effects import Effects
 
 from ._shared import list_available_files, logger, persist_tool_artifact, resolve_file_ref
 
@@ -189,6 +190,7 @@ def build_kb_search_tool(
 
     definition = ToolDefinition(
         name="search_knowledge",
+        effects=Effects.READ,
         description=(
             "Search (READ) the agent's knowledge bases (vectorized documents) for "
             "information relevant to the query. Use this to find answers from "
@@ -732,6 +734,7 @@ def build_kb_store_tool(
 
     definition = ToolDefinition(
         name="store_knowledge",
+        effects=Effects.ADDS,
         description=description,
         input_schema={
             "type": "object",
@@ -1760,6 +1763,7 @@ def build_kb_document_read_tools(
     definitions = [
         ToolDefinition(
             name="list_knowledge_documents",
+            effects=Effects.READ,
             description=(
                 "List (READ) the source documents in the agent's knowledge "
                 "bases with their ids, titles, embedding status and size. This "
@@ -1772,6 +1776,7 @@ def build_kb_document_read_tools(
         ),
         ToolDefinition(
             name="get_knowledge_document",
+            effects=Effects.READ,
             description=(
                 "Read (READ) the COMPLETE, VERBATIM source document behind a "
                 "knowledge base entry, plus its metadata and embedding status. "
@@ -2300,6 +2305,7 @@ def build_kb_document_update_tool(
 
     definition = ToolDefinition(
         name="update_knowledge_document",
+        effects=Effects.CHANGES,
         description=(
             "Update (WRITE) the source text of an EXISTING document in one of "
             "the agent's writable knowledge bases, then automatically re-chunk "
@@ -2329,6 +2335,7 @@ def build_kb_document_update_tool(
         delete_properties["knowledge_base"] = properties["knowledge_base"]
     delete_definition = ToolDefinition(
         name="delete_knowledge_document",
+        effects=Effects.DELETES,
         description=(
             "Delete (WRITE) one document, with its indexed chunks, from one of "
             "the agent's writable knowledge bases: a placeholder, a probe or a "

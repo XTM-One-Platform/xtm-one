@@ -55,6 +55,7 @@ from typing import Any
 from app.core.utils import is_valid_uuid
 from app.services.run_clock import clock_sentence
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -555,6 +556,7 @@ def build_wait_tool_definition(policy: WaitPolicy | None = None) -> ToolDefiniti
     )
     return ToolDefinition(
         name=WAIT_TOOL_NAME,
+        effects=Effects.ASKS,
         description=(
             "Pause before continuing — only when you are blocked on background "
             "tasks you delegated, or on work that needs time to settle. Do not "

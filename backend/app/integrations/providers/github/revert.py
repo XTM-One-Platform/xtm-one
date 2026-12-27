@@ -42,6 +42,7 @@ from typing import Any, NamedTuple
 from app.core.egress import egress_client
 from app.integrations.file_delivery import read_pipe_file
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
@@ -700,6 +701,7 @@ def register(
     return [
         ToolDefinition(
             name="revert_github_commit",
+            effects=Effects.CHANGES,
             description=(
                 "Undo one commit as a single new commit, whatever its size (hundreds of files, megabytes): the "
                 "parent's versions are restored by object id, nothing is downloaded or uploaded. By default the "

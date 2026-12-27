@@ -52,6 +52,7 @@ from app.integrations.http import (
 from app.services.branding import get_cached_branding
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1116,6 +1117,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_tanium_session_info",
+            effects=Effects.READ,
             description=(
                 "Validate the Tanium connection and return the authenticated "
                 "user, id, and roles. Use this first if other Tanium tools fail."
@@ -1127,6 +1129,7 @@ def build_tools(
         # ── 1. Threat Response — Alerts ────────────────────────────────────
         ToolDefinition(
             name="list_tanium_alerts",
+            effects=Effects.READ,
             description=(
                 "List Tanium Threat Response alerts (endpoint detections / "
                 "incidents). Filter by state (Unresolved, In Progress, Resolved, "
@@ -1161,6 +1164,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tanium_alert",
+            effects=Effects.READ,
             description=(
                 "Get full details of a Threat Response alert by numeric id, "
                 "including the match details/evidence used for IOC extraction."
@@ -1175,6 +1179,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_tanium_alert_state",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Threat Response alert's state. Valid states: Unresolved, In Progress, Resolved, Ignored."
             ),
@@ -1195,6 +1200,7 @@ def build_tools(
         # ── 2. Threat Response — Intel ─────────────────────────────────────
         ToolDefinition(
             name="list_tanium_intel_docs",
+            effects=Effects.READ,
             description=(
                 "List Threat Response intel documents (detection content: YARA, "
                 "STIX, OpenIOC, Tanium Signals) with their alert counts."
@@ -1212,6 +1218,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tanium_intel_doc",
+            effects=Effects.READ,
             description=("Get a Threat Response intel document by id, including its raw detection contents."),
             input_schema={
                 "type": "object",
@@ -1223,6 +1230,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_tanium_intel_doc",
+            effects=Effects.ADDS,
             description=(
                 "Create Threat Response intel (CREATING INTELLIGENCE). Provide "
                 "the raw detection content (or the file_id of a file of the "
@@ -1262,6 +1270,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="deploy_tanium_intel",
+            effects=Effects.CHANGES,
             description=(
                 "Deploy/redeploy all Threat Response intel to configured "
                 "endpoints so newly created detections take effect."
@@ -1273,6 +1282,7 @@ def build_tools(
         # ── 3. Interact — Questions & Sensors ──────────────────────────────
         ToolDefinition(
             name="ask_tanium_question",
+            effects=Effects.READ,
             description=(
                 "Ask a Tanium question in Tanium question syntax and wait for "
                 "endpoints to report (THREAT HUNTING across the live fleet). "
@@ -1301,6 +1311,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tanium_question_results",
+            effects=Effects.READ,
             description="Get the latest results for an already-asked Tanium question by id.",
             input_schema={
                 "type": "object",
@@ -1312,6 +1323,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="parse_tanium_question",
+            effects=Effects.READ,
             description=(
                 "Parse free text into valid Tanium question-syntax suggestions "
                 "(ranked). Use to convert a natural-language hunt idea into a "
@@ -1327,6 +1339,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_saved_questions",
+            effects=Effects.READ,
             description="List saved questions available in the Tanium environment.",
             input_schema={
                 "type": "object",
@@ -1338,6 +1351,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="ask_tanium_saved_question",
+            effects=Effects.READ,
             description="Run a saved question by id and return its current results.",
             input_schema={
                 "type": "object",
@@ -1349,6 +1363,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_sensors",
+            effects=Effects.READ,
             description=(
                 "List or search Tanium sensors (the data collectors that "
                 "questions select). Use to discover available data points for "
@@ -1368,6 +1383,7 @@ def build_tools(
         # ── 4. Endpoints / Assets (Gateway) ────────────────────────────────
         ToolDefinition(
             name="list_tanium_endpoints",
+            effects=Effects.READ,
             description=(
                 "List endpoints / asset inventory (name, IP, OS, last seen) via "
                 "the Tanium API Gateway. For name/attribute searches across the "
@@ -1383,6 +1399,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_tanium_graphql",
+            effects=Effects.ADDS,
             description=(
                 "Run a raw GraphQL query against the Tanium API Gateway. Use for "
                 "any Gateway capability without a dedicated tool (filtered "
@@ -1406,6 +1423,7 @@ def build_tools(
         # ── 5. Computer Groups ─────────────────────────────────────────────
         ToolDefinition(
             name="list_tanium_computer_groups",
+            effects=Effects.READ,
             description=("List computer groups used to scope questions and target actions."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -1414,6 +1432,7 @@ def build_tools(
         # ── 6. Packages & Actions (remediation) ────────────────────────────
         ToolDefinition(
             name="list_tanium_packages",
+            effects=Effects.READ,
             description=(
                 "List Tanium packages — the deployable remediation/response "
                 "content (e.g. kill process, isolate, collect). Resolve the "
@@ -1429,6 +1448,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_action_groups",
+            effects=Effects.READ,
             description="List action groups (the deployment targeting scope for actions).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -1436,6 +1456,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="deploy_tanium_action",
+            effects=Effects.CHANGES,
             description=(
                 "Deploy a package to a computer group as a Tanium action "
                 "(REMEDIATION / RESPONSE — executes content on endpoints). "
@@ -1468,6 +1489,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_actions",
+            effects=Effects.READ,
             description="List recent Tanium actions and their deployment status.",
             input_schema={
                 "type": "object",
@@ -1479,6 +1501,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tanium_action",
+            effects=Effects.READ,
             description="Get the status and details of a specific Tanium action by id.",
             input_schema={
                 "type": "object",
@@ -1491,6 +1514,7 @@ def build_tools(
         # ── 7. Threat Response — Live response & connections ───────────────
         ToolDefinition(
             name="list_tanium_connections",
+            effects=Effects.READ,
             description="List active Threat Response endpoint connections (live investigation sessions).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -1498,6 +1522,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_tanium_connection",
+            effects=Effects.ADDS,
             description=(
                 "Open a Threat Response live connection to an endpoint to enable "
                 "deep investigation (timeline, file/registry/process inspection)."
@@ -1517,6 +1542,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_response_actions",
+            effects=Effects.READ,
             description="List Threat Response live-response actions (e.g. forensic data collection).",
             input_schema={
                 "type": "object",
@@ -1531,6 +1557,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tanium_file_evidence",
+            effects=Effects.READ,
             description=(
                 "List file evidence collected during Threat Response "
                 "investigations, with each record's evidence id and download URL."
@@ -1548,6 +1575,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_tanium_file_evidence",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store one piece of Threat Response file evidence as a file of "

@@ -35,6 +35,7 @@ from app.services.inventory.connectors.microsoft import (
     has_credential,
     os_family,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -397,3 +398,6 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, graph:
                 r["external_id"] for r in assets.rows if f"subscription:{sub}" in r["tags"]
             ]
     return result
+
+
+READER = ModuleReader(__name__, noun="resource")

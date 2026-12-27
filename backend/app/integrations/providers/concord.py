@@ -50,7 +50,9 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.page_links import PageLink, register_page_link_reader
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,17 @@ _WORD_TYPES = frozenset(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     }
 )
+
+
+def read_page_link(url: str, host: str) -> PageLink | None:
+    """The document *url* opens, ``None`` outside Concord."""
+    if host == "concordnow.com" or host.endswith(".concordnow.com"):
+        return PageLink("document", "", "Concord document")
+    return None
+
+
+# The documents a decision card links to.
+register_page_link_reader("concord", read_page_link)
 
 
 # ---------------------------------------------------------------------------
@@ -1014,6 +1027,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Agreement documents ───────────────────────────────────────────
         ToolDefinition(
             name="list_concord_agreement_files",
+            effects=Effects.READ,
             description=(
                 "List an agreement's document (PDF and Word links), its versions and its "
                 "attachments with each attachment's id and link."
@@ -1028,6 +1042,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_concord_agreement",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an agreement's current document as PDF (default) or Word into the "
@@ -1052,6 +1067,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_concord_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an agreement attachment into the conversation: a download card, its "
@@ -1073,6 +1089,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_concord_agreement_version",
+            effects=Effects.ADDS,
             description=(
                 "Upload a PDF or Word file of this conversation as the agreement's new version "
                 "byte-for-byte: any file attached by the user, generated, or downloaded by "
@@ -1091,6 +1108,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_concord_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file of this conversation to an agreement byte-for-byte (a signed "
                 "copy, an annex...): any file attached by the user, generated, or downloaded "
@@ -1121,6 +1139,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Read tools ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_concord_organizations",
+            effects=Effects.READ,
             description="List all Concord organisations the authenticated user belongs to. Returns organisation names and IDs.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -1128,6 +1147,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_agreements",
+            effects=Effects.READ,
             description=(
                 "List agreements in a Concord organisation. Supports filtering by status "
                 "(DRAFT, NEGOTIATION, SIGNING, CURRENT_CONTRACT, COMPLETED_CONTRACT, TEMPLATE, etc.; "
@@ -1167,6 +1187,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_concord_agreement",
+            effects=Effects.READ,
             description="Get detailed information about a specific Concord agreement by its UID, including lifecycle dates, parties, renewal info, and metadata (description, tags).",
             input_schema={
                 "type": "object",
@@ -1184,6 +1205,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="count_concord_agreements",
+            effects=Effects.READ,
             description="Get agreement counts by status (draft, signing, contract, etc.) for a Concord organisation dashboard.",
             input_schema={
                 "type": "object",
@@ -1200,6 +1222,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_concord_signature",
+            effects=Effects.READ,
             description="Get signature configuration and status for a Concord agreement — shows provider, signers, and who has signed.",
             input_schema={
                 "type": "object",
@@ -1217,6 +1240,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_members",
+            effects=Effects.READ,
             description="List all users with access to a Concord agreement (collaborators, reviewers, etc.).",
             input_schema={
                 "type": "object",
@@ -1234,6 +1258,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_comments",
+            effects=Effects.READ,
             description="Get all comments on a Concord agreement.",
             input_schema={
                 "type": "object",
@@ -1251,6 +1276,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_concord_agreement_activities",
+            effects=Effects.READ,
             description="Get the activity log / audit trail for a Concord agreement.",
             input_schema={
                 "type": "object",
@@ -1268,6 +1294,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_templates",
+            effects=Effects.READ,
             description="List automated templates available in a Concord organisation for generating new agreements.",
             input_schema={
                 "type": "object",
@@ -1284,6 +1311,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_folders",
+            effects=Effects.READ,
             description="List all folders in a Concord organisation.",
             input_schema={
                 "type": "object",
@@ -1300,6 +1328,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_concord_tags",
+            effects=Effects.READ,
             description="List all tags available in a Concord organisation.",
             input_schema={
                 "type": "object",
@@ -1317,6 +1346,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Write tools ───────────────────────────────────────────────────
         ToolDefinition(
             name="update_concord_agreement_metadata",
+            effects=Effects.CHANGES,
             description="Update metadata on a Concord agreement — title, description, or bookmark status.",
             input_schema={
                 "type": "object",
@@ -1340,6 +1370,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="configure_concord_signature_slots",
+            effects=Effects.CHANGES,
             description=(
                 "Configure who needs to sign a Concord agreement. Provide a JSON array of signer objects, "
                 "each with name, email, role (e.g. 'signer'), and order."
@@ -1364,6 +1395,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="send_for_concord_signature",
+            effects=Effects.SENDS,
             description="Send a Concord agreement out for e-signature. Triggers the signature assignment for all configured signers.",
             input_schema={
                 "type": "object",
@@ -1381,6 +1413,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="invite_concord_member",
+            effects=Effects.ADDS,
             description="Invite a user to collaborate on a Concord agreement.",
             input_schema={
                 "type": "object",
@@ -1407,6 +1440,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_concord_from_template",
+            effects=Effects.ADDS,
             description="Create a new Concord agreement from an automated template.",
             input_schema={
                 "type": "object",
@@ -1427,6 +1461,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_concord_agreement",
+            effects=Effects.DELETES,
             description="Delete a Concord agreement. Use with caution — this action cannot be undone.",
             input_schema={
                 "type": "object",
@@ -1447,6 +1482,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_concord_lifecycle",
+            effects=Effects.CHANGES,
             description="Update lifecycle fields on a Concord agreement summary — effective date, end date, renewal type, notice period.",
             input_schema={
                 "type": "object",

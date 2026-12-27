@@ -47,6 +47,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -886,6 +887,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="lookup_greynoise_ip",
+            effects=Effects.READ,
             description=(
                 "Look up one IP in GreyNoise and get the full combined context: "
                 "internet scanner intelligence (classification "
@@ -912,6 +914,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_greynoise_ips",
+            effects=Effects.READ,
             description=(
                 "Batch-enrich a list of IPs (up to 1000) in a single GreyNoise "
                 "call. Returns one line per IP (classification + business-service "
@@ -941,6 +944,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_greynoise_gnql",
+            effects=Effects.READ,
             description=(
                 "Search the GreyNoise noise dataset with GNQL (GreyNoise Query "
                 "Language, Lucene-style). Facets include classification, actor, "
@@ -973,6 +977,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_greynoise_gnql_stats",
+            effects=Effects.READ,
             description=(
                 "Get aggregate statistics for a GNQL query: total matching IPs and "
                 "the top classifications, tags, actors, source countries, "
@@ -998,6 +1003,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_greynoise_ip_timeline",
+            effects=Effects.READ,
             description=(
                 "Get the behavior timeline of an IP over up to 90 days: activity "
                 "counts per time bucket broken down by one field (classification, "
@@ -1034,6 +1040,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_greynoise_cve",
+            effects=Effects.READ,
             description=(
                 "Get GreyNoise exploitation intelligence for a CVE: vulnerability "
                 "details and CVSS, publication/KEV timeline, attack vector, EPSS "
@@ -1058,6 +1065,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_greynoise_cves",
+            effects=Effects.READ,
             description=(
                 "Browse the CVEs tracked by GreyNoise, ordered by publication "
                 "date, last-update date, or CVSS score. Set exploitable_only=true "
@@ -1088,6 +1096,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_greynoise_tags",
+            effects=Effects.READ,
             description=(
                 "List GreyNoise tags - the labeled behaviors/actors/tools applied "
                 "to scanning IPs (e.g. 'Mirai', 'RDP Scanner'). Each tag includes "
@@ -1111,6 +1120,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_greynoise_community_ip",
+            effects=Effects.READ,
             description=(
                 "Free-tier GreyNoise Community lookup for one IP: noise / "
                 "business-service flags, classification, actor name, last seen, "
@@ -1130,6 +1140,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_greynoise_status",
+            effects=Effects.READ,
             description=(
                 "Validate the GreyNoise connection and report the subscription "
                 "plan, API key expiration, and licensed add-on modules. Use first "
@@ -1141,6 +1152,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_greynoise_blocklist",
+            effects=Effects.CHANGES,
             description=(
                 "Manage GreyNoise enterprise blocklists - GNQL-driven, "
                 "auto-refreshing IP lists for firewall/EDL blocking. Actions: "

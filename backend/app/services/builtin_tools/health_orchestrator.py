@@ -37,6 +37,7 @@ from sqlalchemy import func, select
 
 from app.api.v1.helpers import agent_tool_admin_bypass
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -388,11 +389,13 @@ def build_health_orchestrator_tools(
     definitions = [
         ToolDefinition(
             name="list_health_signals",
+            effects=Effects.READ,
             description="List the Platform Health signals currently crossed (feedback drop, failure spike, cost drift, model change), for one target or all you may read. Read-only.",
             input_schema={"type": "object", "properties": {**target_props, **limit_prop}},
         ),
         ToolDefinition(
             name="list_health_cycles",
+            effects=Effects.READ,
             description="List Platform Health cycles with their status and digest summary, for one target or all you may read. Read-only.",
             input_schema={
                 "type": "object",
@@ -408,6 +411,7 @@ def build_health_orchestrator_tools(
         ),
         ToolDefinition(
             name="get_health_cycle",
+            effects=Effects.READ,
             description="Read one Platform Health cycle and its digest: consolidations, findings, experiments, proposals, budget spent, what was skipped and why. Read-only.",
             input_schema={
                 "type": "object",
@@ -417,11 +421,13 @@ def build_health_orchestrator_tools(
         ),
         ToolDefinition(
             name="request_health_cycle",
+            effects=Effects.ADDS,
             description="Ask Platform Health to investigate and improve one agent or flow you may manage. Starts at most one cycle per target at a time.",
             input_schema={"type": "object", "properties": target_props, "required": ["target"]},
         ),
         ToolDefinition(
             name="get_platform_health",
+            effects=Effects.READ,
             description="Read the Platform Health page as you may see it: module scores, open findings, alert email settings. Read-only.",
             input_schema={
                 "type": "object",
@@ -433,6 +439,7 @@ def build_health_orchestrator_tools(
         ),
         ToolDefinition(
             name="rerun_lost_run",
+            effects=Effects.ADDS,
             description="Re-run once, with its own trigger payload, a lost run get_platform_health lists. Administrators, or the manager of its assignment. Audited.",
             input_schema={
                 "type": "object",

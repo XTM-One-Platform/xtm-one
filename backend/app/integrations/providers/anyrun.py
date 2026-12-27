@@ -65,6 +65,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1110,6 +1111,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_anyrun_status",
+            effects=Effects.READ,
             description=(
                 "Validate the ANY.RUN connection and report the account's API "
                 "request limits. Use first if other ANY.RUN tools fail or return "
@@ -1121,6 +1123,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_anyrun_analyses",
+            effects=Effects.READ,
             description=(
                 "List recent submissions from the ANY.RUN analysis history with "
                 "their task UUID, verdict, and tags. Use to find a prior "
@@ -1153,6 +1156,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anyrun_analysis_report",
+            effects=Effects.READ,
             description=(
                 "Get the full report for one analysis by task UUID: the threat "
                 "verdict (No threats / Suspicious / Malicious), sample hashes, "
@@ -1179,6 +1183,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anyrun_analysis_iocs",
+            effects=Effects.READ,
             description=(
                 "Get the extracted indicators of compromise (IOCs) for a finished "
                 "analysis - hashes, domains, IPs, and URLs - filtered by "
@@ -1206,6 +1211,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_anyrun_analysis_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store one artefact of an ANY.RUN analysis as a file of the "
@@ -1243,6 +1249,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anyrun_environment",
+            effects=Effects.READ,
             description=(
                 "List the sandbox environments (OS versions, bitness, software "
                 "sets) available to this ANY.RUN account. Use to pick valid "
@@ -1255,6 +1262,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_anyrun_ti",
+            effects=Effects.READ,
             description=(
                 "Search ANY.RUN Threat Intelligence Lookup - a database of IOCs, "
                 "IOAs, and events from millions of public sandbox tasks. Pass a "
@@ -1300,6 +1308,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anyrun_yara_results",
+            effects=Effects.READ,
             description=(
                 "Get the status and matching samples of a YARA search started "
                 "with search_anyrun_yara. Returns the task UUIDs of samples whose "
@@ -1320,6 +1329,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="submit_anyrun_url_analysis",
+            effects=Effects.ADDS,
             description=(
                 "Detonate a URL in the ANY.RUN interactive sandbox. Starts a new "
                 "analysis task and returns its UUID - poll "
@@ -1343,6 +1353,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="submit_anyrun_file_analysis",
+            effects=Effects.ADDS,
             description=(
                 "Detonate a file the user attached in this conversation in the "
                 "ANY.RUN interactive sandbox. Pass the file_id from the "
@@ -1369,6 +1380,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_anyrun_yara",
+            effects=Effects.READ,
             description=(
                 "Start a YARA search over the ANY.RUN public sample database to "
                 "find malware samples whose content matches a YARA rule. Returns "
@@ -1390,6 +1402,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_anyrun_analysis_time",
+            effects=Effects.ADDS,
             description=(
                 "Add 60 seconds of execution time to a running analysis you own. "
                 "Use when a detonation needs longer to reveal behaviour. The task "
@@ -1410,6 +1423,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="stop_anyrun_analysis",
+            effects=Effects.CHANGES,
             description=(
                 "Stop a running analysis you own, ending the detonation early. "
                 "The task must be currently running and belong to your account."
@@ -1429,6 +1443,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_anyrun_analysis",
+            effects=Effects.DELETES,
             description=(
                 "Delete an analysis from your ANY.RUN history. Permanent and "
                 "cannot be undone. The task must belong to your account."

@@ -42,7 +42,7 @@ from app.models.relay import RelayGroup
 from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services import ctem_metrics_collector, kb_sync, kb_sync_scheduler
+from app.services import ctem_metrics_collector, kb_source_drata, kb_sync, kb_sync_scheduler
 from app.services import trigger_integration_access as access
 from app.services.builtin_tools.agent_builder import build_agent_builder_tool
 from app.tools.base import ToolCall
@@ -217,7 +217,7 @@ async def test_kb_sync_uses_a_bound_integration_as_bound(session, columns, actor
 async def test_kb_sync_drata_falls_back_to_a_restricted_row_for_its_grantees_only(session, columns, actor, resolves):
     await _add(session, "drata", columns)
 
-    fallback = await kb_sync._get_drata_integration(session, _ACTORS[actor])
+    fallback = await kb_source_drata._get_drata_integration(session, _ACTORS[actor])
 
     assert (fallback is not None) is resolves
 
@@ -226,7 +226,7 @@ async def test_kb_sync_drata_falls_back_to_a_restricted_row_for_its_grantees_onl
 async def test_kb_sync_drata_uses_a_bound_integration_as_bound(session, columns, actor):
     row = await _add(session, "drata", columns)
 
-    bound = await kb_sync._get_drata_integration(session, _ACTORS[actor], str(row.id))
+    bound = await kb_source_drata._get_drata_integration(session, _ACTORS[actor], str(row.id))
 
     assert bound is not None and bound.id == row.id
 

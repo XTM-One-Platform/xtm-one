@@ -1,4 +1,4 @@
-"""Unit tests for ``app.services.skill_source`` — private GitHub skill sources.
+"""Unit tests for ``app.services.repository_host_github`` — private GitHub skill sources.
 
 Covers the two pieces of logic a private-repository skill source depends on:
 
@@ -18,14 +18,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.services.skill_source import (
-    GitHubSkillSource,
-    classify_github_failure,
-    contents_api_url,
-    diagnose_not_found,
-    parse_github_skill_url,
-    repo_api_url,
-)
+from app.services.repository_host_base import classify_failure
+from app.services.repository_host_github import GitHubFile, parse_github_file_url
 
 # ---------------------------------------------------------------------------
 # URL parsing — recognised shapes
@@ -81,8 +75,8 @@ from app.services.skill_source import (
         ),
     ],
 )
-def test_parse_github_skill_url_recognised_shapes(url, expected):
-    source = parse_github_skill_url(url)
+def test_parse_github_file_url_recognised_shapes(url, expected):
+    source = parse_github_file_url(url)
     assert source is not None, f"expected {url} to be recognised as a GitHub file URL"
     assert (source.owner, source.repo, source.path, source.ref) == expected
 
@@ -115,11 +109,11 @@ def test_parse_github_skill_url_recognised_shapes(url, expected):
         "https://api.github.com/repos/sopra/agent-skills/commits/main",
     ],
 )
-def test_parse_github_skill_url_unrecognised_shapes(url):
-    assert parse_github_skill_url(url) is None
+def test_parse_github_file_url_unrecognised_shapes(url):
+    assert parse_github_file_url(url) is None
 
 
-def test_parse_github_skill_url_ref_override_disambiguates_slashed_branch():
+def test_parse_github_file_url_ref_override_disambiguates_slashed_branch():
     """A branch name containing ``/`` is only resolvable with an explicit ref.
 
     ``/blob/release/2026-07/docs/SKILL.md`` is genuinely ambiguous: without a
@@ -128,30 +122,30 @@ def test_parse_github_skill_url_ref_override_disambiguates_slashed_branch():
     """
     url = "https://github.com/sopra/agent-skills/blob/release/2026-07/docs/SKILL.md"
 
-    without_hint = parse_github_skill_url(url)
+    without_hint = parse_github_file_url(url)
     assert without_hint is not None
     assert without_hint.ref == "release"
     assert without_hint.path == "2026-07/docs/SKILL.md"
 
-    with_hint = parse_github_skill_url(url, ref_override="release/2026-07")
+    with_hint = parse_github_file_url(url, ref_override="release/2026-07")
     assert with_hint is not None
     assert with_hint.ref == "release/2026-07"
     assert with_hint.path == "docs/SKILL.md"
 
 
-def test_parse_github_skill_url_ref_override_matches_fully_qualified_form():
+def test_parse_github_file_url_ref_override_matches_fully_qualified_form():
     """An override also matches through a ``refs/heads/`` prefix."""
     url = "https://raw.githubusercontent.com/sopra/agent-skills/refs/heads/release/2026-07/docs/SKILL.md"
-    source = parse_github_skill_url(url, ref_override="release/2026-07")
+    source = parse_github_file_url(url, ref_override="release/2026-07")
     assert source is not None
     assert source.ref == "release/2026-07"
     assert source.path == "docs/SKILL.md"
 
 
-def test_parse_github_skill_url_ignores_non_matching_override():
+def test_parse_github_file_url_ignores_non_matching_override():
     """An override that does not prefix the segments must not corrupt the path."""
     url = "https://github.com/sopra/agent-skills/blob/main/docs/SKILL.md"
-    source = parse_github_skill_url(url, ref_override="some-other-branch")
+    source = parse_github_file_url(url, ref_override="some-other-branch")
     assert source is not None
     assert source.ref == "main"
     assert source.path == "docs/SKILL.md"
@@ -163,16 +157,14 @@ def test_parse_github_skill_url_ignores_non_matching_override():
 
 
 def test_contents_api_url_uses_ref_from_url():
-    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="skills/SKILL.md", ref="main")
-    assert contents_api_url(source) == (
-        "https://api.github.com/repos/sopra/agent-skills/contents/skills/SKILL.md?ref=main"
-    )
+    source = GitHubFile(owner="sopra", repo="agent-skills", path="skills/SKILL.md", ref="main")
+    assert source.api_url() == ("https://api.github.com/repos/sopra/agent-skills/contents/skills/SKILL.md?ref=main")
 
 
 def test_contents_api_url_explicit_ref_wins():
     """``AgentSkill.source_ref`` overrides whatever the URL carried."""
-    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="SKILL.md", ref="main")
-    assert contents_api_url(source, ref="develop").endswith("?ref=develop")
+    source = GitHubFile(owner="sopra", repo="agent-skills", path="SKILL.md", ref="main")
+    assert source.api_url(ref="develop").endswith("?ref=develop")
 
 
 def test_contents_api_url_omits_ref_for_default_branch_tracking():
@@ -182,21 +174,24 @@ def test_contents_api_url_omits_ref_for_default_branch_tracking():
     is resolved by GitHub at fetch time, so no extra API round-trip is spent
     looking up its name and no commit is ever implicitly pinned.
     """
-    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="SKILL.md")
-    url = contents_api_url(source)
+    source = GitHubFile(owner="sopra", repo="agent-skills", path="SKILL.md")
+    url = source.api_url()
     assert url == "https://api.github.com/repos/sopra/agent-skills/contents/SKILL.md"
     assert "ref=" not in url
 
 
 def test_contents_api_url_encodes_path_but_keeps_separators():
-    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="my skills/a?b/SKILL.md", ref="main")
-    url = contents_api_url(source)
+    source = GitHubFile(owner="sopra", repo="agent-skills", path="my skills/a?b/SKILL.md", ref="main")
+    url = source.api_url()
     assert "/contents/my%20skills/a%3Fb/SKILL.md?ref=main" in url
 
 
-def test_repo_api_url():
-    source = GitHubSkillSource(owner="sopra", repo="agent-skills", path="SKILL.md")
-    assert repo_api_url(source) == "https://api.github.com/repos/sopra/agent-skills"
+async def test_the_probe_of_a_404_reads_the_repository_itself():
+    client = MagicMock()
+    client.get = AsyncMock(return_value=MagicMock(status_code=200))
+    source = GitHubFile(owner="sopra", repo="agent-skills", path="SKILL.md")
+    await source.diagnose_not_found(client, {})
+    assert client.get.await_args.args == ("https://api.github.com/repos/sopra/agent-skills",)
 
 
 # ---------------------------------------------------------------------------
@@ -229,12 +224,12 @@ def test_repo_api_url():
         (422, {}, "client"),
     ],
 )
-def test_classify_github_failure(status, headers, expected):
-    assert classify_github_failure(status, headers) == expected
+def test_classify_failure(status, headers, expected):
+    assert classify_failure(status, headers) == expected
 
 
-def test_classify_github_failure_tolerates_missing_headers():
-    assert classify_github_failure(401, None) == "auth"
+def test_classify_failure_tolerates_missing_headers():
+    assert classify_failure(401, None) == "auth"
 
 
 # ---------------------------------------------------------------------------
@@ -251,14 +246,14 @@ def _client_returning(status_code: int) -> AsyncMock:
     return client
 
 
-_SOURCE = GitHubSkillSource(owner="sopra", repo="agent-skills", path="SKILL.md")
+_SOURCE = GitHubFile(owner="sopra", repo="agent-skills", path="SKILL.md")
 
 
 @pytest.mark.asyncio
 async def test_diagnose_not_found_repo_readable_means_path_is_gone():
     """Repo readable -> the file really is missing, so quarantine applies."""
     client = _client_returning(200)
-    assert await diagnose_not_found(client, _SOURCE, {}) == "not_found"
+    assert await _SOURCE.diagnose_not_found(client, {}) == "not_found"
 
 
 @pytest.mark.asyncio
@@ -266,7 +261,7 @@ async def test_diagnose_not_found_repo_readable_means_path_is_gone():
 async def test_diagnose_not_found_repo_forbidden_means_credential(status):
     """Repo rejected -> the credential is the problem, never quarantine."""
     client = _client_returning(status)
-    assert await diagnose_not_found(client, _SOURCE, {}) == "auth"
+    assert await _SOURCE.diagnose_not_found(client, {}) == "auth"
 
 
 @pytest.mark.asyncio
@@ -277,7 +272,7 @@ async def test_diagnose_not_found_repo_also_404_stays_not_found():
     deleted must still be quarantined rather than retried forever.
     """
     client = _client_returning(404)
-    assert await diagnose_not_found(client, _SOURCE, {}) == "not_found"
+    assert await _SOURCE.diagnose_not_found(client, {}) == "not_found"
 
 
 @pytest.mark.asyncio
@@ -285,4 +280,4 @@ async def test_diagnose_not_found_probe_failure_degrades_safely():
     """A failed probe must never raise out of the diagnosis path."""
     client = AsyncMock()
     client.get = AsyncMock(side_effect=RuntimeError("boom"))
-    assert await diagnose_not_found(client, _SOURCE, {}) == "not_found"
+    assert await _SOURCE.diagnose_not_found(client, {}) == "not_found"

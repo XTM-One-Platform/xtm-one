@@ -37,6 +37,7 @@ from app.services.inventory.connectors.microsoft import (
     has_credential,
     os_family,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -410,3 +411,6 @@ class _client:  # noqa: N801 - an async context manager named for its use
     async def __aexit__(self, *exc: Any) -> None:
         if self._own is not None:
             await self._own.__aexit__(*exc)
+
+
+READER = ModuleReader(__name__, noun="asset")

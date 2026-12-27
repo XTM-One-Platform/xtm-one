@@ -28,6 +28,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "n8n"
 
@@ -547,6 +548,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 1. Workflows ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_n8n_workflows",
+            effects=Effects.READ,
             description=(
                 "List workflows in the n8n instance. Supports filtering by active status, "
                 "tags (comma-separated), and name. Uses cursor-based pagination."
@@ -587,6 +589,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_n8n_workflow",
+            effects=Effects.READ,
             description=(
                 "Get full details of a specific n8n workflow including all nodes, connections, "
                 "settings, and tags. Use list_n8n_workflows first to find workflow IDs."
@@ -603,6 +606,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_n8n_workflow",
+            effects=Effects.ADDS,
             description=(
                 "Create a new workflow in n8n. Provide the workflow name and optionally define "
                 "nodes and connections as JSON. Nodes require: name, type (e.g. 'n8n-nodes-base.httpRequest'), "
@@ -641,6 +645,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_n8n_workflow",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing n8n workflow. Only provided fields are changed. "
                 "If the workflow is currently active, it is automatically reactivated with the new version. "
@@ -681,6 +686,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_n8n_workflow",
+            effects=Effects.DELETES,
             description="Delete an n8n workflow permanently. This action cannot be undone.",
             input_schema={
                 "type": "object",
@@ -697,6 +703,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="set_n8n_workflow_active",
+            effects=Effects.CHANGES,
             description=(
                 "Activate or deactivate an n8n workflow. When active, the workflow runs on its "
                 "configured triggers (schedule, webhook, etc.). The workflow must have at least "
@@ -721,6 +728,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_n8n_workflow_tags",
+            effects=Effects.READ,
             description="Get the tags associated with an n8n workflow.",
             input_schema={
                 "type": "object",
@@ -735,6 +743,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 2. Executions ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_n8n_executions",
+            effects=Effects.READ,
             description=(
                 "List workflow executions in n8n. Filter by workflow ID, status "
                 "(canceled, error, running, success, waiting), and pagination. "
@@ -784,6 +793,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_n8n_execution",
+            effects=Effects.READ,
             description=(
                 "Get full details of a specific execution including node results, errors, "
                 "and timing. Use list_n8n_executions to find execution IDs."
@@ -805,6 +815,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_n8n_execution",
+            effects=Effects.DELETES,
             description="Delete an execution record from n8n.",
             input_schema={
                 "type": "object",
@@ -821,6 +832,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="retry_n8n_execution",
+            effects=Effects.CHANGES,
             description=(
                 "Retry a failed execution. Use load_workflow=True to retry with the latest "
                 "workflow version, or False to use the original version from the failed execution."

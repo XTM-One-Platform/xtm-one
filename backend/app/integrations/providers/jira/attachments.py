@@ -16,6 +16,7 @@ from typing import Any
 from app.integrations.file_delivery import deliver_file, read_pipe_file, uploaded_file_answer
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, format_attachment, jira_request
 
@@ -166,6 +167,7 @@ def register(
     return [
         ToolDefinition(
             name="list_jira_attachments",
+            effects=Effects.READ,
             description="List the attachments on an issue with filename, size, type, author, attachment id and download URL.",
             input_schema={
                 "type": "object",
@@ -179,6 +181,7 @@ def register(
         ),
         ToolDefinition(
             name="download_jira_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an issue attachment by id into the conversation: a download "
@@ -199,6 +202,7 @@ def register(
         ),
         ToolDefinition(
             name="add_jira_attachment_text",
+            effects=Effects.ADDS,
             description="Attach a text/markdown file (built from the provided content) to an issue - e.g. a generated note, log or report.",
             input_schema={
                 "type": "object",
@@ -214,6 +218,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_jira_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file of this conversation to an issue byte-for-byte: any file "
                 "attached by the user, generated, or downloaded by another tool (a PDF, "
@@ -236,6 +241,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_jira_attachment",
+            effects=Effects.DELETES,
             description="Delete an issue attachment by id permanently. Cannot be undone.",
             input_schema={
                 "type": "object",

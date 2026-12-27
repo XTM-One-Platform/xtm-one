@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, effects_of_method
 
 from ._common import CURSOR, LIMIT, PennylaneContext, clamp, definition, line, page_footer, text
 
@@ -946,6 +947,12 @@ def _schema(op: Op) -> tuple[dict[str, Any], list[str]]:
     return props, required
 
 
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS = {
+    "unletter_pennylane_ledger_lines": Effects.CHANGES,
+}
+
+
 def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[ToolDefinition]:
     tools: list[ToolDefinition] = []
     for op in OPS:
@@ -961,6 +968,7 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
                 priority=2,
                 read_only=op.method == "get",
                 always_ask=op.always_ask,
+                effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
             )
         )
     return tools

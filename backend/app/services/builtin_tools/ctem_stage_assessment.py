@@ -32,6 +32,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -137,6 +138,7 @@ def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinit
     definitions = [
         ToolDefinition(
             name=STAGE_ASSESSMENT_TOOL,
+            effects=Effects.READ,
             description=(
                 "Your CTEM stage assessments, newest first; history>1 adds older ones (trend). "
                 "remediation is the Mobilization Analyst's stage."

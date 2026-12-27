@@ -38,6 +38,7 @@ import logging
 
 from app.core.utils import is_valid_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -834,6 +835,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_pir",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI Priority Intelligence Requirements (requires PIRAPI / "
                 "PIRAPI_PIRUPDATE; flag/unflag require BYPASS). Actions: 'list' "
@@ -900,6 +902,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="query_opencti_pir_entities",
+            effects=Effects.READ,
             description=(
                 "List the ENTITIES (StixDomainObjects) flagged into a PIR, ranked "
                 "by their PIR score (read-only; requires PIRAPI). This is the right "
@@ -942,6 +945,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="query_opencti_pir_relationships",
+            effects=Effects.READ,
             description=(
                 "List the underlying in-pir RELATIONSHIPS flagged into a PIR "
                 "(read-only; lower-level than query_opencti_pir_entities). Requires "

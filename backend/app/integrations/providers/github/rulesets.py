@@ -24,6 +24,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -248,6 +249,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_branch_rules",
+            effects=Effects.READ,
             description=(
                 "List the rules that EFFECTIVELY apply to a branch from all repository AND organization "
                 "rulesets (required reviews, status checks, signed commits, linear history, force-push/deletion "
@@ -267,6 +269,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_rulesets",
+            effects=Effects.READ,
             description=(
                 "List rulesets governing a repository (repo='owner/name') or an organization (org=login). "
                 "Returns each ruleset's id, name, target (branch/tag/push), enforcement (active/evaluate/disabled), "
@@ -295,6 +298,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_ruleset",
+            effects=Effects.READ,
             description=(
                 "Get a ruleset's full configuration: enforcement, target refs (include/exclude patterns), "
                 "bypass actors, and the complete rule set. Identify it by ruleset_id (from list_github_rulesets) "

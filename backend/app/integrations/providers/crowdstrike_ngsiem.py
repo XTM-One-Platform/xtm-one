@@ -67,6 +67,7 @@ from app.integrations.providers.crowdstrike import (
 )
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1225,6 +1226,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="search_crowdstrike_ngsiem",
+            effects=Effects.READ,
             description=(
                 "Search CrowdStrike Falcon Next-Gen SIEM with a CrowdStrike Query "
                 "Language (CQL / LogScale) query - threat hunting across endpoint "
@@ -1273,6 +1275,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_ngsiem_correlation_rules",
+            effects=Effects.READ,
             description=(
                 "List Next-Gen SIEM correlation rules (scheduled CQL detections): "
                 "name, status, severity, lookback, schedule and query. Filter by "
@@ -1299,6 +1302,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_ngsiem_correlation_rule",
+            effects=Effects.READ,
             description=(
                 "Read one Next-Gen SIEM correlation rule in full: its CQL query, "
                 "lookback, schedule, outcome, severity and MITRE ATT&CK mapping."
@@ -1313,6 +1317,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_crowdstrike_ngsiem_correlation_rule_status",
+            effects=Effects.CHANGES,
             description=(
                 "Activate or deactivate a Next-Gen SIEM correlation rule (for "
                 "example to silence a noisy rule). Changes what the SIEM detects."
@@ -1331,6 +1336,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_ngsiem_detections",
+            effects=Effects.READ,
             description=(
                 "List detections raised by Next-Gen SIEM correlation rules, newest "
                 "first. Filter by status (new, in_progress, reopened, closed), "
@@ -1352,6 +1358,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_ngsiem_detection",
+            effects=Effects.READ,
             description="Read one Next-Gen SIEM detection in full by its composite id.",
             input_schema={
                 "type": "object",
@@ -1363,6 +1370,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_ngsiem_saved_queries",
+            effects=Effects.READ,
             description=(
                 "List Next-Gen SIEM saved queries (reusable CQL searches), "
                 "optionally by name substring and search domain."
@@ -1381,6 +1389,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_ngsiem_saved_query",
+            effects=Effects.READ,
             description=(
                 "Read a Next-Gen SIEM saved query as its LogScale YAML template, "
                 "including its CQL - ready to run with search_crowdstrike_ngsiem."
@@ -1398,6 +1407,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_ngsiem_lookup_files",
+            effects=Effects.READ,
             description=(
                 "List Next-Gen SIEM lookup files (CSV / JSON tables queries enrich "
                 "or match events against, such as IOC lists or asset inventories)."
@@ -1416,6 +1426,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_crowdstrike_ngsiem_lookup_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a Next-Gen SIEM lookup file and store it as a file of the "
@@ -1434,6 +1445,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_crowdstrike_ngsiem_lookup_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload a CSV or JSON file of the run (attached, generated or "
                 "downloaded, by file_id) as a Next-Gen SIEM lookup file - for "

@@ -44,6 +44,7 @@ from typing import Any
 
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -1586,6 +1587,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_playbook",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI automation playbooks. Actions: "
                 "'list' (search optional), 'get' (playbook_id; answers the whole graph: "
@@ -1645,6 +1647,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="edit_opencti_playbook_graph",
+            effects=Effects.CHANGES,
             description=(
                 "Edit the node/link graph of an OpenCTI playbook. Actions: "
                 "'add_node' (name, component_id, position_x/position_y, optional "

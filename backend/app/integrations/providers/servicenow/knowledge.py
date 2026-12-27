@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _MAX_BODY_CHARS,
@@ -121,6 +122,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="search_servicenow_knowledge",
+            effects=Effects.READ,
             description=(
                 "Search ServiceNow knowledge base articles by text (title + body), "
                 "ranked by view count. published_only (default true) restricts to "
@@ -143,6 +145,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_knowledge_article",
+            effects=Effects.READ,
             description=(
                 "Get a knowledge article's full text (HTML stripped to plain text) by number (KB...) or sys_id."
             ),

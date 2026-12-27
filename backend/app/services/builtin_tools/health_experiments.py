@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.services.health import text_kinds  # noqa: F401 - registers level 6's kinds
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from .health_quality import RefusalError, build_group, finding_for, parse_uuid, untrusted_json
 
@@ -170,6 +171,7 @@ def _experiment_definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_experiments",
+            effects=Effects.READ,
             description="The experiments of a finding, newest first, with status, sizing and result. Read-only.",
             input_schema={
                 "type": "object",
@@ -184,6 +186,7 @@ def _experiment_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_experiment",
+            effects=Effects.READ,
             description=(
                 "One experiment: status, sizing, and once both arms ended the comparison (quality with its noise "
                 "margin, cost, latency) and how many writes the sandbox answered with a simulated result. "
@@ -198,6 +201,7 @@ def _experiment_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="run_experiment",
+            effects=Effects.ADDS,
             description=(
                 "Launch a drafted experiment: the remaining Platform Health budget is read first and the number of cases "
                 "sized to it; the dataset is built from the target's consented production cases; the current "
@@ -217,6 +221,7 @@ def _experiment_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="propose_from_experiment",
+            effects=Effects.PRODUCES,
             description=(
                 "File the improvement proposal an experiment earned, for the target's managers to approve: its "
                 "measured verdict, or unmeasured with the reason when it could not be measured. A regression or a "

@@ -63,6 +63,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1901,6 +1902,7 @@ def build_tools(
         # ── 0. Owners + TQL search ────────────────────────────────────────
         ToolDefinition(
             name="list_threatconnect_owners",
+            effects=Effects.READ,
             description=(
                 "List the ThreatConnect owners (Organizations, Communities, "
                 "Sources) the API user can access, with per-owner permissions. "
@@ -1919,6 +1921,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_threatconnect",
+            effects=Effects.READ,
             description=(
                 "Run a raw ThreatConnect Query Language (TQL) query against any "
                 "v3 object type (indicators, groups, cases, tags, victims, "
@@ -1956,6 +1959,7 @@ def build_tools(
         # ── 1. Indicators ────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatconnect_indicators",
+            effects=Effects.READ,
             description=(
                 "List ThreatConnect Indicators (IOCs), newest-modified first. "
                 "Filter by type (Address, Host, URL, File, EmailAddress, ASN, "
@@ -1989,6 +1993,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatconnect_indicator",
+            effects=Effects.READ,
             description=(
                 "Get full detail for a ThreatConnect Indicator by numeric ID or "
                 "by its summary value (e.g. 'badguy.com', an IP, a hash). "
@@ -2011,6 +2016,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatconnect_indicator",
+            effects=Effects.ADDS,
             description=(
                 "Create a ThreatConnect Indicator (IOC). indicator_type: "
                 "Address (value=IP), Host (value=hostname), URL (value=URL), "
@@ -2076,6 +2082,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_threatconnect_indicator",
+            effects=Effects.CHANGES,
             description=(
                 "Update a ThreatConnect Indicator by ID or summary: set the "
                 "Threat Rating / Confidence, activate or deactivate it, flag it "
@@ -2114,6 +2121,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_indicator",
+            effects=Effects.DELETES,
             description=("Delete a ThreatConnect Indicator by ID or summary value. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
@@ -2132,6 +2140,7 @@ def build_tools(
         # ── 2. Groups ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatconnect_groups",
+            effects=Effects.READ,
             description=(
                 "List ThreatConnect intel Groups, newest-modified first. Filter "
                 "by type (Incident, Adversary, Campaign, Threat, Report, Email, "
@@ -2157,6 +2166,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatconnect_group",
+            effects=Effects.READ,
             description=(
                 "Get full detail for a ThreatConnect Group by numeric ID: "
                 "status, tags, security labels, attributes, associated "
@@ -2175,6 +2185,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatconnect_group",
+            effects=Effects.ADDS,
             description=(
                 "Create a ThreatConnect intel Group (Incident, Adversary, "
                 "Campaign, Threat, Report, Email, Event, Malware, ...). "
@@ -2222,6 +2233,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_threatconnect_group",
+            effects=Effects.CHANGES,
             description=(
                 "Update a ThreatConnect Group by ID: rename, set the status, "
                 "add or remove tags (one mode per call), apply a security "
@@ -2246,6 +2258,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_group",
+            effects=Effects.DELETES,
             description=("Delete a ThreatConnect Group by ID. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
@@ -2261,6 +2274,7 @@ def build_tools(
         # ── 3. Workflow cases ────────────────────────────────────────────
         ToolDefinition(
             name="list_threatconnect_cases",
+            effects=Effects.READ,
             description=(
                 "List ThreatConnect Workflow Cases. Filter by status (Open, "
                 "Closed), severity (Low, Medium, High, Critical), or a raw TQL "
@@ -2285,6 +2299,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatconnect_case",
+            effects=Effects.READ,
             description=(
                 "Get full detail for a Workflow Case by ID, including notes, "
                 "artifacts, tasks, tags, and associated indicators/groups."
@@ -2299,6 +2314,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatconnect_case",
+            effects=Effects.ADDS,
             description=(
                 "Open a ThreatConnect Workflow Case (investigation). severity: "
                 "Low, Medium, High, Critical. status: Open or Closed. "
@@ -2333,6 +2349,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_threatconnect_case",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Workflow Case by ID: set status (Open/Closed), "
                 "severity, resolution (Containment Achieved, Escalated, False "
@@ -2358,6 +2375,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_threatconnect_case",
+            effects=Effects.DELETES,
             description=("Delete a Workflow Case by ID. Permanent, cannot be undone."),
             input_schema={
                 "type": "object",
@@ -2370,6 +2388,7 @@ def build_tools(
         # ── 4. Tags / labels / victims / playbooks (reads) ───────────────
         ToolDefinition(
             name="list_threatconnect_tags",
+            effects=Effects.READ,
             description=(
                 "List ThreatConnect Tags (standard and MITRE ATT&CK technique "
                 "tags). Set attack_only to restrict to ATT&CK tags, or use TQL "
@@ -2391,6 +2410,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatconnect_security_labels",
+            effects=Effects.READ,
             description=(
                 "List Security Labels (TLP:RED/AMBER/GREEN/CLEAR and custom "
                 "classification labels) available in an owner. Use the returned "
@@ -2409,6 +2429,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatconnect_victims",
+            effects=Effects.READ,
             description=(
                 "List Victim records (targeted organizations/individuals) with "
                 "their org and location. Use manage_threatconnect_victims for "
@@ -2428,6 +2449,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatconnect_playbooks",
+            effects=Effects.READ,
             description=(
                 "List automation Playbooks with type, trigger, and activation "
                 "state. Use manage_threatconnect_playbooks to activate/"
@@ -2451,6 +2473,7 @@ def build_tools(
         # ── 5. Associations ──────────────────────────────────────────────
         ToolDefinition(
             name="associate_threatconnect_objects",
+            effects=Effects.ASKS,
             description=(
                 "Link (mode=append) or unlink (mode=delete) associations "
                 "between ThreatConnect objects: e.g. associate indicators to a "
@@ -2493,6 +2516,7 @@ def build_tools(
         # ── 6. Consolidated manage tools ─────────────────────────────────
         ToolDefinition(
             name="manage_threatconnect_attributes",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Attributes on indicators, groups, and cases. action: "
                 "'list' (attributes on an object), 'add' (attribute_type + "
@@ -2532,6 +2556,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_threatconnect_tags",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Tag definitions. action: 'create' (name + optional "
                 "description), 'update' (tag_id + new name/description), "
@@ -2558,6 +2583,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_threatconnect_victims",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Victim records. action: 'get' (full detail + assets), "
                 "'create' (name + org/suborg/nationality/work_location), "
@@ -2592,6 +2618,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_threatconnect_workflow",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Workflow Case items. action: 'add_note' (case_id + "
                 "text), 'list_notes', 'add_artifact' (case_id + summary + "
@@ -2649,6 +2676,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_threatconnect_playbooks",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Playbooks. action: 'activate' / 'deactivate' (turn a "
                 "playbook on/off by playbook_id), 'executions' (list recent "

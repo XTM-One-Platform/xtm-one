@@ -36,6 +36,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 BASE_URL = "https://app.pennylane.com/api/external/v2"
 APP_URL = "https://app.pennylane.com"
@@ -428,6 +429,7 @@ def definition(
     priority: int = 1,
     read_only: bool = False,
     always_ask: bool = False,
+    effects: ToolEffects | None = None,
 ) -> ToolDefinition:
     """One Pennylane ``ToolDefinition``: 0 core reads, 1 others, 2 long tail and sensitive writes.
 
@@ -436,6 +438,7 @@ def definition(
     """
     return ToolDefinition(
         name=name,
+        effects=effects or (Effects.READ if read_only else Effects.CHANGES),
         description=description,
         input_schema={"type": "object", "properties": properties, "required": list(required)},
         source=SOURCE,

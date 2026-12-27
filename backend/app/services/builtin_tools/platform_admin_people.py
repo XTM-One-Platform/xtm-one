@@ -35,6 +35,7 @@ from typing import Any
 
 from app.core import database
 from app.core.utils import format_exception_message
+from app.tools.effects import Effects
 
 from ._shared import logger
 from .platform_admin import _admin
@@ -211,6 +212,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
         ToolDefinition(
             source=source,
             name=GET_DEPARTMENTS,
+            effects=Effects.READ,
             description=(
                 "Departments, their directory values, the group rules in priority order and the unassigned people. "
                 "people=true lists each department's people and what decided: main, directory or groups. Admins only."
@@ -224,6 +226,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
         ToolDefinition(
             source=source,
             name=UPDATE_DEPARTMENTS,
+            effects=Effects.CHANGES,
             description=(
                 "Change the named parts of the department mapping; the rest stays. Applies to new usage "
                 "(reattribute_llm_usage for history). Admins only, audited."
@@ -270,6 +273,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
         ToolDefinition(
             source=source,
             name=SET_MAIN_DEPARTMENT,
+            effects=Effects.CHANGES,
             description=(
                 "Put people in a department, before their directory and group rules. All or nothing, for new usage. "
                 "Admins only, audited."
@@ -287,6 +291,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
         ToolDefinition(
             source=source,
             name=GET_USER_QUOTA,
+            effects=Effects.READ,
             description="A person's agentic quota: own override, limit in force and its source, usage. Admins only.",
             input_schema={
                 "type": "object",
@@ -298,6 +303,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
         ToolDefinition(
             source=source,
             name=SET_USER_QUOTA,
+            effects=Effects.CHANGES,
             description="Set a person's own agentic quota, within the license. Admins only, audited.",
             input_schema={
                 "type": "object",

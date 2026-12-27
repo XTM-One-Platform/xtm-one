@@ -25,14 +25,11 @@ from app.api.v1 import custom_tool_sources as sources_api
 from app.api.v1 import custom_tools as tools_api
 from app.api.v1.schemas.custom_tool import CustomToolUpdate
 from app.models.custom_tool import CustomTool
-from app.models.custom_tool_source import (
-    CUSTOM_TOOL_SOURCE_INTERVALS,
-    CUSTOM_TOOL_SOURCE_PROVIDERS,
-    CustomToolSource,
-)
+from app.models.custom_tool_source import CUSTOM_TOOL_SOURCE_INTERVALS, CustomToolSource
 from app.models.user import User
 from app.services import custom_tool_sources as sync
 from app.services import custom_tool_tests
+from app.services.repository_host_base import RepoReader
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # ---------------------------------------------------------------------------
@@ -40,8 +37,8 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 # ---------------------------------------------------------------------------
 
 
-def test_api_vocabularies_match_the_model():
-    assert set(get_args(sources_api.Provider)) == set(CUSTOM_TOOL_SOURCE_PROVIDERS)
+def test_the_api_publishes_the_hosts_it_stores_and_the_cadences_of_the_model():
+    assert get_args(sources_api.Provider) == ("github", "gitlab")
     assert set(get_args(sources_api.Interval)) == set(CUSTOM_TOOL_SOURCE_INTERVALS)
     assert sources_api.Provider is not Literal  # a real Literal alias
 
@@ -125,7 +122,7 @@ tests:
 """
 
 
-def _github_reader(trees: dict[str, dict], requests: list[str]) -> sync.GitHubReader:
+def _github_reader(trees: dict[str, dict], requests: list[str]) -> RepoReader:
     """A GitHub reader whose API answers ``git/trees/{sha}`` from *trees*."""
     import httpx
 
@@ -139,7 +136,7 @@ def _github_reader(trees: dict[str, dict], requests: list[str]) -> sync.GitHubRe
         return httpx.Response(200, json=trees[key])
 
     access = sync.RepoAccess(provider="github", api_base="https://api.github.com", web_base="https://github.com")
-    return sync.GitHubReader(access, "acme/mono", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+    return sync.make_reader(access, "acme/mono", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
 
 
 async def test_github_reads_the_tree_of_the_sub_directory_only():

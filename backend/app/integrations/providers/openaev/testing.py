@@ -18,6 +18,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
@@ -1081,6 +1082,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_atomic_testing",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV atomic tests (one-off inject executions). Actions: "
                 "'list' (last updated first; status keeps the tests in that status, "
@@ -1163,6 +1165,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_payload",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV payloads directly (the raw payload record). "
                 "PREFER manage_openaev_threat_arsenal: OpenAEV v3 manages attack "

@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PlatformCapabilities, _api, json_answer
 
@@ -366,6 +367,7 @@ def register(
     return [
         ToolDefinition(
             name="query_openaev_attack_path",
+            effects=Effects.READ,
             description=(
                 "Read the OpenAEV ATTACK PATH of a simulation: the causal graph of "
                 "which endpoints were reached, through which executions, and what "
@@ -411,6 +413,7 @@ def register(
         ),
         ToolDefinition(
             name="query_openaev_chaining",
+            effects=Effects.READ,
             description=(
                 "Read OpenAEV WORKFLOW / CHAINING configuration - how injects are "
                 "chained into a conditional flow, the steps of a workflow and the "

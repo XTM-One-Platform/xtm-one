@@ -205,7 +205,7 @@ def kb_sync_log_context(
     """Bind KB identifiers to the structlog context for a sync operation.
 
     Every log record emitted inside the ``with`` block — including the deep
-    provider-level warnings in ``kb_sync.py`` (GitHub branch fallbacks, Notion
+    provider-level warnings of ``kb_source_*.py`` (GitHub branch fallbacks, Notion
     rate limits, per-file failures, website crawl aborts) — automatically
     carries ``kb_id`` / ``kb_name`` (and, when known, ``sync_source_id`` /
     ``source_type``), so operators can act on a log line without grepping the

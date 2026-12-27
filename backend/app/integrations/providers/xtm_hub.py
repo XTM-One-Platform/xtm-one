@@ -85,6 +85,7 @@ from app.integrations.http import PLATFORM_USER_AGENT, parse_compound_token
 from app.integrations.providers.xtm_hub_api import build_api_tools
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -2073,6 +2074,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="list_xtm_hub_catalogs",
+            effects=Effects.READ,
             description=(
                 "List the resource catalogs XTM Hub (the Filigran ecosystem hub) "
                 "publishes for the XTM Platform: OpenCTI custom dashboards, custom "
@@ -2085,6 +2087,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_xtm_hub_resources",
+            effects=Effects.READ,
             description=(
                 "Search XTM Hub for ready-to-use XTM Platform resources: OpenCTI "
                 "custom dashboards, custom views, playbooks, integrations "
@@ -2174,6 +2177,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_xtm_hub_resource",
+            effects=Effects.READ,
             description=(
                 "Get one XTM Hub resource in full: description, compatible version, "
                 "use cases, publisher, download count, and for integrations the "
@@ -2202,6 +2206,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_xtm_hub_featured_resources",
+            effects=Effects.READ,
             description=(
                 "List the newest or the most deployed XTM Hub resources, for "
                 "OpenCTI, OpenAEV or both - what is new or popular in the "
@@ -2234,6 +2239,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_xtm_hub_use_cases",
+            effects=Effects.READ,
             description=(
                 "List the use cases XTM Hub resources are tagged with (e.g. "
                 "ransomware, vulnerability management), with the ids "
@@ -2271,6 +2277,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_xtm_hub_myself",
+            effects=Effects.READ,
             description=(
                 "Say whom the integration's XTM Hub API token acts as: the user, "
                 "the organization, read only or read and write, and its expiry. "
@@ -2282,6 +2289,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_xtm_hub_libraries",
+            effects=Effects.READ,
             description=(
                 "List the XTM Hub libraries the API token's user reaches, private "
                 "organization libraries included, with their ids and what the user "
@@ -2293,6 +2301,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_xtm_hub_library",
+            effects=Effects.READ,
             description=(
                 "Search the active resources of one XTM Hub library, private "
                 "libraries included, as the API token's user. Returns resource "
@@ -2333,6 +2342,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_xtm_hub_registered_platforms",
+            effects=Effects.READ,
             description=(
                 "List the OpenCTI, OpenAEV and XTM One platforms registered with "
                 "the XTM Hub in the API token's organization: URL, version, "
@@ -2360,6 +2370,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_xtm_hub_resource",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download the file of an XTM Hub resource (a dashboard, a view, a "
@@ -2387,6 +2398,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="publish_xtm_hub_resource",
+            effects=Effects.ADDS,
             description=(
                 "Publish a file of the run (an OpenCTI dashboard, view or "
                 "playbook export, an OpenAEV scenario) as a new resource of an "

@@ -56,6 +56,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -471,6 +472,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_opencti_security_coverage",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI security coverages: the request that asks the validation module (OpenAEV) to "
                 "test a threat. Actions: 'list' (search, covered_id), 'get' (coverage_id: scores, results, "

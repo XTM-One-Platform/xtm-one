@@ -48,17 +48,18 @@ async def _configured_source() -> tuple[str, str]:
     from sqlalchemy import select
 
     from app.core.database import async_session
-    from app.integrations.providers.mitre_attack import DEFAULT_SOURCE_URL, parse_attack_config
+    from app.integrations.attack_knowledge import attack_knowledge_provider
     from app.models.integration import Integration
     from app.services.vault import reveal_json_field
 
+    provider, attack = attack_knowledge_provider()
     try:
         async with async_session() as db:
             integration = (
                 await db.execute(
                     select(Integration)
                     # access_restricted: bypass - the deployment's ATT&CK source, read for no acting user; only its public URL and release are used.
-                    .where(Integration.provider == "mitre_attack", Integration.is_company_managed.is_(True))
+                    .where(Integration.provider == provider, Integration.is_company_managed.is_(True))
                     .order_by(Integration.updated_at.desc())
                     .limit(1)
                 )
@@ -66,9 +67,9 @@ async def _configured_source() -> tuple[str, str]:
             extra = await reveal_json_field(integration, "extra_config_enc") if integration else None
     except Exception as exc:  # a knowledge base is an enrichment, never a failure
         logger.warning("ATT&CK source configuration unreadable: %s", exc)
-        return DEFAULT_SOURCE_URL, ""
+        return attack.DEFAULT_SOURCE_URL, ""
     extra = extra if isinstance(extra, dict) else {}
-    _, version, source = parse_attack_config(
+    _, version, source = attack.parse_attack_config(
         "||".join(str(extra.get(key) or "").strip() for key in ("domains", "version", "source_url"))
     )
     return source, version
@@ -96,7 +97,9 @@ def attack_functions(
     source. Each source is skipped for :data:`_KNOWLEDGE_RETRY_SECONDS` after a failure;
     both return ``None`` while it cannot be loaded (an enrichment, never a failure)."""
     from app.core.egress import egress_route
-    from app.integrations.providers.mitre_attack import attack_techniques, lookup_attack_names
+    from app.integrations.attack_knowledge import attack_knowledge_provider
+
+    _, attack = attack_knowledge_provider()
 
     async def _where() -> tuple[str, str, EgressRoute | None]:
         if source is not None:
@@ -116,10 +119,10 @@ def attack_functions(
         return found
 
     async def knowledge(names: list[str]) -> dict[str, list] | None:
-        return await _load(lambda url, ver: lookup_attack_names(names, source_url=url, version=ver))  # type: ignore[return-value]
+        return await _load(lambda url, ver: attack.lookup_attack_names(names, source_url=url, version=ver))  # type: ignore[return-value]
 
     async def catalogue() -> list | None:
-        return await _load(lambda url, ver: attack_techniques(source_url=url, version=ver))  # type: ignore[return-value]
+        return await _load(lambda url, ver: attack.attack_techniques(source_url=url, version=ver))  # type: ignore[return-value]
 
     return knowledge, catalogue
 

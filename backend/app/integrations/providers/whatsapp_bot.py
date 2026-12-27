@@ -37,6 +37,7 @@ from app.integrations.http import (
 )
 from app.services.outbound_links import markdown_links_as_plain_urls
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +353,7 @@ def build_tools(
     definitions = [
         ToolDefinition(
             name="send_whatsapp_bot_message",
+            effects=Effects.ADDS,
             description="Send a text message to a WhatsApp number as the bot. The recipient phone number must be in international format without '+' (e.g. '14155552671'). Note: if more than 24 hours have passed since the user's last message, you must use send_whatsapp_bot_template instead.",
             input_schema={
                 "type": "object",
@@ -376,6 +378,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_whatsapp_bot_template",
+            effects=Effects.ADDS,
             description="Send a pre-approved template message to a WhatsApp number. Required to initiate conversations outside the 24-hour customer service window. Templates must be configured in Meta Business Manager.",
             input_schema={
                 "type": "object",
@@ -406,6 +409,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_whatsapp_bot_media",
+            effects=Effects.ADDS,
             description=(
                 "Send a file of this conversation (attached, generated or downloaded) to a "
                 "WhatsApp number as the bot: a JPEG / PNG as an image, an MP4 as a video, "
@@ -427,6 +431,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_whatsapp_bot_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a WhatsApp media by its media id into the conversation: a download "
@@ -446,6 +451,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="mark_whatsapp_bot_read",
+            effects=Effects.CHANGES,
             description="Mark a WhatsApp message as read (shows blue check marks to the sender).",
             input_schema={
                 "type": "object",
@@ -462,6 +468,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="react_whatsapp_bot_message",
+            effects=Effects.CHANGES,
             description="React to a WhatsApp message with an emoji. Use a single Unicode emoji character (e.g. '\U0001f44d', '\u2764\ufe0f', '\U0001f602').",
             input_schema={
                 "type": "object",

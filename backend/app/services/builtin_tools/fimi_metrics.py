@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from dateutil import parser as dtparser
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import normalize_tool_error
 
@@ -505,6 +506,7 @@ def build_fimi_metrics_tool() -> tuple[list[ToolDefinition], CallableToolExecuto
 
     definition = ToolDefinition(
         name="compute_fimi_derived_metrics",
+        effects=Effects.ASKS,
         description=(
             "Compute FIMI-oriented derived metrics from STIX bundles. "
             "Metrics: narrative_propagation (spread over time), "

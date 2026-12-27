@@ -26,6 +26,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 from ._common import (
     _SOURCE,
@@ -420,9 +421,10 @@ def _watcher_summary(w: dict[str, Any], *, verbose: bool = False) -> str:
 def _definitions() -> list[ToolDefinition]:
     """Static ToolDefinition metadata for the alert + watcher tools."""
 
-    def _td(name, description, properties, required, priority):
+    def _td(name, description, properties, required, priority, effects: ToolEffects | None = None):
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -449,6 +451,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         _td(
             "list_intel471_watcher_groups",
@@ -465,6 +468,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         _td(
             "get_intel471_watcher_group",
@@ -472,6 +476,7 @@ def _definitions() -> list[ToolDefinition]:
             {"group_uid": {"type": "string", "description": "Watcher-group uid."}},
             ["group_uid"],
             0,
+            effects=Effects.READ,
         ),
         _td(
             "create_intel471_watcher_group",
@@ -484,6 +489,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["name"],
             1,
+            effects=Effects.ADDS,
         ),
         _td(
             "create_intel471_watcher",
@@ -523,6 +529,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["group_uid"],
             1,
+            effects=Effects.ADDS,
         ),
         _td(
             "manage_intel471_watchers",
@@ -549,5 +556,6 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["action", "group_uid"],
             2,
+            effects=Effects.CHANGES,
         ),
     ]

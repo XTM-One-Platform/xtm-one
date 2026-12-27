@@ -1317,15 +1317,15 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                 db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)
             )
             result["version"] = saved.version
+        from app.services.inventory.connectors import opencrq_links
+        from app.services.inventory.source_catalog import takes_filter
+
         if (
             not plan.error
-            and sync.section == "primary_assets"
-            and sync.source == "opencrq"
+            and takes_filter(sync.source, sync.section, opencrq_links.LINK_OPTION)
             and plan.profile is not None
         ):
             # Supporting asset -> primary asset links (#1591), on unless the sync's filter says "false".
-            from app.services.inventory.connectors import opencrq_links
-
             links = await opencrq_links.sync_links_for(
                 db, user_id=owner.id, filters=sync.filters or {}, pa_rows=list(plan.profile.primary_assets)
             )

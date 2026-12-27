@@ -65,7 +65,7 @@ def test_the_hint_heads_the_error_and_keeps_its_error_prefix():
 
 def test_the_agent_loop_records_the_friction_with_the_hint(monkeypatch):
     seen: list[tuple[str, str]] = []
-    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content: seen.append((tool, content)))
+    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content, _kind=None: seen.append((tool, content)))
     tc = ToolCall(id="9", name="get_openaev_injector_contract", arguments={"contract_id": FABRICATED})
     result = ToolResult(tool_call_id="9", content=NOT_FOUND, is_error=True)
     agent_loop._hint_unseen_id(tc, result, _run_messages())

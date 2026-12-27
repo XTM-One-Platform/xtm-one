@@ -41,6 +41,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset_owner import OrganizationAssetOwner
+from app.services.inventory.source_catalog import INVENTORY_SOURCES
 from app.services.organization.profile import DEVICE_USER_SOURCES as _DEVICE_USER_SOURCES
 
 #: Where an effective owner comes from.
@@ -58,7 +59,7 @@ DEVICE_USER_SOURCES: frozenset[str] = _DEVICE_USER_SOURCES
 HAND_SOURCES: frozenset[str] = frozenset({"manual", "csv", "api"})
 #: Suite platforms XTM One pushes its assets to and reads them back from (#5583): what they answer may be what
 #: they were sent, so a name of theirs that matches no user or team is never kept as a suggestion to map.
-ECHO_SOURCES: frozenset[str] = frozenset({"opencrq", "openaev"})
+ECHO_SOURCES: frozenset[str] = frozenset(source.key for source in INVENTORY_SOURCES if source.echoes_owners)
 
 
 def _key(value: object) -> str:

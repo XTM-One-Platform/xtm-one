@@ -43,6 +43,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -507,6 +508,7 @@ def build_page_action_tools(
     executor.register(ACT_ON_PAGE_TOOL, _act_on_page)
     definition = ToolDefinition(
         name=ACT_ON_PAGE_TOOL,
+        effects=Effects.ASKS,
         description=(
             "Act on the page the user is looking at in the host application: "
             "navigate, open menus, click and type until the goal is reached, step by step. "

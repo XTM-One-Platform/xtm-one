@@ -39,6 +39,7 @@ from typing import Any
 
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 SCHEMA_PATH = Path(__file__).with_name("xtm_hub_schema.graphql")
 
@@ -736,6 +737,16 @@ def is_read(op: str) -> bool:
     return operation_kind(op) == "Query" and op not in WRITE_QUERIES
 
 
+#: What a mutation does when it does more, or less, than change an object.
+_EFFECTS: dict[str, ToolEffects] = {
+    "revoke_xtm_hub_api_token": Effects.DELETES,
+    "delete_xtm_hub_document": Effects.DELETES,
+    "delete_xtm_hub_competitor": Effects.DELETES,
+    "delete_xtm_hub_epic": Effects.DELETES,
+    "delete_xtm_hub_user_services": Effects.DELETES,
+}
+
+
 def build_api_tools(
     base_url: str,
     executor: CallableToolExecutor,
@@ -755,6 +766,7 @@ def build_api_tools(
         definitions.append(
             ToolDefinition(
                 name=tool_name,
+                effects=Effects.READ if read else _EFFECTS.get(tool_name, Effects.CHANGES),
                 description=(
                     f"{summary} XTM Hub {op} {'query' if kind == 'Query' else 'mutation'}, "
                     f"as the integration's API token ({'read' if read else 'write'}; the token's "

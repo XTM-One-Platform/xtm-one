@@ -22,6 +22,7 @@ from app.services.image_summary import (
     summarize_image,
 )
 from app.tools.base import FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -1112,6 +1113,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
     return [
         ToolDefinition(
             name="upload_notion_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload a REAL, downloadable file (PDF, image, or any binary) to "
                 "Notion and attach it to a page or database row — the way to put "
@@ -1266,6 +1268,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         ),
         ToolDefinition(
             name="download_notion_file",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,

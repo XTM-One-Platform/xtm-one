@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.integrations.file_delivery import deliver_file, uploaded_file_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -365,6 +366,7 @@ def register(
     return [
         ToolDefinition(
             name="query_servicenow_table",
+            effects=Effects.READ,
             description=(
                 "Query ANY ServiceNow table with a raw encoded query - the escape "
                 "hatch for tables the first-class tools don't cover (sla, sc_task, "
@@ -394,6 +396,7 @@ def register(
         ),
         ToolDefinition(
             name="get_servicenow_record",
+            effects=Effects.READ,
             description=(
                 "Get one record from ANY table by sys_id or human key. "
                 "number_field is the match column when not a sys_id (default "
@@ -413,6 +416,7 @@ def register(
         ),
         ToolDefinition(
             name="count_servicenow_records",
+            effects=Effects.READ,
             description=(
                 "Count records in ANY table matching an encoded query (Aggregate "
                 "API) - cheap way to answer 'how many ...?' without paging records."
@@ -430,6 +434,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_servicenow_record",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, or delete a record in ANY table (write escape "
                 "hatch). create: fields map required. update: record + fields. "
@@ -462,6 +467,7 @@ def register(
         ),
         ToolDefinition(
             name="list_servicenow_attachments",
+            effects=Effects.READ,
             description="List the attachments on a record (by table + sys_id or number).",
             input_schema={
                 "type": "object",
@@ -476,6 +482,7 @@ def register(
         ),
         ToolDefinition(
             name="add_servicenow_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file to a record. Provide file_id (a file the user "
                 "attached in this chat, forwarded byte-for-byte) OR content (to "
@@ -504,6 +511,7 @@ def register(
         ),
         ToolDefinition(
             name="download_servicenow_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an attachment by its sys_id and return it as a download "

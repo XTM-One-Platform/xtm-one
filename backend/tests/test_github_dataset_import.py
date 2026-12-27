@@ -19,7 +19,8 @@ import pytest
 from fastapi import HTTPException
 
 import app.models  # noqa: F401 - register model metadata
-from app.api.v1 import datasets as datasets_api
+from app.api.v1 import datasets
+from app.api.v1 import datasets_github as datasets_api
 from app.api.v1.schemas.dataset import GitHubConversionPreviewRequest, GitHubImportRequest
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_trajectory import DatasetTrajectory
@@ -314,7 +315,7 @@ async def test_the_script_reads_the_sources_and_hands_back_the_dataset():
     assert manifest["dataset"]["family"] == "STIX_BUNDLE"
     assert [e["description"] for e in manifest["entries"]] == ["APT1.txt", "FIN7.txt"]
     # What the import would accept, checked by the import's own rules.
-    checked = datasets_api.checked_package_manifest(manifest, User(id=uuid.uuid4()))
+    checked = datasets.checked_package_manifest(manifest, User(id=uuid.uuid4()))
     assert len(checked.entries_data) == 2
 
 
@@ -410,7 +411,7 @@ async def test_an_import_records_where_the_dataset_came_from(github, monkeypatch
     async def _no_audit(*_a, **_k):
         return None
 
-    monkeypatch.setattr(datasets_api, "log_audit", _no_audit)
+    monkeypatch.setattr(datasets, "log_audit", _no_audit)
     _repository_answers(github, license_id=None)
     # No file attached: this database has no file_attachments table.
     code = SCRIPT.replace('"files": [{"filename": name, "content": text}],', "")

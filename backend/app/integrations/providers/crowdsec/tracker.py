@@ -23,6 +23,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -723,6 +724,7 @@ def register(
     return [
         ToolDefinition(
             name="list_crowdsec_cves",
+            effects=Effects.READ,
             description=(
                 "Browse the CrowdSec Live Exploit Tracker: the CVEs currently "
                 "being exploited in the wild, each with a CrowdSec score "
@@ -760,6 +762,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_cve",
+            effects=Effects.READ,
             description=(
                 "Full Live Exploit Tracker detail for one CVE: CrowdSec score, "
                 "exploitation phase, opportunity score (opportunistic vs "
@@ -779,6 +782,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_cve_ips",
+            effects=Effects.READ,
             description=(
                 "List the IPs actively exploiting a CVE right now (from the "
                 "Live Exploit Tracker), with reputation, AS, country, and last "
@@ -805,6 +809,7 @@ def register(
         ),
         ToolDefinition(
             name="list_crowdsec_exploitation_events",
+            effects=Effects.READ,
             description=(
                 "The exploitation phase-change feed: which CVEs moved between "
                 "Live Exploit Tracker phases (e.g. early_exploitation -> "
@@ -836,6 +841,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_crowdsec_cve_tracking",
+            effects=Effects.CHANGES,
             description=(
                 "Per-CVE Live Exploit Tracker operations. Read actions: "
                 "'protect_rules' (published detection/protection rules with "
@@ -882,6 +888,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_crowdsec_tracker",
+            effects=Effects.CHANGES,
             description=(
                 "Explore the Live Exploit Tracker beyond CVEs. List/get "
                 "actions: 'list_fingerprints'/'get_fingerprint'/"

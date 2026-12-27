@@ -44,6 +44,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_resync import SignalResync, register_signal_resync
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "GitLab"
 _SOURCE = "integration:gitlab"
@@ -729,9 +730,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     file_p = _s("File path in the repository (e.g. config/app.yml)")
     tag_p = _s("Tag name of the release (e.g. v1.4.2)")
 
-    def _tool(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -752,12 +756,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": page_p,
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_project",
             "Read a GitLab project: visibility, default branch, open issues, link.",
             {"project": project_p},
             ["project"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_gitlab_issues",
@@ -772,12 +778,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": page_p,
             },
             ["project"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_issue",
             "Read a GitLab issue with its whole description, labels, assignees and dates.",
             {"project": project_p, "issue_iid": issue_p},
             ["project", "issue_iid"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_gitlab_issue",
@@ -792,6 +800,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "confidential": {"type": "boolean", "description": "Visible to project members only"},
             },
             ["project", "title"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_gitlab_issue",
@@ -815,6 +824,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "discussion_locked": {"type": "boolean", "description": "Lock or unlock the discussion"},
             },
             ["project", "issue_iid"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "list_gitlab_issue_notes",
@@ -822,18 +832,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             f"(a comment longer than {_LISTING_NOTE_CHARS} characters is cut: get_gitlab_issue_note reads it whole).",
             {"project": project_p, "issue_iid": issue_p, "limit": limit_p, "page": page_p},
             ["project", "issue_iid"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_issue_note",
             "Read one comment of a GitLab issue whole, by the note id the listing shows.",
             {"project": project_p, "issue_iid": issue_p, "note_id": _i("Note id from list_gitlab_issue_notes")},
             ["project", "issue_iid", "note_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "add_gitlab_issue_note",
             "Comment on a GitLab issue.",
             {"project": project_p, "issue_iid": issue_p, "body": _s("Markdown comment")},
             ["project", "issue_iid", "body"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "list_gitlab_merge_requests",
@@ -847,18 +860,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": page_p,
             },
             ["project"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_merge_request",
             "Read a GitLab merge request: branches, merge status, reviewers, whole description.",
             {"project": project_p, "merge_request_iid": mr_p},
             ["project", "merge_request_iid"],
+            effects=Effects.READ,
         ),
         _tool(
             "add_gitlab_merge_request_note",
             "Comment on a GitLab merge request.",
             {"project": project_p, "merge_request_iid": mr_p, "body": _s("Markdown comment")},
             ["project", "merge_request_iid", "body"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "list_gitlab_repository_tree",
@@ -872,12 +888,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": page_p,
             },
             ["project"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_file",
             "Read a text file of a GitLab repository (e.g. a dependency manifest or a config).",
             {"project": project_p, "file_path": file_p, "ref": _s("Branch, tag or commit (default HEAD)")},
             ["project", "file_path"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_gitlab_file",
@@ -890,6 +908,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "commit_message": _s("Commit message"),
             },
             ["project", "file_path", "branch", "content", "commit_message"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_gitlab_file",
@@ -902,24 +921,28 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "commit_message": _s("Commit message"),
             },
             ["project", "file_path", "branch", "content", "commit_message"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "delete_gitlab_file",
             "Commit the deletion of a file on a branch of a GitLab repository.",
             {"project": project_p, "file_path": file_p, "branch": _s("Branch"), "commit_message": _s("Commit message")},
             ["project", "file_path", "branch", "commit_message"],
+            effects=Effects.DELETES,
         ),
         _tool(
             "list_gitlab_releases",
             "List a GitLab project's releases, newest first.",
             {"project": project_p, "limit": limit_p, "page": page_p},
             ["project"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_gitlab_release",
             "Read a GitLab release and its notes.",
             {"project": project_p, "tag_name": tag_p},
             ["project", "tag_name"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_gitlab_release",
@@ -932,17 +955,20 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "ref": _s("Branch or commit for a new tag"),
             },
             ["project", "tag_name"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_gitlab_release",
             "Change a GitLab release's title or notes.",
             {"project": project_p, "tag_name": tag_p, "name": _s("New title"), "description": _s("New notes")},
             ["project", "tag_name"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "delete_gitlab_release",
             "Delete a GitLab release (its tag stays).",
             {"project": project_p, "tag_name": tag_p},
             ["project", "tag_name"],
+            effects=Effects.DELETES,
         ),
     ]

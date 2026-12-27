@@ -2,14 +2,12 @@
 
 Every tool the six MCP endpoints list carries a ``title`` and the MCP tool
 ``annotations`` (``readOnlyHint``, ``destructiveHint``, ``idempotentHint``,
-``openWorldHint``), read from its name by ``app/services/mcp_tool_metadata.py``
-through the platform's one read/write classifier. These tests pin:
+``openWorldHint``), written by ``app/services/mcp_tool_metadata.py`` from the
+effects its definition declares. These tests pin:
 
 - every tool on the platform servers' allow-lists and on the ``/mcp/xtm``
-  surface is READ from its name - none falls back to the specification's
+  surface declares its effects - none falls back to the specification's
   default - and fits the 64 characters hosted clients accept;
-- no tool marked read-only names a destructive token unless its verb is a
-  read (a wrong ``readOnlyHint: true`` skips the client's confirmation);
 - reads, additive writes and destructive writes are told apart;
 - an agent exposed as a tool is annotated as an agent run, and a slug too long
   for a tool name becomes a stable shortened name ``tools/call`` still resolves,
@@ -17,6 +15,7 @@ through the platform's one read/write classifier. These tests pin:
 - the three MCP server modules serialize tools through the one serializer.
 """
 
+import functools
 import re
 import uuid
 from types import SimpleNamespace
@@ -27,20 +26,16 @@ from app.api.v1 import mcp_endpoint, mcp_xtm
 from app.api.v1.mcp_platform import MCP_TOOL_ALLOW_LISTS
 from app.services import builtin_tools
 from app.services.mcp_tool_metadata import (
-    _DESTRUCTIVE_TOKENS,
-    _READ_ONLY_NAMES,
     MAX_TOOL_NAME_LENGTH,
     agent_tool_annotations,
     agent_tool_name,
-    annotations_read_from_name,
-    tool_annotations,
     tool_title,
     tool_to_mcp,
     tools_to_mcp,
 )
-from app.services.tool_classification import classify_tool_name
 from app.tools.base import ToolDefinition
-from tests import app_sources
+from app.tools.effects import Effects
+from tests import app_sources, tool_class_census
 
 #: What a tool name may contain for every hosted client (Claude's own rule).
 _TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
@@ -87,61 +82,49 @@ async def _xtm_surface(monkeypatch) -> list[ToolDefinition]:
     return definitions
 
 
-# ── Every exposed tool is read from its name ─────────────────────────────────
+# ── Every exposed tool declares its effects ──────────────────────────────────
 
 
-def _read_only_but_destructive(names) -> list[str]:
-    """Names marked read-only that carry a destructive token behind a verb that
-    is not a read (the names this module reads as reads are kept as listed)."""
-    return sorted(
-        name
-        for name in names
-        if tool_annotations(name)["readOnlyHint"]
-        and name.lower() not in _READ_ONLY_NAMES
-        and classify_tool_name(name)[1] not in {"read_verb", "override"}
-        and any(token in _DESTRUCTIVE_TOKENS for token in name.lower().split("_"))
-    )
+@functools.cache
+def _known_tools() -> dict[str, tool_class_census.KnownTool]:
+    return tool_class_census.known_tools()
+
+
+def _annotations(name: str) -> dict:
+    """The annotations a client reads for the tool *name* of the platform."""
+    return tool_to_mcp(_known_tools()[name].definition)["annotations"]
 
 
 @pytest.mark.parametrize("name", _PLATFORM_TOOL_NAMES)
-def test_every_platform_tool_is_annotated_from_its_name(name):
-    assert annotations_read_from_name(name), (
-        f"{name} is exposed over MCP but its name says neither read nor what "
-        "it writes: teach app/services/mcp_tool_metadata.py its verb"
+def test_every_platform_tool_declares_its_effects(name):
+    assert _known_tools()[name].definition.effects is not None, (
+        f"{name} is exposed over MCP: declare effects=Effects... beside its name (app/tools/effects.py)"
     )
     assert _TOOL_NAME.match(name)
 
 
 @pytest.mark.asyncio
-async def test_every_xtm_tool_is_annotated_from_its_name(monkeypatch):
+async def test_every_xtm_tool_declares_its_effects(monkeypatch):
     definitions = await _xtm_surface(monkeypatch)
     names = {d.name for d in definitions}
     # The optional builders took part, so the scan covers the whole surface.
     assert {"search_knowledge", "update_knowledge_document", "load_skill"} <= names
 
-    unread = sorted(n for n in names if not annotations_read_from_name(n))
-    assert not unread, (
-        f"{unread} are exposed on /mcp/xtm but their names say neither read "
-        "nor what they write: teach app/services/mcp_tool_metadata.py the verb"
+    undeclared = sorted(d.name for d in definitions if d.effects is None)
+    assert not undeclared, (
+        f"{undeclared} are exposed on /mcp/xtm: declare effects=Effects... beside their name (app/tools/effects.py)"
     )
     assert all(_TOOL_NAME.match(n) for n in names)
-    assert not _read_only_but_destructive(names)
 
 
 @pytest.mark.asyncio
-async def test_every_flow_tool_is_annotated_from_its_name(monkeypatch):
+async def test_every_flow_tool_declares_its_effects(monkeypatch):
     # The flag is off in the unit-test job, which hides the flow tools from the
     # test above: scan them with it on.
     monkeypatch.setattr(mcp_xtm, "is_feature_enabled", lambda flag: flag == "FLOW_BUILDER")
-    names = {d.name for d in await _xtm_surface(monkeypatch)}
-    assert {"create_flow", "run_flow", "activate_flow", "deactivate_flow"} <= names
-    unread = sorted(n for n in names if not annotations_read_from_name(n))
-    assert not unread
-    assert not _read_only_but_destructive(names)
-
-
-def test_no_platform_tool_is_read_only_and_destructive():
-    assert not _read_only_but_destructive(_PLATFORM_TOOL_NAMES)
+    definitions = await _xtm_surface(monkeypatch)
+    assert {"create_flow", "run_flow", "activate_flow", "deactivate_flow"} <= {d.name for d in definitions}
+    assert not sorted(d.name for d in definitions if d.effects is None)
 
 
 @pytest.mark.asyncio
@@ -187,7 +170,7 @@ async def test_the_xtm_surface_is_listed_with_titles_and_annotations(monkeypatch
     ],
 )
 def test_a_read_is_read_only(name):
-    annotations = tool_annotations(name)
+    annotations = _annotations(name)
     assert annotations["readOnlyHint"] is True
     assert annotations["destructiveHint"] is False
     assert "idempotentHint" not in annotations
@@ -205,7 +188,7 @@ def test_a_read_is_read_only(name):
     ],
 )
 def test_an_additive_write_is_not_destructive(name):
-    annotations = tool_annotations(name)
+    annotations = _annotations(name)
     assert annotations["readOnlyHint"] is False
     assert annotations["destructiveHint"] is False
     assert annotations["idempotentHint"] is False
@@ -231,49 +214,27 @@ def test_an_additive_write_is_not_destructive(name):
     ],
 )
 def test_a_write_that_changes_what_exists_is_destructive(name, idempotent):
-    annotations = tool_annotations(name)
+    annotations = _annotations(name)
     assert annotations["readOnlyHint"] is False
     assert annotations["destructiveHint"] is True
     assert annotations["idempotentHint"] is idempotent
 
 
 def test_a_tool_that_starts_an_agent_run_is_annotated_as_one():
-    # ``trigger`` reads as additive, but the assignment runs a whole agent loop.
-    annotations = tool_annotations("trigger_assignment")
+    # The assignment runs a whole agent loop.
+    annotations = _annotations("trigger_assignment")
     assert annotations["readOnlyHint"] is False
     assert annotations["destructiveHint"] is True
     assert annotations["openWorldHint"] is True
 
 
-def test_a_name_with_no_known_verb_keeps_the_specification_defaults():
-    # Not read-only, destructive: the default a client must assume.
-    assert not annotations_read_from_name("frobnicate_widgets")
-    annotations = tool_annotations("frobnicate_widgets")
+@pytest.mark.parametrize("name", ["frobnicate_widgets", "intune_status_purge", "clear_summary_cache", "list_x"])
+def test_a_tool_that_declares_nothing_keeps_the_specification_defaults(name):
+    """Not read-only, destructive: the default a client must assume, whatever the words of the name."""
+    annotations = tool_to_mcp(ToolDefinition(name=name, description=""))["annotations"]
     assert annotations["readOnlyHint"] is False
     assert annotations["destructiveHint"] is True
     assert annotations["openWorldHint"] is False
-
-
-@pytest.mark.parametrize("name", ["intune_status_purge", "clear_summary_cache"])
-def test_a_read_found_on_a_word_does_not_outweigh_a_destructive_token(name):
-    """The classifier reads these as reads from a word of the name (``status``,
-    ``summary``), not from their verb, and its write tokens do not hold
-    ``purge`` / ``clear``: they are destructive here."""
-    assert classify_tool_name(name) == ("read", "read_token")
-    annotations = tool_annotations(name)
-    assert annotations["readOnlyHint"] is False
-    assert annotations["destructiveHint"] is True
-
-
-@pytest.mark.parametrize("name", ["reset_search_index", "reset_opencrq_job_status"])
-def test_a_reset_is_a_write_to_the_classifier_too(name):
-    """``reset`` is a write token: the classifier no longer reads these
-    as reads from ``search`` / ``status``, so the catalog badge, the HITL
-    whitelists and the dedup cache agree with the destructive annotation."""
-    assert classify_tool_name(name) == ("write", "write_token")
-    annotations = tool_annotations(name)
-    assert annotations["readOnlyHint"] is False
-    assert annotations["destructiveHint"] is True
 
 
 @pytest.mark.parametrize(
@@ -294,6 +255,7 @@ def test_a_definition_is_serialized_with_its_title_and_annotations():
     defn = ToolDefinition(
         name="delete_opencti_entity",
         description="Delete an entity.",
+        effects=Effects.DELETES,
         input_schema={"type": "object", "properties": {"id": {"type": "string"}}},
     )
     tool = tool_to_mcp(defn)

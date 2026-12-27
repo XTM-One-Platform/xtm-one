@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     OFFSET_PROP,
@@ -200,6 +201,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_opencrq_risk_dashboard",
+            effects=Effects.READ,
             description=(
                 "Get the OpenCRQ risk dashboard of a tenant or organization: "
                 "total priced exposure, risk scenarios by annualized loss (ALE) "

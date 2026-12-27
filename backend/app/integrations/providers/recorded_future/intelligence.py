@@ -25,6 +25,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
@@ -568,6 +569,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="search_rf_analyst_notes",
+            effects=Effects.READ,
             description=(
                 "Search Recorded Future analyst notes (Insikt Group finished "
                 "intelligence). Filter by published date (absolute or relative "
@@ -601,6 +603,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_analyst_note",
+            effects=Effects.READ,
             description=(
                 "Get a single Recorded Future analyst note by id: title, full "
                 "text, referenced entities, topics, and validation sources."
@@ -615,6 +618,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_detection_rules",
+            effects=Effects.READ,
             description=(
                 "Search Insikt Group YARA / Sigma / Snort detection rules. Filter "
                 "by rule_types (yara/sigma/snort) and/or entity_ids (RF ids from "
@@ -648,6 +652,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_links",
+            effects=Effects.READ,
             description=(
                 "Find validated relationships for entities in the Recorded Future "
                 "Links graph - pivot from an indicator to linked infrastructure, "
@@ -675,6 +680,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_threat_actors",
+            effects=Effects.READ,
             description=(
                 "Search Recorded Future's threat-actor database by name, alias, "
                 "or classification. Prefix the query with 'exact:' or 'prefix:' "
@@ -695,6 +701,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_threat_map",
+            effects=Effects.READ,
             description=(
                 "Get your organisation's Recorded Future threat map: threat "
                 "actors ranked by their risk to you (intent x opportunity, "
@@ -722,6 +729,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_malware_threat_map",
+            effects=Effects.READ,
             description=(
                 "Get your organisation's Recorded Future malware threat map: "
                 "malware families ranked by global prevalence and opportunity "
@@ -748,6 +756,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_risk_history",
+            effects=Effects.READ,
             description=(
                 "Get Recorded Future risk score and risk rule CHANGE HISTORY "
                 "for entities over a date window - answers 'when did this "
@@ -784,6 +793,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="publish_rf_analyst_note",
+            effects=Effects.ADDS,
             description=(
                 "Publish an analyst note to Recorded Future, making it "
                 "immediately visible to your organisation and searchable via "
@@ -817,6 +827,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="query_rf_malware_intelligence",
+            effects=Effects.READ,
             description=(
                 "Search Recorded Future's Malware Intelligence sandbox corpus "
                 "with a plain-English query (e.g. 'samples that talked to port "

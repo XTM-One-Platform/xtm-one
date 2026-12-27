@@ -8,13 +8,13 @@ import pytest
 
 from app.services.inventory import asset_links as links
 from app.services.inventory.asset_links import (
-    has_source,
     module_bases,
-    opencrq_tenant,
+    record_bases,
     record_url,
     safe_http_url,
     with_record_urls,
 )
+from app.services.inventory.opencrq_tenant import record_tenant
 
 BASES = {"opencti": "https://cti.example/", "openaev": "https://aev.example"}
 
@@ -56,12 +56,6 @@ def test_opencrq_record_opens_its_supporting_asset_in_its_tenant_4659():
 )
 def test_opencrq_record_without_base_or_tenant_gives_none_4659(bases):
     assert record_url("opencrq", "sa-1", {"url": "https://shop.example"}, bases) is None
-
-
-def test_has_source_does_not_read_the_former_key_5257():
-    assert has_source([{"source": "OpenCRQ"}], "opencrq")
-    assert not has_source([{"source": "OpenGRC"}], "opencrq")
-    assert not has_source([{"source": "openaev"}], "opencrq")
 
 
 def test_intune_and_defender_records_open_their_portal_device_page():
@@ -142,12 +136,12 @@ class _SyncDb:
 
 async def test_opencrq_tenant_is_the_one_the_syncs_name():
     db = _SyncDb([{"tenant_id": "t-1"}, {"tenant_id": "t-1", "search": "x"}])
-    assert await opencrq_tenant(db, "u") == "t-1"  # type: ignore[arg-type]
+    assert await record_tenant(db, "u") == "t-1"  # type: ignore[arg-type]
 
 
 async def test_opencrq_tenant_is_none_when_the_syncs_name_several():
     db = _SyncDb([{"tenant_id": "t-1"}, {"tenant_id": "t-2"}])
-    assert await opencrq_tenant(db, "u") == ""  # type: ignore[arg-type]
+    assert await record_tenant(db, "u") == ""  # type: ignore[arg-type]
 
 
 async def test_opencrq_tenant_falls_back_to_the_sole_tenant_of_the_connection(monkeypatch):
@@ -162,7 +156,7 @@ async def test_opencrq_tenant_falls_back_to_the_sole_tenant_of_the_connection(mo
 
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", connection)
     monkeypatch.setattr(_common, "_resolve_tenant", resolve)
-    assert await links.opencrq_tenant(_SyncDb([{}]), "u") == "t-9"  # type: ignore[arg-type]
+    assert await record_tenant(_SyncDb([{}]), "u") == "t-9"  # type: ignore[arg-type]
 
 
 async def test_opencrq_tenant_never_raises(monkeypatch):
@@ -172,4 +166,34 @@ async def test_opencrq_tenant_never_raises(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", boom)
-    assert await links.opencrq_tenant(_SyncDb([]), "u") == ""  # type: ignore[arg-type]
+    assert await record_tenant(_SyncDb([]), "u") == ""  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("registered", "sources", "read", "tenant"),
+    [
+        (["opencrq", "openaev"], ["openaev", "OpenCRQ", "opencrq"], 1, "t-7"),
+        (
+            ["opencrq"],
+            ["openaev", "OpenGRC"],
+            0,
+            None,
+        ),  # no OpenCRQ record: the tenant is not read (#5257: the former key)
+        (["openaev"], ["opencrq"], 0, None),  # not registered: no page to open
+    ],
+)
+async def test_the_tenant_is_read_only_for_a_record_that_needs_it(
+    monkeypatch: pytest.MonkeyPatch, registered: list[str], sources: list[str], read: int, tenant: str | None
+) -> None:
+    asked: list[str] = []
+
+    async def tenant_of(_db: object, user_id: str) -> str:
+        asked.append(user_id)
+        return "t-7"
+
+    monkeypatch.setitem(links._TENANT_OF, "opencrq", tenant_of)
+    db = _Db([(module, f"https://{module}.example") for module in registered])
+    bases = await record_bases(db, [{"source": source} for source in sources], "u")  # type: ignore[arg-type]
+    assert asked == ["u"] * read
+    assert bases.get("opencrq_tenant") == tenant
+    assert set(bases) - {"opencrq_tenant"} == set(registered)

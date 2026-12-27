@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING
 from app.core.utils import safe_uuid
 from app.services.intent_binding_writes import WINNER_RULE
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import logger
@@ -468,6 +469,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description=(
                 "An agent's intent bindings (what makes a connected platform offer it), the winner per "
                 "intent and vertical (higher priority wins) and whether the catalog lists it."
@@ -477,6 +479,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name=BIND_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Bind an agent to an intent: admins write the default (agent shared or company-managed), "
                 "others a personal override. Higher priority wins (tie: first bound); names the winner "
@@ -497,6 +500,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name=UNBIND_TOOL,
+            effects=Effects.REMOVES,
             description="Remove an agent's intent binding (built-in ones are kept).",
             input_schema={
                 "type": "object",

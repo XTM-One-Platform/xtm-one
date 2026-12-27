@@ -21,6 +21,7 @@ import json
 from typing import Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -422,6 +423,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_notion_views",
+            effects=Effects.READ,
             priority=1,
             description=(
                 "List the views of a Notion database (database_id), or every view over a data source "
@@ -445,6 +447,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_notion_view",
+            effects=Effects.READ,
             priority=2,
             description="Read one Notion view whole as JSON: type, data source, filter, sorts, quick filters, configuration.",
             input_schema={
@@ -456,6 +459,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_notion_view",
+            effects=Effects.ADDS,
             priority=1,
             description=(
                 "Create a Notion view: a tab of a database (database_id), a linked database view on a page "
@@ -519,6 +523,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_notion_view",
+            effects=Effects.CHANGES,
             priority=1,
             description=(
                 "Change a Notion view: name, filter, sorts, quick filters (a key set to null removes that pill) "
@@ -546,6 +551,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_notion_view",
+            effects=Effects.DELETES,
             priority=2,
             description="Delete a Notion view. A database keeps at least one view: deleting its last one is refused.",
             input_schema={

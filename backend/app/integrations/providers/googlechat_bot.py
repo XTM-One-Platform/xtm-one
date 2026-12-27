@@ -34,6 +34,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import is_publish_allowed, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +207,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="send_googlechat_bot_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a text message to a Google Chat space as the bot. "
                 "Use list_googlechat_bot_spaces to discover space IDs. "
@@ -236,6 +238,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_googlechat_bot_spaces",
+            effects=Effects.READ,
             description="List the Google Chat spaces and direct-message conversations the bot is a member of.",
             input_schema={
                 "type": "object",
@@ -252,6 +255,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_googlechat_bot_space",
+            effects=Effects.READ,
             description="Get details about a Google Chat space (name, type, threading state).",
             input_schema={
                 "type": "object",
@@ -268,6 +272,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_googlechat_bot_message",
+            effects=Effects.DELETES,
             description="Delete a message previously sent by the bot (full message resource name required).",
             input_schema={
                 "type": "object",

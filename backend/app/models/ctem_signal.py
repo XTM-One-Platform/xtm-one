@@ -191,6 +191,9 @@ class CtemSignal(Base):
     #: since a flushed object does not see the values. ``named_cves`` NULL: a row written before the trigger.
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     named_cves: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
+    #: #6303: the sources that saw the signal, derived by the same trigger under the same rules, for the activity per
+    #: source. NULL: a row written before the trigger derived it.
+    source_keys: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     case_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ctem_cases.id", ondelete="SET NULL"), nullable=True
     )

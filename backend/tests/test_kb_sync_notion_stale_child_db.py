@@ -29,7 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.services.kb_sync import (
+from app.services.kb_source_notion import (
     _NOTION_CHILD_DB_STALE_THRESHOLD,
     _load_stale_child_dbs,
     _persist_stale_child_dbs,
@@ -244,7 +244,7 @@ async def _run_sync(
     blocks_results: list[dict],
     persist_mock,
 ):
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -255,22 +255,22 @@ async def _run_sync(
 
     with (
         patch(
-            "app.services.kb_sync._get_integration_token",
+            "app.services.kb_source_notion._get_integration_token",
             new=AsyncMock(return_value="tok"),
         ),
         patch(
-            "app.services.kb_sync._query_notion_database_pages",
+            "app.services.kb_source_notion._query_notion_database_pages",
             new=query_side_effect,
         ),
-        patch("app.services.kb_sync._persist_stale_child_dbs", new=persist_mock),
+        patch("app.services.kb_source_notion._persist_stale_child_dbs", new=persist_mock),
         patch(
-            "app.services.kb_sync._delete_stale_documents",
+            "app.services.kb_source_notion._delete_stale_documents",
             new=AsyncMock(return_value=0),
         ),
-        patch("app.services.kb_sync._recount_kb_stats", new=AsyncMock()),
-        patch("app.services.kb_sync.enqueue_documents", new=AsyncMock()),
+        patch("app.services.kb_source_notion._recount_kb_stats", new=AsyncMock()),
+        patch("app.services.kb_source_notion.enqueue_documents", new=AsyncMock()),
         patch(
-            "app.services.kb_sync._NotionRequestController.request",
+            "app.services.kb_source_notion._NotionRequestController.request",
             new=_fake_notion_page_transport(blocks_results),
         ),
     ):

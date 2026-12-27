@@ -9,6 +9,7 @@ from app.core.egress import egress_client
 from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -1229,6 +1230,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_vendors",
+            effects=Effects.READ,
             description=(
                 "List vendors/third-parties with their security owner. "
                 "Optionally filter by status, risk, category, or owner."
@@ -1284,6 +1286,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor",
+            effects=Effects.READ,
             description="Get full details of a specific Drata vendor including its security owner, services, data handling, security reviews, and documents.",
             input_schema={
                 "type": "object",
@@ -1297,6 +1300,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_vendor",
+            effects=Effects.ADDS,
             description="Create a new vendor in Drata.",
             input_schema={
                 "type": "object",
@@ -1330,6 +1334,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_vendor",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing vendor. Only provided fields are changed. "
                 "Pass user_id to (re)assign the vendor's security owner."
@@ -1366,6 +1371,7 @@ def register(
         ),
         ToolDefinition(
             name="remove_drata_vendor",
+            effects=Effects.REMOVES,
             description="Remove (archive) a vendor from Drata.",
             input_schema={
                 "type": "object",
@@ -1379,6 +1385,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_documents",
+            effects=Effects.READ,
             description="List documents (SOC reports, bridge letters, questionnaires) for a vendor. Optionally filter by document_type.",
             input_schema={
                 "type": "object",
@@ -1396,6 +1403,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor_document",
+            effects=Effects.READ,
             description="Get a vendor document's metadata including its download URL.",
             input_schema={
                 "type": "object",
@@ -1410,6 +1418,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_drata_vendor_document",
+            effects=Effects.ADDS,
             description=(
                 "Upload a document (SOC report, bridge letter, etc.) for a vendor, "
                 "optionally attaching it to a security review via security_review_id. "
@@ -1442,6 +1451,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_vendor_document",
+            effects=Effects.DELETES,
             description=(
                 "Delete a vendor document (SOC report, bridge letter, report review, etc.). "
                 "NOTE: Drata's Public API does not currently expose a delete route for vendor "
@@ -1465,6 +1475,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_types",
+            effects=Effects.READ,
             description="List available vendor types.",
             input_schema=_empty,
             source="integration:drata",
@@ -1472,6 +1483,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor_stats",
+            effects=Effects.READ,
             description=(
                 "Get aggregate vendor portfolio statistics for one or more "
                 "scopes. scopes is a CSV (defaults to all): "
@@ -1494,6 +1506,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_security_reviews",
+            effects=Effects.READ,
             description="List a vendor's security reviews (internal assessments). Filter by status, review_type, or decision (each a CSV).",
             input_schema={
                 "type": "object",
@@ -1519,6 +1532,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor_security_review",
+            effects=Effects.READ,
             description="Get a vendor security review, including the SOC assessment form's per-section completion status and the exact missing required fields.",
             input_schema={
                 "type": "object",
@@ -1533,6 +1547,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_vendor_security_review",
+            effects=Effects.ADDS,
             description="Create (start) a security review / internal assessment for a vendor. review_deadline_at is required (YYYY-MM-DD or ISO-8601).",
             input_schema={
                 "type": "object",
@@ -1564,6 +1579,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_vendor_security_review_with_file",
+            effects=Effects.ADDS,
             description=(
                 "Create a security review AND upload its report file in ONE atomic "
                 "call (the fastest path for an autonomous SOC 2 Type 1/Type 2 "
@@ -1618,6 +1634,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_vendor_security_review",
+            effects=Effects.CHANGES,
             description=(
                 "Fill / update a vendor security review's internal assessment. "
                 "title applies to any type; soc_form_json is a JSON object (string) "
@@ -1646,6 +1663,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_security_review_actions",
+            effects=Effects.READ,
             description="List available actions on a security review (e.g. finalize, reopen). SOC_REPORT reviews only.",
             input_schema={
                 "type": "object",
@@ -1660,6 +1678,7 @@ def register(
         ),
         ToolDefinition(
             name="perform_drata_vendor_security_review_action",
+            effects=Effects.ASKS,
             description="Finalize (complete) or reopen a vendor security review. SOC_REPORT reviews only.",
             input_schema={
                 "type": "object",
@@ -1675,6 +1694,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_vendor_security_review",
+            effects=Effects.DELETES,
             description=(
                 "Delete a vendor security review. NOTE: Drata's Public API v2 has "
                 "no delete route for reviews, so this attempts the delete and "
@@ -1696,6 +1716,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_security_review_questionnaires",
+            effects=Effects.READ,
             description="List the security questionnaires attached to a specific security review.",
             input_schema={
                 "type": "object",
@@ -1710,6 +1731,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_drata_vendor_security_questionnaire",
+            effects=Effects.ADDS,
             description=(
                 "Upload a completed security questionnaire for a vendor; pass "
                 "security_review_id to attach it to a specific review (omit for "
@@ -1739,6 +1761,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_vendor_questionnaires",
+            effects=Effects.READ,
             description="List questionnaires sent to a vendor and their completion status.",
             input_schema={
                 "type": "object",
@@ -1752,6 +1775,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_vendor_questionnaire",
+            effects=Effects.READ,
             description="Get a specific questionnaire sent to a vendor.",
             input_schema={
                 "type": "object",
@@ -1766,6 +1790,7 @@ def register(
         ),
         ToolDefinition(
             name="send_drata_vendor_questionnaire",
+            effects=Effects.ADDS,
             description=(
                 "Send a questionnaire to a vendor contact by email. questionnaire_id "
                 "is the Drata questionnaire template ID; security_review_id links it "

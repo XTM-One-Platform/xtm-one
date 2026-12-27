@@ -8,6 +8,7 @@ from app.core.egress import egress_client
 from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -607,6 +608,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_personnel",
+            effects=Effects.READ,
             personal_records=True,
             description="List personnel with compliance status. Optionally filter by employment and/or compliance status.",
             input_schema={
@@ -626,6 +628,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_personnel",
+            effects=Effects.READ,
             personal_records=True,
             description="Get details for a specific person. Accepts numeric ID or 'email:user@host'.",
             input_schema={
@@ -640,6 +643,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_personnel",
+            effects=Effects.ADDS,
             description="Manually create a personnel record in Drata.",
             input_schema={
                 "type": "object",
@@ -659,6 +663,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_personnel",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing personnel record. Only provided fields are changed. "
                 "The answer names each field Drata applied, and any field it accepted but did not apply."
@@ -683,6 +688,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_drata_user_document",
+            effects=Effects.ADDS,
             description=(
                 "File manual compliance evidence for a Drata user, including "
                 "PERSONNEL OFFBOARDING EVIDENCE (doc_type=OFFBOARDING_EVIDENCE, "
@@ -746,6 +752,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_user_documents",
+            effects=Effects.READ,
             description=(
                 "List a user's manual compliance documents (e.g. offboarding "
                 "evidence). user_id accepts a numeric Drata user ID or an email. "
@@ -775,6 +782,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_user_document",
+            effects=Effects.READ,
             description=(
                 "Get one user compliance document with its name, type and a "
                 "download URL. user_id accepts a numeric Drata user ID or an email."
@@ -795,6 +803,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_user_document",
+            effects=Effects.DELETES,
             description=("Delete a user compliance document. user_id accepts a numeric Drata user ID or an email."),
             input_schema={
                 "type": "object",
@@ -812,6 +821,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_background_checks",
+            effects=Effects.READ,
             description=(
                 "List each person's background-check compliance (Drata BG_CHECK check): personnel id, name, "
                 "email, user id, employment, status, completion, last checked, expiry, exclusion."
@@ -828,6 +838,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_background_check",
+            effects=Effects.ADDS,
             description="Create (manually log) a background check for a Drata user.",
             input_schema={
                 "type": "object",

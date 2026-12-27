@@ -58,6 +58,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "abuse.ch"
 _SOURCE = "integration:abusech"
@@ -1246,6 +1247,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="lookup_abusech_malware_hash",
+            effects=Effects.READ,
             description=(
                 "Look up a file hash (SHA256, SHA1 or MD5) on MalwareBazaar "
                 "(abuse.ch). Returns the full sample dossier: malware family "
@@ -1273,6 +1275,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abusech_recent_malware",
+            effects=Effects.READ,
             description=(
                 "List the newest malware samples added to MalwareBazaar "
                 "(abuse.ch): either everything from the past 60 minutes or "
@@ -1299,6 +1302,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_abusech_malware",
+            effects=Effects.READ,
             description=(
                 "Search MalwareBazaar (abuse.ch) samples by a selector: tag "
                 "(e.g. 'TrickBot'), signature (malware family, e.g. "
@@ -1344,6 +1348,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_abusech_url",
+            effects=Effects.READ,
             description=(
                 "Look up a URL on URLhaus (abuse.ch). Returns whether the URL "
                 "is a known malware-distribution site, its online/offline "
@@ -1368,6 +1373,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_abusech_host",
+            effects=Effects.READ,
             description=(
                 "Look up a host (IPv4 address, hostname or domain) on URLhaus "
                 "(abuse.ch). Returns when it was first seen, how many malware "
@@ -1392,6 +1398,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_abusech_payload",
+            effects=Effects.READ,
             description=(
                 "Look up a payload (malware file) by MD5 or SHA256 hash on "
                 "URLhaus (abuse.ch). Returns the malware family, file "
@@ -1415,6 +1422,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abusech_recent_urls",
+            effects=Effects.READ,
             description=(
                 "List the newest malicious URLs added to URLhaus (abuse.ch) "
                 "in the past 3 days (max 1000). Use for fresh "
@@ -1437,6 +1445,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abusech_recent_payloads",
+            effects=Effects.READ,
             description=(
                 "List the newest malware payloads seen by URLhaus (abuse.ch) "
                 "in the past 3 days (max 1000), with malware family, file "
@@ -1460,6 +1469,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_abusech_urls",
+            effects=Effects.READ,
             description=(
                 "Search URLhaus (abuse.ch) malware URLs by tag (e.g. "
                 "'emotet', reporter-assigned) or by signature (malware family "
@@ -1487,6 +1497,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_abusech_iocs",
+            effects=Effects.READ,
             description=(
                 "Search ThreatFox (abuse.ch) IOCs - C2 IP:port pairs, "
                 "domains, URLs and hashes shared by the community. search_by: "
@@ -1535,6 +1546,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_abusech_ioc",
+            effects=Effects.READ,
             description=(
                 "Get one ThreatFox (abuse.ch) IOC by its numeric id. Returns "
                 "the full record: IOC value, IOC/threat type with "
@@ -1559,6 +1571,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abusech_recent_iocs",
+            effects=Effects.READ,
             description=(
                 "List IOCs recently added to ThreatFox (abuse.ch), filtered "
                 "by first_seen over the last 1-7 days. Use for fresh C2 / "
@@ -1592,6 +1605,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="resolve_abusech_malware_label",
+            effects=Effects.ASKS,
             description=(
                 "Resolve a free-form malware name (e.g. 'warzone') to the "
                 "canonical Malpedia label ThreatFox uses (e.g. "
@@ -1620,6 +1634,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abusech_threatfox_reference",
+            effects=Effects.READ,
             description=(
                 "Browse ThreatFox (abuse.ch) reference data: 'threat_types' "
                 "(the valid ioc_type / threat_type combinations required by "
@@ -1653,6 +1668,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="comment_abusech_sample",
+            effects=Effects.ASKS,
             description=(
                 "Add a public comment to a MalwareBazaar (abuse.ch) sample "
                 "(WRITE - the comment is public and attributed to the "
@@ -1679,6 +1695,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="submit_abusech_ioc",
+            effects=Effects.ADDS,
             description=(
                 "Share (submit) one or more vetted IOCs to ThreatFox "
                 "(abuse.ch) (WRITE - submissions are public and attributed to "

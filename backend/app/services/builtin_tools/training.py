@@ -34,6 +34,7 @@ from app.core.utils import format_exception_message
 from app.services.evaluation.training import actions
 from app.services.evaluation.training.plan import STAGES
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -69,6 +70,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_training_plan",
+            effects=Effects.READ,
             source="builtin:platform",
             description="The Training planning board: every job as a plan item, most urgent first.",
             input_schema={
@@ -82,6 +84,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_training_job",
+            effects=Effects.READ,
             source="builtin:platform",
             description=(
                 "One training job as a self-contained plan item: plan, settings, data, runner and GPUs, progress, "
@@ -91,12 +94,14 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="next_training_job",
+            effects=Effects.ASKS,
             source="builtin:platform",
             description="The planned job to start next (due, its runner online and free), or null.",
             input_schema={"type": "object", "properties": {"runner_id": {"type": "string"}}},
         ),
         ToolDefinition(
             name="plan_training_job",
+            effects=Effects.ASKS,
             source="builtin:platform",
             description=(
                 "Plan a training job as a draft. SFT trains on a dataset; DPO on a run's weak answers "
@@ -123,6 +128,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_training_plan",
+            effects=Effects.CHANGES,
             source="builtin:platform",
             description="Change a job's plan, and a draft's runner; only the fields given.",
             input_schema={
@@ -133,18 +139,21 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="start_training_job",
+            effects=Effects.ADDS,
             source="builtin:platform",
             description="Start a planned job on its runner; refused with the reason.",
             input_schema=only_job,
         ),
         ToolDefinition(
             name="cancel_training_job",
+            effects=Effects.CHANGES,
             source="builtin:platform",
             description="Stop a queued or running training job.",
             input_schema=only_job,
         ),
         ToolDefinition(
             name="rerun_training_job",
+            effects=Effects.PRODUCES,
             source="builtin:platform",
             description="Run a job again as a new draft (plan fields change the copy), started unless start is false.",
             input_schema={
@@ -155,6 +164,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="deliver_training_job",
+            effects=Effects.ASKS,
             source="builtin:platform",
             description="Deliver a completed job; the note says where its adapter is served.",
             input_schema={

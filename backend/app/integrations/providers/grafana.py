@@ -44,6 +44,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 _PROVIDER = "Grafana"
@@ -2279,6 +2280,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="export_grafana_panel_image",
+            effects=Effects.READ,
             description=(
                 "Render one dashboard panel as a PNG image into the conversation: a download "
                 "card, the panel's links and a file_id to forward to any tool that takes a file "
@@ -2322,18 +2324,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_grafana_org",
+            effects=Effects.READ,
             description="Get the current Grafana organization info (name, ID).",
             input_schema={"type": "object", "properties": {}},
             source="integration:grafana",
         ),
         ToolDefinition(
             name="get_grafana_user",
+            effects=Effects.READ,
             description="Get the currently authenticated Grafana user info (login, email, name, admin status).",
             input_schema={"type": "object", "properties": {}},
             source="integration:grafana",
         ),
         ToolDefinition(
             name="list_grafana_dashboards",
+            effects=Effects.READ,
             description="List dashboards. Optionally filter by folder IDs (comma-separated numeric IDs).",
             input_schema={
                 "type": "object",
@@ -2353,6 +2358,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_grafana_dashboard",
+            effects=Effects.READ,
             description="Get a dashboard's full details (panels, schema, metadata) by its UID. Use list_grafana_dashboards first to find the UID.",
             input_schema={
                 "type": "object",
@@ -2368,6 +2374,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_dashboard_panel_queries",
+            effects=Effects.READ,
             description=(
                 "Extract and list all query expressions from every panel in a dashboard. "
                 "Returns each panel's title, datasource type, and query expressions (PromQL, LogQL, SQL, etc.). "
@@ -2387,6 +2394,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_grafana",
+            effects=Effects.READ,
             description="Search across dashboards, folders, and panels. Use type_filter='dash-db' for dashboards only.",
             input_schema={
                 "type": "object",
@@ -2410,6 +2418,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_grafana_folders",
+            effects=Effects.READ,
             description="List all dashboard folders.",
             input_schema={
                 "type": "object",
@@ -2425,6 +2434,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_grafana_data_sources",
+            effects=Effects.READ,
             description=(
                 "List all configured Grafana data sources (Prometheus, Loki, InfluxDB, Elasticsearch, etc.) "
                 "with their name, numeric ID, type, and URL. "
@@ -2436,6 +2446,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_grafana_data_source",
+            effects=Effects.READ,
             description="Get full details for a specific data source by its numeric ID (type, URL, database, auth settings).",
             input_schema={
                 "type": "object",
@@ -2451,6 +2462,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="check_datasource_health",
+            effects=Effects.READ,
             description=(
                 "Run the built-in Grafana health check for a specific datasource by its UID (not numeric ID). "
                 "Returns whether the datasource is reachable and any error details. "
@@ -2470,6 +2482,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="run_grafana_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a metrics query against a Grafana data source via the unified query endpoint. "
                 "For Prometheus: use PromQL. For InfluxDB: use InfluxQL. "
@@ -2523,6 +2536,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="discover_loki_datasource",
+            effects=Effects.READ,
             description=(
                 "Find all Loki datasources configured in Grafana and return their numeric ID, UID, and URL. "
                 "Always call this first before using any other Loki tool. "
@@ -2535,6 +2549,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="query_loki_logs",
+            effects=Effects.READ,
             description=(
                 "Query Loki logs via the Grafana datasource proxy using LogQL. "
                 "Workflow: 1) discover_loki_datasource to get the datasource ID, "
@@ -2585,6 +2600,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_loki_labels",
+            effects=Effects.READ,
             description=(
                 "List all available Loki log stream label names for a datasource. "
                 "Call this after discover_loki_datasource to explore what labels exist "
@@ -2619,6 +2635,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_loki_label_values",
+            effects=Effects.READ,
             description=(
                 "Get all values for a specific Loki label (e.g. all values of 'job', 'namespace', 'container'). "
                 "Use this after get_loki_labels to build precise LogQL stream selectors like '{job=\"backend\"}'."
@@ -2655,6 +2672,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_loki_series",
+            effects=Effects.READ,
             description=(
                 "Find all unique Loki log stream combinations (label sets) matching a selector. "
                 "More specific than get_loki_labels — returns actual stream fingerprints "
@@ -2694,6 +2712,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_loki_log_stats",
+            effects=Effects.READ,
             description=(
                 "Get ingestion statistics for a Loki log stream — number of streams, total entries, "
                 "chunks, and compressed byte size — without downloading the actual log lines. "
@@ -2731,6 +2750,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="discover_prometheus_datasource",
+            effects=Effects.READ,
             description=(
                 "Find all Prometheus datasources configured in Grafana and return their numeric ID, UID, name, and URL. "
                 "Always call this first before using get_prometheus_metric_names or get_prometheus_label_values. "
@@ -2741,6 +2761,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_prometheus_metric_names",
+            effects=Effects.READ,
             description=(
                 "List all metric names available in a Prometheus datasource. "
                 "Optionally filter by a PromQL series selector (e.g. '{job=\"backend\"}'). "
@@ -2779,6 +2800,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_prometheus_label_values",
+            effects=Effects.READ,
             description=(
                 "Get all values for a specific Prometheus label (e.g. all 'job' values, all 'instance' values). "
                 "Use discover_prometheus_datasource first to get the numeric datasource ID, "
@@ -2821,6 +2843,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_grafana_alerts",
+            effects=Effects.READ,
             description=(
                 "List Grafana-managed alert rules with their state (firing, "
                 "pending, normal), health and firing instance counts. For the "
@@ -2846,6 +2869,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_grafana_alert",
+            effects=Effects.READ,
             description="Get full alert rule details by UID. Includes condition, datasource, annotations.",
             input_schema={
                 "type": "object",
@@ -2856,6 +2880,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_grafana_alert_rule",
+            effects=Effects.ADDS,
             description=(
                 "Create a Grafana-managed alert rule (provisioning API) and read it back. "
                 "Needs Editor or alerting rule write permission."
@@ -2874,6 +2899,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_grafana_alert_rule",
+            effects=Effects.CHANGES,
             description="Replace a Grafana-managed alert rule by UID with the given rule and read it back.",
             input_schema={
                 "type": "object",
@@ -2890,6 +2916,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_grafana_alert_rule",
+            effects=Effects.DELETES,
             description="Delete a Grafana-managed alert rule by UID.",
             input_schema={
                 "type": "object",
@@ -2900,6 +2927,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_grafana_alertmanager_config",
+            effects=Effects.READ,
             description=(
                 "Get the current Grafana Alertmanager configuration (receivers, routes) "
                 "from the unified-alerting API. Defaults to the built-in Grafana-managed "
@@ -2921,6 +2949,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_firing_alerts",
+            effects=Effects.READ,
             description=(
                 "List currently active/firing alert instances from Grafana Alertmanager. "
                 "Optionally filter by label matchers (e.g. 'severity=critical,namespace=prod'). "
@@ -2945,6 +2974,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_alert_silences",
+            effects=Effects.READ,
             description=(
                 "List Alertmanager silences. Silences suppress alert notifications without stopping the alert from firing. "
                 "Filter by state (active/pending/expired/all) and optionally by label matchers."
@@ -2968,6 +2998,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_alert_silence",
+            effects=Effects.ADDS,
             description=(
                 "Create an Alertmanager silence to suppress notifications for matching alerts for a given duration. "
                 "The alert continues to fire but no notifications are sent. "
@@ -3001,6 +3032,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_grafana_annotations",
+            effects=Effects.READ,
             description="List annotations (alert events, user notes, API annotations) within a time range.",
             input_schema={
                 "type": "object",
@@ -3031,6 +3063,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_grafana_annotation",
+            effects=Effects.ADDS,
             description="Create a user annotation in Grafana. Requires 'annotations:write' permission.",
             input_schema={
                 "type": "object",
@@ -3051,6 +3084,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_grafana_health",
+            effects=Effects.READ,
             description="Check Grafana instance health, version, and build info.",
             input_schema={"type": "object", "properties": {}},
             source="integration:grafana",

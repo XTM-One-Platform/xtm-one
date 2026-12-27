@@ -10,9 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services.inventory import outbound
+from app.services.inventory import outbound, outbound_openaev, outbound_opencrq_primary_assets
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
+from app.services.inventory.connectors import openaev
 from app.services.organization import profile as oc
 
 OK: dict[str, Any] = {"frequency": "daily", "hour": 6, "minute": 0, "weekday": 0, "timezone": "UTC"}
@@ -83,7 +84,7 @@ def test_plan_writes_primary_assets_and_touches_only_what_the_sync_created():
         {"id": "theirs-billing", "name": "Billing", **_needs("medium")},
         {"id": "theirs", "name": "Payroll", **_needs("very_high")},
     ]
-    plan = outbound.plan_outbound(profile, primary, {"crm": "made-crm", "old": "made-old"})
+    plan = outbound_opencrq_primary_assets.plan_primary_assets(profile, primary, {"crm": "made-crm", "old": "made-old"})
     assert plan.platform == "opencrq"
     assert plan.create == [("Vault", "high")]
     assert plan.bodies["Vault"] == {"name": "Vault", "businessFunction": None, **_needs("high")}
@@ -103,7 +104,7 @@ def test_plan_skips_a_row_a_platform_holds_and_a_name_opencrq_owns():
         {"name": "payroll", "criticality": "low"},
     )
     primary = [{"id": "p1", "name": "Payroll", **_needs("low")}]
-    plan = outbound.plan_outbound(profile, primary, {})
+    plan = outbound_opencrq_primary_assets.plan_primary_assets(profile, primary, {})
     # A merged row with an OpenCRQ record, another platform's row, and a typed row whose name an OpenCRQ
     # primary asset already carries (the identity merge is by name): none is pushed, nothing duplicated.
     assert plan.skipped == ["Mail", "Other", "payroll"]
@@ -116,7 +117,7 @@ def test_inbound_after_outbound_never_duplicates_and_outbound_never_echoes() -> 
 
     profile = _profile({"name": "Vault", "criticality": "high"})
     pushed = [{"id": "made-vault", "name": "Vault", "businessFunction": None, **_needs("high")}]
-    again = outbound.plan_outbound(profile, pushed, {"vault": "made-vault"})
+    again = outbound_opencrq_primary_assets.plan_primary_assets(profile, pushed, {"vault": "made-vault"})
     assert again.create == [] and again.update == [] and again.delete == [] and again.skipped == []
     inbound = ocrq.plan_sync(profile, pushed)
     assert inbound.pulled == [] and [r.name for r in inbound.profile.primary_assets] == ["Vault"]
@@ -125,7 +126,9 @@ def test_inbound_after_outbound_never_duplicates_and_outbound_never_echoes() -> 
 def test_plan_filters_select_the_rows_pushed_and_a_row_leaving_them_is_withdrawn() -> None:
     profile = _profile({"name": "CRM", "criticality": "critical"}, {"name": "Wiki", "criticality": "low"})
     primary = [{"id": "made-wiki", "name": "Wiki", **_needs("low")}]
-    plan = outbound.plan_outbound(profile, primary, {"wiki": "made-wiki"}, {"criticality": ["critical"]})
+    plan = outbound_opencrq_primary_assets.plan_primary_assets(
+        profile, primary, {"wiki": "made-wiki"}, {"criticality": ["critical"]}
+    )
     assert plan.create == [("CRM", "very_high")]
     assert plan.delete == [("wiki", "made-wiki")] and plan.delete_names == {"wiki": "Wiki"}
 
@@ -188,7 +191,7 @@ def test_ai_target_assets_can_sync_outbound_to_openaev_and_endpoints_stay_out():
     with pytest.raises(osync.SyncRefusedError, match="section must be one of"):
         osync.validate(section="ai_systems", source="openaev", direction="outbound", **OK)  # #1844: no alias
     profile = oc.parse_profile({"name": "Acme", "assets_exposure": [{"name": "laptop-1", "category": "host"}]})
-    plan = outbound.plan_ai_target_outbound(profile, [], {})
+    plan = outbound_openaev.plan_ai_target_outbound(profile, [], {})
     assert plan.create == [] and plan.platform == "openaev"
 
 
@@ -213,9 +216,9 @@ def test_ai_target_plan_creates_updates_deletes_only_its_own_and_skips_openaev_r
         {"asset_id": "made-old", "asset_name": "Old"},
         {"asset_id": "t9", "asset_name": "Theirs"},
     ]
-    plan = outbound.plan_ai_target_outbound(profile, targets, {"copilot": "made-copilot", "old": "made-old"})
+    plan = outbound_openaev.plan_ai_target_outbound(profile, targets, {"copilot": "made-copilot", "old": "made-old"})
     assert plan.create == [("Chatbot", "LOW")]
-    assert plan.bodies["Chatbot"]["ai_target_provider"] == outbound.DEFAULT_AI_TARGET_PROVIDER.upper()
+    assert plan.bodies["Chatbot"]["ai_target_provider"] == outbound_openaev.DEFAULT_AI_TARGET_PROVIDER.upper()
     assert plan.update == [("made-copilot", "Copilot", "HIGH")]
     # A PUT replaces every field: what XTM One does not own is sent back as OpenAEV holds it.
     body = plan.bodies["Copilot"]
@@ -241,7 +244,7 @@ def test_ai_target_in_step_is_not_updated():
             "ai_target_modality": "TEXT",
         }
     ]
-    plan = outbound.plan_ai_target_outbound(profile, targets, {"copilot": "a1"})
+    plan = outbound_openaev.plan_ai_target_outbound(profile, targets, {"copilot": "a1"})
     assert plan.create == [] and plan.update == [] and plan.delete == []
 
 
@@ -274,7 +277,7 @@ async def test_an_ai_target_outbound_run_writes_openaev_and_records_ids(monkeypa
         )
 
     monkeypatch.setattr(cmc, "_user_creds", creds)
-    monkeypatch.setattr(imp, "_openaev_search", search)
+    monkeypatch.setattr(openaev, "_openaev_search", search)
     monkeypatch.setattr(oaev, "_api", api)
     monkeypatch.setattr(oc, "current_version", current_version)
     sync = SimpleNamespace(section="assets", source="openaev", outbound_ids={"old": "gone-id"}, filters={})
@@ -320,7 +323,7 @@ def test_asset_groups_can_sync_outbound_to_openaev():
 
 
 def test_asset_group_plan_creates_resolves_members_and_skips_openaev_groups():
-    plan = outbound.plan_asset_group_outbound(_group_profile(), {}, {})
+    plan = outbound_openaev.plan_asset_group_outbound(_group_profile(), {}, {})
     assert [name for name, _ in plan.create] == ["DMZ", "Apps"]
     assert plan.members["DMZ"] == ["oa-db-1", "oa-web-1"]
     assert plan.members["Apps"] == ["oa-api-1"]  # joined by the membership rule
@@ -344,7 +347,9 @@ def test_asset_group_plan_updates_with_openaev_fields_kept_and_is_idempotent():
         "asset_group_assets": ["oa-web-1"],
     }
     apps = {"asset_group_id": "g2", "asset_group_name": "Apps", "asset_group_assets": ["oa-api-1"]}
-    plan = outbound.plan_asset_group_outbound(_group_profile(), {"g1": dmz, "g2": apps}, {"dmz": "g1", "apps": "g2"})
+    plan = outbound_openaev.plan_asset_group_outbound(
+        _group_profile(), {"g1": dmz, "g2": apps}, {"dmz": "g1", "apps": "g2"}
+    )
     assert plan.create == []
     assert [(gid, name) for gid, name, _ in plan.update] == [("g1", "DMZ")]  # Apps is in step
     body = plan.bodies["DMZ"]
@@ -353,7 +358,7 @@ def test_asset_group_plan_updates_with_openaev_fields_kept_and_is_idempotent():
     assert body["asset_group_dynamic_filter"] == {"mode": "and", "filters": []}
     assert plan.members["DMZ"] == ["oa-db-1", "oa-web-1"]
     in_step = {**dmz, "asset_group_description": "Exposed hosts", "asset_group_assets": ["oa-web-1", "oa-db-1"]}
-    again = outbound.plan_asset_group_outbound(
+    again = outbound_openaev.plan_asset_group_outbound(
         _group_profile(), {"g1": in_step, "g2": apps}, {"dmz": "g1", "apps": "g2"}
     )
     assert again.create == [] and again.update == [] and again.delete == []
@@ -361,11 +366,13 @@ def test_asset_group_plan_updates_with_openaev_fields_kept_and_is_idempotent():
 
 def test_a_group_leaving_the_filter_is_deleted_only_when_this_sync_created_it():
     apps = {"asset_group_id": "g2", "asset_group_name": "Apps", "asset_group_assets": ["oa-api-1"]}
-    plan = outbound.plan_asset_group_outbound(_group_profile(), {"g2": apps}, {"apps": "g2"}, {"tags": ["prod"]})
+    plan = outbound_openaev.plan_asset_group_outbound(
+        _group_profile(), {"g2": apps}, {"apps": "g2"}, {"tags": ["prod"]}
+    )
     assert [name for name, _ in plan.create] == ["DMZ"]
     assert plan.delete == [("apps", "g2")]
     # A group the sync did not create is never deleted, filter or not.
-    other = outbound.plan_asset_group_outbound(_group_profile(), {}, {}, {"tags": ["nothing"]})
+    other = outbound_openaev.plan_asset_group_outbound(_group_profile(), {}, {}, {"tags": ["nothing"]})
     assert other.create == [] and other.delete == []
 
 
@@ -384,7 +391,7 @@ def test_outbound_row_matches_reads_the_import_filter_keys_on_the_row():
 
 def test_ai_target_plan_honours_the_outbound_filter():
     profile = _ai_profile({"name": "Copilot", "tags": ["prod"]}, {"name": "Lab bot", "tags": ["lab"]})
-    plan = outbound.plan_ai_target_outbound(
+    plan = outbound_openaev.plan_ai_target_outbound(
         profile, [{"asset_id": "made-lab", "asset_name": "Lab bot"}], {"lab bot": "made-lab"}, {"tags": ["prod"]}
     )
     assert [name for name, _ in plan.create] == ["Copilot"]

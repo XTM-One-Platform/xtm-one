@@ -44,6 +44,7 @@ from app.integrations.oauth_token_grants import (
     get_grant_token,
 )
 from app.tools.base import ToolDefinition
+from app.tools.effects import ToolEffects
 
 PROVIDER = "OVHcloud"
 SOURCE = "integration:ovhcloud"
@@ -419,12 +420,14 @@ def tool(
     *,
     priority: int = 1,
     always_ask: bool = False,
+    effects: ToolEffects | None = None,
 ) -> ToolDefinition:
     schema: dict[str, Any] = {"type": "object", "properties": properties or {}}
     if required:
         schema["required"] = required
     return ToolDefinition(
         name=name,
+        effects=effects,
         description=description,
         input_schema=schema,
         source=SOURCE,

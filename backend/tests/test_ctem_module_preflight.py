@@ -213,7 +213,9 @@ def test_expected_refusal_is_recorded_disposed_not_as_a_tool_error(monkeypatch):
     from app.tools.base import ToolCall, ToolResult
 
     recorded: list[tuple[str, str]] = []
-    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content: recorded.append(("tool_error", tool)))
+    monkeypatch.setattr(
+        frictions, "note_tool_error", lambda tool, content, _kind=None: recorded.append(("tool_error", tool))
+    )
     monkeypatch.setattr(
         frictions,
         "note_expected_error",

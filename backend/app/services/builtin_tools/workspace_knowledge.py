@@ -28,6 +28,7 @@ person typed - is escaped (``core.markdown_links``).
 from __future__ import annotations
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -108,6 +109,7 @@ def build_workspace_conversation_search_tool(
     executor.register(TOOL_NAME, _search)
     definition = ToolDefinition(
         name=TOOL_NAME,
+        effects=Effects.READ,
         description=(
             f"Search the earlier conversations of the workspace '{_one_line(workspace_name)}' "
             "- what its members asked, decided, found or produced - and get passages "

@@ -30,6 +30,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     ASSET_CATEGORIES,
@@ -2396,6 +2397,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_primary_assets",
+            effects=Effects.READ,
             description=(
                 "List the primary (business) assets of an OpenCRQ "
                 "organization - the business processes and information "
@@ -2420,6 +2422,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_business_value_categories",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ business value categories (the closed "
                 "catalogue of what a primary asset is worth to the business, "
@@ -2431,6 +2434,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_supporting_assets",
+            effects=Effects.READ,
             description=(
                 "List the supporting (technical) assets of an OpenCRQ "
                 "tenant - the systems and services that back the primary "
@@ -2455,6 +2459,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_primary_asset",
+            effects=Effects.READ,
             description=(
                 "Get every field of one OpenCRQ primary (business) asset: "
                 "organization, owner, reference, business function, description, "
@@ -2478,6 +2483,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_supporting_asset",
+            effects=Effects.READ,
             description=("Get an OpenCRQ supporting asset's detail including its number of vulnerability findings."),
             input_schema={
                 "type": "object",
@@ -2494,6 +2500,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="search_opencrq_cves",
+            effects=Effects.READ,
             description=(
                 "Search the OpenCRQ CVE knowledge base (synced from NIST "
                 "NVD, FIRST EPSS, and CISA KEV) by CVE ID or keyword."
@@ -2513,6 +2520,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_primary_asset",
+            effects=Effects.ADDS,
             description=(
                 "Create a primary (business) asset in an OpenCRQ "
                 "organization, classified into one or more business value "
@@ -2553,6 +2561,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_primary_asset",
+            effects=Effects.CHANGES,
             description=(
                 "Update a primary (business) asset in OpenCRQ (name, "
                 "description, owner, business value categories, reference, "
@@ -2596,6 +2605,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_primary_assets",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ primary assets (bulk). This is "
                 "irreversible and removes their dependency links - "
@@ -2618,6 +2628,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_supporting_asset",
+            effects=Effects.ADDS,
             description=(
                 "Create a supporting (technical) asset in OpenCRQ with a "
                 "category, exposure, and optional criticality, subcategory, "
@@ -2675,6 +2686,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_supporting_asset",
+            effects=Effects.CHANGES,
             description=(
                 "Update a supporting (technical) asset in OpenCRQ (name, "
                 "category, exposure, criticality, description, owner, "
@@ -2747,6 +2759,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="reset_opencrq_supporting_asset_to_connectors",
+            effects=Effects.CHANGES,
             description=(
                 "Hand an OpenCRQ supporting asset back to its connectors: "
                 "every value set by hand on it (name, category, subcategory, "
@@ -2775,6 +2788,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_supporting_assets",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ supporting assets (bulk). This "
                 "is irreversible and removes their evidences and dependency "
@@ -2797,6 +2811,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="dedupe_opencrq_supporting_assets",
+            effects=Effects.ASKS,
             description=(
                 "Fold the OpenCRQ tenant's duplicate supporting assets: OpenCRQ re-runs its identity "
                 "matching over every observation and merges each group an identifier proves into its "
@@ -2833,6 +2848,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_asset_dependencies",
+            effects=Effects.READ,
             description=(
                 "List the dependency links of an OpenCRQ asset: "
                 "support-to-primary links (which business assets a "
@@ -2879,6 +2895,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_dependency_rules",
+            effects=Effects.READ,
             description=(
                 "List the tenant's OpenCRQ dependency rules: each rule's "
                 "conditions, the primary asset and roles it links matching "
@@ -2893,6 +2910,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="preview_opencrq_dependency_rule",
+            effects=Effects.READ,
             description=(
                 "Preview what an OpenCRQ dependency rule would link if "
                 "applied now: the matching supporting assets, and how many "
@@ -2918,6 +2936,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_dependency_rule",
+            effects=Effects.ADDS,
             description=(
                 "Create an OpenCRQ dependency rule: every supporting asset "
                 "matching all its conditions is linked to the primary asset "
@@ -2940,6 +2959,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_dependency_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Change an OpenCRQ dependency rule; what is not passed keeps "
                 "its value. enabled false disables it: its links are removed "
@@ -2968,6 +2988,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_dependency_rules",
+            effects=Effects.DELETES,
             description=(
                 "Delete OpenCRQ dependency rules: the links they wrote are "
                 "deleted with them, links a person took over stay. "
@@ -2990,6 +3011,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_asset_dependency",
+            effects=Effects.ADDS,
             description=(
                 "Create a dependency link between OpenCRQ assets: "
                 "support_to_primary (technical asset supports a business "
@@ -3073,6 +3095,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_asset_dependency_roles",
+            effects=Effects.CHANGES,
             description=(
                 "Replace the roles of existing support-to-primary dependency "
                 "links of OpenCRQ assets; the same roles apply to every "
@@ -3116,6 +3139,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_asset_dependencies",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ asset dependency links (bulk). "
                 "Deleting a link a rule wrote suppresses that pair for good: "
@@ -3144,6 +3168,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_asset_evidence",
+            effects=Effects.ADDS,
             description=(
                 "Attach a CVE as vulnerability evidence to an OpenCRQ "
                 "supporting asset. cve_record_id is the CVE row UUID from "
@@ -3170,6 +3195,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_evidence_state",
+            effects=Effects.CHANGES,
             description=(
                 "Set the state of an OpenCRQ asset evidence: applicable or "
                 "dismissed (a dismissal requires a type, a reason code of "
@@ -3236,6 +3262,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_asset_evidence",
+            effects=Effects.DELETES,
             description=(
                 "Delete an OpenCRQ asset evidence that a person attached by "
                 "hand (create_opencrq_asset_evidence), with its state history "
@@ -3264,6 +3291,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="reset_opencrq_evidence_state",
+            effects=Effects.CHANGES,
             description=(
                 "Hand an OpenCRQ asset evidence back to its connector, which "
                 "may override the state a person set on its next pass (a "
@@ -3294,6 +3322,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_evidence",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ asset evidence's detail: the CVE or technique, "
                 "the asset, its current state, its state change history with "
@@ -3315,6 +3344,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_cve_evidences",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ supporting assets that have evidence for "
                 "a given CVE, with their applicability state (which assets "
@@ -3342,6 +3372,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_unique_findings",
+            effects=Effects.READ,
             description=(
                 "List the tenant's vulnerability findings in OpenCRQ, one "
                 "row per CVE or per tested technique, with severity band and "
@@ -3377,6 +3408,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_cves",
+            effects=Effects.READ,
             description=(
                 "Page through the OpenCRQ CVE knowledge base (synced from NIST NVD, FIRST EPSS, and CISA KEV)."
             ),
@@ -3397,6 +3429,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_cve",
+            effects=Effects.READ,
             description=(
                 "Get a CVE's detail from the OpenCRQ knowledge base (CVSS, "
                 "EPSS, CISA KEV, description) by CVE identifier."

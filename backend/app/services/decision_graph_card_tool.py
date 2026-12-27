@@ -37,6 +37,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ def decision_card_definition() -> ToolDefinition:
     """The tool's definition, in the coordination group."""
     return ToolDefinition(
         name=TOOL_NAME,
+        effects=Effects.ADDS,
         description=(
             "Post the platform decision card of a needs_human work item to a Teams chat or "
             "channel through your Microsoft integration: a signed answer button per option, "

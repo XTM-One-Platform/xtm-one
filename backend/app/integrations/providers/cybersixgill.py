@@ -84,6 +84,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1286,6 +1287,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="enrich_cybersixgill_cve",
+            effects=Effects.ASKS,
             description=(
                 "Enrich a CVE with the Cybersixgill Dynamic Vulnerability "
                 "Exploit (DVE) score - the real-world exploitation likelihood "
@@ -1310,6 +1312,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_cve_remediation",
+            effects=Effects.READ,
             description=(
                 "Get Cybersixgill remediation / mitigation guidance for a CVE. "
                 "Returns the recommended fixes for the vulnerability. Pair with "
@@ -1332,6 +1335,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="enrich_cybersixgill_ioc",
+            effects=Effects.ASKS,
             description=(
                 "Enrich an IOC (IP, domain, URL, or file hash) with Cybersixgill "
                 "deep/dark web context: associated threat actors, source posts, "
@@ -1366,6 +1370,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="enrich_cybersixgill_actor",
+            effects=Effects.ASKS,
             description=(
                 "Enrich a threat actor with the intelligence items tied to them "
                 "- the other IOC patterns, posts, and infrastructure associated "
@@ -1390,6 +1395,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="enrich_cybersixgill_post",
+            effects=Effects.CHANGES,
             description=(
                 "Enrich a source post with the intelligence extracted from it - "
                 "the IOC patterns and observables that underground post yielded. "
@@ -1414,6 +1420,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_cybersixgill_intel_items",
+            effects=Effects.READ,
             description=(
                 "Search Cybersixgill's collected deep/dark web intel items with "
                 "a simple full-text query (forum, marketplace, paste, and "
@@ -1439,6 +1446,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_cybersixgill_intel_items_advanced",
+            effects=Effects.READ,
             description=(
                 "Search Cybersixgill deep/dark web intel items with structured "
                 "controls: Cybersixgill query-language query, a collection-time "
@@ -1480,6 +1488,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_intel_items_next",
+            effects=Effects.READ,
             description=(
                 "Fetch the next page of an advanced dark web search using the "
                 "scroll_id returned by search_cybersixgill_intel_items_advanced. "
@@ -1500,6 +1509,7 @@ def build_tools(
         # -- 4. Actionable alerts ----------------------------------------
         ToolDefinition(
             name="list_cybersixgill_alerts",
+            effects=Effects.READ,
             description=(
                 "List Cybersixgill actionable alerts - the curated, "
                 "per-organization notifications raised when underground "
@@ -1544,6 +1554,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_alert",
+            effects=Effects.READ,
             description=(
                 "Get the full detail of a Cybersixgill actionable alert: title, "
                 "threat level/type, status, assessment, recommendations, matched "
@@ -1561,6 +1572,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_alert_content",
+            effects=Effects.READ,
             description=(
                 "Get the matched underground content items behind an actionable "
                 "alert - the actual deep/dark web posts or leaked records that "
@@ -1588,6 +1600,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_cybersixgill_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Triage a Cybersixgill actionable alert in place: set its status "
                 "(treatment_required, in_treatment, resolved), read flag "
@@ -1621,6 +1634,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_cybersixgill_alert",
+            effects=Effects.DELETES,
             description=(
                 "Permanently delete one or more Cybersixgill actionable alerts. "
                 "DESTRUCTIVE and cannot be undone - the alert(s) are removed from "
@@ -1643,6 +1657,7 @@ def build_tools(
         # -- 5. Reports ---------------------------------------------------
         ToolDefinition(
             name="list_cybersixgill_reports",
+            effects=Effects.READ,
             description=(
                 "List Cybersixgill finished-intelligence (analyst) reports with "
                 "their IDs, titles, and threat levels. Filter by threat_level "
@@ -1674,6 +1689,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_report",
+            effects=Effects.READ,
             description=(
                 "Get the structured detail of a Cybersixgill finished-"
                 "intelligence report: title, threat level, date, summary, and "
@@ -1690,6 +1706,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cybersixgill_report_html",
+            effects=Effects.READ,
             description=(
                 "Get the rendered HTML of a Cybersixgill report as a file of the "
                 "conversation: the whole report stored (download card + file_id "
@@ -1712,6 +1729,7 @@ def build_tools(
         # -- 6. Organization assets --------------------------------------
         ToolDefinition(
             name="get_cybersixgill_organization_assets",
+            effects=Effects.READ,
             description=(
                 "Get the organization assets Cybersixgill monitors for you "
                 "(domains, IPs, brand names, VIPs, BINs, ...) - the assets that "
@@ -1730,6 +1748,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_cybersixgill_organization_assets",
+            effects=Effects.CHANGES,
             description=(
                 "Add to or replace the Cybersixgill monitored organization "
                 "assets. WRITE - changes what Cybersixgill monitors and which "

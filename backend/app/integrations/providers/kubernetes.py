@@ -51,6 +51,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 PROVIDER = "kubernetes"
 _PROVIDER = "Kubernetes"
@@ -385,9 +386,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         *,
         write: bool = False,
         always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -414,9 +417,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
-            "list_kubernetes_namespaces", "List a Kubernetes cluster's namespaces and their phase (read-only).", {}, []
+            "list_kubernetes_namespaces",
+            "List a Kubernetes cluster's namespaces and their phase (read-only).",
+            {},
+            [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_kubernetes_nodes",
@@ -424,12 +432,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "(InternalIP, ExternalIP, Hostname).",
             {},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_kubernetes_deployments",
             "List a Kubernetes cluster's deployments (read-only): replicas desired, ready and available, and images.",
             {"namespace": {"type": "string", "description": "Only this namespace (default: every namespace)"}},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "scale_kubernetes_deployment",
@@ -437,6 +447,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"namespace": ns_prop, "name": dep_prop, "replicas": {"type": "integer", "description": "0 to 1000."}},
             ["namespace", "name", "replicas"],
             write=True,
+            effects=Effects.ASKS,
         ),
         _tool(
             "restart_kubernetes_deployment",
@@ -444,6 +455,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"namespace": ns_prop, "name": dep_prop},
             ["namespace", "name"],
             write=True,
+            effects=Effects.ASKS,
         ),
         _tool(
             "cordon_kubernetes_node",
@@ -454,6 +466,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["name"],
             write=True,
+            effects=Effects.ASKS,
         ),
         _tool(
             "delete_kubernetes_pod",
@@ -462,6 +475,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             ["namespace", "name"],
             write=True,
             always_ask=True,
+            effects=Effects.DELETES,
         ),
     ]
 

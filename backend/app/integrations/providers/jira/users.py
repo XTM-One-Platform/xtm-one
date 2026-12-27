@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, clamp, jira_request
 
@@ -171,6 +172,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="get_jira_myself",
+            effects=Effects.READ,
             description=(
                 "Get the authenticated Jira user's profile - account ID, display name, "
                 "email and timezone. Call this to discover your own account ID for JQL "
@@ -182,6 +184,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="search_jira_users",
+            effects=Effects.READ,
             description="Search for users by name or email. Returns display name, email, active status and account ID (needed for assignments).",
             input_schema={
                 "type": "object",
@@ -196,6 +199,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="find_jira_assignable_users",
+            effects=Effects.READ,
             description=(
                 "Find the users that can be assigned to a project or a specific issue "
                 "(the valid assignees - narrower than search_jira_users). Provide "
@@ -216,6 +220,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_group",
+            effects=Effects.CHANGES,
             description=(
                 "Find groups, list members, or add/remove a user from a group (group "
                 "membership changes require admin scope). Actions: 'list' (query), "

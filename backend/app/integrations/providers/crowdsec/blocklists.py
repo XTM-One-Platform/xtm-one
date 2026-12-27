@@ -21,6 +21,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -549,6 +550,7 @@ def register(
     return [
         ToolDefinition(
             name="list_crowdsec_blocklists",
+            effects=Effects.READ,
             description=(
                 "List CrowdSec blocklists: your private lists, lists shared "
                 "with your organization, and the public/premium catalog. Pass "
@@ -585,6 +587,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_blocklist",
+            effects=Effects.READ,
             description=(
                 "Get one blocklist in detail: description, auto-refresh CTI "
                 "query, IP count and monthly add/remove stats, content stats "
@@ -607,6 +610,7 @@ def register(
         ),
         ToolDefinition(
             name="create_crowdsec_blocklist",
+            effects=Effects.ADDS,
             description=(
                 "Create a private CrowdSec blocklist for IOC distribution. "
                 "After creating, push entries with add_crowdsec_blocklist_ips "
@@ -641,6 +645,7 @@ def register(
         ),
         ToolDefinition(
             name="add_crowdsec_blocklist_ips",
+            effects=Effects.ADDS,
             description=(
                 "Add IPs or CIDR networks to a CrowdSec blocklist - the write "
                 "path for distributing confirmed IOCs to every subscribed "
@@ -669,6 +674,7 @@ def register(
         ),
         ToolDefinition(
             name="remove_crowdsec_blocklist_ips",
+            effects=Effects.REMOVES,
             description=(
                 "Remove IPs or CIDR networks from a CrowdSec blocklist (e.g. a "
                 "false positive reported by a user). Subscribers drop the "
@@ -691,6 +697,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_crowdsec_blocklist",
+            effects=Effects.CHANGES,
             description=(
                 "Blocklist long-tail operations. Actions: 'update' (label/"
                 "description/tags/references, or set from_cti_query + since to "

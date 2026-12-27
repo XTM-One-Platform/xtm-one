@@ -35,6 +35,7 @@ from app.core.egress import egress_client
 from app.core.utils import XTM_ONE_STIX_EXTENSION_ID, format_exception_message
 from app.integrations.http import format_http_error, format_network_error
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Filigran AI"
 
@@ -743,6 +744,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="extract_stix",
+            effects=Effects.READ,
             description=(
                 "Extract STIX 2.1 cyber threat intelligence from files attached "
                 "to the conversation. Each file is sent to the Filigran AI STIX "
@@ -755,6 +757,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="extract_entities_relations",
+            effects=Effects.READ,
             description=(
                 "Extract entities and relationships from files attached to the "
                 "conversation (non-STIX format). Results from all files are merged "
@@ -771,6 +774,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="extract_ttp",
+            effects=Effects.READ,
             description=(
                 "Extract TTPs (Tactics, Techniques and Procedures) from files "
                 "attached to the conversation using Filigran AI. Results from all "

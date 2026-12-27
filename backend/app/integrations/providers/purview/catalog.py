@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     ACCOUNT_API_VERSION,
@@ -267,6 +268,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="search_purview_catalog",
+            effects=Effects.READ,
             description=(
                 "Search the Microsoft Purview Data Map (data catalog) for scanned "
                 "assets - tables, files, columns, reports, and more - across every "
@@ -304,6 +306,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_asset",
+            effects=Effects.READ,
             description=(
                 "Get one data asset from the Purview Data Map by its GUID, "
                 "including its type, qualified name, description, and applied "
@@ -319,6 +322,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_asset_lineage",
+            effects=Effects.READ,
             description=(
                 "Trace the data lineage of an asset in the Purview Data Map - which "
                 "upstream sources feed it and which downstream assets it feeds. "
@@ -345,6 +349,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_glossaries",
+            effects=Effects.READ,
             description=(
                 "List the business glossaries in the Purview account, each with its "
                 "GUID and term count. Use the GUID with list_purview_glossary_terms "
@@ -356,6 +361,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_glossary_terms",
+            effects=Effects.READ,
             description=(
                 "List the business terms in a glossary (by glossary_guid from "
                 "list_purview_glossaries). Returns each term's name, GUID, status, "
@@ -375,6 +381,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_glossary_term",
+            effects=Effects.READ,
             description=(
                 "Get one business glossary term by its GUID, including its full "
                 "long description and status. Find term GUIDs with "
@@ -390,6 +397,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_collections",
+            effects=Effects.READ,
             description=(
                 "List the collections in the Purview account - the hierarchical "
                 "containers used to organize data sources and scope access. Returns "

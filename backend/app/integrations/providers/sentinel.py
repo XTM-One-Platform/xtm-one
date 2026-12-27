@@ -49,6 +49,7 @@ from app.integrations.http import (
 )
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -990,6 +991,7 @@ def build_tools(
         # ── 0. Incidents ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_incidents",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Sentinel security incidents. Filter by status "
                 "(New, Active, Closed) and severity (High, Medium, Low, Informational). "
@@ -1021,6 +1023,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sentinel_incident",
+            effects=Effects.READ,
             description=(
                 "Get full details of a Sentinel incident including severity, status, "
                 "classification, owner, MITRE tactics/techniques, alert products, "
@@ -1041,6 +1044,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sentinel_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Sentinel incident. Change status (New/Active/Closed), "
                 "severity, classification, owner, labels, or description. "
@@ -1099,6 +1103,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_sentinel_incident_comment",
+            effects=Effects.ADDS,
             description="Add an investigation comment to a Sentinel incident for audit trail and collaboration.",
             input_schema={
                 "type": "object",
@@ -1116,6 +1121,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinel_incident_alerts",
+            effects=Effects.READ,
             description="List all alerts associated with a Sentinel incident. Shows alert name, severity, product, tactics.",
             input_schema={
                 "type": "object",
@@ -1132,6 +1138,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinel_incident_entities",
+            effects=Effects.READ,
             description=(
                 "List all entities (IPs, accounts, hosts, URLs, file hashes, processes, "
                 "mail messages) related to a Sentinel incident. Essential for IOC extraction."
@@ -1152,6 +1159,7 @@ def build_tools(
         # ── 1. Threat Intelligence ────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_threat_indicators",
+            effects=Effects.READ,
             description="List threat intelligence indicators. Filter by type, source, and confidence.",
             input_schema={
                 "type": "object",
@@ -1171,6 +1179,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_sentinel_threat_indicator",
+            effects=Effects.ADDS,
             description="Create a new threat intelligence indicator with STIX pattern.",
             input_schema={
                 "type": "object",
@@ -1199,6 +1208,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_sentinel_threat_indicators",
+            effects=Effects.READ,
             description="Query threat indicators with advanced filters: pattern types, keywords, threat types, confidence.",
             input_schema={
                 "type": "object",
@@ -1217,6 +1227,7 @@ def build_tools(
         # ── 2. Watchlists ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_watchlists",
+            effects=Effects.READ,
             description="List all watchlists in the Sentinel workspace.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:sentinel",
@@ -1224,6 +1235,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sentinel_watchlist_items",
+            effects=Effects.READ,
             description="Get items from a Sentinel watchlist by alias.",
             input_schema={
                 "type": "object",
@@ -1239,6 +1251,7 @@ def build_tools(
         # ── 3. Hunting (KQL) ──────────────────────────────────────────────
         ToolDefinition(
             name="run_sentinel_kql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a KQL query against the Sentinel Log Analytics workspace. "
                 "Common tables: SecurityEvent, SecurityAlert, SecurityIncident, "
@@ -1263,6 +1276,7 @@ def build_tools(
         # ── 4. Analytics Rules ────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_analytics_rules",
+            effects=Effects.READ,
             description="List analytics (detection) rules with severity, MITRE tactics, and enabled status.",
             input_schema={
                 "type": "object",
@@ -1275,6 +1289,7 @@ def build_tools(
         # ── 5. Automation ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_automation_rules",
+            effects=Effects.READ,
             description="List automation rules with trigger, actions, and enabled status.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:sentinel",
@@ -1282,6 +1297,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_sentinel_playbook",
+            effects=Effects.ADDS,
             description="Trigger a playbook (Azure Logic App) on a Sentinel incident.",
             input_schema={
                 "type": "object",
@@ -1303,6 +1319,7 @@ def build_tools(
         # ── 6. Data Connectors ────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinel_data_connectors",
+            effects=Effects.READ,
             description="List configured data connectors in the Sentinel workspace.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:sentinel",

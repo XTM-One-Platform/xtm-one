@@ -9,11 +9,18 @@ fact is known, from an HTTP status or an exception's type.
 
 An f-string, a slice or ``str()`` answers a plain text without the kind: whoever
 rewords a failure says it with :func:`failure`, the first failure as the cause.
+A tool's answer that quotes a failure of its own call keeps the kind all the
+same: :func:`noting_failures` holds the failures of the call, :func:`quoted_kind`
+finds the one the answer quotes.
 """
 
 from __future__ import annotations
 
+import contextlib
 import socket
+from collections import deque
+from collections.abc import Iterator
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import Self
 
@@ -96,7 +103,32 @@ def kind_of(cause: object) -> FailureKind | None:
 
 def failure(text: str, cause: object) -> FailureText:
     """*text*, with the kind of *cause*: the failure it rewords, or a :class:`FailureKind` the caller knows."""
-    return FailureText(text, cause if isinstance(cause, FailureKind) else kind_of(cause))
+    failed = FailureText(text, cause if isinstance(cause, FailureKind) else kind_of(cause))
+    noted = _noted.get()
+    if noted is not None and failed.kind is not None and failed.strip():
+        noted.append(failed)
+    return failed
+
+
+#: The last failures of the call in progress (:func:`noting_failures`); ``None`` outside one.
+_noted: ContextVar[deque[FailureText] | None] = ContextVar("noted_failures", default=None)
+_NOTED_MAX = 50
+
+
+@contextlib.contextmanager
+def noting_failures() -> Iterator[deque[FailureText]]:
+    """The failures :func:`failure` types until the block ends, the tasks it starts included, the last 50 kept."""
+    noted: deque[FailureText] = deque(maxlen=_NOTED_MAX)
+    token = _noted.set(noted)
+    try:
+        yield noted
+    finally:
+        _noted.reset(token)
+
+
+def quoted_kind(answer: str, noted: deque[FailureText]) -> FailureKind | None:
+    """The kind of the last failure of *noted* whose own text *answer* holds, whatever was written around it."""
+    return next((failed.kind for failed in reversed(noted) if failed.removeprefix("Error: ") in answer), None)
 
 
 def is_interruption(cause: object) -> bool:

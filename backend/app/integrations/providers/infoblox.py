@@ -40,6 +40,7 @@ from app.integrations.http import (
 )
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -727,6 +728,7 @@ def build_tools(
         # -- 0. Connection --------------------------------------------------
         ToolDefinition(
             name="get_infoblox_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Infoblox CSP connection and list visible IP spaces. "
                 "Use first if other Infoblox tools fail."
@@ -738,6 +740,7 @@ def build_tools(
         # -- 1. IPAM --------------------------------------------------------
         ToolDefinition(
             name="list_infoblox_ip_spaces",
+            effects=Effects.READ,
             description=(
                 "List IPAM IP spaces (top-level address containers / network views) with their ids, comments, and tags."
             ),
@@ -751,6 +754,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_subnets",
+            effects=Effects.READ,
             description=(
                 "List IPAM subnets with their CIDR, name, space, and utilization. "
                 "Filter by exact network address or pass a raw Infoblox _filter "
@@ -776,6 +780,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_infoblox_subnet",
+            effects=Effects.READ,
             description=(
                 "Get full detail of an IPAM subnet by its id (accepts the bare "
                 "UUID or the full 'ipam/subnet/UUID' resource path): "
@@ -791,6 +796,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_addresses",
+            effects=Effects.READ,
             description=(
                 "List IPAM address records. Filter by exact address, by state "
                 "(used, free, allocated, assigned, reserved), or a raw _filter."
@@ -816,6 +822,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_ranges",
+            effects=Effects.READ,
             description="List IPAM DHCP ranges (start/end address pools). Optionally pass a raw _filter.",
             input_schema={
                 "type": "object",
@@ -830,6 +837,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_hosts",
+            effects=Effects.READ,
             description=(
                 "List IPAM hosts (named host objects) and their associated addresses. Filter by name or a raw _filter."
             ),
@@ -848,6 +856,7 @@ def build_tools(
         # -- 2. DNS ---------------------------------------------------------
         ToolDefinition(
             name="list_infoblox_dns_zones",
+            effects=Effects.READ,
             description="List authoritative DNS zones (fqdn, primary type, view). Optionally pass a raw _filter.",
             input_schema={
                 "type": "object",
@@ -862,6 +871,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_dns_records",
+            effects=Effects.READ,
             description=(
                 "List DNS resource records with their type and rdata. Filter by "
                 "name (relative name in zone), record_type (A, AAAA, CNAME, MX, "
@@ -888,6 +898,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_dns_views",
+            effects=Effects.READ,
             description="List DNS views (namespaces that scope which records a client resolves).",
             input_schema={
                 "type": "object",
@@ -900,6 +911,7 @@ def build_tools(
         # -- 3. BloxOne Threat Defense -------------------------------------
         ToolDefinition(
             name="lookup_infoblox_threat",
+            effects=Effects.READ,
             description=(
                 "Look up an IOC in Infoblox TIDE threat intelligence. "
                 "indicator_type: host (domain/FQDN), ip, or url. Returns known "
@@ -928,6 +940,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_security_policies",
+            effects=Effects.READ,
             description="List BloxOne Threat Defense security policies (DNS firewall rule sets) with precedence, default action, and rule count.",
             input_schema={
                 "type": "object",
@@ -939,6 +952,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_infoblox_custom_lists",
+            effects=Effects.READ,
             description=(
                 "List BloxOne Threat Defense custom/named lists (IOC allow/block "
                 "lists) with their id, type, item count, and threat level. Use the "
@@ -954,6 +968,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_infoblox_custom_list",
+            effects=Effects.CHANGES,
             description=(
                 "Create a custom/named list or add/remove IOCs from one for "
                 "DNS-layer blocking. action: 'create' (needs name; optional "

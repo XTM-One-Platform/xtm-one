@@ -15,11 +15,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.services.kb_sync import (
-    GRAPH_API,
-    _is_sharepoint_sharing_url,
-    _resolve_drive_sharing_url,
-)
+from app.integrations.providers.microsoft import GRAPH_API
+from app.services.kb_source_microsoft_drive import _is_sharepoint_sharing_url, _resolve_drive_sharing_url
 
 # ---------------------------------------------------------------------------
 # _is_sharepoint_sharing_url
@@ -160,7 +157,7 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
     """When folder_path is a sharing URL, sync_microsoft_drive must call
     _resolve_drive_sharing_url and use the returned (base, start_url) — it
     must NOT construct the invalid /root:/<url>:/children URL."""
-    from app.services import kb_sync
+    from app.services import kb_source_microsoft_drive, kb_sync
 
     sharing_url = "https://contoso.sharepoint.com/:f:/s/mysite/AABB?e=token"
     drive_id = "b!drive123"
@@ -171,22 +168,22 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
 
     # Patch _get_integration_token so no DB is needed
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_microsoft_drive,
         "_get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
 
     # Patch _resolve_drive_sharing_url to return deterministic values
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_microsoft_drive,
         "_resolve_drive_sharing_url",
         AsyncMock(return_value=(resolved_base, resolved_start)),
     )
 
     # Stub out post-sync DB helpers so we don't need a real session
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_microsoft_drive, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", AsyncMock())
 
     # Track every URL that httpx would call
     called_urls: list[str] = []
@@ -219,7 +216,7 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="Test KB")
 
-    doc_ids = await kb_sync.sync_microsoft_drive(
+    doc_ids = await kb_source_microsoft_drive.sync_microsoft_drive(
         db,
         kb,
         user_id=uuid.uuid4(),
@@ -227,7 +224,7 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
     )
 
     # The resolver must have been called
-    kb_sync._resolve_drive_sharing_url.assert_awaited_once()
+    kb_source_microsoft_drive._resolve_drive_sharing_url.assert_awaited_once()
 
     # The only children URL hit must be the resolved one — never the sharing URL embedded in a path
     assert called_urls == [resolved_start], f"Expected only [{resolved_start!r}], got {called_urls!r}"
@@ -239,19 +236,19 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
 @pytest.mark.asyncio
 async def test_sync_microsoft_drive_plain_path_does_not_use_resolver(monkeypatch):
     """A plain folder path must NOT invoke _resolve_drive_sharing_url."""
-    from app.services import kb_sync
+    from app.services import kb_source_microsoft_drive, kb_sync
 
     resolver_mock = AsyncMock(return_value=("base", "url"))
-    monkeypatch.setattr(kb_sync, "_resolve_drive_sharing_url", resolver_mock)
+    monkeypatch.setattr(kb_source_microsoft_drive, "_resolve_drive_sharing_url", resolver_mock)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_microsoft_drive,
         "_get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
 
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_microsoft_drive, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", AsyncMock())
 
     called_urls: list[str] = []
 
@@ -282,7 +279,7 @@ async def test_sync_microsoft_drive_plain_path_does_not_use_resolver(monkeypatch
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="Test KB")
 
-    await kb_sync.sync_microsoft_drive(
+    await kb_source_microsoft_drive.sync_microsoft_drive(
         db,
         kb,
         user_id=uuid.uuid4(),
@@ -319,7 +316,8 @@ async def test_resolve_sharepoint_site_id_rejects_sharing_url(sharing_site_id):
     Graph API calls. This fast-fails the sync and lets the scheduler disable
     the source instead of retrying a doomed config daily.
     """
-    from app.services.kb_sync import KBSyncConfigError, _resolve_sharepoint_site_id
+    from app.services.kb_source_microsoft_drive import _resolve_sharepoint_site_id
+    from app.services.kb_sync import KBSyncConfigError
 
     client = AsyncMock()
 
@@ -341,7 +339,8 @@ async def test_resolve_sharepoint_site_id_rejects_sharing_url(sharing_site_id):
 async def test_resolve_sharepoint_site_id_accepts_canonical_url():
     """A canonical SharePoint site URL must pass the sharing-link guard and
     proceed to Graph API resolution normally (no KBSyncConfigError)."""
-    from app.services.kb_sync import GRAPH_API, _resolve_sharepoint_site_id
+    from app.integrations.providers.microsoft import GRAPH_API
+    from app.services.kb_source_microsoft_drive import _resolve_sharepoint_site_id
 
     canonical_url = "https://contoso.sharepoint.com/sites/my-site"
 

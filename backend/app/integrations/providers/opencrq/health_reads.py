@@ -35,6 +35,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import TENANT_PROP, _resolve_tenant, _trpc
 
@@ -330,12 +331,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_opencrq_data_health",
+            effects=Effects.READ,
             description="Read-only: OpenCRQ scenario readiness, scenarios never scored, CRQ simulations per 30 days, last success.",
             input_schema={"type": "object", "properties": {**TENANT_PROP}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencrq_platform_health",
+            effects=Effects.READ,
             description="Read-only: OpenCRQ failed jobs per day over 7 days, jobs stuck, connector states, OpenCTI/OpenAEV links.",
             input_schema={"type": "object", "properties": {**TENANT_PROP}, "required": []},
             source=_SOURCE,

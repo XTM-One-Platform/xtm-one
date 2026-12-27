@@ -15,6 +15,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     ASSET_GROUP_SORT_KEYS,
@@ -686,6 +687,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_asset",
+            effects=Effects.CHANGES,
             description=(
                 "Update or delete an OpenAEV asset (endpoint). Actions: 'update' "
                 "(asset_id + any of the fields; the others are kept; clear lists the "
@@ -744,6 +746,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_asset_group",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV asset groups. Actions: 'list' (search), 'get' "
                 "(asset_group_id), 'create' (name, optional description/tags/"
@@ -783,6 +786,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_security_platform",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV security platforms (the detection/prevention products "
                 "expectations are scored against). Actions: 'list' (search), 'get' "

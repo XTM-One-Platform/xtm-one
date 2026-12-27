@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -355,6 +356,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="get_vt_file_report",
+            effects=Effects.READ,
             description=(
                 "Enrich a file hash (MD5, SHA-1, or SHA-256) with VirusTotal: "
                 "detections across 70+ antivirus engines, suggested threat "
@@ -378,6 +380,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_url_report",
+            effects=Effects.READ,
             description=(
                 "Enrich a URL with VirusTotal: detections across 70+ URL "
                 "scanners/blocklists, content categories, page title, final "
@@ -400,6 +403,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_domain_report",
+            effects=Effects.READ,
             description=(
                 "Enrich a domain with VirusTotal: detections across engines, "
                 "content categories, registrar + registration date, WHOIS "
@@ -420,6 +424,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_ip_report",
+            effects=Effects.READ,
             description=(
                 "Enrich an IP address with VirusTotal: detections across "
                 "engines, AS number and owner, country, network range, "
@@ -440,6 +445,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_file_behaviour",
+            effects=Effects.READ,
             description=(
                 "Get the merged dynamic-analysis (sandbox) behaviour summary "
                 "for a file hash: sandbox verdicts, behaviour tags, processes "
@@ -462,6 +468,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_related_objects",
+            effects=Effects.READ,
             description=(
                 "Pivot from a VirusTotal object to its related objects via a "
                 "named relationship (infrastructure mapping, campaign "

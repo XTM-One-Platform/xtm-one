@@ -56,6 +56,7 @@ from app.integrations.http import (
 )
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -886,6 +887,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_sumologic_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Sumo Logic connection (cheap authenticated probe). "
                 "Use first if other Sumo Logic tools fail."
@@ -897,6 +899,7 @@ def build_tools(
         # ── 1. Search Job API (log hunting) ────────────────────────────────
         ToolDefinition(
             name="run_sumologic_search",
+            effects=Effects.ADDS,
             description=(
                 "Run a Sumo Logic log search for threat hunting and wait for the "
                 "results (asynchronous Search Job API: create -> poll -> fetch). "
@@ -931,6 +934,7 @@ def build_tools(
         # ── 2. Cloud SIEM insights ─────────────────────────────────────────
         ToolDefinition(
             name="list_sumologic_insights",
+            effects=Effects.READ,
             description=(
                 "List Cloud SIEM (CSE) insights - the triage queue of correlated "
                 "threats. Filter by status (comma-separated: new, inprogress, "
@@ -955,6 +959,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sumologic_insight",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a Cloud SIEM insight by id (severity, status, "
                 "resolution, entity, timeline, and contributing signals)."
@@ -969,6 +974,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sumologic_insight_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set a Cloud SIEM insight's status: new, inprogress, or closed. "
                 "Closing records a resolution (Resolved, 'False Positive', "
@@ -994,6 +1000,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_sumologic_insight_comment",
+            effects=Effects.ADDS,
             description="Add an investigation comment to a Cloud SIEM insight (audit trail).",
             input_schema={
                 "type": "object",
@@ -1009,6 +1016,7 @@ def build_tools(
         # ── 3. Cloud SIEM signals + entities ───────────────────────────────
         ToolDefinition(
             name="list_sumologic_signals",
+            effects=Effects.READ,
             description=(
                 "List Cloud SIEM signals (the detections that compose insights). "
                 "Filter with the Cloud SIEM query DSL (e.g. 'contentType:\"RULE\"')."
@@ -1027,6 +1035,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sumologic_signal",
+            effects=Effects.READ,
             description="Get full detail of a Cloud SIEM signal by id.",
             input_schema={
                 "type": "object",
@@ -1038,6 +1047,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sumologic_entities",
+            effects=Effects.READ,
             description=(
                 "List Cloud SIEM entities (hosts, users, IPs) and their activity "
                 "scores. Filter with the Cloud SIEM query DSL (e.g. "
@@ -1057,6 +1067,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sumologic_entity",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a Cloud SIEM entity by id (activity score, first/last seen, OS, inventory tags)."
             ),
@@ -1071,6 +1082,7 @@ def build_tools(
         # ── 4. Cloud SIEM threat intelligence ──────────────────────────────
         ToolDefinition(
             name="list_sumologic_threat_intel_sources",
+            effects=Effects.READ,
             description=(
                 "List Cloud SIEM threat-intel sources and their ids (needed to "
                 "create indicators with manage_sumologic_threat_indicators)."
@@ -1088,6 +1100,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_sumologic_threat_indicators",
+            effects=Effects.CHANGES,
             description=(
                 "List or create Cloud SIEM threat-intel indicators (IOCs). "
                 "action='list' searches indicators (filter by exact value or a raw "
@@ -1124,6 +1137,7 @@ def build_tools(
         # ── 5. Monitoring + data collection ────────────────────────────────
         ToolDefinition(
             name="list_sumologic_monitors",
+            effects=Effects.READ,
             description=(
                 "List Sumo Logic monitors (alerting rules) and folders. Filter by "
                 "monitor_status (Normal, Critical, Warning, MissingData, Disabled, "
@@ -1154,6 +1168,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sumologic_collectors",
+            effects=Effects.READ,
             description=(
                 "List Sumo Logic collectors (data inputs) with their state and "
                 "last-seen time. Filter by collector_filter: installed, hosted, "
