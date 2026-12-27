@@ -34,9 +34,22 @@ CHOICES: Mapping[str, str] = {
     "priority": "priority",
     "reported": "reported",
     "changed_by": "changed_by",
+    "primary_asset": "primary_asset",
 }
-#: The filters that name a person, a team or a subject: the choices come from the entries.
-LISTED: Mapping[str, str] = {"accepted_by": "accepted_by", "owner": "owner", "subject": "subject_kinds"}
+#: The filters that name a person, a team, a product or a subject: the choices come from the entries.
+LISTED: Mapping[str, str] = {
+    "accepted_by": "accepted_by",
+    "owner": "owner",
+    "subject": "subject_kinds",
+    "product": "products",
+}
+#: The yes or no filters: the field each reads.
+FLAGS: Mapping[str, str] = {"known_exploited": "known_exploited", "soon": "ending_soon", "held": "signals_held"}
+#: The filters on a date, each with its choices in order: within so many days.
+ENDS: tuple[str, ...] = ("14", "30", "90", "later", "none")
+ACCEPTED: tuple[str, ...] = ("7", "30", "90", "older", "unknown")
+#: What the list can be grouped by; the month is the one it ends in.
+GROUPS: tuple[str, ...] = ("accepted_by", "origin", "product", "month")
 SORTS: tuple[str, ...] = (
     "expires_at", "accepted_at", "title", "status", "signals_held", "cvss", "epss", "updated_at", "priority",
 )  # fmt: skip
@@ -61,6 +74,13 @@ def subject_kinds(items: Sequence[ledger.Item]) -> list[str]:
     if not kinds:
         kinds = {kind for item in items for kind, _ in item.subjects}
     return sorted(kinds or {"flaw"})
+
+
+def products_of(items: Sequence[ledger.Item], case: Any) -> list[str]:
+    """The product of the *case*, else the products and findings a person named (pure)."""
+    if label := getattr(case, "product_label", None):
+        return [str(label)]
+    return sorted({ref for item in items for kind, ref in item.subjects if kind == ledger.NAMED})
 
 
 def _changed_by(line: Mapping[str, Any], agents: Collection[uuid.UUID]) -> str:
@@ -139,8 +159,12 @@ def row_of(
     held: int,
     now: datetime,
     agents: Collection[uuid.UUID] = (),
+    primary_asset: str = "unknown",
 ) -> dict[str, Any]:
-    """One entry, with every name it covers; *case* is the row of its case and *open_items* its open and total items."""
+    """One entry, with every name it covers; *case* is the row of its case and *open_items* its open and total items.
+
+    *primary_asset*: whether an item of its case reaches a primary asset, ``yes``, ``no`` or ``unknown``.
+    """
     items = [ledger.item_of(raw) for raw in row.covers or []]
     facts = row.facts or {}
     cves = sorted({cve for item in items for cve in item.cves})
@@ -156,6 +180,8 @@ def row_of(
         "cves": cves,
         "subjects": sorted({ref for item in items for kind, ref in item.subjects if ref} - set(cves)),
         "subject_kinds": subject_kinds(items),
+        "products": products_of(items, case),
+        "primary_asset": primary_asset,
         "covers": covers,
         "covers_kind": covers["kind"],
         "priority": getattr(case, "severity", None),
@@ -199,8 +225,12 @@ async def read_rows(
     now: datetime,
     sees: Any,
     only: uuid.UUID | None = None,
+    view: Any = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """The entries as rows, and how many are of a case the reader does not see (*sees* takes its member rows)."""
+    """The entries as rows, and how many are of a case the reader does not see (*sees* takes its member rows).
+
+    *view*, the reader's own read of the sources, says what is still open there and what reaches a primary asset.
+    """
     from app.models.ctem_case import CtemCase, CtemCaseIssue
 
     entries = [e for e in await ledger.rows_of(db, organization_id, vertical) if only is None or e.id == only]
@@ -216,10 +246,51 @@ async def read_rows(
     for entry in shown:
         case = cases.get(entry.case_id) if entry.case_id else None
         rows = members.get(entry.case_id, []) if entry.case_id else []
-        open_items = (sum(1 for r in rows if r.open), len(rows)) if rows else None
+        open_items = (sum(1 for r in rows if is_open(r, view)), len(rows)) if rows else None
         held = counts[str(entry.id)] + (counts[str(entry.case_id)] if entry.case_id else 0)
-        out.append(row_of(entry, names=names, case=case, open_items=open_items, held=held, now=now, agents=agents))
+        out.append(
+            row_of(
+                entry,
+                names=names,
+                case=case,
+                open_items=open_items,
+                held=held,
+                now=now,
+                agents=agents,
+                primary_asset=_primary_asset(rows, view),
+            )
+        )
     return out, len(entries) - len(shown)
+
+
+def is_open(member: Any, view: Any) -> bool:
+    """Whether the source still lists the issue *member* open: as *view* read it, else as the case last did (pure)."""
+    key = f"{member.source}:{member.external_id}"
+    return key in view.open_ids if view is not None and key in view.issues else bool(member.open)
+
+
+def _primary_asset(members: Sequence[Any], view: Any) -> str:
+    read = [] if view is None else [view.issues.get(f"{m.source}:{m.external_id}") for m in members]
+    if not any(read):
+        return "unknown"
+    return "yes" if any(issue.primary_assets for issue in read if issue) else "no"
+
+
+async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -> list[tuple[int, int] | None]:
+    """For each row of ``covers``, how many of its source issues are still open and how many there are.
+
+    ``None`` for a row no source issue names: whether it is still reported is not known.
+    """
+    from app.models.ctem_case import CtemCaseIssue
+
+    query = select(CtemCaseIssue).where(CtemCaseIssue.case_id == entry.case_id)
+    members = list((await db.execute(query)).scalars()) if entry.case_id else []
+    states = {f"{m.source}:{m.external_id}": is_open(m, view) for m in members}
+    out: list[tuple[int, int] | None] = []
+    for raw in entry.covers or []:
+        known = [states[issue] for issue in raw.get("issues") or [] if issue in states]
+        out.append((sum(known), len(known)) if known else None)
+    return out
 
 
 def detail_of(entry: CtemAcceptedRisk, row: Mapping[str, Any], names: Mapping[uuid.UUID, str]) -> dict[str, Any]:
@@ -250,9 +321,11 @@ def _keys_of(row: Mapping[str, Any], name: str) -> set[str]:
     """The values of the filter *name* on *row*."""
     if name in CHOICES:
         return {str(row[CHOICES[name]] or "unknown")}
+    if name in FLAGS:
+        return {"yes" if row[FLAGS[name]] else "no"}
     value = row[LISTED[name]]
     if isinstance(value, list):
-        return {str(v) for v in value}
+        return {str(v) for v in value} or {"unknown"}
     return {str((value or {}).get("id") or (value or {}).get("name") or "unknown")}
 
 
@@ -261,10 +334,16 @@ def matches(row: Mapping[str, Any], wanted: Mapping[str, Any], *, now: datetime)
     for name in (*CHOICES, *LISTED):
         if (values := wanted.get(name)) and not set(values) & _keys_of(row, name):
             return False
-    for name, field in (("known_exploited", "known_exploited"), ("soon", "ending_soon"), ("held", "signals_held")):
-        if wanted.get(name) is not None and bool(row[field]) is not wanted[name]:
+    for name in FLAGS:
+        said_yes = wanted.get(name)
+        asked = {"yes" if said_yes else "no"} if isinstance(said_yes, bool) else set(said_yes or ())
+        if asked and not asked & _keys_of(row, name):
             return False
+    if (scope := wanted.get("scope")) and not _in_scope(row, scope):
+        return False
     if (ends := wanted.get("ends")) and not any(_ends(row, choice, now) for choice in ends):
+        return False
+    if (since := wanted.get("accepted")) and not any(_accepted(row, choice, now) for choice in since):
         return False
     if (before := wanted.get("expires_before")) and not (row["expires_at"] and _day(row) < before):
         return False
@@ -291,6 +370,34 @@ def _ends(row: Mapping[str, Any], choice: str, now: datetime) -> bool:
     return days > 90 if choice == "later" else choice.isdigit() and 0 <= days <= int(choice)
 
 
+def _accepted(row: Mapping[str, Any], choice: str, now: datetime) -> bool:
+    if row["accepted_at"] is None:
+        return choice == "unknown"
+    days = (now - datetime.fromisoformat(row["accepted_at"])).days
+    return days > 90 if choice == "older" else choice.isdigit() and days <= int(choice)
+
+
+def _in_scope(row: Mapping[str, Any], scope: str) -> bool:
+    if scope == "ending_soon":
+        return bool(row["ending_soon"])
+    return scope == "all" or (row["status"] == "active") is (scope == "active")
+
+
+def group_of(row: Mapping[str, Any], group: str) -> str:
+    """The group *row* falls in, ``""`` when it has none (pure)."""
+    if group == "month":
+        return (row["expires_at"] or "")[:7]
+    if group == "origin":
+        return str(row["origin"])
+    if group == "product":
+        return str(next(iter(row["products"]), ""))
+    return str((row["accepted_by"] or {}).get("id") or "")
+
+
+def _group_name(row: Mapping[str, Any], group: str) -> str:
+    return str((row["accepted_by"] or {}).get("name") or "") if group == "accepted_by" else group_of(row, group)
+
+
 def _searched(row: Mapping[str, Any]) -> list[str]:
     parties = [(row[name] or {}).get("name") or "" for name in ("accepted_by", "owner")]
     case = (row["case"] or {}).get("title") or ""
@@ -311,16 +418,26 @@ def page(
     offset: int,
     limit: int,
     now: datetime,
+    group: str | None = None,
 ) -> dict[str, Any]:
-    """The page, its total, the counts of the scopes and the choices of each filter, read under the other filters."""
+    """The page, its total, the counts of the scopes and the choices of each filter, read under the other filters.
+
+    With *group* the rows of one group follow each other, those of none last, and ``group_counts`` counts each.
+    """
     kept = [row for row in rows if matches(row, wanted, now=now)]
     # What has no value comes last in both orders; the title then the id keep pages apart.
     known = sorted((r for r in kept if r[sort] is not None), key=lambda r: (r["title"].casefold(), r["id"]))
     known.sort(key=lambda r: _sort_key(r, sort), reverse=order == "desc")
     ordered = [*known, *(r for r in kept if r[sort] is None)]
-    unscoped = [r for r in rows if matches(r, {**wanted, "status": None, "soon": None}, now=now)]
+    if group:
+        ordered.sort(key=lambda r: (not group_of(r, group), _group_name(r, group).casefold(), group_of(r, group)))
+    around_scope = {"scope": None} if wanted.get("scope") else {"status": None, "soon": None}
+    unscoped = [r for r in rows if matches(r, {**wanted, **around_scope}, now=now)]
     facets: dict[str, list[dict[str, Any]]] = {}
-    for name in (*CHOICES, *LISTED):
+    for name, choices, holds in (("ends", ENDS, _ends), ("accepted", ACCEPTED, _accepted)):
+        around = [r for r in rows if matches(r, {**wanted, name: None}, now=now)]
+        facets[name] = [{"value": c, "label": c, "count": sum(holds(r, c, now) for r in around)} for c in choices]
+    for name in (*CHOICES, *LISTED, *FLAGS):
         around = [r for r in rows if matches(r, {**wanted, name: None}, now=now)]
         counts = Counter(key for r in around for key in _keys_of(r, name))
         labels = {} if name not in ("accepted_by", "owner") else _labels(around, name)
@@ -336,6 +453,7 @@ def page(
             "all": len(unscoped),
         },
         "facets": facets,
+        **({"group_counts": dict(Counter(group_of(r, group) for r in kept))} if group else {}),
     }
 
 
