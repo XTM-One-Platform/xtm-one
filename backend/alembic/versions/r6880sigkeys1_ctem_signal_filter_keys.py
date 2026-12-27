@@ -22,7 +22,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
 * Reversible - the downgrade drops the indexes, the trigger, its function and the columns: all derived.
 
 Revision ID: r6880sigkeys1
-Revises: m6723missing1
+Revises: f6859issues1
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from app.services import ctem_signal_filter_keys as keys
 revision: str = "r6880sigkeys1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "m6723missing1"
+down_revision: str | None = "f6859issues1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
