@@ -150,9 +150,6 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/webhooks.py:_admin_app_integrations": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_handle_assignment_webhook_batch": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_handle_webhook_batch": _PENDING_EXTRA_CONFIG,
-    # Rewrites the stored document with the Notion handshake token added (#2185): a
-    # revealed copy must never be stored.
-    "integrations/webhook_adapters/notion.py:_store_verification_token": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:provider_webhook_unverified_reason": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:receive_assignment_webhook": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:receive_integration_webhook": _PENDING_EXTRA_CONFIG,

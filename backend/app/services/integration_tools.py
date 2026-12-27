@@ -25,7 +25,7 @@ import json as _json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
@@ -261,7 +261,6 @@ from app.services.openapi_import.service import (
 )
 from app.services.vault import (
     REFERENCE_COLUMNS,
-    SecretUnavailableError,
     invalidate_entity_secrets,
     reveal_field,
     reveal_json_field,

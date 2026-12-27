@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import channel_notices
 from app.channels.profile import channel_profile
+from app.services import channel_notices
 from app.services.channel_notices import (
     BUDGET_REASONS,
     DEFAULT_LANGUAGE,

@@ -146,9 +146,9 @@ from app.integrations.base_url_policy import base_url_keys, probe_transport
 from app.integrations.connection_adapter import connection_adapter
 from app.integrations.connectivity import has_connectivity_probe
 from app.integrations.granted_scopes import (
-    catalog_oauth_scopes,
     missing_scopes,
     missing_tool_scopes,
+    requested_scopes,
     split_scopes,
 )
 from app.integrations.http import PLATFORM_USER_AGENT
@@ -3241,7 +3241,7 @@ async def start_oauth(
     catalog_scopes: str | None = None
     if not integration_owns_oauth_scopes(integration.provider):
         catalog = PROVIDER_CATALOG.get(integration.provider, {})
-        catalog_scopes = catalog_oauth_scopes(catalog, integration.extra_config_enc)
+        catalog_scopes = requested_scopes(catalog, integration.extra_config_enc) or ""
 
     # An OpenAPI integration signs in the way its spec's option says: a
     # redirect returning a code or the token itself (implicit), or a code the
@@ -4953,7 +4953,7 @@ def _to_response(
     managed_by_platform = r.provider in platform_governed
     requires_approval = r.provider not in platform_exempt if managed_by_platform else bool(r.requires_approval)
 
-    required_scopes: str | None = catalog_oauth_scopes(catalog, r.extra_config_enc) or None
+    required_scopes = requested_scopes(catalog, r.extra_config_enc)
 
     # Someone acting with their own account sees its state, never the
     # holder's: its status and token, and no scopes (theirs are not recorded).
