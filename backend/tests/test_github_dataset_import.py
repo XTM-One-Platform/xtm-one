@@ -19,7 +19,7 @@ import pytest
 from fastapi import HTTPException
 
 import app.models  # noqa: F401 - register model metadata
-from app.api.v1 import datasets as datasets_api
+from app.api.v1 import datasets_github as datasets_api
 from app.api.v1.schemas.dataset import GitHubConversionPreviewRequest, GitHubImportRequest
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_trajectory import DatasetTrajectory

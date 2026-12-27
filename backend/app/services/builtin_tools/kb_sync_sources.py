@@ -25,7 +25,7 @@ the licence and package-origin locks hold.
   last sync (time, status, documents, error);
 * ``update_knowledge_base_source`` - the folders, exclusions and recursion of
   a drive source (``folder_paths`` / ``exclude`` / ``recursive`` of its
-  config, which the sync engine applies: ``kb_sync.drive_item_excluded``);
+  config, which the sync engine applies: ``KBSource.scoped_by_folder``);
 * ``resync_knowledge_base`` - start a sync of one source or of every enabled
   one; ``full`` purges the source's documents first (Force re-sync).
 """
@@ -37,7 +37,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import safe_uuid
-from app.services import kb_sync as _kb_sync
+from app.services.kb_source_registry import SOURCES
 from app.tools.base import ToolDefinition
 
 from . import agent_builder as _builder
@@ -54,8 +54,10 @@ RESYNC_TOOL = "resync_knowledge_base"
 KB_SYNC_SOURCE_TOOL_NAMES = frozenset({LIST_TOOL, UPDATE_TOOL, RESYNC_TOOL})
 
 #: The source types whose scope ``update_knowledge_base_source`` sets, as the
-#: sync engine declares them (``kb_sync.DRIVE_SCOPE_SOURCE_TYPES``).
-DRIVE_SCOPE_SOURCE_TYPES = _kb_sync.DRIVE_SCOPE_SOURCE_TYPES
+#: sync engine declares them (``KBSource.scoped_by_folder``).
+DRIVE_SCOPE_SOURCE_TYPES = frozenset(
+    source_type for source_type, source in SOURCES.items() if source.scoped_by_folder
+)
 
 _ANONYMOUS_REFUSAL = "Knowledge base sync sources are not available for anonymous users."
 
