@@ -25611,5 +25611,12 @@
   "NodeZero tripwire test": "Test de tripwire NodeZero",
   "Triggered by a tripwire event that does not say whether it is a test": "Déclenché par un événement de tripwire qui ne dit pas s'il s'agit d'un test",
   "Triggered when a tripwire NodeZero placed is tripped, tests left out": "Déclenché quand un tripwire posé par NodeZero est touché, hors tests",
-  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "Déclenché quand quelqu'un teste un tripwire NodeZero, jamais par une intrusion réelle"
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "Déclenché quand quelqu'un teste un tripwire NodeZero, jamais par une intrusion réelle",
+  "The AttackIQ read finds an assessment whose attack was not prevented on an asset": "La lecture AttackIQ trouve une évaluation dont l’attaque n’a pas été empêchée sur un actif",
+  "The AttackIQ read finds an attack that was prevented before and no longer is": "La lecture AttackIQ trouve une attaque qui était empêchée et ne l’est plus",
+  "The NodeZero read finds a credential a pentest captured and used": "La lecture NodeZero trouve un identifiant qu’un pentest a capturé et utilisé",
+  "The NodeZero read finds a weakness with proof of exploitation on an asset": "La lecture NodeZero trouve une faiblesse avec preuve d’exploitation sur un actif",
+  "The NodeZero read finds a weakness without proof of exploitation on an asset": "La lecture NodeZero trouve une faiblesse sans preuve d’exploitation sur un actif",
+  "The Picus read finds a simulated attack that reached its objective on an asset": "La lecture Picus trouve une attaque simulée qui a atteint son objectif sur un actif",
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "La lecture Picus trouve une attaque qui était arrêtée et ne l’est plus, ou un score de prévention qui a baissé"
 }
