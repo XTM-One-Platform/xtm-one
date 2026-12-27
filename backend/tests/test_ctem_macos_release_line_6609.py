@@ -150,9 +150,11 @@ def test_only_macos_itself_is_macos(product: str, named: bool) -> None:
     assert fv.names_macos(product) is named
 
 
-def test_the_releases_before_eleven_are_on_two_numbers() -> None:
-    assert fv.macos_status("10.15.6", ["10.15.7"]) == "below_fix"
-    assert fv.macos_status("10.14.6", ["10.15.7"]) == ""
+def test_an_older_minor_is_below_unless_the_fixes_show_two_lines() -> None:
+    assert pa.below_fix(["10.15.6"], ["10.15.7"], ref="macOS")
+    # #6750: nothing here shows 10.14 and 10.15 apart, so 10.14.6 is older than the fix.
+    assert pa.below_fix(["10.14.6"], ["10.15.7"], ref="macOS")
+    assert not pa.below_fix(["10.13.6"], ["10.14.7", "10.15.7"], ref="macOS")
 
 
 # 5. An endpoint finding ------------------------------------------------------------------------
@@ -205,6 +207,10 @@ def test_a_verified_mac_below_the_score_bar_opens_no_case() -> None:
     assert gate.VERSION_RULE >= 6609
 
 
+def _macos_fixes(facts: gate.SignalFacts, software: list[str]) -> list[str]:
+    return list(gate.flaw_versions(facts, software).of("macOS")[0])
+
+
 # The product of a fix --------------------------------------------------------------------------
 
 
@@ -223,28 +229,28 @@ def test_an_ios_fix_alone_gives_macos_no_fix() -> None:
         facts = _several(("iOS", "26.7.3"))
         assert _decide(facts, _mac("mac-1", version)).record["reason_code"] == "version_not_verified"
     only_macos_named = _facts(cve_fixes=("26.7.3",), cve_product_fixes=(("iOS", "26.7.3"),))
-    assert gate.macos_fixes(only_macos_named, ["macOS"]) == []
+    assert _macos_fixes(only_macos_named, ["macOS"]) == []
 
 
 def test_a_fix_of_no_product_counts_only_when_macos_is_the_only_product() -> None:
     facts = _facts(cve_fixes=("26.7.2",))
-    assert gate.macos_fixes(facts, ["macOS", CPE]) == ["26.7.2"]
-    assert gate.macos_fixes(facts, ["macOS", "Safari"]) == []
+    assert _macos_fixes(facts, ["macOS", CPE]) == ["26.7.2"]
+    assert _macos_fixes(facts, ["macOS", "Safari"]) == []
 
 
 def test_the_evidence_fixes_keep_their_product() -> None:
     by_product = _facts(evidence={"fixed_versions": {"iOS": "26.7.3", "macOS": ["26.7.2", "15.8.4"]}})
-    assert gate.macos_fixes(by_product, ["macOS", "iOS"]) == ["26.7.2", "15.8.4"]
+    assert _macos_fixes(by_product, ["macOS", "iOS"]) == ["26.7.2", "15.8.4"]
     listed = _facts(evidence={"fixed_versions": FIXES})
-    assert gate.macos_fixes(listed, ["macOS"]) == FIXES and gate.macos_fixes(listed, ["macOS", "iOS"]) == []
+    assert _macos_fixes(listed, ["macOS"]) == FIXES and _macos_fixes(listed, ["macOS", "iOS"]) == []
     by_branch = _facts(evidence={"fixed_versions": {"26": "26.7.2"}})
-    assert gate.macos_fixes(by_branch, ["macOS"]) == ["26.7.2"]
+    assert _macos_fixes(by_branch, ["macOS"]) == ["26.7.2"]
 
 
 def test_the_macos_ranges_of_the_evidence_are_the_last_resort() -> None:
     ranges = ["iOS 0 (<26.7.3)", "macOS 26.0 (<26.7.2)", "macOS 0 (<27.2)", "macOS 27.0"]
     facts = _facts(["macOS", "iOS"], evidence={"software_versions": ranges})
-    assert gate.macos_fixes(facts, ["macOS", "iOS"]) == ["26.7.2", "27.2"]
+    assert _macos_fixes(facts, ["macOS", "iOS"]) == ["26.7.2", "27.2"]
     decision = _decide(facts, _mac("mac-1", "26.7.2"))
     assert decision.record["reason_code"] == "version_not_affected"
     assert decision.record["reconcile"]["fixed_versions"] == ["26.7.2", "27.2"]

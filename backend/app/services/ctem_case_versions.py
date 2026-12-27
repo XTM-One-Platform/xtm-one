@@ -47,6 +47,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_program_names import joined, program_key, program_words
 
 if TYPE_CHECKING:
@@ -346,6 +347,7 @@ _OS_TAIL = re.compile(
 )
 
 
+@lru_cache(maxsize=16384)
 def os_family_of(product_label: str | None) -> str | None:
     """The ``os_family`` an operating system case's product stands for, else ``None`` (#1430).
 
@@ -371,6 +373,7 @@ def os_family_of(product_label: str | None) -> str | None:
     return "macOS" if fixed_versions.names_macos(key) else None
 
 
+@lru_cache(maxsize=16384)
 def windows_release(name: str | None) -> tuple[bool, str] | None:
     """``(whether it is a server, its release number)`` of a product that is Windows itself, else ``None`` (pure, #6721).
 
@@ -407,18 +410,14 @@ def windows_reading(reading: str | None) -> tuple[bool, str | None]:
     build: ``(True, None)``.
     """
     text = str(reading or "")
-    build = fixed_versions.windows_build(text)
+    build = verdicts.build_of(text)
     name = text.replace(build, " ") if build else re.sub(rf"\s+{UNKNOWN}\s*$", "", text, flags=re.IGNORECASE)
     return windows_release(name) is not None, build
 
 
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
     """The first *width* numeric parts of a dotted *version* (``10.0.26200.9911`` -> ``(10, 0, 26200)``), else ``None``."""
-    if width == 3 and (line := fixed_versions.windows_build_line(str(version or ""))) is not None:
-        return line
-    if width == 1 and (read := fixed_versions.macos_version(str(version or ""))) is not None:
-        version = read[0]  # #6609: ``Tahoe 26.5`` is on line 26
-    parts = str(version or "").strip().split(".")
+    parts = verdicts.read_version(str(version or ""))[0].split(".")
     if len(parts) < width or not all(p.isdigit() for p in parts[:width]):
         return None
     return tuple(int(p) for p in parts[:width])
@@ -491,6 +490,20 @@ def _platform(value: Any) -> str | None:
     return text or None
 
 
+class CaseFlaw(NamedTuple):
+    """What the sources state on the flaws of a case, beside its fixes (#6750)."""
+
+    #: The affected ranges, ``(Software name, version)``, ``()`` unless every flaw of the case states some.
+    ranges: tuple[tuple[str, str], ...] = ()
+    #: Whether the fix is the version an upgrade asks for: any later one meets it.
+    upgrade: bool = False
+
+
+NO_FLAW = CaseFlaw()
+#: The versions one resolver keeps its answer for: the devices of a fleet run far fewer.
+_COMPARED_KEPT = 4096
+
+
 class FixResolver:
     """The fixed version that applies to an asset of one platform (pure, #1572).
 
@@ -511,11 +524,20 @@ class FixResolver:
         lines: Iterable[str] = (),
         ranges: Iterable[Mapping[str, Any]] = (),
         product: str | None = None,
+        flaw: CaseFlaw = NO_FLAW,
     ) -> None:
-        # #6609: the case's product is macOS itself: a version is compared with the fix of its own major number
-        # only, the rule the gate decides on, even when the case holds one fix.
+        from app.services.ctem_primary_assets import FlawVersions, is_operating_system
+
+        self._compared: dict[tuple[str, tuple[str, ...]], verdicts.CaseVerdict] = {}
+        self.upgrade = flaw.upgrade
+        # #6750: the affected ranges stated for the product, read as the gate reads them.
+        _fixes, self.stated, self.partial = (
+            FlawVersions(ranges=flaw.ranges).of(product) if flaw.ranges and product else ((), {}, False)
+        )
+
+        # #6609, #6721: the product is an operating system: its releases are side by side, and the rule is the gate's.
         self.macos = fixed_versions.names_macos(product)
-        # #6721: a Windows build is the fix of its own build line only, even when the case holds one fix.
+        self.system = self.macos or is_operating_system(product)
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -606,35 +628,32 @@ class FixResolver:
 
     def line_fix(self, version: str) -> str | None:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
-        if self.macos:
-            return fixed_versions.macos_line_fix(version, self._macos_fixes()) if self.lines else None
-        return fixed_versions.fix_for_line(version, self.lines) if self.lines else None
+        return self._verdict(version, self.lines).fix if self.lines else None
 
-    def _macos_fixes(self) -> list[str]:
-        """The fixes a macOS case compares a version with (#6609): its lines, else its macOS fix, else the generic one."""
-        single = self.by_platform.get(_key("macOS")) if self.by_platform else self.generic
-        return self.lines or ([single] if single else [])
+    def _verdict(self, version: str, fixes: Iterable[str]) -> verdicts.CaseVerdict:
+        asked = (version, tuple(fixes))
+        held = self._compared.get(asked)
+        if held is None:
+            if len(self._compared) >= _COMPARED_KEPT:
+                self._compared.clear()
+            held = self._compared[asked] = self._compare(*asked)
+        return held
 
-    def _macos_status(self, version: str) -> tuple[str, str | None]:
-        fixes = self._macos_fixes()
-        status = fixed_versions.macos_status(version, fixes)
-        if status:
-            return ("below_fixed" if status == fixed_versions.MACOS_BELOW_FIX else "fixed"), None
-        no_line = (
-            fixed_versions.macos_version(version) is not None and fixed_versions.macos_line_fix(version, fixes) is None
+    def _compare(self, version: str, fixes: tuple[str, ...]) -> verdicts.CaseVerdict:
+        return verdicts.case_verdict(
+            version,
+            fixes,
+            ranges=self.stated,
+            partial=self.partial,
+            system=self.system,
+            own_os=self.macos,
+            at_least=self.upgrade,
         )
-        return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if no_line else None
 
     @staticmethod
     def build_fix(fixed: str | None) -> bool:
-        """Whether *fixed* is a Windows build: it applies to its own build line only (#6721)."""
-        return fixed_versions.windows_build_line(fixed) is not None
-
-    def _no_line(self, version: str, fixes: Iterable[str]) -> str | None:
-        """Why no fix of *fixes* applies to *version*: no fix of its line, ``None`` when the version is unreadable."""
-        if all(self.build_fix(f) for f in fixes):
-            return FIX_NOT_KNOWN_FOR_LINE if self.build_fix(version) else None
-        return None if fixed_versions.parse_version(version) is None else FIX_NOT_KNOWN_FOR_LINE
+        """Whether *fixed* holds a build number: it applies to its own release line only (#6721)."""
+        return verdicts.on_a_build(fixed)
 
     def status(self, version: str, platform: str | None) -> tuple[str, str | None]:
         """``(status, reason)`` of *version* on *platform*; reason only for a fix not known there."""
@@ -647,46 +666,43 @@ class FixResolver:
             target = self.target
             on_target = target is not None and (fixed_versions.compare_versions(version, target) or 0) >= 0
             return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
-        if self.macos:
-            return self._macos_status(version)
-        if self.lines:
-            line_fix = self.line_fix(version)
-            if line_fix is None:
-                return "not_comparable", self._no_line(version, self.lines)
-            cmp = fixed_versions.compare_versions(version, line_fix)
-            return ("below_fixed" if (cmp or 0) < 0 else "fixed"), None
-        if self.by_platform:
-            fixed = self.by_platform.get(_key(platform))
+        fixes = self.lines or [self.generic or ""]
+        if self.by_platform and not self.lines:
+            fixed = self.by_platform.get(_key("macOS" if self.macos else platform))
             if fixed is None:
-                return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
-        else:
-            fixed = self.generic
-        if self.build_fix(fixed) and fixed_versions.fix_for_line(version, [str(fixed)]) is None:
-            return "not_comparable", self._no_line(version, [str(fixed)])
-        cmp = fixed_versions.compare_versions(version, fixed or "")
-        if cmp is None:
-            return "not_comparable", None
-        if cmp < 0:
+                return "not_comparable", None if self.macos else FIX_NOT_KNOWN_FOR_PLATFORM
+            fixes = [fixed]
+        said = self._verdict(version, fixes)
+        if said.status == verdicts.UNKNOWN:
+            return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if said.no_line else None
+        if said.status == verdicts.BELOW:
             return "below_fixed", None
-        if self.unverified:
+        if self.unverified and not self.macos:
             return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
         return "fixed", None
 
 
-def status_on_own_line(product: str | None, version: str, fixes: Iterable[str]) -> tuple[str, str | None, str | None]:
+def status_on_own_line(
+    product: str | None, version: str, fixes: Iterable[str], flaw: CaseFlaw = NO_FLAW
+) -> tuple[str, str | None, str | None]:
     """``(status, reason, fix)`` of one *version* of *product* against the fix of its own release line (pure, #6694).
 
     The rule of the inventory reads (:class:`FixResolver`) for a version read elsewhere: a retest, a source's
     finding. *fix* is the one of the version's line, ``None`` when no fix names it: the status is then
     ``not_comparable``, never ``fixed``.
     """
-    known = fixed_versions.fixes_of_product(list(fixes))
-    resolver = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product)
+    resolver = _line_resolver(product, tuple(fixes), flaw)
     status, reason = resolver.status(version, None)
     if reason == FIX_NOT_KNOWN_FOR_LINE:
         return status, reason, None
-    own = fixed_versions.macos_line_fix if fixed_versions.names_macos(product) else fixed_versions.fix_for_line
-    return status, reason, own(version, known)
+    return status, reason, resolver._verdict(version, resolver.lines or [resolver.generic or ""]).fix
+
+
+@lru_cache(maxsize=1024)
+def _line_resolver(product: str | None, fixes: tuple[str, ...], flaw: CaseFlaw) -> FixResolver:
+    """The resolver of one product of a case: its devices share it, with the versions it already compared."""
+    known = fixed_versions.fixes_of_product(list(fixes))
+    return FixResolver(None, None, (), platform_neutral=True, lines=known, product=product, flaw=flaw)
 
 
 def os_rows(
@@ -707,7 +723,7 @@ def os_rows(
         asset_id = str(asset.get("asset_id") or "")
         if not asset_id or asset_id in skipped:
             continue
-        if named_line and fixed_versions.macos_release_line(asset.get("os_version")) not in {None, named_line}:
+        if named_line and verdicts.system_line(asset.get("os_version")) not in {None, named_line}:
             continue
         source = str(asset.get("source") or "").strip()
         build = str(asset.get("os_version") or "").strip()
@@ -850,6 +866,7 @@ def running_versions(
     fixed_lines: Iterable[str] = (),
     one_reading: Iterable[str] = (),
     fixed_ranges: Iterable[Mapping[str, Any]] = (),
+    flaw: CaseFlaw = NO_FLAW,
 ) -> dict[str, Any] | None:
     """The running versions of the case's product (pure); ``None`` when no asset runs it.
 
@@ -913,6 +930,7 @@ def running_versions(
         lines=fixed_lines,
         ranges=fixed_ranges,
         product=product_label,
+        flaw=flaw,
     )
     # Per asset, its status (:func:`asset_verdict`): the worst of its versions, or within one
     # reading the highest version's.
@@ -1511,6 +1529,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
     if not products:
         return None
     names, named, member_ids = await patch_case_members(db, case)
+    flaw = await flaw_of_case(db, case)
     plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     case_id = getattr(case, "id", None)
     # #6303: the products are read together, never one statement after the other per product.
@@ -1533,6 +1552,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
                 os_fixes=os_line_filter(products, label),
                 member_ids=member_ids,
                 reads=reads,
+                flaw=flaw,
             ),
         )
         for label, fixed in plan
@@ -1549,6 +1569,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
                 products=products,
                 plan=[label for label, _fixed in plan],
                 seen=[str(a) for _l, _f, read in answers for a in (read or {}).get("devices") or ()],
+                flaw=flaw,
             )
             answers += [(label, fixed, gate_products.as_answer(states)) for label, fixed, states in verified]
         except Exception:  # the inventory never breaks a case read
@@ -1983,6 +2004,7 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         scope_names=scope,
         members=members,
         fixed_ranges=tuple(ranges),
+        flaw=CaseFlaw(upgrade=True),
         # #4871: per asset only its newest reading counts, as a patch case's (#3895).
         newest_reading=product_case,
         case_view=True,
@@ -2047,6 +2069,7 @@ async def read_running_versions(
     os_fixes: tuple[str, ...] | None = None,
     member_ids: frozenset[str] | None = None,
     reads: plan_reads.PlanReads | None = None,
+    flaw: CaseFlaw = NO_FLAW,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
 
@@ -2102,6 +2125,7 @@ async def read_running_versions(
             fixed_lines=fixed_lines,
             fixed_versions_by_platform=fixed_versions_by_platform,
             fixed_ranges=fixed_ranges,
+            flaw=flaw,
             scope_names=scope_names,
             members=members,
             case_view=case_view,
@@ -2169,6 +2193,7 @@ async def read_running_versions(
         platform_neutral=platform_neutral,
         fixed_lines=fixed_lines,
         fixed_ranges=fixed_ranges,
+        flaw=flaw,
     )
     if answer is None and with_devices:
         answer = {"devices": {}}
@@ -2192,6 +2217,7 @@ async def read_running_versions(
                 platform_neutral=platform_neutral,
                 fixed_lines=fixed_lines,
                 fixed_ranges=fixed_ranges,
+                flaw=flaw,
             )
             with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
         with_shared_names(answer, shared, _assets_running(rows, product_label), with_devices=with_devices)
@@ -2225,6 +2251,7 @@ async def _read_newest_versions(
     component: str | None = None,
     member_ids: frozenset[str] | None = None,
     read_together: list[dict[str, Any]] | None = None,
+    flaw: CaseFlaw = NO_FLAW,
 ) -> Any:
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
 
@@ -2282,6 +2309,7 @@ async def _read_newest_versions(
         fixed_lines=fixed_lines,
         one_reading=one_reading_assets(newest, product_label),
         fixed_ranges=fixed_ranges,
+        flaw=flaw,
     )
     if answer is None and with_devices:
         answer = {"devices": {}}
@@ -2308,6 +2336,7 @@ async def _read_newest_versions(
             fixed_lines=fixed_lines,
             one_reading=one_reading_assets(newest, product_label),
             fixed_ranges=fixed_ranges,
+            flaw=flaw,
         )
         with_whole_product(answer, every, elsewhere_ids, with_devices=with_devices)
     if answer is not None:
@@ -2922,6 +2951,7 @@ def versions_on_assets(
     fixed_lines: Iterable[str] = (),
     one_reading: Iterable[str] = (),
     fixed_ranges: Iterable[Mapping[str, str]] = (),
+    flaw: CaseFlaw = NO_FLAW,
 ) -> dict[str, dict[str, Any]]:
     """Per asset name key, the versions of the case's product it runs (pure).
 
@@ -2950,6 +2980,7 @@ def versions_on_assets(
         lines=fixed_lines,
         ranges=fixed_ranges,
         product=product_label,
+        flaw=flaw,
     )
     single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}
@@ -3052,16 +3083,17 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     if not keys:
         return answer
     names = [_key(a["name"]) for a in answer["assets"]]
-    pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
-    by_id: dict[str, Any] = {"asset_ids": list(pinned)} if pinned else {}
     family = os_family_of(label)
     try:
+        shared = await names_of_several(db, case, answer["assets"])
+        pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
+        by_id: dict[str, Any] = {"asset_ids": list(pinned)} if pinned else {}
         async with db.begin_nested():
             found = await _read_asset_rows(
                 db, case.organization_id, keys, names, family, getattr(case, "id", None), **by_id
             )
             os_assets = await _read_os_assets(db, case.organization_id, family, names, **by_id) if family else []
-            found, os_assets = on_own_names(found, pinned), on_own_names(os_assets, pinned)
+            found, os_assets = on_own_names(found, pinned, shared), on_own_names(os_assets, pinned, shared)
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
@@ -3075,7 +3107,9 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
         fixed_ranges=tuple(ranges),
+        flaw=CaseFlaw(upgrade=True),
     )
+    fold_shared_names(by_asset, answer["assets"])
     answer["platform_unverified"] = any(s.get("status_reason") == FIX_NOT_KNOWN_FOR_PLATFORM for s in by_asset.values())
     answer["version_source"] = "inventory"
     for row in answer["assets"]:
@@ -3085,27 +3119,123 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         row["product_read"] = row["in_inventory"] = seen is not None
         if seen:
             row.update(seen)
+        if row.get("ambiguous"):
+            row["in_inventory"] = False  # #4417: no one asset is picked
     return answer
 
 
-def on_own_names(rows: list[dict[str, Any]], pinned: Mapping[str, str]) -> list[dict[str, Any]]:
+#: Between a name several assets carry and the id of one of them, while what each runs is read apart (#6705).
+_ONE_OF = "\x00"
+#: #6705: the ``status_reason`` of a name several assets carry whose assets read are fixed, the others not read.
+SHARED_NAME_IN_PART = "the inventory reads the product on some of the assets of this name only"
+
+
+async def names_of_several(db: AsyncSession, case: Any, rows: Iterable[dict[str, Any]]) -> frozenset[str]:
+    """The names of the affected-asset *rows* several inventory assets carry and the case settles on none (#6705).
+
+    One statement; the rest only when a name is shared. A name the case settles (:func:`_case_names`, the rule of the
+    totals and of the closes, then the device id of ``ctem_case_assets.resolve_named_rows``) gives its row that
+    ``asset_id``; any other marks its row ``ambiguous``. Raises when the inventory cannot be read.
+    """
+    from app.services import ctem_case_assets as case_assets
+
+    organization_id = getattr(case, "organization_id", None)
+    by_name = {_key(r["name"]): r for r in rows if not r.get("asset_id")}
+    if not by_name or organization_id is None:
+        return frozenset()
+    asset = OrganizationAsset
+    several = (
+        select(asset.name_key)
+        .where(asset.organization_id == organization_id, asset.name_key.in_([n[:300] for n in by_name]))
+        .group_by(asset.name_key)
+        .having(func.count() > 1)
+    )
+    async with db.begin_nested():
+        names = [n for n in (await db.execute(several)).scalars() if n in by_name]
+    if not names:
+        return frozenset()
+    members = await case_members(db, case)
+    asked = [*members.names, *(a for n in names for a in (n, *(by_name[n].get("aliases") or ())))]
+    async with db.begin_nested():
+        _ids, _found, settled = await _case_names(db, organization_id, asked, members)
+    for name in names:
+        if hit := settled.get(case_assets.asset_key(name)):
+            by_name[name]["asset_id"] = hit[0]
+    left = [by_name[n] for n in names if not by_name[n].get("asset_id")]
+    if left:
+        device_ids = await case_assets.case_device_ids(db, getattr(case, "id", None))
+        await case_assets.resolve_named_rows(db, organization_id, left, device_ids=device_ids)
+    for row in left:
+        if not row.get("asset_id"):
+            row["ambiguous"] = True
+    return frozenset(n for n in names if not by_name[n].get("asset_id"))
+
+
+def fold_shared_names(by_name: dict[str, dict[str, Any]], rows: Iterable[Mapping[str, Any]]) -> None:
+    """The entries :func:`on_own_names` kept apart, one per shared name again, in place (pure, #6705)."""
+    held: dict[str, list[dict[str, Any]]] = {}
+    for key in [k for k in by_name if _ONE_OF in k]:
+        held.setdefault(key.partition(_ONE_OF)[0], []).append(by_name.pop(key))
+    matches = {_key(r["name"]): r.get("inventory_matches") for r in rows}
+    for name, entries in held.items():
+        by_name[name] = _one_of_several(entries, matches.get(name))
+
+
+def _one_of_several(entries: list[dict[str, Any]], matches: Any) -> dict[str, Any]:
+    """What is read of the assets of one name, never as one computer's (pure, #6705): no asset, the worst status.
+
+    *matches* is how many assets carry the name: with one of them not read, it is never on the fix.
+    """
+    statuses = [e.get("status") for e in entries]
+    settled = {"fixed", "not_affected"}
+    worst = next((s for s in ("below_fixed", *statuses) if s in statuses and s not in settled), None)
+    out: dict[str, Any] = {
+        key: list(dict.fromkeys(v for e in entries for v in e.get(key) or ()))
+        for key in ("versions", "sources", "also_reported", "affected_no_fix")
+        if any(e.get(key) for e in entries)
+    }
+    if worst:
+        out["status"] = worst
+        if why := next((e.get("status_reason") for e in entries if e.get("status") == worst), None):
+            out["status_reason"] = why
+    elif any(statuses):
+        if len(entries) == matches:
+            out["status"] = "fixed" if "fixed" in statuses else "not_affected"
+        else:
+            out["status"], out["status_reason"] = "not_comparable", SHARED_NAME_IN_PART
+    # The newest reading below the fix says it is exposed; every reading, so the oldest, says it is not.
+    deciding = [e for e in entries if e.get("status") == worst] if worst else entries
+    pick = max if worst == "below_fixed" else min
+    if all(e.get("version_reading") for e in deciding):
+        out["version_reading"] = pick((e["version_reading"] for e in deciding), key=lambda r: r["synced_at"])
+    if all(e.get("products_read_at") for e in deciding):
+        out["products_read_at"] = pick(e["products_read_at"] for e in deciding)
+    return out
+
+
+def on_own_names(
+    rows: list[dict[str, Any]], pinned: Mapping[str, str], shared: Collection[str] = ()
+) -> list[dict[str, Any]]:
     """The inventory *rows* under the name the case gives their asset (pure, #6688).
 
     *pinned* maps the assets a device id decided to that name. Another asset of the same name keeps one of its own,
-    so what one computer runs is never said of the other.
+    so what one computer runs is never said of the other. #6705: nor is it for the assets of a *shared* name, each
+    kept apart until :func:`fold_shared_names`.
     """
-    if not pinned:
+    if not pinned and not shared:
         return rows
     taken = set(pinned.values())
     out = []
     for row in rows:
         asset_id, name = str(row.get("asset_id") or ""), _key(row.get("name"))
+        if name in shared:
+            out.append({**row, "name": f"{name}{_ONE_OF}{asset_id}"})
         if asset_id in pinned:
             out.append({**row, "name": pinned[asset_id]})
-        elif name in taken:
+        elif name in taken and name not in shared:
             own = f"({asset_id[:8]})"
             out.append({**row, "name": f"{name} {own}", "display": f"{row.get('display') or row.get('name')} {own}"})
-        else:
+        elif name not in shared:
             out.append(row)
     return out
 
@@ -3225,9 +3355,15 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     products = patch_products(case)
     if not products:
         return answer
+    try:
+        shared = await names_of_several(db, case, answer["assets"])
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM patch case names unavailable", exc_info=True)
+        return answer
     # #6325: a product the case names that follows a map product's builds (WebView2 Runtime with Edge) is read too,
     # so its member is never set apart as running no affected product.
     _names, named, _ids = await patch_case_members(db, case)
+    flaw = await flaw_of_case(db, case)
     plan = patch_read_plan(products, [*named, getattr(case, "product_label", None)])
     merged: dict[str, dict[str, Any]] = {}
     shown: dict[str, str] = {}
@@ -3239,7 +3375,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     try:
         for family, product_fixes in by_family.items():
             async with db.begin_nested():
-                family_assets = on_own_names(await _read_os_assets(db, case.organization_id, family), pinned)
+                family_assets = on_own_names(await _read_os_assets(db, case.organization_id, family), pinned, shared)
             on_product, off_line = os_assets_by_product(family_assets, product_fixes)
             placed.update(on_product)
             unplaced += [{**a, "family": family} for a in off_line]
@@ -3265,11 +3401,11 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                     found = await _read_asset_rows(
                         db, case.organization_id, keys, None, os_family_of(product), case_id, readings=2
                     )
-            found = on_own_names(found, pinned)
+            found = on_own_names(found, pinned, shared)
             if product in placed:
                 counted = {str(r["asset_id"]) for r in found if row_matches(product, r)}
                 found = [*found, *os_rows(placed[product], product_label=product, skip=counted)]
-            states = await asyncio.to_thread(patch_product_states, product, fixed, found)
+            states = await asyncio.to_thread(patch_product_states, product, fixed, found, flaw)
             _fold_product_states(merged, shown, product, states)
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM patch case asset versions unavailable", exc_info=True)
@@ -3294,6 +3430,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
             products=products,
             plan=[label for label, _fixed in plan],
             seen=[str(entry.get("asset_id") or "") for name, entry in merged.items() if name in members],
+            flaw=flaw,
             **({"pinned": {name: asset_id for asset_id, name in pinned.items()}} if pinned else {}),
         )
     except Exception:  # the inventory never breaks a case read
@@ -3301,6 +3438,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
         return answer
     for label, _fixed, states in verified:
         _fold_product_states(merged, shown, label, states)
+    fold_shared_names(merged, answer["assets"])
     return exposed_first(join_patch_assets(answer, merged, shown))
 
 
@@ -3390,7 +3528,10 @@ def os_unplaced_entries(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[s
 
 
 def patch_product_states(
-    product: str, fixed: str | list[str] | None, rows: Iterable[Mapping[str, Any]]
+    product: str,
+    fixed: str | list[str] | None,
+    rows: Iterable[Mapping[str, Any]],
+    flaw: CaseFlaw = NO_FLAW,
 ) -> dict[str, dict[str, Any]]:
     """Per asset name key, the inventory state of *product* against its *fixed* version (pure, run off the loop).
 
@@ -3413,6 +3554,7 @@ def patch_product_states(
         platform_neutral=True,
         fixed_lines=lines,
         one_reading=one_reading_assets(found, product),
+        flaw=flaw,
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in found:
@@ -3575,9 +3717,9 @@ def signal_versions_of(signals: Iterable[Any], named: SignalNames | None = None)
         version = signal_running_version(getattr(signal, "evidence", None))
         if not version:
             continue
-        if named is not None and (asset_id := named.asset_of(signal)):
-            out.setdefault(f"id:{asset_id}", version)
         for name in named.of(signal) if named is not None else case_signal_asset_names(signal):
+            if named is not None and (asset_id := named.asset_ids.get(name)):
+                out.setdefault(f"id:{asset_id}", version)
             out.setdefault(asset_key(name), version)
     return out
 
@@ -3600,7 +3742,7 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals)
+            named = await signal_names(db, getattr(case, "organization_id", None), signals, former=True)
     except Exception:  # the signals never break a case read
         logger.info("CTEM case signal versions unavailable for case %s", case_id, exc_info=True)
         return set_apart_unaffected(answer)
@@ -3629,7 +3771,8 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     *matched* (#6705) adds the assets its gate decision matched, the list the case page reads
     (``ctem_case_owner.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
     the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``), and
-    ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688).
+    ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688). Without it, a
+    computer renamed since is named as the case page names it (#6773); the totals look the names up themselves.
     """
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_owner import asset_names, case_signal_asset_names, case_signal_assets_cut
@@ -3642,7 +3785,9 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals, names_of=names_of)
+            named = await signal_names(
+                db, getattr(case, "organization_id", None), signals, names_of=names_of, former=not matched
+            )
     except Exception:  # the store never breaks a ticket
         logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
         return []
@@ -3962,6 +4107,8 @@ def join_patch_assets(
         row["product_read"] = row["in_inventory"] = held is not None
         if held:
             row.update(held)
+        if row.get("ambiguous"):
+            row["in_inventory"] = False  # #4417: no one asset is picked
     joined = [
         {
             "name": (shown or {}).get(key, key),
@@ -4152,6 +4299,14 @@ async def _case_scope(
         return (await _read_scope_ids(db, organization_id, names) if names else None), []
     if not names and not members.ids:
         return None, []
+    ids, found, settled = await _case_names(db, organization_id, names or [], members)
+    return {*members.ids, *ids}, [frozenset(i) for n, i in found.items() if len(i) > 1 and n not in settled]
+
+
+async def _case_names(
+    db: AsyncSession, organization_id: uuid.UUID, names: list[str], members: CaseMembers
+) -> tuple[set[str], dict[str, list[str]], dict[str, tuple[str, str]]]:
+    """``(ids, the assets of each of the case's names, the asset of each shared name the case settles)`` (#6705)."""
     from app.services.ctem_case_assets import asset_key, settle_ambiguous
 
     found: dict[str, list[str]] = {}
@@ -4161,7 +4316,7 @@ async def _case_scope(
     certain |= {f"id:{i}": (i, i) for i in members.ids}
     unknown = {asset_key(n) for n in members.unknown}
     settled = settle_ambiguous([*found, *certain], certain, {n: v for n, v in several.items() if n not in unknown})
-    return {*members.ids, *ids}, [frozenset(found[n]) for n in several if n not in settled]
+    return ids, found, settled
 
 
 async def _read_scope_ids(
@@ -4232,6 +4387,68 @@ def signal_running_versions(
     if answer is not None:
         answer["version_source"] = SIGNAL_SOURCE
     return answer
+
+
+def stated_ranges(signals: Iterable[Any]) -> tuple[tuple[str, str], ...]:
+    """#6750: the affected ranges the *signals* of a case state, ``()`` when one of its CVEs states none (pure).
+
+    Those the scope gate decided on, else the evidence's. A version past the ranges of one flaw may still be affected
+    by another, so a flaw without a range leaves the case on its fixes alone.
+    """
+    from app.services.ctem_case_loop import signal_cve
+    from app.services.ctem_scope_gate import evidence_ranges
+
+    per_cve: dict[str, dict[tuple[str, str], None]] = {}
+    for signal in signals:
+        cve = signal_cve(signal)
+        if not cve:
+            continue
+        decision = signal.decision if isinstance(signal.decision, Mapping) else {}
+        kept = (decision.get("reconcile") or {}).get("affected_ranges") or ()
+        found = [(str(p[0]), str(p[1])) for p in kept if isinstance(p, (list, tuple)) and len(p) == 2]
+        evidence = dict(signal.evidence) if isinstance(signal.evidence, Mapping) else {}
+        per_cve.setdefault(cve, {}).update(dict.fromkeys(found or evidence_ranges(evidence)))
+    if not per_cve or not all(per_cve.values()):
+        return ()
+    return tuple(dict.fromkeys(pair for pairs in per_cve.values() for pair in pairs))
+
+
+async def flaw_of_case(db: AsyncSession, case: Any) -> CaseFlaw:
+    """What the versions of *case* are compared on beside its fixes (#6750): one read, never an OpenCTI call."""
+    return (await flaws_of_cases(db, [case])).get(getattr(case, "id", None), NO_FLAW)
+
+
+async def flaws_of_cases(db: AsyncSession, cases: Iterable[Any]) -> dict[Any, CaseFlaw]:
+    """Per case id, :func:`flaw_of_case`: one read for all of the *cases*."""
+    from app.models.ctem_signal import CtemSignal as S
+
+    kinds = {getattr(c, "id", None): getattr(c, "remediation_kind", None) for c in cases}
+    out = {case_id: CaseFlaw(upgrade=kind == "upgrade") for case_id, kind in kinds.items()}
+    patches = [case_id for case_id, kind in kinds.items() if kind == "patch" and case_id is not None]
+    if not patches:
+        return out
+    signals: dict[Any, list[Any]] = {}
+    try:
+        async with db.begin_nested():
+            read = await db.execute(
+                select(S.case_id, S.subject_kind, S.subject_ref, S.subject_label, S.evidence, S.decision).where(
+                    S.case_id.in_(patches)
+                )
+            )
+            for row in read.all():
+                signals.setdefault(row.case_id, []).append(row)
+    except Exception:  # the cases then read their fixes alone
+        logger.info("CTEM case affected ranges unavailable", exc_info=True)
+        return out
+    return {**out, **{case_id: CaseFlaw(stated_ranges(rows)) for case_id, rows in signals.items()}}
+
+
+def same_flaw(flaws: Iterable[CaseFlaw]) -> CaseFlaw:
+    """What the sources state for a finding on several cases: their ranges, none when one of them has none (pure)."""
+    known = list(flaws)
+    if not known or not all(f.ranges for f in known):
+        return NO_FLAW
+    return CaseFlaw(tuple(dict.fromkeys(pair for f in known for pair in f.ranges)))
 
 
 async def _signal_evidences(db: AsyncSession, case: Any) -> list[Mapping[str, Any]] | None:
@@ -4541,7 +4758,7 @@ async def windows_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[s
                     fields["os_family"]["value"].astext == "Windows",
                 )
             )
-            return sorted({build for (version,) in result.all() if (build := fixed_versions.windows_build(version))})
+            return sorted({build for (version,) in result.all() if (build := verdicts.build_of(version))})
     except Exception:  # the order of the kept fixes then follows the order received
         logger.info("CTEM Windows builds of the organization unread", exc_info=True)
         return []

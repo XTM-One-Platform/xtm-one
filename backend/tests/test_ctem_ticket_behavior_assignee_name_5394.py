@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.services import ctem_ticketing as ct
 from app.services.organization.profile import TicketingSync
 
@@ -29,7 +30,7 @@ def _session(provider: str | None) -> Any:
     return _Db(provider)
 
 
-class _Jira(ct.JiraAdapter):
+class _Jira(jira_tk.JiraAdapter):
     def __init__(self, users: list[dict[str, str]] | None) -> None:
         self.users = users
         self.calls = 0
@@ -83,7 +84,7 @@ async def test_a_failed_read_is_remembered_briefly(monkeypatch: pytest.MonkeyPat
     assert jira.calls == 2
 
 
-class _SlowJira(ct.JiraAdapter):
+class _SlowJira(jira_tk.JiraAdapter):
     def __init__(self) -> None:
         self.running = 0
         self.peak = 0
@@ -105,7 +106,7 @@ async def test_the_lookups_of_a_list_run_concurrently(monkeypatch: pytest.Monkey
 
 
 async def test_a_lookup_that_times_out_answers_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Hung(ct.JiraAdapter):
+    class _Hung(jira_tk.JiraAdapter):
         def __init__(self) -> None:
             pass
 

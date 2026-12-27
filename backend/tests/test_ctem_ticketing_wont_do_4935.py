@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
@@ -64,14 +65,17 @@ def _issue(status: str, category: str, resolution: str | None) -> dict[str, Any]
 def test_the_resolution_and_the_cancel_names_come_before_the_category(
     name: str, category: str, resolution: str | None, expected: str
 ) -> None:
-    assert tk.map_status(name, category=category, resolution=resolution or "") == expected
+    assert jira_tk.issue_status(name, category=category, resolution=resolution or "") == expected
 
 
 def test_the_resolution_map_reads_a_custom_resolution_and_the_status_map_still_wins() -> None:
     custom = {"Not an IT action": "cancelled"}
-    assert tk.map_status("Done", category="done", resolution="Not an IT action", resolution_map=custom) == "cancelled"
     assert (
-        tk.map_status(
+        jira_tk.issue_status("Done", category="done", resolution="Not an IT action", resolution_map=custom)
+        == "cancelled"
+    )
+    assert (
+        jira_tk.issue_status(
             "Done",
             category="done",
             resolution="Won't Do",
@@ -92,7 +96,7 @@ async def test_the_jira_adapter_reads_the_resolution(monkeypatch: pytest.MonkeyP
         return _Resp(_issue("Done", "done", "Won't Do")), ""
 
     monkeypatch.setattr(_common, "jira_request", _request)
-    adapter = tk.JiraAdapter("https://jira.example.com", {}, "PRJ")
+    adapter = jira_tk.JiraAdapter("https://jira.example.com", {}, "PRJ")
     remote = await adapter.read_status("PRJ-1")
     assert remote.status == "cancelled"
     assert remote.external_status == "Done (Won't Do)"

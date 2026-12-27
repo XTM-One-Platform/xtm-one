@@ -180,7 +180,8 @@ def test_a_note_after_a_body_ending_in_its_own_block_is_split_from_it():
 
 
 def test_a_re_stubbed_message_keeps_the_whole_note_once():
-    msg = ChatMessage(role="tool", content="the image is attached to this result.", files=_files("y.png"))
+    claim = "the image is attached to this result."
+    msg = ChatMessage(role="tool", content=claim, files=_files("y.png"), attachment_sentence=claim)
     note = _drop_tool_result_files(msg)
     assert msg.content == note
 

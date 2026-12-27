@@ -157,6 +157,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+**A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
+asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
+again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
+issues. The close pass and the ticket name them the same way (`signal_names(former=True)`). A shared name with no
+other clue stays ambiguous.
+
 `split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
 cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
 open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
@@ -692,7 +698,9 @@ The case read also carries `affected_assets` (`ctem_case_versions.assets_for_cas
 `asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it; #4417: a
 name several inventory assets carry gets `ambiguous: true` and `inventory_matches` (the count), no `asset_id`
 and no guess, reads "Several matches" (the count in its tooltip), never "Not in the inventory", and is left off the
-case-level `assets_not_in_inventory`, computed at read time):
+case-level `assets_not_in_inventory`, computed at read time; #6705: on an upgrade or patch case such a row keeps
+the versions read on its assets, with the worst status: never `fixed` while one asset of that name is not read. A
+name the case settles, by the device id of a signal or by another of its names, stays one row on that asset):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,
 `open_issue_count`, `kev` and `max_cvss`, the most exposed first, at most 500
@@ -2075,39 +2083,41 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `joined` from the inventory below the fix, `joined_from` inventory) apart from
   `member_count` (the devices the case's signals name, the scope its running
   versions count).
-- Release lines and names of macOS (#6694): a product fixed on several release
-  lines keeps one fix per line in the table (never a joined text), and a retest
-  or a finding's `installed_version` is compared with the fix of its own line by
-  `ctem_case_versions.status_on_own_line`, the rule of the inventory reads
-  (`FixResolver`). macOS follows `macos_status`: a version on a line no fix
-  names, or an incomplete one (`Tahoe 26.7`), is never `fixed`; the version is
-  the one the source gave, not the displayed label. The row's `fixed_version`
-  is the fix of its own line, empty when none is known. `macOS`, `mac_os` and
-  `Apple Mac OS X` are one product (`names_macos_alone`) in the inventory read,
-  in `matches_case`, and when fixes are merged or a stored map is read
-  (`product_fixes`), so stored cases need no edit. A label naming a release
-  (`macOS 26`) keeps to that line; `macOS Server` is another product. Every
-  fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
-  per CVE, its fixes under `fixes`. An issue settles on a fix below the running
-  versions (`ctem_cases.fixed_below_running`) under the same rule.
-- Release lines of Windows (#6721): the line of a Windows build is its first
-  three parts (`ctem_fixed_version.windows_build_line`: `10.0.26200`), read from
-  its shape, so `10.0.4` of another product is no build. A fix, even the only one
-  known, applies to its own build line; a device on another line, or whose version
-  is no build (`22H2`), is `not_comparable`: neither fixed nor below. Several
-  fixes under one name (`Windows 11`) are kept, one per line. On the table the fix
-  of a device is found by its build under any name of the same Windows
-  (`same_windows`: `Windows` is every release, `Windows 11` is its versions, a
-  server is never a client), and `windows_11` is then the case's product.
-  With no fix for the line, a finding its source closed settles the device only
-  when the device runs a higher build of the same line than the one the finding
-  names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`); devices that share a name are each read on their
-  own findings there too (#6688). Else the row stays `fix_unknown`, its
-  `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
-  all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
-  fixes of those lines do not settle, one that also runs an affected product with
-  no fix included (#6757).
+- One version comparison for every product (#6750, `services/ctem_version_verdict.py`):
+  the gate and the case ask `verdict`, which is given versions and ranges and never
+  a product to recognise. The affected ranges the sources state decide first, each on
+  the product it is stated for. Without one, a version is compared with the fix of its
+  own release line, and the fixes of the flaw show where the lines part (`15.8.4`
+  beside `26.7.2` part at the first number, `10.0.26100.x` beside `10.0.26200.x` at the
+  third). A release number and a build number (`4.8.1.0` and `4.8.9366.0`) are not on
+  one scale, and a version that leaves out the number that decides (`Tahoe 26.7`
+  against `26.7.2`, `22H2` against a build) is unknown: `not_comparable`, neither fixed
+  nor below. One fix and no range says nothing of a later version that differs before
+  its last number (`24.23.0` beside `24.22.1`), except on an `upgrade` case, whose fix
+  is the version asked for. Where the data places a version nowhere (`KEPT`), each
+  place reads the fixes alone: `gate_reading`, `case_reading`, `system_reading`.
+- The ranges a case reads (#6750, `ctem_case_versions.flaw_of_case`): those its signals'
+  decisions keep (`reconcile.affected_ranges`), else their `evidence.software_versions`,
+  in one read and never an OpenCTI call. A case with a CVE that states no range reads
+  its fixes alone.
+- Release lines on the table (#3954, #6694, #6721): a product fixed on several release
+  lines keeps one fix per line, never a joined text, and the row's `fixed_version` is
+  the fix of its own line, empty when none is known. A version holding a number from
+  1000 on is on the line of that build (`build_line`). The version compared is the one
+  the source gave, not the displayed label. An issue settles on a fix below the running
+  versions (`ctem_cases.fixed_below_running`) under the same rule. Every fix of one
+  `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry per CVE.
+- Names of an operating system (#6694, #6721): `macOS`, `mac_os` and `Apple Mac OS X`
+  are one product (`names_macos_alone`), a label naming a release (`macOS 26`) keeps to
+  that line and `macOS Server` is another product. The fix of a Windows device is found
+  by its build under any name of the same Windows (`same_windows`: `Windows` is every
+  release, a server is never a client).
+- No fix for the line (#6721): a finding its source closed settles the device only when
+  it runs a higher build of the same line than the one the finding names (`moved_past`),
+  on the table and in the close pass; devices that share a name are each read on their
+  own findings (#6688). Else the row stays `fix_unknown`, its `missing_fix_lines` names
+  its lines, `closing.missing_fix_lines` lists them all and
+  `closing.fix_unknown_without_line` counts the devices those fixes do not settle.
 - The newest reading decides (#6721, #6749, `_current_retest`): a retest and the
   inventory's reading of the same product are compared by date, whether the retest
   read the product below the fix or at it. A newer reading replaces the retest

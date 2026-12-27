@@ -157,7 +157,10 @@ def test_acceptance_2_a_member_running_neither_product_is_set_apart_and_out_of_t
     devices = {"devices": {"a1": {"status": "below_fixed"}, "a3": {"status": "fixed"}}}
     assert versions.exposed_device_ids(devices) == ["a1"]
     draft = ctem_ticketing.draft_of(
-        _case(severity="P1", sla_due_at=None), SimpleNamespace(priority_map={}, labels=[]), assets=(["mac-1"], 0)
+        _case(severity="P1", sla_due_at=None),
+        SimpleNamespace(priority_map={}, labels=[]),
+        assets=(["mac-1"], 0),
+        provider="jira",
     )
     assert f"{ctem_ticketing.ASSETS_SECTION_HEADING}\n\n- mac-1\n" in draft.description
     assert "pc-2" not in draft.description

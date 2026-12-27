@@ -680,6 +680,14 @@ async def _build_a2a_delegation_tool(
         # just yields no tool.
         return []
 
+    turn = calling.turn
+    if turn is not None:
+        from app.services.consult_partner_tasks import own_run_of
+
+        # The turn's own run, never its caller's (#6786). Not read from the
+        # context's ``run_id``, which also stamps files and binds branches.
+        calling = dataclasses.replace(calling, run_ref=turn.runs_as(await own_run_of(db, turn, calling.agent_id)))
+
     # Tasks a partner reported ``input-required`` for, awaiting this run's
     # answer: task id -> (integration, target). Kept on the executor — built
     # per run — so teardown can cancel whatever is still open (FR-025). A
@@ -780,6 +788,8 @@ async def _build_a2a_delegation_tool(
                 )
                 if track is not None:
                     track.settle(result)
+                    if turn is not None:
+                        await turn.answer_read(track)
                 # A task the partner left awaiting input is OUTSTANDING: if this
                 # run ends without continuing it, teardown cancels it at the
                 # partner (FR-025, ``cancel_outstanding_delegations``). A terminal
@@ -802,7 +812,8 @@ async def _build_a2a_delegation_tool(
                     cancel_tool=_cancel_tool_name,
                     # A run with no conversation: it ends when its work does,
                     # and is not resumed after (#12079).
-                    run_may_end=calling.run_ref is not None and calling.conversation_ref is None,
+                    run_may_end=(calling.run_ref is not None or turn is not None) and calling.conversation_ref is None,
+                    delivered_here=turn is None,
                 )
 
             return _handler

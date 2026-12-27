@@ -326,10 +326,10 @@ def tk_sync() -> Any:
 
 
 def test_steps_nobody_approved_do_not_say_they_were() -> None:
-    text = tk.draft_of(_case(), tk_sync(), steps=tk.ProposedSteps(FLAT)).description
+    text = tk.draft_of(_case(), tk_sync(), steps=tk.ProposedSteps(FLAT), provider="jira").description
     assert tk.PROPOSED_STEPS_HEADING in text.split("\n") and tk.PROPOSED_STEPS_DONE_LINE in text
     assert "1. Block on every device" in text and "approved" not in text.casefold()
-    approved = tk.draft_of(_case(), tk_sync(), steps=FLAT).description
+    approved = tk.draft_of(_case(), tk_sync(), steps=FLAT, provider="jira").description
     assert tk.STEPS_HEADING in approved and tk.STEPS_DONE_LINE in approved
     # Neither heading is a line a person wrote: a rewrite replaces one with the other (#6448).
     for old, new in ((text, approved), (approved, text)):

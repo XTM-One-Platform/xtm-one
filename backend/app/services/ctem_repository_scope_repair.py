@@ -88,6 +88,7 @@ async def repair_repository_scope(
     signals of a kind left out) and, on a real run, ``decided`` (the states after the gate).
     """
     from app.services import ctem_scope_gate_store as store
+    from app.services.inventory.connectors.code import GITHUB
 
     at = now or datetime.now(UTC)
     rows = await waiting_signals(db, organization_id)
@@ -105,7 +106,7 @@ async def repair_repository_scope(
             unread.append(name)
             continue
         answers[name] = flags_of(answer)
-    left_out = set(await store.repositories_left_out(db))
+    left_out = set(await store.repositories_left_out(db, GITHUB))
     flagged: dict[str, int] = {}
     chosen: list[CtemSignal] = []
     would_discard = 0

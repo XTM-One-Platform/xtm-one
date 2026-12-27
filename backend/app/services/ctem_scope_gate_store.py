@@ -885,12 +885,12 @@ async def supporting_assets(
     }
 
 
-async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
-    """#4205: the repository kinds (``fork``, ``archived``) every enabled GitHub assets sync leaves out.
+async def repositories_left_out(db: AsyncSession, source: str) -> tuple[str, ...]:
+    """#4205: the repository kinds (``fork``, ``archived``) every enabled assets sync of *source* leaves out.
 
     A kind one sync includes (``include_forks`` / ``include_archived`` on) is not left out: its
     repositories may be imported, so their signals resolve or wait as any other. With no enabled
-    GitHub assets sync, the sync defaults hold (both left out).
+    assets sync of it, the sync defaults hold (both left out).
     """
     from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory.connectors.code import left_out_kinds
@@ -898,7 +898,7 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     sync = OrganizationContextSync
     filters = (
         await db.execute(
-            select(sync.filters).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
+            select(sync.filters).where(sync.section == "assets", sync.source == source, sync.enabled.is_(True))
         )
     ).scalars()
     kinds = set(left_out_kinds({}))
@@ -907,37 +907,37 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     return tuple(sorted(kinds))
 
 
-async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
-    """#4205: the repository kinds some enabled GitHub assets sync imports, of those left out by default."""
+async def repository_kinds_included(db: AsyncSession, source: str) -> tuple[str, ...]:
+    """#4205: the repository kinds some enabled assets sync of *source* imports, of those left out by default."""
     from app.services.inventory.connectors.code import left_out_kinds
 
-    left_out = set(await repositories_left_out(db))
+    left_out = set(await repositories_left_out(db, source))
     return tuple(sorted(set(left_out_kinds({})) - left_out))
 
 
-#: #5083: the key of a GitHub assets sync's result that lists the repositories its filters leave out.
+#: #5083: the key of an assets sync's result that lists the repositories its filters leave out.
 LEFT_OUT_REPOSITORIES_KEY = "left_out_repositories"
 #: #5083: the flag each left-out repository kind sets on the facts the gate decides on.
 _KIND_FLAG: dict[str, str] = {kind: flag for flag, kind in gate.REPOSITORY_LEFT_OUT.items()}
 
 
-async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
-    """#5083: the repositories (lower-cased ``owner/name`` to kind) the GitHub assets syncs never import.
+async def left_out_repositories(db: AsyncSession, source: str) -> dict[str, str]:
+    """#5083: the repositories (lower-cased ``owner/name`` to kind) the assets syncs of *source* never import.
 
-    Read from the last result of each enabled GitHub assets sync (the repositories its read left out:
+    Read from the last result of each enabled assets sync of it (the repositories its read left out:
     ``repo.fork``, ``archived``), kept only for a kind every enabled sync leaves out
     (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
     the sync read, never from the delivery, whose payload may not say it.
     """
     from app.models.organization_profile import OrganizationContextSync
 
-    kinds = set(await repositories_left_out(db))
+    kinds = set(await repositories_left_out(db, source))
     if not kinds:
         return {}
     sync = OrganizationContextSync
     results = (
         await db.execute(
-            select(sync.last_result).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
+            select(sync.last_result).where(sync.section == "assets", sync.source == source, sync.enabled.is_(True))
         )
     ).scalars()
     out: dict[str, str] = {}
@@ -953,23 +953,27 @@ def _repository_name(evidence: dict[str, Any]) -> str:
 
 
 async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
-    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal.
+    """#4205: *facts* with the repository kinds its source's sync leaves out, read only for a flagged signal.
 
-    #5083: a GitHub signal whose delivery carries no flag is flagged from the repositories the GitHub assets
-    sync last left out (:func:`left_out_repositories`), so a fork's Dependabot alert is discarded at ingestion.
+    Only for a source that declares it (``code.LEFT_OUT_DISCARDS_SIGNALS``, #6760). #5083: a signal whose
+    delivery carries no flag is flagged from the repositories the assets sync last left out
+    (:func:`left_out_repositories`), so a fork's dependency alert is discarded at ingestion.
     """
-    if facts.source_provider != "github":
+    from app.services.inventory.connectors import code
+
+    source = facts.source_provider
+    if source not in code.LEFT_OUT_DISCARDS_SIGNALS:
         return facts
     if not any(facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT):
         name = _repository_name(facts.evidence)
         if not name:
             return facts
-        known = await _session_cached(db, ("github_left_out_repositories",), lambda: left_out_repositories(db))
+        known = await _session_cached(db, ("left_out_names", source), lambda: left_out_repositories(db, source))
         kind = known.get(name)
         if not kind or kind not in _KIND_FLAG:
             return facts
         facts = replace(facts, evidence={**facts.evidence, _KIND_FLAG[kind]: True})
-    kinds = await _session_cached(db, ("github_left_out",), lambda: repositories_left_out(db))
+    kinds = await _session_cached(db, ("left_out_kinds", source), lambda: repositories_left_out(db, source))
     return replace(facts, repositories_left_out=tuple(kinds))
 
 
@@ -980,16 +984,16 @@ _DISCARD_NAMES_CHUNK = 500
 
 
 async def discard_left_out_repositories(
-    db: AsyncSession, *, organization_id: uuid.UUID, left_out: dict[str, str], now: datetime | None = None
+    db: AsyncSession, *, organization_id: uuid.UUID, source: str, left_out: dict[str, str], now: datetime | None = None
 ) -> int:
-    """#5083: the waiting GitHub signals of the repositories the asset sync leaves out, discarded in bulk.
+    """#5083: the waiting signals of *source* on the repositories its asset sync leaves out, discarded in bulk.
 
     A signal waiting ``to_validate`` / ``subject_unresolved`` whose repository is in *left_out* (and of a kind
-    every enabled GitHub assets sync leaves out) is discarded ``repository_not_imported`` with its kind, as
+    every enabled assets sync of *source* leaves out) is discarded ``repository_not_imported`` with its kind, as
     the gate would: it can never match an asset, so the source recheck never takes it again. Idempotent; at
     most :data:`DISCARD_LEFT_OUT_MAX` per call. Answers how many were discarded. The caller commits.
     """
-    kinds = set(await repositories_left_out(db))
+    kinds = set(await repositories_left_out(db, source))
     wanted = {str(k).lower(): str(v) for k, v in (left_out or {}).items() if str(v) in kinds}
     if not wanted:
         return 0
@@ -1006,7 +1010,7 @@ async def discard_left_out_repositories(
                     select(CtemSignal)
                     .where(
                         CtemSignal.organization_id == organization_id,
-                        CtemSignal.source_provider == "github",
+                        CtemSignal.source_provider == source,
                         CtemSignal.state == "to_validate",
                         CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
                         repository.in_(names[start : start + _DISCARD_NAMES_CHUNK]),
@@ -1019,15 +1023,17 @@ async def discard_left_out_repositories(
             kind = wanted.get(_repository_name(row.evidence or {}))
             if not kind:
                 continue
-            row.decision = left_out_record(row, kind=kind, at=at)
+            row.decision = left_out_record(row, source=source, kind=kind, at=at)
             row.state = "discarded"
             mark_gate_attempt(row, at)
             discarded += 1
     return discarded
 
 
-def left_out_record(row: CtemSignal, *, kind: str, at: datetime) -> dict[str, Any]:
-    """#5083: the decision record of a signal discarded because the GitHub sync never imports its repository."""
+def left_out_record(row: CtemSignal, *, source: str, kind: str, at: datetime) -> dict[str, Any]:
+    """#5083: the decision record of a signal discarded because the sync of *source* never imports its repository."""
+    from app.services.inventory.connectors.code import LABELS
+
     previous = dict(row.decision or {})
     return {
         "version": gate.DECISION_VERSION,
@@ -1039,7 +1045,7 @@ def left_out_record(row: CtemSignal, *, kind: str, at: datetime) -> dict[str, An
         "sla_hours": None,
         "outcome": "discarded",
         "state": "discarded",
-        "reason": f"the repository ({kind}) is left out by the GitHub asset sync, never imported",
+        "reason": f"the repository ({kind}) is left out by the {LABELS.get(source, source)} asset sync, never imported",
         "reason_code": REPOSITORY_NOT_IMPORTED_CODE,
         "reason_params": {"reason": kind},
         "decided_at": at.isoformat(),
@@ -1614,13 +1620,15 @@ async def _with_cve_fixes(
         return facts
 
     def fixed(found: Any, how: str) -> gate.SignalFacts:
-        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3) else ((), "")
+        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3, 4) else ((), "")
         return replace(
             facts,
             cve_fixes=tuple(str(v) for v in versions or ()),
             cve_fix_source=str(source or "") if versions else "",
             # #6609: the product each fix is of, when OpenCTI names it.
             cve_product_fixes=tuple(named[0]) if named else (),
+            # #6750: the affected ranges the sources state.
+            cve_ranges=tuple(named[1]) if len(named) > 1 else (),
             fix_lookup=how,
         )
 
@@ -3711,6 +3719,8 @@ async def recheck_lookup_failed(
     before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
     decided once more with the read, so the signals held before the fix need no purge.
     #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
+    #6750: and the signals an older rule discarded ``version_not_affected`` (:func:`old_rule_discards_due`), which
+    :func:`recheck_parked` reaches only once their profile is saved again.
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
@@ -3766,22 +3776,29 @@ async def recheck_lookup_failed(
     # process reached (:func:`lookup_retry_limit`): 500 rows with their decisions took 7-8 s of a 20 s run, and
     # the read window left after it reached one row.
     limit = lookup_retry_limit(batch)
+    held_open: Any = and_(
+        CtemSignal.state == "to_validate",
+        decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
+        failed,
+    )
+    discards = old_rule_discards_due()
+    if discards:
+        # The very text of ``ix_ctem_signals_parked``, so the other discards are not read; it leaves the rolled back out.
+        old_rule = and_(
+            CtemSignal.state == "discarded",
+            text(PARKED_WHERE),
+            decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            or_(rule.is_(None), rule < gate.VERSION_RULE),
+        )
+        held_open = or_(held_open, old_rule)
     selecting = time.monotonic()
     rows = list(
         (
-            await db.execute(
-                select(CtemSignal)
-                .where(
-                    CtemSignal.state == "to_validate",
-                    decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
-                    failed,
-                    due,
-                )
-                .order_by(CtemSignal.updated_at)
-                .limit(limit)
-            )
+            await db.execute(select(CtemSignal).where(held_open, due).order_by(CtemSignal.updated_at).limit(limit))
         ).scalars()
     )
+    if discards and len(rows) < limit and not any(version_not_affected(row) for row in rows):
+        _old_rule_discards_rest[0] = time.monotonic() + OLD_RULE_DISCARDS_REST_SECONDS
     counts: dict[str, int] = {}
     # #6010: the bulk read back-off is decided once per run, not per chunk.
     skips_bulk = _bulk_read_run()
@@ -3827,7 +3844,8 @@ async def recheck_lookup_failed(
             # raising the version rule selects the whole backlog, and such rows would head every run.
             slow = {id(row) for row, _previous in cut}
             for row in chunk:
-                if id(row) not in slow and row.state == "to_validate" and row.decision is held[id(row)]:
+                kept = row.state == "to_validate" or version_not_affected(row)
+                if id(row) not in slow and kept and row.decision is held[id(row)]:
                     mark_gate_attempt(row, at)
         # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
         if done.get("deferred", 0) > len(cut):
@@ -3835,6 +3853,18 @@ async def recheck_lookup_failed(
             break
     _note_lookup_reach(len(rows) - counts.get("deferred", 0))
     return counts
+
+
+#: #6750: the monotonic time before which this process does not look again for discards of an older version rule: the
+#: look reads the decision of every ``version_not_affected`` signal, and once none is left a rule change is the only
+#: thing that makes one.
+_old_rule_discards_rest: list[float] = [0.0]
+OLD_RULE_DISCARDS_REST_SECONDS = 3600.0
+
+
+def old_rule_discards_due() -> bool:
+    """#6750: whether :func:`recheck_lookup_failed` also selects the discards of an older version rule this run."""
+    return time.monotonic() >= _old_rule_discards_rest[0]
 
 
 #: #6010: the rows the last lookup retry run of this process reached (decided or cut; ``None``: no run yet).
@@ -5544,8 +5574,8 @@ async def recheck_source_unmatched(
     are taken with ``release=False`` (#2781), never a commit here, and each row is decided in
     its own savepoint.
 
-    #4205: for source ``github`` the ``discarded`` / ``repository_not_imported`` signals of a repository
-    kind (fork, archived) that an enabled GitHub assets sync now includes are taken too, so turning
+    #4205: for a source that declares it the ``discarded`` / ``repository_not_imported`` signals of a repository
+    kind (fork, archived) that an enabled assets sync of it now includes are taken too, so turning
     "Include forks" (or archived) on decides them again; a kind every sync still leaves out is never
     read, so the discarded backlog is not decided again on every run.
     """
@@ -5911,8 +5941,10 @@ async def recheck_version_unverified(
 
 
 async def _included_for(db: AsyncSession, source: str) -> tuple[str, ...]:
-    """#4205: the repository kinds a GitHub assets sync now imports, read for source ``github`` only."""
-    return await repository_kinds_included(db) if source == "github" else ()
+    """#4205: the repository kinds an assets sync of *source* now imports, for a source that declares it (#6760)."""
+    from app.services.inventory.connectors import code
+
+    return await repository_kinds_included(db, source) if source in code.LEFT_OUT_DISCARDS_SIGNALS else ()
 
 
 def _source_unmatched_filter(

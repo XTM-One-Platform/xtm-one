@@ -105,9 +105,12 @@ def test_a_better_named_device_never_replaces_the_proven_one(reverse: bool) -> N
 def test_a_chain_is_not_affected_only_when_every_device_is() -> None:
     fixed = _device("LAPTOP-FIXED", ASPNET_8)
     unknown = _device("LAPTOP-UNKNOWN", ("Microsoft ASP.NET Core", ""))
-    assert _hop(ASPNET, fixed, fixed_version="7.0.12")["version_not_affected"] is True
+    # #6750: 8.0.34 is past the affected range; the fix 7.0.12 alone says nothing of the line 8.
+    stated = pa.FlawVersions(("7.0.12",), ranges=(("ASP.NET Core 7.0", "<7.0.12"),))
+    assert _hop(ASPNET, fixed, fixed_version="7.0.12")["version_not_affected"] is False
+    assert _hop(ASPNET, fixed, fixed_version=stated)["version_not_affected"] is True
     for devices in ([fixed, unknown], [unknown, fixed]):
-        assert _hop(ASPNET, *devices, fixed_version="7.0.12")["version_not_affected"] is False
+        assert _hop(ASPNET, *devices, fixed_version=stated)["version_not_affected"] is False
 
 
 @pytest.mark.parametrize("reverse", [False, True])

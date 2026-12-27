@@ -225,7 +225,7 @@ def test_the_title_drops_the_severity_and_the_repeated_host() -> None:
         severity="P1",
         title="Close the exposure of kibana.dev.example.io: kibana.dev.example.io answers on 80/tcp",
     )
-    draft = tk.draft_of(case, TicketingSync())
+    draft = tk.draft_of(case, TicketingSync(), provider="jira")
     assert draft.title == "Close the exposure of kibana.dev.example.io"
     # A title whose tail adds a fact keeps it.
     assert tk.ticket_title("Upgrade openssl: three hosts") == "Upgrade openssl: three hosts"
@@ -245,7 +245,9 @@ def test_the_body_reads_why_steps_done_when_links_on_every_tracker(provider: str
 
 def test_the_routed_assets_sit_between_steps_and_done_when() -> None:
     case = _case()
-    draft = tk.targeted_draft(case, tk.draft_of(case, TicketingSync()), target="infra", asset_lines=[tt.ASSETS_HEADING])
+    draft = tk.targeted_draft(
+        case, tk.draft_of(case, TicketingSync(), provider="jira"), target="infra", asset_lines=[tt.ASSETS_HEADING]
+    )
     lines = draft.description.split("\n")
     assert lines.index(tk.STEPS_SECTION_HEADING) < lines.index(tt.ASSETS_HEADING) < lines.index(tk.DONE_WHEN_HEADING)
     assert lines[-1] == tk.reference_line(draft.correlation)
