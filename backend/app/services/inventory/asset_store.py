@@ -1438,6 +1438,47 @@ def assets_in_groups(organization_id: uuid.UUID, group_ids: Sequence[uuid.UUID])
     )
 
 
+class UnknownInventoryIdError(LookupError):
+    """An asset or asset group id the inventory does not hold; the message is the reader's."""
+
+
+async def assets_by_id(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    asset_id: uuid.UUID | None = None,
+    group_id: uuid.UUID | None = None,
+) -> tuple[tuple[str, str], ...]:
+    """The ``(id, name)`` of one inventory asset (#6688), or of each of an asset group (#5204).
+
+    The one lookup of the case lists, REST and agent (#6873); :class:`UnknownInventoryIdError` when unknown.
+    """
+    query = select(OrganizationAsset.id, OrganizationAsset.name).where(
+        OrganizationAsset.organization_id == organization_id
+    )
+    if group_id is not None:
+        group = select(OrganizationAssetGroup.id).where(
+            OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
+        )
+        if (await db.execute(group)).scalar() is None:
+            raise UnknownInventoryIdError("No asset group with this id")
+        query = query.where(OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])))
+    if asset_id is not None:
+        query = query.where(OrganizationAsset.id == asset_id)
+    found = tuple(sorted((str(i), str(name or "")) for i, name in (await db.execute(query)).all()))
+    if asset_id is not None and not found:
+        raise UnknownInventoryIdError("No asset with this id")
+    return found
+
+
+async def holds_name(db: AsyncSession, organization_id: uuid.UUID, name: str) -> bool:
+    """Whether an inventory asset has exactly this name (case and spaces folded)."""
+    query = select(OrganizationAsset.id).where(
+        OrganizationAsset.organization_id == organization_id, OrganizationAsset.name_key == _key(name)[:300]
+    )
+    return (await db.execute(query.limit(1))).first() is not None
+
+
 def _asset_where(
     organization_id: uuid.UUID,
     *,
