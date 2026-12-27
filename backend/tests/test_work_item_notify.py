@@ -446,7 +446,7 @@ def agent_send(monkeypatch):
 
     integration_id = str(uuid.uuid4())
 
-    async def _resolve(_db, _item, _reference, _provider):
+    async def _resolve(_db: object, _item: object, _reference: str, _provider: str) -> str:
         return integration_id
 
     monkeypatch.setattr(notify_mod, "_resolve_integration", _resolve)
@@ -734,6 +734,8 @@ def test_an_item_without_an_agent_or_user_sends_nothing():
     import asyncio
 
     with pytest.raises(NotifyError, match="no agent"):
-        asyncio.run(notify_mod.send_notification(_item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x"))
+        asyncio.run(
+            notify_mod.send_notification(_item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x")
+        )
     with pytest.raises(NotifyError, match="no user"):
         asyncio.run(notify_mod._resolve_integration(None, _item("done", user_id=None), "x", "microsoft"))
